@@ -119,6 +119,7 @@ opentelemetry-otlp = { version = "0.17", features = ["tonic"] }
 
 # Error handling
 anyhow = "1"
+tempfile = "3"
 thiserror = "2"
 
 # Security

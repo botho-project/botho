@@ -1,3 +1,4 @@
+pub mod backup;
 // Inactive durable infrastructure and local validation; all open constructors
 // remain test-only. No network or ordinary Ledger rule selection.
 #[allow(dead_code)]

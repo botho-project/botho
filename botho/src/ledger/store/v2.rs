@@ -34,7 +34,7 @@ pub(in crate::ledger) const CONTEXTS_TABLE: &str = "derivation_contexts";
 
 /// Every table a V1 ledger could have written. A store in which any of these
 /// holds a row, but which carries no marker, is an unmarked V1 store.
-const V1_TABLES: [&str; 8] = [
+pub(in crate::ledger) const V1_TABLES: [&str; 8] = [
     "blocks",
     "meta",
     "utxos",
@@ -83,12 +83,11 @@ pub(in crate::ledger) fn pre_protocol_8_refusal(path: &Path) -> LedgerError {
     ))
 }
 
-/// Classify the store inside the opening write transaction, BEFORE any table
-/// creation or initialization write. Returning an error aborts that
-/// transaction, so a refused store is left byte-for-byte untouched.
+/// Classify existing tables in a single transaction. Node startup calls this
+/// under the writer lock before creating tables. Recovery uses a read transaction.
 pub(in crate::ledger) fn classify(
     env: &Env,
-    txn: &RwTxn<'_>,
+    txn: &RoTxn<'_>,
     path: &Path,
 ) -> Result<StoreSchema, LedgerError> {
     let meta: Option<Database<Bytes, Bytes>> = env

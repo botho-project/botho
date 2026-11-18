@@ -107,6 +107,12 @@ enum Commands {
         memo: Option<String>,
     },
 
+    /// Back up and verify full ledger databases
+    Ledger {
+        #[command(subcommand)]
+        action: LedgerAction,
+    },
+
     /// Manage UTXO snapshots for fast initial sync
     Snapshot {
         #[command(subcommand)]
@@ -148,6 +154,22 @@ enum OperatorAction {
         /// Output path for the key file (default: ./operator-key.json).
         #[arg(long, short)]
         output: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum LedgerAction {
+    /// Copy a live ledger to a new data.mdb file using a consistent LMDB read
+    Backup {
+        #[arg(long)]
+        source: std::path::PathBuf,
+        #[arg(long)]
+        output: std::path::PathBuf,
+    },
+    /// Check the stored schema, tables, genesis and tip on the selected network
+    Verify {
+        #[arg(long)]
+        source: std::path::PathBuf,
     },
 }
 
@@ -282,6 +304,16 @@ fn main() -> Result<()> {
             private,
             memo,
         } => commands::send::run(&config_path, &address, &amount, private, memo.as_deref()),
+        Commands::Ledger { action } => match action {
+            LedgerAction::Backup { source, output } => {
+                botho::ledger::backup::copy(&source, &output, network)
+            }
+            LedgerAction::Verify { source } => {
+                let (height, tip_hash) = botho::ledger::backup::verify(&source, network)?;
+                println!("height={height} tip_hash={}", hex::encode(tip_hash));
+                Ok(())
+            }
+        },
         Commands::Snapshot { action } => match action {
             SnapshotAction::Create { output } => commands::snapshot::create(&config_path, &output),
             SnapshotAction::Load {
