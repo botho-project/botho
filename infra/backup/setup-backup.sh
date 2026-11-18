@@ -53,17 +53,28 @@ log_info "Setting up Botho ledger backup"
 log_info "S3 Bucket: $S3_BUCKET"
 log_info "Region: $AWS_REGION"
 
+botho_bin=$(command -v "${BOTHO_BIN:-botho}") || { log_error "Install the Botho node release first"; exit 1; }
+"$botho_bin" ledger backup --help >/dev/null || { log_error "This Botho release needs the ledger backup command"; exit 1; }
+botho_bin=$(realpath "$botho_bin")
+network=${BOTHO_NETWORK:-testnet}
+case "$network" in testnet|mainnet) ;; *) log_error "Expected BOTHO_NETWORK=testnet or mainnet"; exit 1 ;; esac
+
+if [[ "$network" == mainnet && "${BOTHO_ENABLE_MAINNET:-}" != 1 ]]; then
+    log_error "Use the same BOTHO_ENABLE_MAINNET=1 setting as the mainnet node"
+    exit 1
+fi
+
 # Step 1: Install dependencies
 log_info "Installing dependencies..."
 if command -v apt &> /dev/null; then
     apt update
-    apt install -y zstd lmdb-utils
+    apt install -y zstd python3
 elif command -v yum &> /dev/null; then
-    yum install -y zstd lmdb
+    yum install -y zstd python3
 elif command -v dnf &> /dev/null; then
-    dnf install -y zstd lmdb
+    dnf install -y zstd python3
 else
-    log_warn "Unknown package manager. Please install zstd and lmdb-utils manually."
+    log_warn "Unknown package manager. Please install zstd and python3 manually."
 fi
 
 # Step 2: Create S3 bucket if needed
@@ -143,9 +154,14 @@ cat > /etc/botho/backup.env << EOF
 
 BOTHO_BACKUP_BUCKET=$S3_BUCKET
 BOTHO_BACKUP_PREFIX=ledger-backups
-BOTHO_LEDGER_PATH=/var/lib/botho/ledger
+BOTHO_LEDGER_PATH=${BOTHO_LEDGER_PATH:-/var/lib/botho/ledger}
+BOTHO_BIN=$botho_bin
+BOTHO_NETWORK=$network
 AWS_REGION=$AWS_REGION
 EOF
+if [[ "$network" == mainnet ]]; then
+    echo 'BOTHO_ENABLE_MAINNET=1' >> /etc/botho/backup.env
+fi
 chmod 600 /etc/botho/backup.env
 
 # Step 7: Install systemd units
@@ -153,9 +169,11 @@ log_info "Installing systemd units..."
 cp "$SCRIPT_DIR/botho-backup.service" /etc/systemd/system/
 cp "$SCRIPT_DIR/botho-backup.timer" /etc/systemd/system/
 
-# Create symlink for backup script
+# Install the script when setup runs outside the deployment checkout
 mkdir -p /opt/botho/infra/backup
-cp "$SCRIPT_DIR/backup-ledger.sh" /opt/botho/infra/backup/
+if [[ ! "$SCRIPT_DIR/backup-ledger.sh" -ef /opt/botho/infra/backup/backup-ledger.sh ]]; then
+    cp "$SCRIPT_DIR/backup-ledger.sh" /opt/botho/infra/backup/
+fi
 chmod +x /opt/botho/infra/backup/backup-ledger.sh
 
 # Step 8: Enable and start timer
@@ -166,7 +184,10 @@ systemctl start botho-backup.timer
 
 # Step 9: Run initial backup
 log_info "Running initial backup..."
-systemctl start botho-backup.service || log_warn "Initial backup failed - check logs with: journalctl -u botho-backup"
+if ! systemctl start botho-backup.service; then
+    log_error "Timer installed, initial backup failed. See journalctl -u botho-backup"
+    exit 1
+fi
 
 log_info "=========================================="
 log_info "Backup setup complete!"

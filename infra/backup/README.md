@@ -8,7 +8,7 @@ Automated daily backup of the Botho seed node LMDB ledger to S3.
 - Compressed with zstd for efficient storage
 - Server-side encryption (SSE-S3)
 - 30-day retention policy
-- Backup verification
+- Downloaded archive SHA-256, ledger schema, network genesis and tip verification
 - CloudWatch monitoring for failures
 
 ## Files
@@ -25,7 +25,7 @@ Automated daily backup of the Botho seed node LMDB ledger to S3.
 ## Quick Start
 
 ```bash
-# On seed node (requires sudo and AWS CLI)
+# On the seed, install the matching Botho release with the ledger backup command and AWS CLI.
 sudo ./setup-backup.sh my-botho-backups us-east-1
 
 # Create monitoring alarms
@@ -38,18 +38,15 @@ sudo ./setup-backup.sh my-botho-backups us-east-1
 # Run backup manually
 sudo systemctl start botho-backup
 
-# Or run script directly
-sudo /opt/botho/infra/backup/backup-ledger.sh
-
-# Dry run (shows what would happen)
-sudo /opt/botho/infra/backup/backup-ledger.sh --dry-run
+# Dry run with the service's settings
+sudo bash -c 'set -a; . /etc/botho/backup.env; exec /opt/botho/infra/backup/backup-ledger.sh --dry-run'
 ```
 
 ## Verification
 
 ```bash
 # Verify latest backup integrity
-sudo /opt/botho/infra/backup/backup-ledger.sh --verify-only
+sudo bash -c 'set -a; . /etc/botho/backup.env; exec /opt/botho/infra/backup/backup-ledger.sh --verify-only'
 
 # List backups in S3
 aws s3 ls s3://your-bucket/ledger-backups/
@@ -62,25 +59,7 @@ journalctl -u botho-backup -n 50
 
 See [docs/seed-node-backup.md](../../docs/operations/seed-node-backup.md) for full restore documentation.
 
-Quick restore:
-
-```bash
-# Stop the node
-sudo systemctl stop botho
-
-# Download latest backup
-aws s3 cp s3://your-bucket/ledger-backups/ledger_YYYYMMDD_HHMMSS.tar.zst /tmp/
-
-# Extract backup
-cd /var/lib/botho
-sudo rm -rf ledger.bak
-sudo mv ledger ledger.bak
-sudo mkdir ledger
-sudo tar -I zstd -xf /tmp/ledger_YYYYMMDD_HHMMSS.tar.zst -C .
-
-# Restart node
-sudo systemctl start botho
-```
+The archive contains the committed `ledger/data.mdb`. Botho recreates its lock file on the restore host. The recovery runbook verifies the selected archive in a staging directory before taking the seed offline.
 
 ## Documentation
 

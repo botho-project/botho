@@ -44,7 +44,7 @@ The seed node maintains the authoritative copy of the blockchain ledger. This gu
 
 | Item | Path | Size | Notes |
 |------|------|------|-------|
-| Ledger Database | `/var/lib/botho/ledger/` | ~1-50 GB | LMDB files (data.mdb, lock.mdb) |
+| Ledger Database | `/var/lib/botho/ledger/` | ~1-50 GB | Committed LMDB data file (`data.mdb`) |
 
 **Not backed up** (can be regenerated):
 - Configuration files (contain secrets - back up separately)
@@ -56,6 +56,7 @@ The seed node maintains the authoritative copy of the blockchain ledger. This gu
 ### Prerequisites
 
 - AWS CLI configured with appropriate IAM permissions
+- Botho release with `ledger backup` and `ledger verify`, GNU tar, zstd, sha256sum and Python 3
 - sudo access on seed node
 - S3 bucket (or permissions to create one)
 
@@ -120,7 +121,7 @@ systemctl status botho-backup.timer
 cat /etc/botho/backup.env
 
 # Test backup (dry run)
-sudo /opt/botho/infra/backup/backup-ledger.sh --dry-run
+sudo bash -c 'set -a; . /etc/botho/backup.env; exec /opt/botho/infra/backup/backup-ledger.sh --dry-run'
 
 # Run actual backup
 sudo systemctl start botho-backup
@@ -140,79 +141,47 @@ aws s3 ls s3://your-bucket/ledger-backups/
 
 **Use case**: Ledger corruption, accidental deletion, or rollback needed.
 
+Run the following in a root shell. Use the bucket, prefix and exact archive key from the backup log. Stage on the ledger filesystem so both directory moves stay on the same volume.
+
 ```bash
-# 1. Stop the node
-sudo systemctl stop botho
-
-# 2. List available backups
-aws s3 ls s3://your-bucket/ledger-backups/ | tail -10
-
-# 3. Download desired backup
-BACKUP_FILE="ledger_20241230_020000.tar.zst"
-aws s3 cp "s3://your-bucket/ledger-backups/$BACKUP_FILE" /tmp/
-
-# 4. Backup current ledger (safety)
-cd /var/lib/botho
-sudo mv ledger ledger.corrupted.$(date +%Y%m%d_%H%M%S)
-
-# 5. Create fresh ledger directory
-sudo mkdir ledger
-sudo chown botho:botho ledger
-
-# 6. Extract backup
-sudo tar -I zstd -xf "/tmp/$BACKUP_FILE" -C /var/lib/botho
-
-# 7. Set permissions
-sudo chown -R botho:botho /var/lib/botho/ledger
-
-# 8. Start node
-sudo systemctl start botho
-
-# 9. Verify node is syncing
-journalctl -u botho -f
-
-# 10. Cleanup
-rm "/tmp/$BACKUP_FILE"
+set -euo pipefail
+set -a
+. /etc/botho/backup.env
+set +a
+: "${BOTHO_LEDGER_PATH:=/var/lib/botho/ledger}"
+: "${BOTHO_BIN:=botho}" "${BOTHO_NETWORK:=testnet}"
+key='ledger-backups/ledger_YYYYMMDD_HHMMSS_SUFFIX.tar.zst'
+parent=$(dirname "$BOTHO_LEDGER_PATH")
+stage=$(mktemp -d "$parent/.seed-restore.XXXXXXXX")
+stored=$(aws s3api get-object --bucket "$BOTHO_BACKUP_BUCKET" --key "$key" \
+    --region "${AWS_REGION:-us-east-1}" --query 'Metadata.sha256' --output text "$stage/backup.tar.zst")
+if [[ "$stored" != None ]]; then
+    printf '%s  %s\n' "$stored" "$stage/backup.tar.zst" | sha256sum -c -
+fi
+zstd -qt "$stage/backup.tar.zst"
+mkdir "$stage/ledger"
+tar -I zstd -xOf "$stage/backup.tar.zst" ledger/data.mdb > "$stage/ledger/data.mdb"
+"$BOTHO_BIN" "--$BOTHO_NETWORK" ledger verify --source "$stage/ledger"
 ```
+
+Compare the printed height and tip hash with a trusted checkpoint at the same height. Use the seed service account in the ownership command below.
+
+```bash
+chown -R botho:botho "$stage/ledger"
+systemctl stop botho
+if [[ -d "$BOTHO_LEDGER_PATH" ]]; then
+    mv -- "$BOTHO_LEDGER_PATH" "$stage/previous-ledger"
+fi
+mv -- "$stage/ledger" "$BOTHO_LEDGER_PATH"
+systemctl start botho
+journalctl -u botho -n 50
+```
+
+Check RPC for the expected network, peers and advancing chain height. Retain `$stage/previous-ledger` until the seed catches up. To roll back, stop the service, move the restored ledger back under `$stage`, move `previous-ledger` into place and start the service.
 
 ### Scenario 2: Restore to New Instance
 
-**Use case**: Instance failure, migration, or disaster recovery.
-
-```bash
-# On new instance:
-
-# 1. Install Botho
-curl -sSL https://get.botho.io | bash
-
-# 2. Configure AWS CLI
-aws configure
-
-# 3. List available backups
-aws s3 ls s3://your-bucket/ledger-backups/ | tail -10
-
-# 4. Download latest backup
-BACKUP_FILE=$(aws s3 ls s3://your-bucket/ledger-backups/ | sort -r | head -1 | awk '{print $4}')
-aws s3 cp "s3://your-bucket/ledger-backups/$BACKUP_FILE" /tmp/
-
-# 5. Create directories
-sudo mkdir -p /var/lib/botho
-sudo chown botho:botho /var/lib/botho
-
-# 6. Extract backup
-sudo tar -I zstd -xf "/tmp/$BACKUP_FILE" -C /var/lib/botho
-
-# 7. Create configuration (from secure backup or secrets manager)
-sudo mkdir -p /etc/botho
-sudo vim /etc/botho/config.toml  # Add your configuration
-
-# 8. Start node
-sudo systemctl enable botho
-sudo systemctl start botho
-
-# 9. Monitor sync progress
-journalctl -u botho -f
-```
+Install the matching Botho release and service unit. Restore the seed configuration, credentials and node identity from their separate backups. Create the ledger parent directory, then follow the staging and activation steps above on the new host. Verify that other seeds recognize the returning peer and that it catches up with their chain.
 
 ### Scenario 3: Point-in-Time Recovery
 
@@ -237,44 +206,21 @@ aws s3 cp s3://your-bucket/ledger-backups/ledger_20241228_020000.tar.zst /tmp/
 
 ## Verification
 
-### Test Backup Integrity
+### Test backup integrity
 
-Run this monthly to verify backups are restorable:
-
-```bash
-# On a test instance (NOT production):
-
-# 1. Download latest backup
-BACKUP_FILE=$(aws s3 ls s3://your-bucket/ledger-backups/ | sort -r | head -1 | awk '{print $4}')
-aws s3 cp "s3://your-bucket/ledger-backups/$BACKUP_FILE" /tmp/
-
-# 2. Verify archive integrity
-zstd -t "/tmp/$BACKUP_FILE"
-
-# 3. Test extraction
-mkdir -p /tmp/backup-test
-tar -I zstd -tf "/tmp/$BACKUP_FILE"  # List contents
-tar -I zstd -xf "/tmp/$BACKUP_FILE" -C /tmp/backup-test
-
-# 4. Verify LMDB database
-ls -la /tmp/backup-test/ledger/
-# Should contain: data.mdb, lock.mdb
-
-# 5. Optional: Start test node and verify
-# (Requires full Botho installation on test instance)
-
-# 6. Cleanup
-rm -rf /tmp/backup-test "/tmp/$BACKUP_FILE"
-```
-
-### Automated Verification
-
-The backup script includes automatic verification:
+On a separate host, configure the same bucket, prefix and network. The following command downloads the most recent ledger archive, checks its stored SHA-256 when present, extracts the data file and uses Botho to read the schema, tables, genesis and tip. Verification works without the original seed directory. Each new backup runs the same verification after upload.
 
 ```bash
-# Verify latest backup
-sudo /opt/botho/infra/backup/backup-ledger.sh --verify-only
+sudo bash -c 'set -a; . /etc/botho/backup.env; exec /opt/botho/infra/backup/backup-ledger.sh --verify-only'
 ```
+
+For the monthly recovery drill, start an isolated seed from the staged directory. Record the archive time, recovery time, trusted checkpoint and the first matching tip. A local restore measures the ledger step. The deployment RTO also includes host provisioning, identity recovery, peer discovery and catch-up.
+
+### Isolated testnet drill, November 18, 2026
+
+A Linux ARM64 seed on `3ddd3445` stayed online while `985c92ff` copied its ledger at height 8. The AWS CLI uploaded the 11,708-byte archive to a loopback S3 emulator and downloaded it again. The archive SHA-256 was `880254effbab21f318dc8e5e5c3c10c1126f96e5e6e83d61343cfa721c955a90`. A relay restored from the archive returned the same nine block records from genesis through height 8, supply totals and difficulty. The relay reopened that ledger on both binaries, including a rollback to `3ddd3445`.
+
+A second restore on `985c92ff` took 2.896 seconds from the start of the object download to a matching tip at height 14 and a successful Prometheus scrape. Both nodes returned identical RPC block records for heights 0 through 14. Both processes ran on one isolated host. The deployment acceptance drill still needs the launch artifact, actual object storage, a replacement host and its production peer set.
 
 ---
 
@@ -373,16 +319,9 @@ sudo vim /etc/botho/backup.env
 # Set BOTHO_LEDGER_PATH=/correct/path
 ```
 
-### Backup Fails: "mdb_copy not found"
+### Backup binary cannot open the live ledger
 
-```bash
-# Install LMDB utilities
-sudo apt install lmdb-utils  # Debian/Ubuntu
-sudo yum install lmdb        # RHEL/CentOS
-
-# The script falls back to file copy if mdb_copy is unavailable,
-# but mdb_copy is recommended for hot backups
-```
+Set `BOTHO_BIN` in `/etc/botho/backup.env` to the seed release executable with `ledger backup` and `ledger verify`. Botho uses its own LMDB build and normal interprocess locks to take a consistent copy while the node is running. Set `BOTHO_NETWORK` to the seed's network and use the same mainnet enablement setting as the node when applicable.
 
 ### Restore Fails: "Permission denied"
 
