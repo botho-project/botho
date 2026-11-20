@@ -60,7 +60,7 @@ The seed node maintains the authoritative copy of the blockchain ledger. This gu
 - sudo access on seed node
 - S3 bucket (or permissions to create one)
 
-### Required IAM Permissions
+### Daily backup and verification permissions
 
 ```json
 {
@@ -71,8 +71,7 @@ The seed node maintains the authoritative copy of the blockchain ledger. This gu
             "Action": [
                 "s3:PutObject",
                 "s3:GetObject",
-                "s3:ListBucket",
-                "s3:DeleteObject"
+                "s3:ListBucket"
             ],
             "Resource": [
                 "arn:aws:s3:::your-backup-bucket",
@@ -94,6 +93,8 @@ The seed node maintains the authoritative copy of the blockchain ledger. This gu
     ]
 }
 ```
+
+Bucket creation and configuration during setup use the installer’s credentials. For point-in-time recovery, the recovery role also needs `s3:ListBucketVersions` on the bucket and `s3:GetObjectVersion` on the backup objects. S3 retains older versions when versioning was enabled at the time of the write. Setup enables versioning on a newly created bucket. Check an existing bucket with `aws s3api get-bucket-versioning --bucket "$BOTHO_BACKUP_BUCKET"`. The configured lifecycle rule expires noncurrent backup versions after seven days. [S3 version deletion](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html) [GetObject permissions](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html) [ListObjectVersions permissions](https://docs.aws.amazon.com/cli/latest/reference/s3api/list-object-versions.html)
 
 ### Installation
 
@@ -153,17 +154,14 @@ set +a
 : "${BOTHO_LEDGER_PATH:?Use the installed backup configuration}"
 : "${BOTHO_BIN:=botho}" "${BOTHO_NETWORK:=testnet}"
 key='ledger-backups/ledger_YYYYMMDD_HHMMSS_SUFFIX.tar.zst'
-parent=$(dirname "$BOTHO_LEDGER_PATH")
-stage=$(mktemp -d "$parent/.seed-restore.XXXXXXXX")
-stored=$(aws s3api get-object --bucket "$BOTHO_BACKUP_BUCKET" --key "$key" \
-    --region "${AWS_REGION:-us-east-1}" --query 'Metadata.sha256' --output text "$stage/backup.tar.zst")
-if [[ "$stored" != None ]]; then
-    printf '%s  %s\n' "$stored" "$stage/backup.tar.zst" | sha256sum -c -
-fi
-zstd -qt "$stage/backup.tar.zst"
+version_id=''  # Set to the recorded S3 version ID for point-in-time recovery.
+version_args=()
+if [[ -n "$version_id" ]]; then version_args=(--version-id "$version_id"); fi
+parent=$(dirname -- "$BOTHO_LEDGER_PATH")
+stage=$(mktemp -d -- "$parent/.seed-restore.XXXXXXXX")
 mkdir "$stage/ledger"
-tar -I zstd -xOf "$stage/backup.tar.zst" ledger/data.mdb > "$stage/ledger/data.mdb"
-"$BOTHO_BIN" "--$BOTHO_NETWORK" ledger verify --source "$stage/ledger"
+/opt/botho/infra/backup/backup-ledger.sh --restore-to "$stage/ledger/data.mdb" \
+    --key "$key" "${version_args[@]}"
 ```
 
 Compare the printed height and tip hash with a trusted checkpoint at the same height. Set `unit` to the installed seed unit. The packaged unit is `botho-seed.service`. Some deployments install it as `botho.service`.
@@ -188,26 +186,20 @@ Check RPC for the expected network, peers and advancing chain height. Retain `$s
 
 ### Scenario 2: Restore to New Instance
 
-Install the matching Botho release and service unit. Restore the seed configuration, credentials and node identity from their separate backups. Create the ledger parent directory, then follow the staging and activation steps above on the new host. Verify that other seeds recognize the returning peer and that it catches up with their chain.
+Install the matching Botho release and service unit. Copy the release’s `infra/backup/backup-ledger.sh` to `/opt/botho/infra/backup/backup-ledger.sh` with mode 0755. Restore the seed configuration, credentials, node identity and `/etc/botho/backup.env` from their separate backups. Check that the ledger path, binary, network and bucket in that file match the replacement host. Create the ledger parent directory, then follow the staging and activation steps above. After the restored seed starts, run backup setup to install its timer. Verify that other seeds recognize the returning peer and that it catches up with their chain.
 
 ### Scenario 3: Point-in-Time Recovery
 
-**Use case**: Need to restore to a specific date.
+Use the version ID from the verified backup log, or list the retained versions under the backup prefix. Run with the bucket and region from the seed's backup configuration.
 
 ```bash
-# 1. List all backups with dates
-aws s3 ls s3://your-bucket/ledger-backups/
-
-# Output:
-# 2024-12-28 02:15:00  12345678 ledger_20241228_020000.tar.zst
-# 2024-12-29 02:14:00  12345679 ledger_20241229_020000.tar.zst
-# 2024-12-30 02:16:00  12345680 ledger_20241230_020000.tar.zst
-
-# 2. Download specific backup
-aws s3 cp s3://your-bucket/ledger-backups/ledger_20241228_020000.tar.zst /tmp/
-
-# 3. Follow "Restore to Same Instance" steps above
+aws s3api list-object-versions --bucket "$BOTHO_BACKUP_BUCKET" --region "${AWS_REGION:-us-east-1}" \
+    --prefix "${BOTHO_BACKUP_PREFIX:-ledger-backups}/ledger_" \
+    --query '{Archives: Versions[].[LastModified,Key,VersionId], DeleteMarkers: DeleteMarkers[].[LastModified,Key,VersionId]}' \
+    --output json
 ```
+
+Select the archive's key and version ID from `Archives`. A later delete marker can hide the key from ordinary listings. Use the selected values for `key` and `version_id` in Scenario 1. The command downloads that version once, checks its checksum when present and verifies the restored ledger's network, height and tip before publishing the data file. Older archives without a checksum still undergo ledger verification. Keep the active seed online until its trusted checkpoint matches the staged ledger.
 
 ---
 
@@ -364,8 +356,8 @@ These should be stored separately in:
 ### Access Control
 
 Limit backup access to:
-- Backup service account (write-only to S3)
-- Operations team (read-only from S3)
+- Backup service account for uploads, listing and readback verification
+- Recovery operators with read access to the selected objects and retained versions
 - Emergency recovery account (full access)
 
 ---

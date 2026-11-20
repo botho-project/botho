@@ -50,6 +50,9 @@ sudo bash -c 'set -a; . /etc/botho/backup.env; exec /opt/botho/infra/backup/back
 # Verify latest backup integrity
 sudo bash -c 'set -a; . /etc/botho/backup.env; exec /opt/botho/infra/backup/backup-ledger.sh --verify-only'
 
+# Verify a specific retained version (with the seed backup environment loaded)
+./backup-ledger.sh --verify-only --key "$backup_key" --version-id "$version_id"
+
 # List backups in S3
 aws s3 ls s3://your-bucket/ledger-backups/
 
@@ -60,6 +63,8 @@ journalctl -u botho-backup -n 50
 ## Restore Procedure
 
 See [docs/seed-node-backup.md](../../docs/operations/seed-node-backup.md) for full restore documentation.
+
+Use `--restore-to PATH --key KEY --version-id ID` to write a verified `data.mdb` in an existing staging directory. The destination must be a new file. The version ID is printed in the backup log for versioned objects.
 
 The archive contains the committed `ledger/data.mdb`. Botho recreates its lock file on the restore host. The recovery runbook verifies the selected archive in a staging directory before taking the seed offline.
 
