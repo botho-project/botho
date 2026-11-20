@@ -1,127 +1,66 @@
 #!/usr/bin/env bash
-#
-# Create CloudWatch alarms for Botho seed node backup monitoring
-#
-# Prerequisites:
-#   - AWS CLI configured with appropriate permissions
-#   - SNS topic created for notifications
-#
-# Usage:
-#   ./create-backup-alarms.sh <instance-id> <sns-topic-arn> [region]
-#
-# Example:
-#   ./create-backup-alarms.sh i-03f2b4b35fa7e86ce arn:aws:sns:us-east-1:123456789:botho-ops us-east-1
-
+# Create the CloudWatch alarms for one seed's backup metrics.
 set -euo pipefail
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
-
-log_info() { echo -e "${GREEN}[INFO]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
-
-# Validate arguments
-if [[ $# -lt 2 ]]; then
-    echo "Usage: $0 <instance-id> <sns-topic-arn> [region]"
-    echo ""
-    echo "Arguments:"
-    echo "  instance-id    EC2 instance ID or hostname used in backup metrics"
-    echo "  sns-topic-arn  SNS topic ARN for alarm notifications"
-    echo "  region         AWS region (default: us-east-1)"
-    exit 1
+if [[ $# -lt 2 || $# -gt 3 || -z $1 || -z $2 ]]; then
+    echo "Usage: $0 <metric-instance-id-or-hostname> <sns-topic-arn> [region]" >&2
+    exit 2
 fi
 
-INSTANCE_ID="$1"
-SNS_TOPIC_ARN="$2"
-AWS_REGION="${3:-us-east-1}"
+instance=$1
+topic=$2
+region=${3:-us-east-1}
+min_bytes=${BOTHO_BACKUP_MIN_BYTES:-1048576}
+if [[ ! $min_bytes =~ ^[1-9][0-9]*$ ]]; then
+    echo "BOTHO_BACKUP_MIN_BYTES must be a positive integer" >&2
+    exit 2
+fi
 
-log_info "Creating CloudWatch backup alarms for: $INSTANCE_ID"
-log_info "SNS Topic: $SNS_TOPIC_ARN"
-log_info "Region: $AWS_REGION"
+# Leave room for the longest suffix in a 255-character CloudWatch alarm name.
+# Preserve the exact InstanceId dimension even for a long fully qualified hostname.
+if [[ $instance =~ ^[a-zA-Z0-9._-]{1,229}$ ]]; then
+    prefix="botho-backup-$instance"
+else
+    digest=$(python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$instance")
+    prefix="botho-backup-~$digest"
+fi
+dimensions=$(python3 -c 'import json, sys; print(json.dumps([{"Name":"InstanceId","Value":sys.argv[1]}]))' "$instance")
+common=(cloudwatch put-metric-alarm --region "$region" --alarm-actions "$topic" --ok-actions "$topic")
+metric=(--namespace Botho/SeedNode --dimensions "$dimensions")
+threshold=(--comparison-operator LessThanThreshold --threshold 1)
 
-# Alarm: Backup failed (BackupSuccess = 0)
-log_info "Creating backup failure alarm..."
-aws cloudwatch put-metric-alarm \
-    --region "$AWS_REGION" \
-    --alarm-name "botho-backup-failed" \
-    --alarm-description "CRITICAL: Botho ledger backup failed" \
-    --metric-name BackupSuccess \
-    --namespace Botho/SeedNode \
-    --statistic Minimum \
-    --period 86400 \
-    --threshold 1 \
-    --comparison-operator LessThanThreshold \
-    --dimensions "Name=InstanceId,Value=$INSTANCE_ID" \
-    --evaluation-periods 1 \
-    --alarm-actions "$SNS_TOPIC_ARN" \
-    --ok-actions "$SNS_TOPIC_ARN" \
-    --treat-missing-data breaching
+aws "${common[@]}" "${metric[@]}" --alarm-name "$prefix-failed" \
+    --alarm-description "Seed backup reported a failure" \
+    --metric-name BackupSuccess --statistic Minimum --period 60 \
+    "${threshold[@]}" --evaluation-periods 1 --treat-missing-data ignore
 
-# Alarm: Backup not running (no metric data in 26 hours)
-log_info "Creating backup missing alarm..."
-aws cloudwatch put-metric-alarm \
-    --region "$AWS_REGION" \
-    --alarm-name "botho-backup-missing" \
-    --alarm-description "WARNING: No backup completed in the last 26 hours" \
-    --metric-name BackupSuccess \
-    --namespace Botho/SeedNode \
-    --statistic SampleCount \
-    --period 93600 \
-    --threshold 1 \
-    --comparison-operator LessThanThreshold \
-    --dimensions "Name=InstanceId,Value=$INSTANCE_ID" \
-    --evaluation-periods 1 \
-    --alarm-actions "$SNS_TOPIC_ARN" \
-    --ok-actions "$SNS_TOPIC_ARN" \
-    --treat-missing-data breaching
+# Count hours without a verified backup. An explicit failure and an empty
+# hour both contribute zero. One success keeps the window healthy.
+missing_metrics=$(cat <<EOF
+[
+  {"Id":"success","ReturnData":false,"MetricStat":{
+    "Metric":{"Namespace":"Botho/SeedNode","MetricName":"BackupSuccess","Dimensions":$dimensions},
+    "Period":3600,"Stat":"Maximum"}},
+  {"Id":"verified","Expression":"FILL(success, 0)","ReturnData":true}
+]
+EOF
+)
+aws "${common[@]}" --alarm-name "$prefix-missing" \
+    --alarm-description "No verified seed backup in 26 completed hourly periods" \
+    --metrics "$missing_metrics" "${threshold[@]}" --evaluation-periods 26 \
+    --datapoints-to-alarm 26 --treat-missing-data breaching
 
-# Alarm: Backup taking too long (> 30 minutes)
-log_info "Creating backup duration alarm..."
-aws cloudwatch put-metric-alarm \
-    --region "$AWS_REGION" \
-    --alarm-name "botho-backup-slow" \
-    --alarm-description "WARNING: Backup took longer than 30 minutes" \
-    --metric-name BackupDuration \
-    --namespace Botho/SeedNode \
-    --statistic Maximum \
-    --period 86400 \
-    --threshold 1800 \
-    --comparison-operator GreaterThanThreshold \
-    --dimensions "Name=InstanceId,Value=$INSTANCE_ID" \
-    --evaluation-periods 1 \
-    --alarm-actions "$SNS_TOPIC_ARN" \
-    --ok-actions "$SNS_TOPIC_ARN" \
-    --treat-missing-data notBreaching
+aws "${common[@]}" "${metric[@]}" --alarm-name "$prefix-slow" \
+    --alarm-description "Reported seed backup duration exceeded 30 minutes" \
+    --metric-name BackupDuration --statistic Maximum --period 86400 \
+    --threshold 1800 --comparison-operator GreaterThanThreshold \
+    --evaluation-periods 1 --treat-missing-data notBreaching
 
-# Alarm: Backup size anomaly (< 1MB might indicate empty backup)
-log_info "Creating backup size alarm..."
-aws cloudwatch put-metric-alarm \
-    --region "$AWS_REGION" \
-    --alarm-name "botho-backup-size-anomaly" \
-    --alarm-description "WARNING: Backup size is suspiciously small (< 1MB)" \
-    --metric-name BackupSize \
-    --namespace Botho/SeedNode \
-    --statistic Minimum \
-    --period 86400 \
-    --threshold 1048576 \
-    --comparison-operator LessThanThreshold \
-    --dimensions "Name=InstanceId,Value=$INSTANCE_ID" \
-    --evaluation-periods 1 \
-    --alarm-actions "$SNS_TOPIC_ARN" \
-    --ok-actions "$SNS_TOPIC_ARN" \
-    --treat-missing-data notBreaching
+aws "${common[@]}" "${metric[@]}" --alarm-name "$prefix-size-anomaly" \
+    --alarm-description "Verified seed backup was smaller than $min_bytes bytes" \
+    --metric-name BackupSize --statistic Minimum --period 86400 \
+    --threshold "$min_bytes" --comparison-operator LessThanThreshold \
+    --evaluation-periods 1 --treat-missing-data notBreaching
 
-log_info "All backup alarms created successfully!"
-echo ""
-echo "Created alarms:"
-echo "  - botho-backup-failed (CRITICAL: Backup failed)"
-echo "  - botho-backup-missing (WARNING: No backup in 26 hours)"
-echo "  - botho-backup-slow (WARNING: Backup > 30 minutes)"
-echo "  - botho-backup-size-anomaly (WARNING: Backup < 1MB)"
-echo ""
-echo "Verify alarms in CloudWatch Console:"
-echo "  https://$AWS_REGION.console.aws.amazon.com/cloudwatch/home?region=$AWS_REGION#alarmsV2:"
+printf 'Configured backup alarms for %s in %s\n' "$instance" "$region"
+printf '  %s\n' "$prefix-failed" "$prefix-missing" "$prefix-slow" "$prefix-size-anomaly"

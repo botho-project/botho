@@ -26,9 +26,9 @@ Automated daily backup of the Botho seed node LMDB ledger to S3.
 
 ```bash
 # On the seed, install the matching Botho release with the ledger backup command and AWS CLI.
-sudo ./setup-backup.sh my-botho-backups us-east-1
+sudo env BOTHO_INSTANCE_ID=i-0123456789abcdef0 ./setup-backup.sh my-botho-backups us-east-1
 
-# Create monitoring alarms
+# Use the same metric identity and region in the alarm command printed by setup.
 ./create-backup-alarms.sh i-0123456789abcdef0 arn:aws:sns:us-east-1:123456789:botho-ops
 ```
 

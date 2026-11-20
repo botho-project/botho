@@ -102,9 +102,9 @@ The seed node maintains the authoritative copy of the blockchain ledger. This gu
 cd /opt/botho
 
 # Run setup (creates bucket, configures timer)
-sudo ./infra/backup/setup-backup.sh my-botho-backups us-east-1
+sudo env BOTHO_INSTANCE_ID=i-0123456789abcdef0 ./infra/backup/setup-backup.sh my-botho-backups us-east-1
 
-# Create CloudWatch alarms for monitoring
+# Use the same metric identity, region and the SNS topic for this seed.
 ./infra/backup/create-backup-alarms.sh \
     i-0123456789abcdef0 \
     arn:aws:sns:us-east-1:123456789:botho-ops \
@@ -245,14 +245,20 @@ The backup script publishes these metrics to `Botho/SeedNode` namespace:
 
 ### CloudWatch Alarms
 
-Created by `create-backup-alarms.sh`:
+Setup records `BOTHO_INSTANCE_ID` in `/etc/botho/backup.env`. A fresh installation uses the seed's hostname by default. Rerunning setup keeps the recorded identity unless you supply a new one. Each seed in a Region needs a distinct value. Set `SNS_TOPIC_ARN` and use the command printed by setup with credentials that can create CloudWatch alarms.
 
-| Alarm | Condition | Severity |
+The four alarm names begin with `botho-backup-<identity>-`. The command prints the exact names, including a shortened hash-based prefix for long hostnames. Reapplying the command updates that seed's alarms.
+
+| Alarm suffix | Condition | Severity |
 |-------|-----------|----------|
-| `botho-backup-failed` | BackupSuccess < 1 | CRITICAL |
-| `botho-backup-missing` | No backup in 26 hours | WARNING |
-| `botho-backup-slow` | Duration > 30 minutes | WARNING |
-| `botho-backup-size-anomaly` | Size < 1 MB | WARNING |
+| `failed` | A reported backup failure in a one-minute period. Empty periods retain the alarm state. | Critical |
+| `missing` | All 26 completed hourly periods lack a verified backup. A failed attempt counts as an hour without success if no other attempt succeeded in that hour. | Warning |
+| `slow` | Reported duration exceeds 30 minutes. | Warning |
+| `size-anomaly` | A verified archive is smaller than the configured floor. The default is 1 MiB. | Warning |
+
+Small newly initialized ledgers can produce valid archives below 1 MiB. Set `BOTHO_BACKUP_MIN_BYTES` when running the alarm command to apply a floor measured for that seed. The backup job still verifies the downloaded archive. CloudWatch evaluates the 26-hour alarm hourly. [AWS alarm evaluation](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/alarm-evaluation.html)
+
+For installations with the four older shared alarm names, first create the four scoped alarms for **each** seed. In the same Region, check their metric dimensions, recent backup values and SNS actions. Then retire the old shared alarms through your usual monitoring change procedure.
 
 ### Check Backup Status
 

@@ -87,6 +87,16 @@ if ! IFS= read -r -d '' ledger < <(realpath -ze -- "$ledger") || [[ "$ledger" ==
 fi
 log_info "Backing up $network ledger at $ledger"
 
+# Reinstall with the existing metric identity unless the operator supplies one.
+# Let systemd read its EnvironmentFile with the same rules as the backup unit.
+instance=${BOTHO_INSTANCE_ID:-}
+if [[ -z "$instance" && -f /etc/botho/backup.env ]]; then
+    # shellcheck disable=SC2016 # Expand the variable inside the transient unit.
+    instance=$(systemd-run --quiet --pipe --wait --property=EnvironmentFile=/etc/botho/backup.env \
+        /bin/sh -c 'printf "%s" "${BOTHO_INSTANCE_ID:-}"')
+fi
+instance=${instance:-$(hostname)}
+
 # Step 1: Install dependencies
 log_info "Installing dependencies..."
 if command -v zstd >/dev/null && command -v python3 >/dev/null; then
@@ -174,13 +184,13 @@ aws s3api put-public-access-block \
 log_info "Creating configuration..."
 mkdir -p /etc/botho
 mkdir -p /etc/systemd/system/botho-backup.service.d
-python3 - "$S3_BUCKET" "$ledger" "$botho_bin" "$network" "$AWS_REGION" <<'PY'
+python3 - "$S3_BUCKET" "$ledger" "$botho_bin" "$network" "$AWS_REGION" "$instance" <<'PY'
 import os
 import sys
 import tempfile
 from pathlib import Path
 
-bucket, ledger, binary, network, region = sys.argv[1:]
+bucket, ledger, binary, network, region, instance = sys.argv[1:]
 
 def publish(filename, contents, mode):
     path = Path(filename)
@@ -195,7 +205,7 @@ def quoted(value, escapes):
 # backup.env is loaded by systemd and sourced by the recovery runbook.
 settings = dict(BOTHO_BACKUP_BUCKET=bucket, BOTHO_BACKUP_PREFIX="ledger-backups",
                 BOTHO_LEDGER_PATH=ledger, BOTHO_BIN=binary, BOTHO_NETWORK=network,
-                AWS_REGION=region)
+                AWS_REGION=region, BOTHO_INSTANCE_ID=instance)
 if network == "mainnet":
     settings["BOTHO_ENABLE_MAINNET"] = "1"
 env = "".join(key + "=" + quoted(value, '\\"$`') + "\n" for key, value in settings.items())
@@ -250,6 +260,6 @@ echo "  - Verify backup: sudo bash -c 'set -a; . /etc/botho/backup.env; exec /op
 echo ""
 echo "Next steps:"
 echo "  1. Create CloudWatch alarms for monitoring:"
-echo "     ./create-backup-alarms.sh <instance-id> <sns-topic-arn>"
+printf "     %q %q \"\$SNS_TOPIC_ARN\" %q\n" "$SCRIPT_DIR/create-backup-alarms.sh" "$instance" "$AWS_REGION"
 echo "  2. Verify backup by checking S3:"
 echo "     aws s3 ls s3://$S3_BUCKET/ledger-backups/"
