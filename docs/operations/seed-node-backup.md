@@ -104,10 +104,10 @@ cd /opt/botho
 # Run setup (creates bucket, configures timer)
 sudo env BOTHO_INSTANCE_ID=i-0123456789abcdef0 ./infra/backup/setup-backup.sh my-botho-backups us-east-1
 
-# Use the same metric identity, region and the SNS topic for this seed.
+# Set SNS_TOPIC_ARN to this seed's notification topic in us-east-1.
 ./infra/backup/create-backup-alarms.sh \
     i-0123456789abcdef0 \
-    arn:aws:sns:us-east-1:123456789:botho-ops \
+    "$SNS_TOPIC_ARN" \
     us-east-1
 ```
 

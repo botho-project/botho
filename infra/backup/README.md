@@ -28,8 +28,8 @@ Automated daily backup of the Botho seed node LMDB ledger to S3.
 # On the seed, install the matching Botho release with the ledger backup command and AWS CLI.
 sudo env BOTHO_INSTANCE_ID=i-0123456789abcdef0 ./setup-backup.sh my-botho-backups us-east-1
 
-# Use the same metric identity and region in the alarm command printed by setup.
-./create-backup-alarms.sh i-0123456789abcdef0 arn:aws:sns:us-east-1:123456789:botho-ops
+# Set SNS_TOPIC_ARN to this seed's notification topic before running the printed command.
+./create-backup-alarms.sh i-0123456789abcdef0 "$SNS_TOPIC_ARN"
 ```
 
 Setup detects the packaged seed ledger at `/home/ubuntu/.botho/<network>/ledger` and the legacy directory `/var/lib/botho/ledger`. Set `BOTHO_LEDGER_PATH` when both contain databases or the ledger is elsewhere. To change the service mount, rerun setup with the new path. A mainnet installation also needs `BOTHO_NETWORK=mainnet BOTHO_ENABLE_MAINNET=1`.
