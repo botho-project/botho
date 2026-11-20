@@ -24,13 +24,15 @@ pub fn create(config_path: &Path, output: &str) -> Result<()> {
 
     println!("Creating UTXO snapshot...");
 
-    let state = ledger.get_chain_state()?;
-    println!("Current chain state:");
+    let snapshot = ledger.create_snapshot()?;
+    let state = &snapshot.chain_state;
+    let size = snapshot
+        .write_to_file(output_path)
+        .with_context(|| format!("Failed to publish snapshot at {}", output_path.display()))?;
+    println!("Snapshot chain state:");
     println!("  Height: {}", state.height);
     println!("  Total mined: {} picocredits", state.total_mined);
     println!("  Fees burned: {} picocredits", state.total_fees_burned);
-
-    let size = ledger.write_snapshot_to_file(output_path)?;
 
     println!("\nSnapshot created successfully!");
     println!("  File: {}", output_path.display());

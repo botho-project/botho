@@ -2964,22 +2964,16 @@ impl Ledger {
 
     /// Write a snapshot to a file.
     pub fn write_snapshot_to_file(&self, path: &std::path::Path) -> Result<u64, LedgerError> {
-        let snapshot = self.create_snapshot()?;
-
-        let file = std::fs::File::create(path)
-            .map_err(|e| LedgerError::Database(format!("Failed to create file: {}", e)))?;
-
-        let mut writer = std::io::BufWriter::new(file);
-        snapshot
-            .write_to(&mut writer)
-            .map_err(|e| LedgerError::Serialization(e.to_string()))?;
-
-        let size = writer
-            .into_inner()
-            .map_err(|e| LedgerError::Database(format!("Failed to flush: {}", e)))?
-            .metadata()
-            .map_err(|e| LedgerError::Database(format!("Failed to get metadata: {}", e)))?
-            .len();
+        let size = self
+            .create_snapshot()?
+            .write_to_file(path)
+            .map_err(|e| match e {
+                super::SnapshotError::Io(e) => LedgerError::Database(format!(
+                    "Failed to write snapshot at {}: {e}",
+                    path.display()
+                )),
+                e => LedgerError::Serialization(e.to_string()),
+            })?;
 
         info!(
             path = %path.display(),

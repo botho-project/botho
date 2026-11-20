@@ -34,7 +34,11 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
 use thiserror::Error;
 
 use super::ChainState;
@@ -902,6 +906,51 @@ impl UtxoSnapshotV2 {
         writer.write_all(SNAPSHOT_MAGIC_V2)?;
         writer.write_all(&ser(self)?)?;
         Ok(())
+    }
+
+    /// Publish a complete snapshot in one rename. Readers that already opened
+    /// the previous snapshot can finish reading it during a replacement.
+    pub fn write_to_file(&self, path: &Path) -> Result<u64, SnapshotError> {
+        // Preserve a symlink to an existing snapshot across replacement.
+        let (destination, previous) = match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => (path.canonicalize()?, Some(fs::metadata(path)?)),
+            Ok(meta) => (path.to_owned(), Some(meta)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (path.to_owned(), None),
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(meta) = &previous {
+            if !meta.is_file() {
+                return Err(SnapshotError::Invalid(
+                    "output must be a regular file".into(),
+                ));
+            }
+            // Honor the existing file's write access before replacing it.
+            fs::OpenOptions::new().write(true).open(&destination)?;
+        }
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".botho-snapshot-");
+        #[cfg(unix)]
+        if previous.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666)); // subject to the caller's umask
+        }
+        let mut staged = builder.tempfile_in(parent)?;
+        self.write_to(staged.as_file_mut())?;
+        if let Some(meta) = previous {
+            staged.as_file().set_permissions(meta.permissions())?;
+        }
+        staged.as_file().sync_all()?;
+        let size = staged.as_file().metadata()?.len();
+        #[cfg(unix)]
+        let directory = fs::File::open(parent)?;
+        staged.persist(&destination).map_err(|e| e.error)?;
+        #[cfg(unix)]
+        directory.sync_all()?;
+        Ok(size)
     }
 
     /// Read a V2 snapshot. A V1 file (`BTHSNAP\x01`) is reported as

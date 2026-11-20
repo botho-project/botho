@@ -107,6 +107,7 @@ num_cpus = "1"
 heed = "0.22"
 bincode = "1"
 zstd = "0.14.3"
+tempfile = "3"
 
 # Logging & Telemetry
 tracing = "0.1"
@@ -191,7 +192,6 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 bth-util-utc.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
 # Self dev-dependency: integration tests see the `test-fixtures` ledger API.
 botho = { path = ".", features = ["test-fixtures"] }
 botho-wallet = { path = "../botho-wallet" }
