@@ -88,6 +88,7 @@ bth-quorum-sim = { path = "../consensus/quorum-sim" }
 bth-crypto-digestible = { path = "../crypto/digestible" }
 libp2p = { workspace = true, features = [
     "tokio",
+    "dns",
     "gossipsub",
     "identify",
     "ping",

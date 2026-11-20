@@ -244,21 +244,14 @@ impl DnsSeedDiscovery {
 
     /// Query DNS TXT records for seeds
     async fn query_dns_seeds(&self) -> Result<(Vec<String>, Duration), DnsSeedError> {
-        use hickory_resolver::{
-            config::{ResolverConfig, GOOGLE},
-            net::runtime::TokioRuntimeProvider,
-        };
-
         let domain = self.seed_domain();
         debug!("Querying DNS TXT records for {}", domain);
 
-        // Preserve the pre-0.26 default upstreams; 0.26 Default has no servers.
-        let resolver = Resolver::builder_with_config(
-            ResolverConfig::udp_and_tcp(&GOOGLE),
-            TokioRuntimeProvider::default(),
-        )
-        .build()
-        .map_err(|e| DnsSeedError::DnsQuery(format!("DNS resolver setup failed: {}", e)))?;
+        // Use the operator's resolver for the seed directory as well as the
+        // hostnames it returns, including private and split-DNS deployments.
+        let resolver = Resolver::builder_tokio()
+            .and_then(|builder| builder.build())
+            .map_err(|e| DnsSeedError::DnsQuery(format!("DNS resolver setup failed: {}", e)))?;
 
         let response = lookup_with_timeout(DNS_QUERY_TIMEOUT, resolver.txt_lookup(domain)).await?;
 
