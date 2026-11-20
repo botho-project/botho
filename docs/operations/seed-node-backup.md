@@ -17,8 +17,8 @@ The seed node maintains the authoritative copy of the blockchain ledger. This gu
 │                        Seed Node                                 │
 │  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐       │
 │  │ LMDB Ledger  │───>│ backup-ledger│───>│    zstd      │       │
-│  │ /var/lib/    │    │    .sh       │    │ compression  │       │
-│  │ botho/ledger │    └──────────────┘    └──────┬───────┘       │
+│  │ seed data    │    │    .sh       │    │ compression  │       │
+│  │ directory    │    └──────────────┘    └──────┬───────┘       │
 │  └──────────────┘                               │               │
 └─────────────────────────────────────────────────│───────────────┘
                                                   │
@@ -44,7 +44,7 @@ The seed node maintains the authoritative copy of the blockchain ledger. This gu
 
 | Item | Path | Size | Notes |
 |------|------|------|-------|
-| Ledger Database | `/var/lib/botho/ledger/` | ~1-50 GB | Committed LMDB data file (`data.mdb`) |
+| Ledger Database | `BOTHO_LEDGER_PATH` from `/etc/botho/backup.env` | ~1-50 GB | Committed LMDB data file (`data.mdb`) |
 
 **Not backed up** (can be regenerated):
 - Configuration files (contain secrets - back up separately)
@@ -111,6 +111,8 @@ sudo ./infra/backup/setup-backup.sh my-botho-backups us-east-1
     us-east-1
 ```
 
+The packaged seed uses `/home/ubuntu/.botho/<network>/ledger`. Setup also recognizes the legacy `/var/lib/botho/ledger`. If both contain databases, or your seed uses a different location, pass `BOTHO_LEDGER_PATH` explicitly to setup. The installer sets the service mount and the backup configuration together. For a mainnet seed, pass both `BOTHO_NETWORK=mainnet` and `BOTHO_ENABLE_MAINNET=1` to setup.
+
 ### Verify Installation
 
 ```bash
@@ -148,7 +150,7 @@ set -euo pipefail
 set -a
 . /etc/botho/backup.env
 set +a
-: "${BOTHO_LEDGER_PATH:=/var/lib/botho/ledger}"
+: "${BOTHO_LEDGER_PATH:?Use the installed backup configuration}"
 : "${BOTHO_BIN:=botho}" "${BOTHO_NETWORK:=testnet}"
 key='ledger-backups/ledger_YYYYMMDD_HHMMSS_SUFFIX.tar.zst'
 parent=$(dirname "$BOTHO_LEDGER_PATH")
@@ -164,17 +166,22 @@ tar -I zstd -xOf "$stage/backup.tar.zst" ledger/data.mdb > "$stage/ledger/data.m
 "$BOTHO_BIN" "--$BOTHO_NETWORK" ledger verify --source "$stage/ledger"
 ```
 
-Compare the printed height and tip hash with a trusted checkpoint at the same height. Use the seed service account in the ownership command below.
+Compare the printed height and tip hash with a trusted checkpoint at the same height. Set `unit` to the installed seed unit. The packaged unit is `botho-seed.service`. Some deployments install it as `botho.service`.
 
 ```bash
-chown -R botho:botho "$stage/ledger"
-systemctl stop botho
+unit=botho-seed.service
+test "$(systemctl show --property=LoadState --value "$unit")" = loaded
+seed_user=$(systemctl show --property=User --value "$unit")
+seed_user=${seed_user:-root}
+seed_group=$(systemctl show --property=Group --value "$unit")
+chown -R "$seed_user:${seed_group:-$(id -gn "$seed_user")}" "$stage/ledger"
+systemctl stop "$unit"
 if [[ -d "$BOTHO_LEDGER_PATH" ]]; then
     mv -- "$BOTHO_LEDGER_PATH" "$stage/previous-ledger"
 fi
 mv -- "$stage/ledger" "$BOTHO_LEDGER_PATH"
-systemctl start botho
-journalctl -u botho -n 50
+systemctl start "$unit"
+journalctl -u "$unit" -n 50
 ```
 
 Check RPC for the expected network, peers and advancing chain height. Retain `$stage/previous-ledger` until the seed catches up. To roll back, stop the service, move the restored ledger back under `$stage`, move `previous-ledger` into place and start the service.
@@ -290,7 +297,8 @@ sudo systemctl edit botho-backup.timer
 
 # Add override:
 [Timer]
-OnCalendar=*-*-* 00,06,12,18:00:00
+OnCalendar=
+OnCalendar=*-*-* 00,06,12,18:00:00 UTC
 ```
 
 ---
@@ -308,46 +316,21 @@ aws configure
 # Or use instance profile (recommended for EC2)
 ```
 
-### Backup Fails: "Ledger path does not exist"
+### Backup cannot find the ledger
+
+Check the directory containing the running seed's `data.mdb`. Rerun setup with that path so the systemd mount and the environment file agree. Supply the network and enablement variables for a mainnet seed.
 
 ```bash
-# Check ledger path
-ls -la /var/lib/botho/ledger/
-
-# If different path, update config:
-sudo vim /etc/botho/backup.env
-# Set BOTHO_LEDGER_PATH=/correct/path
+sudo env BOTHO_LEDGER_PATH=/path/to/ledger ./infra/backup/setup-backup.sh your-bucket us-east-1
 ```
 
 ### Backup binary cannot open the live ledger
 
 Set `BOTHO_BIN` in `/etc/botho/backup.env` to the seed release executable with `ledger backup` and `ledger verify`. Botho uses its own LMDB build and normal interprocess locks to take a consistent copy while the node is running. Set `BOTHO_NETWORK` to the seed's network and use the same mainnet enablement setting as the node when applicable.
 
-### Restore Fails: "Permission denied"
+### Restore permissions or database errors
 
-```bash
-# Ensure correct ownership
-sudo chown -R botho:botho /var/lib/botho/ledger
-
-# Ensure correct permissions
-sudo chmod 755 /var/lib/botho/ledger
-sudo chmod 644 /var/lib/botho/ledger/*
-```
-
-### Restore Fails: "LMDB: MDB_INVALID"
-
-The database may be corrupted. Try:
-
-```bash
-# 1. Use an older backup
-aws s3 ls s3://your-bucket/ledger-backups/
-# Choose a backup from before the corruption
-
-# 2. If all backups are corrupted, re-sync from network
-sudo rm -rf /var/lib/botho/ledger
-sudo systemctl start botho
-# Node will sync from peers (slow but recovers all data)
-```
+For a permission error, check the owner and group of the staged ledger against the service account in the activation procedure. For an unreadable database, leave the current seed running while you stage and verify an earlier archive. If the restored node fails after activation, stop the seed and move the preserved `previous-ledger` back into place before restarting it.
 
 ---
 

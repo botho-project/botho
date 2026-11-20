@@ -1,10 +1,10 @@
 [Unit]
 Description=Daily Botho Seed Node Ledger Backup
-Documentation=https://github.com/botho-project/botho/blob/main/docs/seed-node-backup.md
+Documentation=https://github.com/botho-project/botho/blob/main/docs/operations/seed-node-backup.md
 
 [Timer]
 # Run daily at 2:00 AM UTC
-OnCalendar=*-*-* 02:00:00
+OnCalendar=*-*-* 02:00:00 UTC
 
 # Randomize start time by up to 15 minutes to avoid thundering herd
 RandomizedDelaySec=900

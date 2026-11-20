@@ -32,6 +32,8 @@ sudo ./setup-backup.sh my-botho-backups us-east-1
 ./create-backup-alarms.sh i-0123456789abcdef0 arn:aws:sns:us-east-1:123456789:botho-ops
 ```
 
+Setup detects the packaged seed ledger at `/home/ubuntu/.botho/<network>/ledger` and the legacy directory `/var/lib/botho/ledger`. Set `BOTHO_LEDGER_PATH` when both contain databases or the ledger is elsewhere. To change the service mount, rerun setup with the new path. A mainnet installation also needs `BOTHO_NETWORK=mainnet BOTHO_ENABLE_MAINNET=1`.
+
 ## Manual Backup
 
 ```bash
