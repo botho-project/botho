@@ -911,22 +911,37 @@ impl UtxoSnapshotV2 {
     /// Publish a complete snapshot in one rename. Readers that already opened
     /// the previous snapshot can finish reading it during a replacement.
     pub fn write_to_file(&self, path: &Path) -> Result<u64, SnapshotError> {
-        // Preserve a symlink to an existing snapshot across replacement.
-        let (destination, previous) = match fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_symlink() => (path.canonicalize()?, Some(fs::metadata(path)?)),
-            Ok(meta) => (path.to_owned(), Some(meta)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (path.to_owned(), None),
-            Err(e) => return Err(e.into()),
-        };
-        if let Some(meta) = &previous {
-            if !meta.is_file() {
-                return Err(SnapshotError::Invalid(
-                    "output must be a regular file".into(),
-                ));
+        // Rename the target even when a preconfigured link points at a
+        // snapshot that has never been created.
+        let mut destination = path.to_owned();
+        let mut links = 0;
+        let previous = loop {
+            match fs::symlink_metadata(&destination) {
+                Ok(meta) if meta.is_symlink() => {
+                    if links == 40 {
+                        return Err(SnapshotError::Invalid(
+                            "too many snapshot output symlinks".into(),
+                        ));
+                    }
+                    let target = fs::read_link(&destination)?;
+                    destination.pop();
+                    destination.push(target);
+                    links += 1;
+                }
+                Ok(meta) if meta.is_file() => {
+                    // Honor the existing file's write access before replacing it.
+                    fs::OpenOptions::new().write(true).open(&destination)?;
+                    break Some(meta);
+                }
+                Ok(_) => {
+                    return Err(SnapshotError::Invalid(
+                        "output must be a regular file".into(),
+                    ))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break None,
+                Err(e) => return Err(e.into()),
             }
-            // Honor the existing file's write access before replacing it.
-            fs::OpenOptions::new().write(true).open(&destination)?;
-        }
+        };
         let parent = destination
             .parent()
             .filter(|p| !p.as_os_str().is_empty())

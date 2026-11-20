@@ -151,9 +151,12 @@ fn snapshot_replacement_preserves_the_link_and_target_mode() {
     let (ledger, _) = ledger_at_height_one(directory.path());
     let target = directory.path().join("saved");
     let link = directory.path().join("latest");
-    std::fs::write(&target, b"old file").unwrap();
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
     symlink("saved", &link).unwrap();
+    let alias = directory.path().join("active");
+    symlink("latest", &alias).unwrap();
+    ledger.write_snapshot_to_file(&alias).unwrap();
+    assert!(link.is_symlink() && alias.is_symlink());
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
     ledger.write_snapshot_to_file(&link).unwrap();
     assert!(link.is_symlink());
     assert_eq!(
@@ -161,6 +164,10 @@ fn snapshot_replacement_preserves_the_link_and_target_mode() {
         0o640
     );
     assert_eq!(Ledger::read_snapshot_file(&target).unwrap().height, 1);
+    let cycle = directory.path().join("cycle");
+    symlink("cycle", &cycle).unwrap();
+    assert!(ledger.write_snapshot_to_file(&cycle).is_err());
+    assert!(cycle.is_symlink());
 }
 
 #[test]
