@@ -186,6 +186,13 @@ impl DnsSeedDiscovery {
     /// Like [`Self::discover_seeds`], but also reports where the peers came
     /// from so callers can log it honestly (#1578).
     pub async fn discover_seeds_with_source(&self) -> (Vec<String>, DnsSeedSource) {
+        self.discover_with_refresh_time().await.0
+    }
+
+    /// Return the current result and the earliest time for its next lookup.
+    pub(crate) async fn discover_with_refresh_time(
+        &self,
+    ) -> ((Vec<String>, DnsSeedSource), Instant) {
         // Check cache first
         {
             let cache = self.cache.read();
@@ -196,36 +203,31 @@ impl DnsSeedDiscovery {
                         cached.peers.len(),
                         cached.expires_at.saturating_duration_since(Instant::now())
                     );
-                    return (cached.peers.clone(), DnsSeedSource::Dns);
+                    return (
+                        (cached.peers.clone(), DnsSeedSource::Dns),
+                        cached.expires_at,
+                    );
                 }
             }
         }
 
         // Cache miss or expired - query DNS
         match self.query_dns_seeds().await {
-            Ok((peers, ttl)) => {
-                if peers.is_empty() {
-                    if self.fallback {
-                        warn!("DNS seed query returned no records, using hardcoded seeds");
-                    } else {
-                        info!(
-                            "DNS seed query returned no records; hardcoded fallback disabled \
-                             (fallback_seeds = false), no seeds"
-                        );
-                    }
-                    return self.on_dns_miss();
-                }
-
+            Ok((peers, ttl)) if !peers.is_empty() => {
                 info!("Discovered {} seeds via DNS (TTL: {:?})", peers.len(), ttl);
-
-                // Update cache
-                let mut cache = self.cache.write();
-                *cache = Some(CachedSeeds {
+                let expires_at = Instant::now() + ttl;
+                *self.cache.write() = Some(CachedSeeds {
                     peers: peers.clone(),
-                    expires_at: Instant::now() + ttl,
+                    expires_at,
                 });
-
-                (peers, DnsSeedSource::Dns)
+                return ((peers, DnsSeedSource::Dns), expires_at);
+            }
+            Ok(_) => {
+                if self.fallback {
+                    warn!("DNS seed query returned no records, using hardcoded seeds");
+                } else {
+                    info!("DNS seed query returned no records; hardcoded fallback disabled (fallback_seeds = false), no seeds");
+                }
             }
             Err(e) => {
                 if self.fallback {
@@ -237,9 +239,9 @@ impl DnsSeedDiscovery {
                         e
                     );
                 }
-                self.on_dns_miss()
             }
         }
+        (self.on_dns_miss(), Instant::now() + MIN_CACHE_TTL)
     }
 
     /// Query DNS TXT records for seeds
@@ -381,6 +383,31 @@ pub enum DnsSeedError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn bootstrap_refresh_keeps_the_original_cache_deadline() {
+        let discovery = DnsSeedDiscovery::new(Network::Testnet);
+        let expires_at = Instant::now() + Duration::from_secs(90);
+        let peers = vec!["/ip4/127.0.0.1/tcp/17100".to_string()];
+        *discovery.cache.write() = Some(CachedSeeds {
+            peers: peers.clone(),
+            expires_at,
+        });
+        let result = discovery.discover_with_refresh_time().await;
+        assert_eq!(result, ((peers, DnsSeedSource::Dns), expires_at));
+    }
+
+    #[tokio::test]
+    async fn bootstrap_refresh_backs_off_after_an_empty_directory() {
+        let discovery = DnsSeedDiscovery::with_domain(Network::Testnet, "absent.invalid".into())
+            .with_fallback(false);
+        let before = Instant::now();
+        let ((peers, source), deadline) = discovery.discover_with_refresh_time().await;
+        assert!(peers.is_empty());
+        assert_eq!(source, DnsSeedSource::None);
+        assert!(deadline >= before + MIN_CACHE_TTL);
+        assert!(deadline <= Instant::now() + MIN_CACHE_TTL);
+    }
 
     #[test]
     fn test_hickory_answer_records_preserve_txt_seeds_and_ttl() {
