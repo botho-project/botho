@@ -1,0 +1,33 @@
+name: Windows wallet
+
+on:
+  pull_request:
+    paths:
+      - 'botho-wallet/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain*'
+      - '.github/workflows/windows-wallet.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wallet:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-06-09
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-wallet
+      - name: Test encrypted wallet publication and file permissions
+        run: 'cargo test --locked -p botho-wallet --lib storage::'
+      - name: Test page locking
+        run: 'cargo test --locked -p botho-wallet --lib secmem::'
+      - name: Link and start the standalone wallet
+        run: cargo run --locked -p botho-wallet --bin botho-wallet -- --version
