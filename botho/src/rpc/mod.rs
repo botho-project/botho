@@ -1497,26 +1497,27 @@ async fn handle_node_identity(id: Value, state: &RpcState) -> JsonRpcResponse {
 
 async fn handle_chain_info(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let supply = match ledger.supply_snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(e) => {
+            error!(error = %e, "Failed to read ledger supply");
+            return JsonRpcResponse::error(id, INTERNAL_ERROR, "Failed to read ledger supply");
+        }
+    };
     let mempool = read_lock!(state.mempool, id.clone());
-
-    // Calculate circulating supply: total mined minus fees burned
-    let circulating_supply = chain_state
-        .total_mined
-        .saturating_sub(chain_state.total_fees_burned);
 
     JsonRpcResponse::success(
         id,
         json!({
-            "height": chain_state.height,
-            "tipHash": hex::encode(chain_state.tip_hash),
-            "difficulty": chain_state.difficulty,
+            "height": supply.height,
+            "tipHash": hex::encode(supply.tip_hash),
+            "difficulty": supply.difficulty,
             // Monetary totals are u128 picocredits and always exceed JS's
             // 2^53 safe-integer limit; emit as decimal strings so JSON clients
             // can parse them into BigInt without precision loss (#333).
-            "totalMined": chain_state.total_mined.to_string(),
-            "totalFeesBurned": chain_state.total_fees_burned.to_string(),
-            "circulatingSupply": circulating_supply.to_string(),
+            "totalMined": supply.total_mined.to_string(),
+            "totalFeesBurned": supply.total_fees_burned.to_string(),
+            "circulatingSupply": supply.circulating_supply.to_string(),
             "mempoolSize": mempool.len(),
             "mempoolFees": mempool.total_fees(),
             // Lottery-rules generation (#1286 P4): 2 = V2 independently keyed
@@ -1538,29 +1539,23 @@ async fn handle_chain_info(id: Value, state: &RpcState) -> JsonRpcResponse {
 /// - `circulatingSupply`: Net supply = totalMined - totalFeesBurned
 async fn handle_supply_info(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
-
-    // Calculate circulating supply: total mined minus fees burned
-    let circulating_supply = chain_state
-        .total_mined
-        .saturating_sub(chain_state.total_fees_burned);
-
-    // Redistribution-lottery carryover pool (consensus state): the cumulative
-    // balance awaiting payout, which the per-block lottery draws from (capped at
-    // one block reward per block). Exposed so monetary clients and the
-    // fee->pool->payout accounting tests can observe that payouts are drawn from
-    // the pool and the pool never underflows. Missing/error -> 0.
-    let lottery_pool = ledger.get_lottery_pool().unwrap_or(0);
+    let supply = match ledger.supply_snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(e) => {
+            error!(error = %e, "Failed to read ledger supply");
+            return JsonRpcResponse::error(id, INTERNAL_ERROR, "Failed to read ledger supply");
+        }
+    };
 
     JsonRpcResponse::success(
         id,
         json!({
-            "height": chain_state.height,
+            "height": supply.height,
             // u128 picocredits emitted as decimal strings — see handle_chain_info (#333).
-            "totalMined": chain_state.total_mined.to_string(),
-            "totalFeesBurned": chain_state.total_fees_burned.to_string(),
-            "circulatingSupply": circulating_supply.to_string(),
-            "lotteryPool": lottery_pool.to_string(),
+            "totalMined": supply.total_mined.to_string(),
+            "totalFeesBurned": supply.total_fees_burned.to_string(),
+            "circulatingSupply": supply.circulating_supply.to_string(),
+            "lotteryPool": supply.lottery_pool.to_string(),
         }),
     )
 }

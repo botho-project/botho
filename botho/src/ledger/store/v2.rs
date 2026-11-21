@@ -15,6 +15,8 @@ use super::{
 use crate::ledger::lottery_v2::{fixed, DerivationReads, StoredContext};
 use heed::RoTxn;
 
+mod supply;
+
 /// Native node-wallet discovery/recovery through these contexts (#1286 P7).
 pub(in crate::ledger) mod wallet;
 
