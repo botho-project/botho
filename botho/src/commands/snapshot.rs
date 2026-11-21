@@ -207,12 +207,8 @@ pub fn info(file: &str) -> Result<()> {
     );
     println!();
 
-    // Verify integrity
-    print!("Verifying integrity... ");
-    match snapshot.verify() {
-        Ok(_) => println!("OK"),
-        Err(e) => println!("FAILED: {}", e),
-    }
+    snapshot.verify().context("Snapshot verification failed")?;
+    println!("Verifying integrity... OK");
 
     Ok(())
 }
