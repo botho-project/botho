@@ -1494,6 +1494,17 @@ These are separate claims:
   transactions were available in the same proposal opportunity. Different fees
   or different confirmation latencies do not establish priority.
 
+On a validator built with proposal selection tracing, use
+`RUST_LOG=warn,botho::consensus::fee_selection=trace` with the configured
+`botho run` command. Retain the validator identity and its journal.
+`Local proposal transfer selection` records the slot, checked parent height and hash,
+mint hash, available transfer slots, and count of eligible transfers when a new local proposal
+has to leave a transfer out. Up to 256 eligible transfers, the event includes
+every candidate as `[tx_hash, raw_fee, selected]`. Larger sets emit counts
+and `complete=false`. For a fee-priority observation, match a complete event
+to the signed transfers and their paid fee tiers, then check the agreed block
+on the validators. A node can propose multiple times in the same slot.
+
 Default production capacity is 100 transactions/slot. Sustaining >75% fullness
 at three seconds requires roughly **25+ transactions/second**. Even this
 controller's 60/minute hard ceiling is insufficient. Raising the JSON rate does

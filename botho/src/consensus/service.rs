@@ -1942,6 +1942,18 @@ impl ConsensusService {
             return;
         }
 
+        if self.proposal_verdicts.0 == slot {
+            if let Some(parent) = self.proposal_verdicts.1 {
+                trace_proposal_selection(
+                    slot,
+                    parent,
+                    &minting_tx,
+                    remaining_slots,
+                    &proposable,
+                    &to_propose,
+                );
+            }
+        }
         Span::current().record("value_count", to_propose.len());
 
         let slot = self.scp_node.current_slot_index();
@@ -2679,6 +2691,52 @@ impl fmt::Debug for ConsensusService {
     }
 }
 
+/// A local proposal can be diagnosed only from candidates eligible at the
+/// same parent and decision. Emit one event per new contended selection. Keep
+/// the full candidate list atomic and bounded for journald.
+fn trace_proposal_selection(
+    slot: SlotIndex,
+    parent: SlotParent,
+    mint: &ConsensusValue,
+    transfer_slots: usize,
+    eligible: &BTreeSet<ConsensusValue>,
+    selected: &BTreeSet<ConsensusValue>,
+) {
+    const TARGET: &str = "botho::consensus::fee_selection";
+    const MAX_CANDIDATES: usize = 256;
+    if !tracing::enabled!(target: TARGET, tracing::Level::TRACE) {
+        return;
+    }
+    let transfers = eligible.iter().filter(|v| !v.is_minting_tx);
+    let count = transfers.clone().count();
+    if count <= transfer_slots {
+        return;
+    }
+    let complete = count <= MAX_CANDIDATES;
+    let mut candidates = Vec::new();
+    if complete {
+        candidates.extend(transfers.map(|value| {
+            (
+                hex::encode(value.tx_hash),
+                value.priority,
+                selected.contains(value),
+            )
+        }));
+    }
+    trace!(
+        target: TARGET,
+        slot,
+        parent_height = parent.height,
+        parent_hash = %hex::encode(parent.hash),
+        mint = %hex::encode(mint.tx_hash),
+        transfer_slots,
+        eligible_transfers = count,
+        complete,
+        candidates = %serde_json::json!(candidates),
+        "Local proposal transfer selection"
+    );
+}
+
 /// Pick at most `limit` transfer (non-minting) values from `pending` for a
 /// local proposal, highest `priority` (raw fee, see [`ConsensusValue`]) first.
 ///
@@ -3229,6 +3287,92 @@ mod tests {
             assert!(svc.externalized.is_none());
             svc.proposed_values.iter().cloned().collect()
         }
+    }
+
+    fn capture_fee_trace<T>(filter: &str, action: impl FnOnce() -> T) -> (T, String) {
+        use std::io::{Read, Seek};
+        let mut log = tempfile::tempfile().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+            .without_time()
+            .with_target(false)
+            .with_ansi(false)
+            .with_writer(log.try_clone().unwrap())
+            .finish();
+        let result = tracing::subscriber::with_default(subscriber, action);
+        log.rewind().unwrap();
+        let mut text = String::new();
+        log.read_to_string(&mut text).unwrap();
+        (result, text)
+    }
+
+    #[test]
+    fn fee_selection_trace_matches_the_eligible_federated_proposal() {
+        let (high, lows) = contention_fixture(99);
+        let filter = "off,botho::consensus::fee_selection=trace";
+        let (selected, text) = capture_fee_trace(filter, || {
+            let mut svc = peered_service(&[1, 2]);
+            let rejected = transfer_with(2_000_000, 8 * MIN_TX_FEE, 1);
+            svc.set_transfer_slot_check(StubLedger::new(&[rejected.hash()]));
+            submit_tx(&mut svc, &rejected);
+            propose_contended(svc, &high, &lows, false)
+        });
+        assert_eq!(text.lines().count(), 1);
+        let (fields, rows) = text.trim().split_once(" candidates=").unwrap();
+        let mint = selected.iter().find(|v| v.is_minting_tx).unwrap();
+        assert!(fields.contains(&format!(
+            "slot=1 parent_height=0 parent_hash={}",
+            hex::encode([0; 32])
+        )));
+        assert!(fields.contains(&format!("mint={}", hex::encode(mint.tx_hash))));
+        assert!(fields.contains("transfer_slots=99 eligible_transfers=100 complete=true"));
+        let rows: Vec<(String, u64, bool)> = serde_json::from_str(rows).unwrap();
+        let expected: BTreeSet<_> = lows
+            .iter()
+            .chain(std::iter::once(&high))
+            .map(|tx| {
+                let hash = tx.hash();
+                (
+                    hex::encode(hash),
+                    tx.fee,
+                    selected.iter().any(|v| v.tx_hash == hash),
+                )
+            })
+            .collect();
+        assert_eq!(rows.len(), 100);
+        assert_eq!(rows.iter().filter(|row| row.2).count(), 99);
+        assert_eq!(rows.into_iter().collect::<BTreeSet<_>>(), expected);
+        let (_, under_capacity) = capture_fee_trace(filter, || {
+            let mut svc = solo_service();
+            svc.set_transfer_slot_check(StubLedger::new(&[]));
+            propose_contended(svc, &high, &lows[..98], false)
+        });
+        assert!(under_capacity.is_empty());
+    }
+
+    #[test]
+    fn fee_selection_trace_bounds_large_sets_and_respects_the_filter() {
+        let eligible: BTreeSet<_> = (0..257u32)
+            .map(|i| {
+                let mut hash = [0u8; 32];
+                hash[..4].copy_from_slice(&i.to_be_bytes());
+                ConsensusValue::from_transaction(hash, MIN_TX_FEE)
+            })
+            .collect();
+        let mint = ConsensusValue::from_minting_tx([0xff; 32], 1);
+        let selected = eligible.iter().take(99).copied().collect();
+        let parent = SlotParent {
+            height: 0,
+            hash: [0; 32],
+        };
+        let emit = || trace_proposal_selection(1, parent, &mint, 99, &eligible, &selected);
+        let (_, text) = capture_fee_trace("off,botho::consensus::fee_selection=trace", emit);
+        assert_eq!(text.lines().count(), 1);
+        assert!(text
+            .trim()
+            .ends_with("eligible_transfers=257 complete=false candidates=[]"));
+        let (_, off) = capture_fee_trace("info", emit);
+        assert!(off.is_empty());
     }
 
     #[test]
