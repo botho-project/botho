@@ -200,6 +200,68 @@ class ProposalEvidence(unittest.TestCase):
         self.assertEqual(result["priority"], "inverted")
         self.assertEqual(len(result["local_fee_inversions"]), 1)
 
+    def ranked_lines(self):
+        lines = []
+        for original in self.lines:
+            head, raw = original.split(" candidates=")
+            fields = proof.FIELDS.search(head + " candidates=" + raw)
+            slot, parent_height, parent, mint, cap, count, _, _ = fields.groups()
+            # This fixture sets density proportional to the paid fee.
+            ranked = [[h, fee, fee // 10000] for h, fee, _ in json.loads(raw)]
+            ranked.sort(key=lambda row: (-row[2], row[0]))
+            prefix = original.split(proof.MESSAGE)[0]
+            lines.append(
+                prefix
+                + proof.RANKED
+                + f" height={int(parent_height) + 1} parent_hash={parent} mint={mint}"
+                + f" transfer_slots={cap} pending={count} complete=true ranked="
+                + json.dumps(ranked)
+            )
+            digest = hashlib.sha256(b"".join(bytes.fromhex(h) for h in sorted(r[0] for r in ranked[:99])))
+            lines.append(
+                prefix
+                + proof.ADMITTED
+                + f" slot={slot} parent_height={parent_height} parent_hash={parent}"
+                + f" mint={mint} transfers=99 digest={digest.hexdigest()}"
+            )
+        return lines
+
+    def test_admitted_ranked_cutoff_and_inner_trace_count_each_cohort_once(self):
+        inner = list(self.lines)
+        self.lines = self.ranked_lines()
+        self.validators()
+        result = self.audit()
+        self.assertEqual(result["priority"], "observed")
+        self.assertEqual(result["counts"]["admitted_ranked_handoffs"], 2)
+        self.lines.extend(inner)
+        self.validators()
+        self.assertEqual(self.audit()["preferred_comparisons"], result["preferred_comparisons"])
+
+    def test_handoff_requires_same_process_parent_mint_and_admitted_prefix(self):
+        rank, admission = self.ranked_lines()[:2]
+
+        def parse(lines):
+            return list(proof.handoff_events([line.encode() for line in lines], {"start": 0, "end": 2**32}))
+
+        self.assertEqual(len(parse([rank, rank, admission])), 1)
+        for changed in (
+            admission.replace("botho[12]", "botho[15]"),
+            admission.replace("parent_height=1", "parent_height=8"),
+            admission.replace("parent_hash=" + txid(20002), "parent_hash=" + txid(20003)),
+            admission.replace("mint=" + txid(10002), "mint=" + txid(10003)),
+            admission.replace("transfers=99", "transfers=97"),
+            admission.split("digest=")[0] + "digest=" + txid(9999),
+        ):
+            self.assertEqual(parse([rank, changed]), [])
+        self.assertEqual(parse([admission, rank]), [])
+        head, encoded = rank.split(" ranked=")
+        rows = json.loads(encoded)
+        rows[-1][0] = txid(30000)
+        self.assertEqual(parse([rank, head + " ranked=" + json.dumps(rows), admission]), [])
+        rows.reverse()
+        with self.assertRaisesRegex(ValueError, "ranks or tie order"):
+            parse([head + " ranked=" + json.dumps(rows), admission])
+
     def test_prior_trace_version_and_wrong_window_do_not_count(self):
         self.lines[0] = self.lines[0].replace(proof.MESSAGE, "Local proposal transfer selection")
         self.lines[1] = self.lines[1].replace("00:00:02", "00:00:15")

@@ -1495,11 +1495,21 @@ These are separate claims:
   or different confirmation latencies do not establish priority.
 
 For a qualification validator running from its configuration file, set
-`RUST_LOG=warn,botho::consensus::fee_selection=trace` before startup.
+`RUST_LOG=warn,botho::consensus::fee_selection=trace,botho::consensus::fee_handoff=trace`
+before startup.
 `Accepted local proposal transfer selection` records the checked parent, SCP
 slot, mint hash and eligible transfers when the slot admits the full proposed
 set and the proposer must omit a transfer. Each of up to 256 candidates carries
 its hash, raw fee and selection flag. Larger candidate sets have counts only.
+
+The producer also records the mempool ranking for a mint when the queue exceeds
+its transfer capacity. For up to 256 pending transfers, each row gives the hash,
+paid fee and production fee density. The selected prefix fills the available
+slots, with ascending transaction hash breaking density ties. The verifier pairs
+this record with the same process's admitted proposal digest, parent and mint.
+It calculates the digest over the sorted 32-byte transfer hashes and checks the
+selected set against each closed ledger. Conflicting rankings for the same mint
+cannot identify its competitors. Larger queues provide counts only.
 
 After the campaign closes, use its retained validator and controller archives
 and an earlier canonical checkpoint to check the decisions offline.

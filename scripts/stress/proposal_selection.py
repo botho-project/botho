@@ -25,6 +25,17 @@ FIELDS = re.compile(
     rf"{MESSAGE} slot=(\d+) parent_height=(\d+) parent_hash=({HASH}) mint=({HASH}) "
     r"transfer_slots=(\d+) eligible_transfers=(\d+) complete=(true|false) candidates=(\[.*\])$"
 )
+RANKED = "Ranked mempool for mint"
+ADMITTED = "Admitted proposal transfer digest"
+RANK_FIELDS = re.compile(
+    rf"{RANKED} height=(\d+) parent_hash=({HASH}) mint=({HASH}) "
+    r"transfer_slots=(\d+) pending=(\d+) complete=(true|false) ranked=(\[.*\])$"
+)
+ADMIT_FIELDS = re.compile(
+    rf"{ADMITTED} slot=(\d+) parent_height=(\d+) parent_hash=({HASH}) mint=({HASH}) "
+    rf"transfers=(\d+) digest=({HASH})$"
+)
+PROCESS = re.compile(r"\bbotho\[(\d+)\]: .*?\bTRACE\b")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PAIRS = ((1, 2), (1, 4), (2, 4))
 
@@ -96,6 +107,94 @@ def parse_event(line, start, end):
         "mint": mint,
         "candidates": candidates,
     }
+
+
+def ranked_prefix(mint, cap, count, complete, data):
+    rows = json.loads(data)
+    require(isinstance(rows, list), "invalid handoff candidate list")
+    if complete == "false":
+        require(count > 256 and not rows, "inconsistent incomplete handoff")
+        return None
+    require(len(rows) == count <= 256, "truncated handoff candidate list")
+    candidates = {}
+    previous = None
+    for index, (tx_hash, fee, density) in enumerate(rows):
+        require(
+            re.fullmatch(HASH, tx_hash)
+            and tx_hash not in candidates
+            and tx_hash != mint
+            and type(fee) is int
+            and 0 < fee < 2**64
+            and type(density) is int
+            and 0 <= density < 2**64,
+            "invalid ranked transfer",
+        )
+        rank = (-density, tx_hash)
+        require(previous is None or previous < rank, "handoff ranks or tie order disagree")
+        previous = rank
+        candidates[tx_hash] = (fee, index < cap)
+    selected = sorted(h for h, (_, picked) in candidates.items() if picked)
+    digest = hashlib.sha256(b"".join(bytes.fromhex(h) for h in selected)).hexdigest()
+    return digest, candidates
+
+
+def handoff_events(lines, window):
+    """Join each ranked handoff to a later admission by this validator process."""
+    pending = {}
+    height_seen = None
+    markers = (RANKED.encode(), ADMITTED.encode())
+    for raw in lines:
+        if MESSAGE.encode() in raw:
+            event = parse_event(raw.decode(), window["start"], window["end"])
+            if event is not None:
+                yield event
+            continue
+        if not any(marker in raw for marker in markers):
+            continue
+        line = ANSI.sub("", raw.decode().rstrip())
+        when = datetime.fromisoformat(line.split(" ", 1)[0])
+        require(when.tzinfo is not None, "validator timestamp lacks offset")
+        if not window["start"] <= when.timestamp() < window["end"]:
+            continue
+        ranking = RANKED in line
+        fields = (RANK_FIELDS if ranking else ADMIT_FIELDS).search(line)
+        require(fields, "malformed mempool handoff or admission")
+        process = PROCESS.search(line[: fields.start()])
+        require(process, "missing validator process on handoff or admission")
+        pid = process[1]
+        if ranking:
+            height, parent, mint, cap, count, complete, data = fields.groups()
+            cap, count, height = int(cap), int(count), int(height)
+            require(cap == 99 and count > cap, "wrong handoff capacity or uncontended ranking")
+            # A new tip or process starts a fresh set of possible mints. Never
+            # attribute a handoff on an abandoned parent to another opportunity.
+            current = pid, height, parent
+            if current != height_seen:
+                pending.clear()
+                height_seen = current
+            record = ranked_prefix(mint, cap, count, complete, data)
+            # A digest identifies only winners. Conflicting records for the
+            # same mint leave its losing population ambiguous.
+            if mint not in pending:
+                pending[mint] = record
+            elif pending[mint] != record:
+                pending[mint] = None
+        else:
+            slot, parent_height, parent, mint, count, digest = fields.groups()
+            height = int(parent_height) + 1
+            if (pid, height, parent) != height_seen:
+                continue
+            ranked = pending.get(mint)
+            if int(count) == 99 and ranked and ranked[0] == digest:
+                yield {
+                    "source": "mempool",
+                    "complete": True,
+                    "slot": int(slot),
+                    "height": height,
+                    "parent": parent,
+                    "mint": mint,
+                    "candidates": ranked[1],
+                }
 
 
 def stream_members(archive, names, visit):
@@ -178,11 +277,7 @@ def read_validator(archive, role, run, window):
         if name == "ledger-snapshot.json":
             receipt.update(json.load(data))
         else:
-            for raw in data:
-                if MESSAGE.encode() in raw:
-                    event = parse_event(raw.decode(), window["start"], window["end"])
-                    if event is not None:
-                        events.append(event)
+            events.extend(handoff_events(data, window))
 
     with archive.open("rb") as stream:
         names = {"ledger-snapshot.json", "node.journal"}
@@ -303,12 +398,17 @@ def corroborate_blocks(reader, archives, run, receipts, events, work):
 
 def matched_proposals(events, agreed, payments, counts):
     matched = []
+    seen = set()
     for role, event in events:
         if not same_proposal(event, agreed[event["height"]]):
             counts["different_final_selection"] += 1
             continue
         counts["corroborated_events"] += 1
         for tiers in cohorts(event, payments):
+            identity = (role, event["slot"], event["parent"], event["mint"], tuple(sorted(tiers.items())))
+            if identity in seen:
+                continue
+            seen.add(identity)
             matched.append((event["height"], role, event, tiers))
     return sorted(matched, key=lambda item: item[0])
 
@@ -397,7 +497,11 @@ def audit(fleet, reader, checkpoint):
             candidates = event["candidates"]
             worst = min(fee for fee, chosen in candidates.values() if chosen)
             best_omitted = max(fee for fee, chosen in candidates.values() if not chosen)
-            if worst < best_omitted:
+            # The inner consensus selector ranks by raw fee. The producer
+            # ranks by density, which can differ for unequal shapes or factors.
+            if event.get("source") == "mempool":
+                counts["admitted_ranked_handoffs"] += 1
+            elif worst < best_omitted:
                 local_inversions.append(
                     {
                         "validator": role,
