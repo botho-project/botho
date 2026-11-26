@@ -2768,7 +2768,8 @@ async fn run_async_with_shutdown(
                 // release the gate. Here we release it the moment the sync state
                 // machine reports `Synced`, regardless of how the node got
                 // there.
-                if initial_sync_gate_releases(initial_sync_complete, &sync_manager) {
+                let just_synced = initial_sync_gate_releases(initial_sync_complete, &sync_manager);
+                if just_synced {
                     initial_sync_complete = true;
                     consensus.set_initial_sync_complete(true);
 
@@ -2797,25 +2798,27 @@ async fn run_async_with_shutdown(
 
                     info!("Initial sync to fleet tip complete — minting/nomination gate released (issue #770)");
 
-                    // Arm minting now if it was deferred purely on the sync gate
-                    // at startup (quorum was already reachable). Mirrors the
-                    // peer-connect arm's eligibility check.
-                    if should_recheck_minting(mint, minting_enabled, minting_paused_for_balance) {
-                        let connected = get_connected_peer_ids(&discovery);
-                        let (can_mint_now, msg) =
-                            check_minting_eligibility(&config, &connected, mint);
-                        if should_arm_minting(can_mint_now, initial_sync_complete) {
-                            info!("Starting minting after initial sync — {}", msg);
-                            if let Err(e) = node.start_minting_public() {
-                                warn!("Failed to start minting: {}", e);
-                            } else {
-                                minting_enabled = true;
-                                if let Ok(mut active) = minting_active.write() {
-                                    *active = true;
-                                }
-                                metrics_updater.set_minting_active(true);
-                                ws_broadcaster.minting_status(true, 0.0, 0);
+                }
+
+                // A reconnect can arrive while a previous worker is still
+                // joining. Retry that intentional pause after the join even
+                // when the healthy peers stay connected and send no new event.
+                if (just_synced || node.paused_workers_have_stopped())
+                    && should_recheck_minting(mint, minting_enabled, minting_paused_for_balance)
+                {
+                    let connected = get_connected_peer_ids(&discovery);
+                    let (can_mint_now, msg) = check_minting_eligibility(&config, &connected, mint);
+                    if should_arm_minting(can_mint_now, initial_sync_complete) {
+                        info!("Starting eligible minting on sync tick — {}", msg);
+                        if let Err(e) = node.start_minting_public() {
+                            warn!("Failed to start minting: {}", e);
+                        } else {
+                            minting_enabled = true;
+                            if let Ok(mut active) = minting_active.write() {
+                                *active = true;
                             }
+                            metrics_updater.set_minting_active(true);
+                            ws_broadcaster.minting_status(true, 0.0, 0);
                         }
                     }
                 }

@@ -294,6 +294,14 @@ impl Node {
         }
     }
 
+    pub(crate) fn paused_workers_have_stopped(&self) -> bool {
+        !self.pending_minter_stops.is_empty()
+            && self
+                .pending_minter_stops
+                .iter()
+                .all(JoinHandle::is_finished)
+    }
+
     fn reap_minter_stops(&mut self) {
         let mut pending = std::mem::take(&mut self.pending_minter_stops);
         pending.retain(|handle| !handle.is_finished());
