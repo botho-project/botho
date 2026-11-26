@@ -1685,7 +1685,7 @@ async fn run_async_with_shutdown(
                                 let (can_mint_now, msg) = check_minting_eligibility(&config, &connected, mint);
                                 if !can_mint_now {
                                     warn!("Quorum lost! {} - stopping minting", msg);
-                                    node.stop_minting_public();
+                                    node.pause_minting();
                                     minting_enabled = false;
                                     if let Ok(mut active) = minting_active.write() {
                                         *active = false;
@@ -2489,6 +2489,7 @@ async fn run_async_with_shutdown(
 
             // Periodic status
             _ = status_interval.tick() => {
+                node.expire_paused_dataset(Instant::now());
                 let connected = get_connected_peer_ids(&discovery);
                 let (_, quorum_status) = check_minting_eligibility(&config, &connected, mint);
                 info!(
@@ -2990,7 +2991,7 @@ async fn run_async_with_shutdown(
                 let window_was_enabled = mint_window.deadline.is_some();
                 let continuous = mint_window.active(wall, clock);
                 if expired_window_requires_pause(window_was_enabled, continuous, minting_enabled) {
-                    node.stop_minting_public();
+                    node.pause_minting();
                     minting_enabled = false;
                     minting_paused_for_balance = true;
                     if let Ok(mut active) = minting_active.write() {
@@ -3089,7 +3090,7 @@ async fn run_async_with_shutdown(
                         balance_bth,
                         FAUCET_BALANCE_HIGH as f64 / 1_000_000_000_000.0
                     );
-                    node.stop_minting_public();
+                    node.pause_minting();
                     minting_enabled = false;
                     minting_paused_for_balance = true;
                     if let Ok(mut active) = minting_active.write() {

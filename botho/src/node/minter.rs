@@ -455,6 +455,8 @@ pub fn minting_timestamp(now: u64, min_timestamp: u64) -> u64 {
     now.max(min_timestamp)
 }
 
+pub(super) type SharedDataset = Arc<Mutex<Option<FastDataset>>>;
+
 /// The minter manages minting threads
 pub struct Minter {
     threads: usize,
@@ -490,7 +492,7 @@ pub struct Minter {
     /// [`pow::SEED_ROTATION_INTERVAL`] blocks). The `Mutex` serializes the
     /// expensive build so two threads never race to allocate two datasets
     /// for the same epoch.
-    fast_dataset: Arc<Mutex<Option<FastDataset>>>,
+    fast_dataset: SharedDataset,
 }
 
 /// Decrements the live-worker count when a mint worker thread exits, and flips
@@ -528,6 +530,14 @@ impl Minter {
     /// active but never mines (see issue #388, the pause→resume cycle from
     /// #386/#387).
     pub fn new(threads: usize, address: PublicAddress) -> Self {
+        Self::with_dataset(threads, address, SharedDataset::default())
+    }
+
+    pub(super) fn with_dataset(
+        threads: usize,
+        address: PublicAddress,
+        fast_dataset: SharedDataset,
+    ) -> Self {
         let (tx_sender, tx_receiver) = channel();
 
         // Initialize with default work (will be updated before minting starts)
@@ -566,8 +576,12 @@ impl Minter {
             work_version: Arc::new(AtomicU64::new(0)),
             health,
             live_workers: Arc::new(AtomicUsize::new(0)),
-            fast_dataset: Arc::new(Mutex::new(None)),
+            fast_dataset,
         }
+    }
+
+    pub(super) fn dataset(&self) -> SharedDataset {
+        Arc::clone(&self.fast_dataset)
     }
 
     /// Take the minting tx receiver (can only be called once)
@@ -696,7 +710,7 @@ fn mint_loop(
     tx_sender: Sender<MintedMintingTx>,
     current_work: Arc<std::sync::RwLock<MintingWork>>,
     work_version: Arc<AtomicU64>,
-    fast_dataset: Arc<Mutex<Option<FastDataset>>>,
+    fast_dataset: SharedDataset,
 ) {
     // Each thread starts at a different nonce to avoid overlap
     let mut nonce: u64 = (thread_id as u64) << 56;
@@ -781,8 +795,7 @@ fn mint_loop(
                 info!(
                     thread = thread_id,
                     height = work.height,
-                    "Building RandomX mining hasher for new seed epoch (fast-mode \
-                     dataset build takes a few seconds)"
+                    "Preparing RandomX mining VM"
                 );
                 // Drop this thread's previous-epoch hasher BEFORE building the
                 // next one. Its VM holds an `Arc` clone of the old shared
@@ -925,6 +938,7 @@ fn obtain_shared_fast_hasher(
         // Free the stale (previous-epoch) dataset BEFORE allocating the new one
         // so the cell holds at most one ~2 GB buffer at a time.
         *guard = None;
+        info!("Building shared RandomX mining dataset");
         *guard = Some(FastDataset::new(seed_key)?);
     }
     guard
