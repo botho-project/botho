@@ -667,12 +667,17 @@ impl Minter {
     /// and health transition are still immediate; only the worker joins move
     /// to this dedicated thread.
     pub fn stop_async(self) -> thread::JoinHandle<()> {
+        self.stop_async_then(|| {})
+    }
+
+    pub(super) fn stop_async_then(self, joined: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
         self.health.set_active(false);
         self.shutdown.store(true, Ordering::SeqCst);
         thread::spawn(move || {
             for handle in self.handles {
                 let _ = handle.join();
             }
+            joined();
         })
     }
 

@@ -6,7 +6,7 @@ mod map_full_tests;
 use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
-    sync::{mpsc::Receiver, Arc, Mutex, RwLock},
+    sync::{mpsc::Receiver, Arc, Mutex, OnceLock, RwLock},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -52,6 +52,13 @@ pub use minter::{MintedMintingTx, Minter, MinterHealth, MintingWork};
 // automatic pauses, and release it on the first status tick after expiry.
 const PAUSED_DATASET_TTL: Duration = Duration::from_secs(30);
 
+struct PausedDataset {
+    dataset: minter::SharedDataset,
+    // A worker in the native dataset builder still owns the allocation.
+    // Start the idle period once the last retiring worker has joined.
+    idle_since: Arc<OnceLock<Instant>>,
+}
+
 /// The main Botho node
 pub struct Node {
     config: Config,
@@ -60,7 +67,7 @@ pub struct Node {
     ledger: SharedLedger,
     mempool: SharedMempool,
     minter: Option<Minter>,
-    paused_dataset: Option<(Instant, minter::SharedDataset)>,
+    paused_dataset: Option<PausedDataset>,
     /// Worker joins requested by a non-blocking minting stop. Keeping these
     /// handles lets restart refuse to overlap two minting generations and
     /// ensures final node teardown still waits for every worker.
@@ -248,7 +255,7 @@ impl Node {
         let dataset = self
             .paused_dataset
             .take()
-            .map(|(_, cache)| cache)
+            .map(|paused| paused.dataset)
             .unwrap_or_default();
         let mut minter = Minter::with_dataset(threads, address, dataset);
         self.minting_tx_receiver = minter.take_tx_receiver();
@@ -270,17 +277,25 @@ impl Node {
     /// Stop the workers immediately and keep only their epoch dataset for a
     /// short automatic pause. Start still waits for all retiring workers.
     pub(crate) fn pause_minting(&mut self) {
-        if let Some(minter) = &self.minter {
-            self.paused_dataset = Some((Instant::now() + PAUSED_DATASET_TTL, minter.dataset()));
+        if let Some(minter) = self.minter.take() {
+            let idle_since = Arc::new(OnceLock::new());
+            self.paused_dataset = Some(PausedDataset {
+                dataset: minter.dataset(),
+                idle_since: Arc::clone(&idle_since),
+            });
+            self.pending_minter_stops
+                .push(minter.stop_async_then(move || {
+                    let _ = idle_since.set(Instant::now());
+                }));
         }
-        self.stop_minting();
     }
 
     pub(crate) fn expire_paused_dataset(&mut self, now: Instant) {
         if self
             .paused_dataset
             .as_ref()
-            .is_some_and(|(until, _)| now >= *until)
+            .and_then(|paused| paused.idle_since.get())
+            .is_some_and(|stopped| now.saturating_duration_since(*stopped) >= PAUSED_DATASET_TTL)
         {
             self.paused_dataset = None;
         }
@@ -722,7 +737,17 @@ mod paused_dataset_tests {
         let deadline = Instant::now() + PAUSED_DATASET_TTL;
         let dataset = minter::SharedDataset::default();
         let retained = Arc::downgrade(&dataset);
-        node.paused_dataset = Some((deadline, dataset));
+        let idle_since = Arc::new(OnceLock::new());
+        node.paused_dataset = Some(PausedDataset {
+            dataset,
+            idle_since: Arc::clone(&idle_since),
+        });
+        node.expire_paused_dataset(deadline);
+        assert!(
+            retained.upgrade().is_some(),
+            "a retiring worker still owns this dataset"
+        );
+        idle_since.set(deadline - PAUSED_DATASET_TTL).unwrap();
         node.expire_paused_dataset(deadline - Duration::from_nanos(1));
         assert!(retained.upgrade().is_some());
         node.expire_paused_dataset(deadline);
@@ -730,7 +755,10 @@ mod paused_dataset_tests {
 
         let dataset = minter::SharedDataset::default();
         let retained = Arc::downgrade(&dataset);
-        node.paused_dataset = Some((deadline, dataset));
+        node.paused_dataset = Some(PausedDataset {
+            dataset,
+            idle_since: Arc::new(OnceLock::new()),
+        });
         node.stop_minting_public();
         assert!(retained.upgrade().is_none());
     }
