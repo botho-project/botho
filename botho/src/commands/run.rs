@@ -2866,56 +2866,60 @@ async fn run_async_with_shutdown(
 
                 let minting_tx = &minted_tx.minting_tx;
 
-                // Pre-validate the minting transaction before submitting to consensus
-                // This catches any remaining invalid transactions
-                let chain_state = match node.shared_ledger().read() {
-                    Ok(ledger) => match ledger.get_chain_state() {
-                        Ok(state) => state,
-                        Err(e) => {
-                            warn!("Cannot get chain state for validation: {}", e);
+                // After nomination, further local proofs cannot replace this slot's
+                // mint. The stall retry re-announces the pinned mint to peers.
+                if consensus.accepts_local_mint() {
+                    // Pre-validate the minting transaction before submitting to consensus
+                    // This catches any remaining invalid transactions
+                    let chain_state = match node.shared_ledger().read() {
+                        Ok(ledger) => match ledger.get_chain_state() {
+                            Ok(state) => state,
+                            Err(e) => {
+                                warn!("Cannot get chain state for validation: {}", e);
+                                continue;
+                            }
+                        },
+                        Err(_) => {
+                            warn!("Cannot acquire ledger lock for validation");
                             continue;
                         }
-                    },
-                    Err(_) => {
-                        warn!("Cannot acquire ledger lock for validation");
+                    };
+
+                    let temp_state = Arc::new(RwLock::new(chain_state));
+                    let validator = TransactionValidator::new(temp_state);
+
+                    if let Err(e) = validator.validate_minting_tx(minting_tx) {
+                        debug!(
+                            height = minting_tx.block_height,
+                            error = %e,
+                            "Discarding stale minting tx (chain advanced)"
+                        );
                         continue;
                     }
-                };
 
-                let temp_state = Arc::new(RwLock::new(chain_state));
-                let validator = TransactionValidator::new(temp_state);
-
-                if let Err(e) = validator.validate_minting_tx(minting_tx) {
-                    debug!(
+                    info!(
                         height = minting_tx.block_height,
-                        error = %e,
-                        "Discarding stale minting tx (chain advanced)"
+                        priority = minted_tx.pow_priority,
+                        "Submitting minting tx to consensus"
                     );
-                    continue;
-                }
 
-                info!(
-                    height = minting_tx.block_height,
-                    priority = minted_tx.pow_priority,
-                    "Submitting minting tx to consensus"
-                );
+                    // Serialize and submit to consensus
+                    let tx_bytes = bincode::serialize(minting_tx)
+                        .expect("Failed to serialize minting tx");
+                    let tx_hash = minting_tx.hash();
 
-                // Serialize and submit to consensus
-                let tx_bytes = bincode::serialize(minting_tx)
-                    .expect("Failed to serialize minting tx");
-                let tx_hash = minting_tx.hash();
+                    consensus.submit_minting_tx(tx_hash, minted_tx.pow_priority, tx_bytes);
 
-                consensus.submit_minting_tx(tx_hash, minted_tx.pow_priority, tx_bytes);
-
-                // Broadcast the minting tx so peers can validate the
-                // corresponding SCP consensus value when its hash appears in a
-                // nominate/ballot message. Without this, peers reject our SCP
-                // messages ("Transaction not in cache") and multi-node
-                // nomination never reaches quorum (issue #409).
-                if let Err(e) =
-                    NetworkDiscovery::broadcast_minting_tx(&mut swarm, discovery.stats_ref(), minting_tx)
-                {
-                    debug!("Failed to broadcast minting tx: {}", e);
+                    // Broadcast the minting tx so peers can validate the
+                    // corresponding SCP consensus value when its hash appears in a
+                    // nominate/ballot message. Without this, peers reject our SCP
+                    // messages ("Transaction not in cache") and multi-node
+                    // nomination never reaches quorum (issue #409).
+                    if let Err(e) =
+                        NetworkDiscovery::broadcast_minting_tx(&mut swarm, discovery.stats_ref(), minting_tx)
+                    {
+                        debug!("Failed to broadcast minting tx: {}", e);
+                    }
                 }
 
                 // Also check for pending transfer transactions in mempool

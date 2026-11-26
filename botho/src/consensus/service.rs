@@ -1584,13 +1584,22 @@ impl ConsensusService {
             .elapsed()
     }
 
+    fn proposed_mint(&self) -> Option<&ConsensusValue> {
+        self.proposed_values
+            .iter()
+            .find(|value| value.is_minting_tx)
+    }
+
+    /// Before nomination, competing local proofs can improve the proposal.
+    /// Once nominated, the slot reuses its pinned mint until decision.
+    pub(crate) fn accepts_local_mint(&self) -> bool {
+        self.externalized.is_none() && self.proposed_mint().is_none()
+    }
+
     /// Return the mint that peers need to validate our proposal for a stalled
     /// slot.
     pub fn stalled_proposed_mint(&self) -> Option<crate::block::MintingTx> {
-        let proposed = self
-            .proposed_values
-            .iter()
-            .find(|value| value.is_minting_tx)?;
+        let proposed = self.proposed_mint()?;
         // A proposal may wait for another nomination leader before this
         // node has any votes of its own. Peers still need the proposed mint.
         if self.externalized.is_some()
@@ -1604,10 +1613,7 @@ impl ConsensusService {
 
     /// Submit a minting transaction for consensus
     pub fn submit_minting_tx(&mut self, tx_hash: [u8; 32], pow_priority: u64, tx_data: Vec<u8>) {
-        // SCP advances before the run loop applies its decision. The local
-        // miner still works on the old tip during that gap; do not enqueue its
-        // candidates for the next slot. Peer payload registration stays open.
-        if self.externalized.is_some() {
+        if !self.accepts_local_mint() {
             return;
         }
         let value = ConsensusValue::from_minting_tx(tx_hash, pow_priority);
@@ -1933,22 +1939,13 @@ impl ConsensusService {
         // (validity is tip-agnostic and block-apply still enforces every
         // tip-relative rule). After externalize, all pending minting txs are
         // pruned (see `check_externalized`), so the next slot starts fresh.
-        let already_proposed_minting = self.proposed_values.iter().any(|v| v.is_minting_tx);
-        let minting_tx = if already_proposed_minting {
-            // Re-propose the exact minting value we already committed to this
-            // slot, if it is still known.
-            self.proposed_values
-                .iter()
-                .find(|v| v.is_minting_tx)
-                .cloned()
-        } else {
-            // Find the best (highest priority) minting tx to propose.
+        let minting_tx = self.proposed_mint().cloned().or_else(|| {
             self.pending_values
                 .iter()
                 .filter(|v| v.is_minting_tx)
                 .max_by_key(|v| v.priority)
                 .cloned()
-        };
+        });
 
         let Some(minting_tx) = minting_tx else {
             // Keep transfers queued while the miner prepares the next mint.
@@ -5548,12 +5545,20 @@ mod tests {
             owner.stalled_proposed_mint().is_none(),
             "healthy nomination"
         );
+        assert!(!owner.accepts_local_mint());
+        let pending = owner.pending_count();
         let later = intrinsic_valid_minting_tx(2, [0; 32], 1);
         owner.submit_minting_tx(
             later.hash(),
             later.pow_priority(),
             bincode::serialize(&later).unwrap(),
         );
+        assert_eq!(owner.pending_count(), pending);
+        assert!(owner.get_tx_data(&later.hash()).is_none());
+
+        // A peer can still supply a competing mint for the same slot.
+        owner.register_minting_tx(later.hash(), bincode::serialize(&later).unwrap());
+        assert!(owner.get_tx_data(&later.hash()).is_some());
         owner.last_externalized_at = Some(Instant::now() - Duration::from_secs(5));
         let retry = owner
             .stalled_proposed_mint()
@@ -5574,7 +5579,9 @@ mod tests {
         assert_eq!(decided.len(), 1);
         assert_eq!(decided[0].tx_hash, mint.hash());
         assert!(owner.stalled_proposed_mint().is_none());
+        assert!(!owner.accepts_local_mint());
         owner.advance_slot();
+        assert!(owner.accepts_local_mint());
         assert!(owner.stalled_proposed_mint().is_none());
     }
 
