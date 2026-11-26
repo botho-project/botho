@@ -3,7 +3,7 @@
 //! Consensus service managing SCP node and message handling.
 
 use super::{validation::TransactionValidator, value::ConsensusValue};
-use crate::ledger::ChainState;
+use crate::{ledger::ChainState, mempool::PendingTx};
 use bth_common::NodeID;
 use bth_consensus_scp::{
     ballot::Ballot,
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     fmt,
-    sync::{Arc, RwLock},
+    sync::{Arc, RwLock, Weak},
     time::{Duration, Instant},
 };
 use tracing::{debug, info, instrument, trace, warn, Span};
@@ -280,6 +280,9 @@ struct TxCacheEntry {
     /// Applied values may remain referenced by SCP. Reclaim their payload once
     /// those references disappear, including completed regular transfers.
     retired: bool,
+    /// An immutable, locally admitted source for these exact signed bytes.
+    /// The transaction ID alone does not identify its ring signature.
+    mempool_source: Weak<PendingTx>,
 }
 
 /// Recent block info for dynamic timing calculation
@@ -1536,12 +1539,43 @@ impl ConsensusService {
                     data: tx_data,
                     is_minting_tx: false,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }
 
         self.pending_values.insert(value);
         debug!(?value, "Transaction submitted for consensus");
+    }
+
+    /// Offer a ranked pool snapshot, serializing each admission only once while
+    /// its bytes stay in the consensus cache. A replacement or retired entry
+    /// takes the normal serialization path even when the ID is unchanged.
+    pub(crate) fn submit_mempool_transfers(&mut self, transfers: &[([u8; 32], Arc<PendingTx>)]) {
+        let mut state = self.shared_state.write().ok();
+        for (hash, pending) in transfers {
+            if let Some(state) = state.as_mut() {
+                let reusable = state.tx_cache.get(hash).is_some_and(|entry| {
+                    !entry.retired && entry.mempool_source.as_ptr() == Arc::as_ptr(pending)
+                });
+                if !reusable {
+                    state.tx_cache.insert(
+                        *hash,
+                        TxCacheEntry {
+                            data: bincode::serialize(&pending.tx)
+                                .expect("Failed to serialize transaction"),
+                            is_minting_tx: false,
+                            retired: false,
+                            mempool_source: Arc::downgrade(pending),
+                        },
+                    );
+                }
+            }
+            // Slot advancement may have cleared the nomination independently
+            // of the payload's lifetime. Always offer the current selection.
+            self.pending_values
+                .insert(ConsensusValue::from_transaction(*hash, pending.tx.fee));
+        }
     }
 
     fn time_since_externalization(&self) -> Duration {
@@ -1586,6 +1620,7 @@ impl ConsensusService {
                     data: tx_data,
                     is_minting_tx: true,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }
@@ -1609,6 +1644,7 @@ impl ConsensusService {
                 data: tx_data,
                 is_minting_tx: true,
                 retired: false,
+                mempool_source: Weak::new(),
             });
         }
     }
@@ -1633,6 +1669,7 @@ impl ConsensusService {
                 data: tx_data,
                 is_minting_tx: false,
                 retired: false,
+                mempool_source: Weak::new(),
             });
         }
     }
@@ -2805,6 +2842,51 @@ mod tests {
     };
     use bth_consensus_scp_types::test_utils::test_node_id;
     use bth_transaction_types::ClusterTagVector;
+
+    #[test]
+    fn handoff_reuses_only_the_live_admission_and_restores_a_cleared_nomination() {
+        let tx = transfer_with(7, MIN_TX_FEE, 1);
+        let hash = tx.hash();
+        let bytes = bincode::serialize(&tx).unwrap();
+        let value = ConsensusValue::from_transaction(hash, tx.fee);
+        let mut batch = [(hash, Arc::new(PendingTx::new(tx)))];
+        let mut svc = solo_service();
+        svc.register_transfer_tx(hash, bytes.clone());
+
+        svc.submit_mempool_transfers(&batch);
+        let first_buffer = svc.shared_state.read().unwrap().tx_cache[&hash]
+            .data
+            .as_ptr();
+        svc.pending_values.clear();
+        svc.submit_mempool_transfers(&batch);
+        assert!(svc.pending_values.contains(&value));
+        {
+            let state = svc.shared_state.read().unwrap();
+            let entry = &state.tx_cache[&hash];
+            assert_eq!(entry.data, bytes);
+            assert_eq!(entry.data.as_ptr(), first_buffer);
+        }
+
+        // Eviction and readmission can keep the ID but supply a new signed
+        // payload. Retaining only a weak reference leaves removal unimpeded.
+        let previous = Arc::downgrade(&batch[0].1);
+        batch[0].1 = Arc::new((*batch[0].1).clone());
+        assert!(previous.upgrade().is_none());
+        svc.submit_mempool_transfers(&batch);
+        {
+            let mut state = svc.shared_state.write().unwrap();
+            let entry = state.tx_cache.get_mut(&hash).unwrap();
+            assert_eq!(entry.mempool_source.as_ptr(), Arc::as_ptr(&batch[0].1));
+            assert_eq!(entry.data, bytes);
+            entry.retired = true;
+        }
+
+        svc.submit_mempool_transfers(&batch);
+        assert!(!svc.shared_state.read().unwrap().tx_cache[&hash].retired);
+        svc.shared_state.write().unwrap().tx_cache.remove(&hash);
+        svc.submit_mempool_transfers(&batch);
+        assert_eq!(svc.get_tx_data(&hash).unwrap(), bytes);
+    }
 
     #[test]
     fn mint_invariant_solo_waits_for_mint_without_losing_transfers() {
@@ -4236,6 +4318,7 @@ mod tests {
                     data: tx_bytes,
                     is_minting_tx: false,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }
@@ -7014,6 +7097,7 @@ mod tests {
                     data: tx_bytes,
                     is_minting_tx: false,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }
@@ -7216,6 +7300,7 @@ mod tests {
                     data: tx_bytes,
                     is_minting_tx: false,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }

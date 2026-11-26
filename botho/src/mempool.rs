@@ -28,7 +28,10 @@
 //! UTXOs. For fee validation (mempool), cluster wealth is computed from output
 //! tags.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use tracing::{debug, warn};
 
 use crate::{
@@ -497,7 +500,7 @@ pub struct MempoolFeeMetrics {
 /// Transaction mempool
 pub struct Mempool {
     /// Pending transactions by hash
-    txs: HashMap<[u8; 32], PendingTx>,
+    txs: HashMap<[u8; 32], Arc<PendingTx>>,
     /// Spent key images with timestamps (for double-spend prevention).
     /// Maps key image -> time when first seen.
     /// Key images are kept even after transaction eviction to prevent race
@@ -1077,7 +1080,7 @@ impl Mempool {
 
         // Add to mempool with cluster-adjusted fee density
         let pending = PendingTx::with_cluster_factor(tx, cluster_wealth, cluster_factor);
-        self.txs.insert(tx_hash, pending);
+        self.txs.insert(tx_hash, Arc::new(pending));
 
         debug!(
             "Added transaction {} to mempool",
@@ -1252,7 +1255,7 @@ impl Mempool {
             for input in pending.tx.inputs.clsag() {
                 self.spent_key_images.remove(&input.key_image);
             }
-            Some(pending.tx)
+            Some(Arc::unwrap_or_clone(pending).tx)
         } else {
             None
         }
@@ -1269,7 +1272,9 @@ impl Mempool {
     /// - Invalidated because key image was spent on-chain (via `remove_tx`)
     fn evict_tx(&mut self, tx_hash: &[u8; 32]) -> Option<Transaction> {
         // Remove from txs map but DO NOT remove from spent_key_images
-        self.txs.remove(tx_hash).map(|pending| pending.tx)
+        self.txs
+            .remove(tx_hash)
+            .map(|pending| Arc::unwrap_or_clone(pending).tx)
     }
 
     /// Get transactions for inclusion in a block (sorted by fee density).
@@ -1278,21 +1283,29 @@ impl Mempool {
     /// higher fees to achieve the same priority as smaller clusters.
     /// Formula: `density = fee / (size × cluster_factor)`
     pub fn get_transactions(&self, max_count: usize) -> Vec<Transaction> {
-        self.by_fee_density()
+        self.by_fee_density(max_count)
             .into_iter()
-            .take(max_count)
             .map(|(_, pending)| pending.tx.clone())
             .collect()
     }
 
-    fn by_fee_density(&self) -> Vec<(&[u8; 32], &PendingTx)> {
+    fn by_fee_density(&self, limit: usize) -> Vec<(&[u8; 32], &Arc<PendingTx>)> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let mut ranked: Vec<_> = self.txs.iter().collect();
-        ranked.sort_unstable_by(|(left_hash, left), (right_hash, right)| {
+        let order = |(left_hash, left): &(&[u8; 32], &Arc<PendingTx>),
+                     (right_hash, right): &(&[u8; 32], &Arc<PendingTx>)| {
             right
                 .fee_density
                 .cmp(&left.fee_density)
                 .then_with(|| left_hash.cmp(right_hash))
-        });
+        };
+        if ranked.len() > limit {
+            ranked.select_nth_unstable_by(limit, order);
+            ranked.truncate(limit);
+        }
+        ranked.sort_unstable_by(order);
         ranked
     }
 
@@ -1302,14 +1315,32 @@ impl Mempool {
         mint: &crate::block::MintingTx,
         slot_capacity: usize,
     ) -> Vec<Transaction> {
+        self.ranked_transfers_for_mint(mint, slot_capacity)
+            .into_iter()
+            .map(|(_, pending)| pending.tx.clone())
+            .collect()
+    }
+
+    /// Keep the selected entries alive while the producer releases the pool
+    /// lock.
+    pub(crate) fn ranked_transfers_for_mint(
+        &self,
+        mint: &crate::block::MintingTx,
+        slot_capacity: usize,
+    ) -> Vec<([u8; 32], Arc<PendingTx>)> {
         let transfer_slots = slot_capacity.saturating_sub(1);
-        let ranked = self.by_fee_density();
-        if ranked.len() > transfer_slots
-            && tracing::enabled!(target: "botho::consensus::fee_handoff", tracing::Level::TRACE)
-        {
-            // The full list is optional diagnostic evidence. Only selected
-            // transaction payloads are cloned, even for a full mempool.
-            let complete = ranked.len() <= 256;
+        let count = self.txs.len();
+        let trace = count > transfer_slots
+            && tracing::enabled!(target: "botho::consensus::fee_handoff", tracing::Level::TRACE);
+        let complete = count <= 256;
+        let ranked = self.by_fee_density(if trace && complete {
+            count
+        } else {
+            transfer_slots
+        });
+        if trace {
+            // The full list is optional diagnostic evidence. The producer takes references
+            // to selected entries, even for a full mempool.
             let rows: Vec<_> = if complete {
                 ranked
                     .iter()
@@ -1320,13 +1351,13 @@ impl Mempool {
             };
             tracing::trace!(target: "botho::consensus::fee_handoff",
                 height = mint.block_height, parent_hash = %hex::encode(mint.prev_block_hash),
-                mint = %hex::encode(mint.hash()), transfer_slots, pending = ranked.len(), complete,
+                mint = %hex::encode(mint.hash()), transfer_slots, pending = count, complete,
                 ranked = %serde_json::json!(rows), "Ranked mempool for mint");
         }
         ranked
             .into_iter()
             .take(transfer_slots)
-            .map(|(_, pending)| pending.tx.clone())
+            .map(|(hash, pending)| (*hash, Arc::clone(pending)))
             .collect()
     }
 
@@ -1336,9 +1367,8 @@ impl Mempool {
     /// Used by block builder to calculate lottery pool. `cluster_wealth` is
     /// u128 pico (#626 PR3).
     pub fn get_transactions_with_fees(&self, max_count: usize) -> Vec<(Transaction, u64, u128)> {
-        self.by_fee_density()
+        self.by_fee_density(max_count)
             .into_iter()
-            .take(max_count)
             .map(|(_, p)| (p.tx.clone(), p.tx.fee, p.cluster_wealth))
             .collect()
     }
@@ -2181,7 +2211,7 @@ mod tests {
         let mut mempool = Mempool::new();
         let tx = test_tx(MIN_TX_FEE, 1);
         let tx_hash = tx.hash();
-        mempool.txs.insert(tx_hash, PendingTx::new(tx));
+        mempool.txs.insert(tx_hash, Arc::new(PendingTx::new(tx)));
         assert_eq!(mempool.len(), 1);
 
         mempool.remove_invalid(&ledger);
@@ -2211,7 +2241,7 @@ mod tests {
             inputs: TxInputs::new(Vec::new()),
             ..test_tx(MIN_TX_FEE, 1)
         };
-        mempool.txs.insert(tx.hash(), PendingTx::new(tx));
+        mempool.txs.insert(tx.hash(), Arc::new(PendingTx::new(tx)));
         mempool.remove_invalid(&ledger);
         assert_eq!(
             mempool.len(),
@@ -2250,7 +2280,7 @@ mod tests {
 
         let tx = test_tx(MIN_TX_FEE, 0);
         let pending = PendingTx::new(tx);
-        mempool.txs.insert(tx_hash, pending);
+        mempool.txs.insert(tx_hash, Arc::new(pending));
 
         assert!(mempool.contains(&tx_hash));
     }
@@ -2262,7 +2292,7 @@ mod tests {
 
         let tx = test_tx(MIN_TX_FEE, 0);
         let pending = PendingTx::new(tx.clone());
-        mempool.txs.insert(tx_hash, pending);
+        mempool.txs.insert(tx_hash, Arc::new(pending));
 
         assert_eq!(mempool.len(), 1);
 
@@ -2286,7 +2316,7 @@ mod tests {
             // Include ties and make the stored density order differ from raw fee.
             entry.fee_density = 100 - i / 2;
             expected.push((std::cmp::Reverse(entry.fee_density), hash));
-            pool.txs.insert(hash, entry);
+            pool.txs.insert(hash, Arc::new(entry));
         }
         expected.sort_unstable();
         let mint = crate::block::Block::genesis().minting_tx;
@@ -2302,6 +2332,13 @@ mod tests {
                     .collect::<Vec<_>>()
             );
         }
+
+        let snapshot = pool.ranked_transfers_for_mint(&mint, 2);
+        let (hash, entry) = &snapshot[0];
+        assert!(Arc::ptr_eq(entry, pool.txs.get(hash).unwrap()));
+        let removed = pool.remove_tx(hash).unwrap();
+        assert_eq!(entry.tx.hash(), removed.hash());
+        assert!(!pool.contains(hash));
     }
 
     #[test]
@@ -2323,7 +2360,7 @@ mod tests {
             let tx = test_tx(*fee, i as u64);
             let tx_hash = tx.hash();
             let pending = PendingTx::new(tx);
-            mempool.txs.insert(tx_hash, pending);
+            mempool.txs.insert(tx_hash, Arc::new(pending));
         }
 
         assert_eq!(mempool.len(), 5);
@@ -2347,7 +2384,7 @@ mod tests {
             let tx = test_tx(*fee, i as u64);
             let tx_hash = tx.hash();
             let pending = PendingTx::new(tx);
-            mempool.txs.insert(tx_hash, pending);
+            mempool.txs.insert(tx_hash, Arc::new(pending));
         }
 
         assert_eq!(mempool.total_fees(), MIN_TX_FEE * 6);
@@ -2361,7 +2398,7 @@ mod tests {
         let tx_hash = tx.hash();
         let expected_fee = tx.fee;
         let pending = PendingTx::new(tx);
-        mempool.txs.insert(tx_hash, pending);
+        mempool.txs.insert(tx_hash, Arc::new(pending));
 
         let retrieved = mempool.get(&tx_hash);
         assert!(retrieved.is_some());
@@ -2397,8 +2434,12 @@ mod tests {
         let tx1_hash = tx1.hash();
         let tx2_hash = tx2.hash();
 
-        mempool.txs.insert(tx1_hash, PendingTx::new(tx1.clone()));
-        mempool.txs.insert(tx2_hash, PendingTx::new(tx2.clone()));
+        mempool
+            .txs
+            .insert(tx1_hash, Arc::new(PendingTx::new(tx1.clone())));
+        mempool
+            .txs
+            .insert(tx2_hash, Arc::new(PendingTx::new(tx2.clone())));
 
         assert_eq!(mempool.len(), 2);
 
@@ -2449,7 +2490,7 @@ mod tests {
             let mut mempool = shared.write().unwrap();
             let tx = test_tx(MIN_TX_FEE, 1);
             let tx_hash = tx.hash();
-            mempool.txs.insert(tx_hash, PendingTx::new(tx));
+            mempool.txs.insert(tx_hash, Arc::new(PendingTx::new(tx)));
         }
 
         {
@@ -3692,7 +3733,9 @@ mod tests {
 
         let mut mempool = Mempool::new();
         let tx_hash = tx.hash();
-        mempool.txs.insert(tx_hash, PendingTx::new(tx.clone()));
+        mempool
+            .txs
+            .insert(tx_hash, Arc::new(PendingTx::new(tx.clone())));
         mempool
             .spent_key_images
             .insert([7u8; 32], std::time::Instant::now());

@@ -2930,17 +2930,13 @@ async fn run_async_with_shutdown(
                 let (mut refeed_published, mut refeed_suppressed) = (0usize, 0usize);
                 let refeed_txs = if !apply_queue.is_busy() {
                     node.shared_mempool().read().map(|pool| {
-                        pool.transactions_for_mint(minting_tx, consensus_config.max_txs_per_slot)
+                        pool.ranked_transfers_for_mint(minting_tx, consensus_config.max_txs_per_slot)
                     }).unwrap_or_default()
                 } else {
                     Vec::new()
                 };
-                for tx in refeed_txs {
-                    let tx_hash = tx.hash();
-                    let tx_fee = tx.fee;
-                    let tx_bytes = bincode::serialize(&tx)
-                        .expect("Failed to serialize transaction");
-
+                consensus.submit_mempool_transfers(&refeed_txs);
+                for (tx_hash, pending) in refeed_txs {
                     // Broadcast to network so other nodes see it, subject to
                     // the per-tx backoff (#1547). This arm
                     // runs every 100 ms; ungated it re-published the same
@@ -2950,19 +2946,13 @@ async fn run_async_with_shutdown(
                         if let Err(e) = NetworkDiscovery::broadcast_transaction(
                             &mut swarm,
                             discovery.stats_ref(),
-                            &tx,
+                            &pending.tx,
                         ) {
                             debug!("Failed to broadcast transaction: {}", e);
                         }
                     } else {
                         refeed_suppressed += 1;
                     }
-
-                    // Submit to consensus for ordering. The fee is threaded
-                    // through as the deterministic consensus-value priority
-                    // (issue #449) so the same tx maps to the same value on
-                    // every node and SCP nomination converges.
-                    consensus.submit_transaction(tx_hash, tx_fee, tx_bytes);
                 }
                 // Log suppressed counts too, even when nothing went out, so
                 // the attribution check sees the backoff working (#1547).
