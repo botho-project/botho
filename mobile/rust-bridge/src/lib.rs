@@ -75,7 +75,7 @@ pub struct WalletAddress {
     pub view_public_key: String,
     /// Spend public key (hex)
     pub spend_public_key: String,
-    /// Display format (cad:...)
+    /// Full v2 receiving address.
     pub display: String,
 }
 
@@ -226,17 +226,21 @@ impl MobileWallet {
     /// The mnemonic is stored in secure memory and zeroized on lock.
     pub async fn unlock_with_mnemonic(&self, mnemonic: String) -> MobileResult<WalletAddress> {
         // Validate mnemonic
-        let _validated = bip39::Mnemonic::parse_normalized(&mnemonic)
+        let validated = bip39::Mnemonic::parse_normalized(&mnemonic)
             .map_err(|_| MobileWalletError::InvalidMnemonic)?;
 
         // Derive keys using botho-wallet
         let keys = botho_wallet::keys::WalletKeys::from_mnemonic(&mnemonic)
             .map_err(|_| MobileWalletError::InvalidMnemonic)?;
 
-        // Get public address. The `display` field uses the canonical testnet v2
-        // address format (`tbotho://2/<base58(view||spend||kem||dsa)>`) so it is
-        // directly parseable by the node for faucet requests and sends.
-        let addr = keys.public_address();
+        // Standalone mobile builds link the classical wallet. Attach its
+        // account-wide PQ keys before encoding the default subaddress.
+        let seed = Zeroizing::new(validated.to_seed(""));
+        let addr = keys
+            .account_key()
+            .clone()
+            .attach_pq_from_seed(&seed)
+            .default_subaddress();
         let view_bytes = addr.view_public_key().to_bytes();
         let spend_bytes = addr.spend_public_key().to_bytes();
         let address = WalletAddress {
@@ -592,27 +596,15 @@ impl MobileWallet {
             .map_err(|_| MobileWalletError::InvalidMnemonic)?;
         let account = keys.account_key();
 
-        // Derive the wallet's OWN ML-KEM-768 public key from its BIP39 seed
-        // using the node-identical derivation (`derive_pq_keys_from_seed`, via
-        // the shared wasm-signer core). The change output is a self-send
-        // encapsulated against this key so the sender can later recover its
-        // change under the 6.0.0 hybrid scheme (issue #978).
-        //
-        // Derived here from the seed (rather than via `WalletKeys`) so it is
-        // present even in the mobile crate's isolated build, where
-        // `botho-wallet`'s `pq` feature is off and `public_address()` carries no
-        // PQ keys. The seed-derived key is byte-identical to the one the node
-        // and browser derive for the same mnemonic.
+        // Use the receiving address published at unlock for hybrid change.
+        let recipient = parse_recipient(&address)?;
         let seed = bip39::Mnemonic::parse_normalized(&mnemonic)
             .map_err(|_| MobileWalletError::InvalidMnemonic)?
             .to_seed("");
-        let sender_pq = bth_wasm_signer::core::derive_pq_public_keys_from_seed(&hex::encode(seed))
-            .map_err(|message| MobileWalletError::InternalError { message })?;
-
         let signer = SignerKeys {
             spend_private_key: hex::encode(account.spend_private_key().to_bytes()),
             view_private_key: hex::encode(account.view_private_key().to_bytes()),
-            sender_kem_public_key: sender_pq.kem_public_key,
+            sender_kem_public_key: recipient.kem_public_key,
             // The BIP39 seed (hex) so the RECEIVE scan can derive the wallet's
             // ML-KEM secret and detect hybrid incoming payments + its own change
             // (issue #988). Same feature-independent seed the send path uses.
@@ -717,6 +709,34 @@ mod tests {
         assert_eq!(format_bth(1_000_000_000_000), "1.000000 BTH");
         assert_eq!(format_bth(10_000_000_000_000), "10.000000 BTH");
         assert_eq!(format_bth(1_500_000), "0.000001 BTH");
+    }
+
+    #[tokio::test]
+    async fn restore_matches_the_historical_canonical_receiving_address() {
+        use sha2::{Digest, Sha256};
+
+        // Canonical default address from upstream afca399a, also recorded in
+        // botho-wallet/tests/fixtures/historical-receive-outputs.json.
+        const ADDRESS_SHA256: &str =
+            "02866e58b9e490c36908877968a68de1668b65f0dbe40af7eee9b8c7b803bf48";
+        let phrase = [vec!["abandon"; 23], vec!["art"]].concat().join(" ");
+        let wallet = MobileWallet::new();
+        let restored = wallet.unlock_with_mnemonic(phrase).await.unwrap();
+        assert_eq!(
+            hex::encode(Sha256::digest(&restored.display)),
+            ADDRESS_SHA256
+        );
+        assert_eq!(
+            wallet.get_address().await.unwrap().display,
+            restored.display
+        );
+        let (address, network) = bth_address_codec::decode_address(&restored.display).unwrap();
+        assert_eq!(network, bth_address_codec::Network::Testnet);
+        let (signer, _) = wallet.signer_keys().await.unwrap();
+        assert_eq!(
+            signer.sender_kem_public_key,
+            hex::encode(address.kem_public_key())
+        );
     }
 
     /// Build a v2 address with dummy-but-correctly-sized PQ payloads.
