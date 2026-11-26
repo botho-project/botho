@@ -85,6 +85,16 @@ pub trait ScpSlot<V: Value>: Send {
     /// Propose values for this node to nominate.
     fn propose_values(&mut self, values: &BTreeSet<V>) -> Result<Option<Msg<V>>, String>;
 
+    /// Propose values and report whether this call admitted the entire supplied
+    /// set to local nomination. A slot without admission diagnostics can still
+    /// process proposals and leaves the flag false.
+    fn propose_values_with_admission(
+        &mut self,
+        values: &BTreeSet<V>,
+    ) -> Result<(Option<Msg<V>>, bool), String> {
+        self.propose_values(values).map(|message| (message, false))
+    }
+
     /// Handles an incoming message from a peer.
     fn handle_message(&mut self, msg: &Msg<V>) -> Result<Option<Msg<V>>, String>;
 
@@ -325,7 +335,11 @@ impl<V: Value, ValidationError: Display> ScpSlot<V> for Slot<V, ValidationError>
         msgs
     }
 
-    /// Propose values for this node to nominate.
+    fn propose_values(&mut self, values: &BTreeSet<V>) -> Result<Option<Msg<V>>, String> {
+        self.propose_values_with_admission(values)
+            .map(|(message, _)| message)
+    }
+
     #[instrument(
         name = "scp.propose_values",
         skip(self, values),
@@ -335,13 +349,16 @@ impl<V: Value, ValidationError: Display> ScpSlot<V> for Slot<V, ValidationError>
             value_count = values.len(),
         )
     )]
-    fn propose_values(&mut self, values: &BTreeSet<V>) -> Result<Option<Msg<V>>, String> {
+    fn propose_values_with_admission(
+        &mut self,
+        values: &BTreeSet<V>,
+    ) -> Result<(Option<Msg<V>>, bool), String> {
         // A nonempty Z may still be incomplete for the application combiner.
         // Until a ballot starts, accept the additional nominations needed to
         // form a composite value. Once it starts, keep the existing freeze.
         if !(self.phase == Phase::NominatePrepare && (self.Z.is_empty() || self.B.is_zero())) {
             trace!("Rejecting proposal: nomination complete and ballot started");
-            return Ok(self.out_msg());
+            return Ok((self.out_msg(), false));
         }
 
         // Omit any invalid values.
@@ -353,14 +370,15 @@ impl<V: Value, ValidationError: Display> ScpSlot<V> for Slot<V, ValidationError>
 
         if valid_values.is_empty() {
             trace!("No valid values to propose");
-            return Ok(None);
+            return Ok((None, false));
         }
 
         trace!(valid_count = valid_values.len(), "Proposing valid values");
+        let all_admitted = valid_values.len() == values.len();
         self.W.extend(valid_values);
         self.do_nominate_phase();
         self.do_ballot_protocol();
-        Ok(self.out_msg())
+        Ok((self.out_msg(), all_admitted))
     }
 
     /// Handle an incoming message from a peer.
@@ -2606,6 +2624,42 @@ mod nominate_protocol_tests {
         // (2,3,4,5) have accepted nominated (Y) it.
         slot.update_YZ();
         assert_eq!(slot.Z, HashSet::from_iter(["A", "B", "C", "D"]));
+    }
+
+    #[test_with_logger]
+    fn local_proposal_admission_requires_every_value_and_an_open_nomination(logger: Logger) {
+        let (local, _, _) = three_node_cycle();
+        let mut slot = Slot::<u32, TransactionValidationError>::new(
+            local.0,
+            local.1,
+            2,
+            Arc::new(|value| {
+                if *value == 9 {
+                    Err(TransactionValidationError)
+                } else {
+                    Ok(())
+                }
+            }),
+            Arc::new(trivial_combine_fn),
+            logger,
+        );
+        let (_, admitted) = slot.propose_values_with_admission(&btreeset! {1}).unwrap();
+        assert!(admitted);
+        let (_, admitted) = slot
+            .propose_values_with_admission(&btreeset! {2, 9})
+            .unwrap();
+        assert!(!admitted);
+        assert!(slot.W.contains(&2) || slot.X.contains(&2));
+        assert!(!slot.W.contains(&9) && !slot.X.contains(&9));
+        assert_eq!(
+            slot.propose_values_with_admission(&btreeset! {9}).unwrap(),
+            (None, false)
+        );
+        slot.Z.insert(1);
+        slot.B = Ballot::new(1, &[1]);
+        let (_, admitted) = slot.propose_values_with_admission(&btreeset! {3}).unwrap();
+        assert!(!admitted);
+        assert!(!slot.W.contains(&3) && !slot.X.contains(&3));
     }
 
     #[test_with_logger]

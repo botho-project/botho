@@ -1942,8 +1942,12 @@ impl ConsensusService {
             return;
         }
 
-        if self.proposal_verdicts.0 == slot {
-            if let Some(parent) = self.proposal_verdicts.1 {
+        let checked_parent = self
+            .proposal_verdicts
+            .1
+            .filter(|_| self.proposal_verdicts.0 == slot);
+        let trace_selection = || {
+            if let Some(parent) = checked_parent {
                 trace_proposal_selection(
                     slot,
                     parent,
@@ -1953,7 +1957,7 @@ impl ConsensusService {
                     &to_propose,
                 );
             }
-        }
+        };
         Span::current().record("value_count", to_propose.len());
 
         let slot = self.scp_node.current_slot_index();
@@ -1984,6 +1988,7 @@ impl ConsensusService {
             // (we only include the best one per block, others are discarded)
             self.pending_values.retain(|v| !v.is_minting_tx);
 
+            trace_selection();
             self.externalized = Some(values.clone());
             // Slot-stall clock (issue #653): record the externalization time
             // on the solo direct-externalize path too, so `slot_status` keeps
@@ -1997,16 +2002,21 @@ impl ConsensusService {
         }
 
         // Normal SCP path for multi-node consensus
-        match self.scp_node.propose_values(to_propose.clone()) {
-            Ok(Some(msg)) => {
-                trace!("Proposal accepted, broadcasting message");
+        match self
+            .scp_node
+            .propose_values_with_admission(to_propose.clone())
+        {
+            Ok((message, all_admitted)) => {
+                if all_admitted {
+                    trace_selection();
+                }
                 self.proposed_values.extend(to_propose);
-                self.queue_broadcast(msg);
-            }
-            Ok(None) => {
-                // No message to send (might be waiting for quorum)
-                trace!("Proposal queued, waiting for quorum");
-                self.proposed_values.extend(to_propose);
+                if let Some(msg) = message {
+                    trace!("Proposal accepted, broadcasting message");
+                    self.queue_broadcast(msg);
+                } else {
+                    trace!("Proposal queued, waiting for quorum");
+                }
             }
             Err(e) => {
                 warn!("Failed to propose values: {}", e);
@@ -2733,7 +2743,7 @@ fn trace_proposal_selection(
         eligible_transfers = count,
         complete,
         candidates = %serde_json::json!(candidates),
-        "Local proposal transfer selection"
+        "Accepted local proposal transfer selection"
     );
 }
 
@@ -3318,6 +3328,7 @@ mod tests {
             propose_contended(svc, &high, &lows, false)
         });
         assert_eq!(text.lines().count(), 1);
+        assert!(text.contains("Accepted local proposal transfer selection slot=1 "));
         let (fields, rows) = text.trim().split_once(" candidates=").unwrap();
         let mint = selected.iter().find(|v| v.is_minting_tx).unwrap();
         assert!(fields.contains(&format!(

@@ -52,6 +52,27 @@ pub struct Node<V: Value, ValidationError: Clone + Display> {
 }
 
 impl<V: Value, ValidationError: Clone + Display + 'static> Node<V, ValidationError> {
+    /// Propose locally and return the outgoing message and the slot's whole-set
+    /// admission result. A frozen nomination may return an earlier message.
+    pub fn propose_values_with_admission(
+        &mut self,
+        values: BTreeSet<V>,
+    ) -> Result<(Option<Msg<V>>, bool), String> {
+        if values.is_empty() {
+            log::error!(self.logger, "propose_values called with 0 values.");
+            return Ok((None, false));
+        }
+        let (message, all_admitted) = self.current_slot.propose_values_with_admission(&values)?;
+        if let Some(Msg {
+            topic: Topic::Externalize(payload),
+            ..
+        }) = &message
+        {
+            self.externalize(payload)?;
+        }
+        Ok((message, all_admitted))
+    }
+
     /// Creates a new Node.
     ///
     /// # Arguments
@@ -227,22 +248,9 @@ impl<V: Value, ValidationError: Clone + Display + 'static> ScpNode<V> for Node<V
         self.externalized_slots.clear();
     }
 
-    /// Propose values for this node to nominate.
     fn propose_values(&mut self, values: BTreeSet<V>) -> Result<Option<Msg<V>>, String> {
-        if values.is_empty() {
-            log::error!(self.logger, "propose_values called with 0 values.");
-            return Ok(None);
-        }
-
-        match self.current_slot.propose_values(&values)? {
-            None => Ok(None),
-            Some(msg) => {
-                if let Topic::Externalize(ext_payload) = &msg.topic {
-                    self.externalize(ext_payload)?;
-                }
-                Ok(Some(msg))
-            }
-        }
+        self.propose_values_with_admission(values)
+            .map(|(message, _)| message)
     }
 
     /// Handle an incoming message from the network.
@@ -520,7 +528,9 @@ mod tests {
 
         // Should call `propose_values` on the current slot.
         let mut slot = MockScpSlot::new();
-        slot.expect_propose_values().times(1).return_const(Ok(None)); // No outgoing Msg.
+        slot.expect_propose_values_with_admission()
+            .times(1)
+            .return_const(Ok((None, true))); // No outgoing Msg.
         node.current_slot = Box::new(slot);
 
         // Should not call anything on an externalized slot.
@@ -548,9 +558,9 @@ mod tests {
             }),
         );
         let mut slot = MockScpSlot::new();
-        slot.expect_propose_values()
+        slot.expect_propose_values_with_admission()
             .times(1)
-            .return_const(Ok(Some(msg.clone()))); //  Outgoing Msg, not an Externalize.
+            .return_const(Ok((Some(msg.clone()), true))); //  Outgoing Msg, not an Externalize.
         node.current_slot = Box::new(slot);
 
         let values = btreeset!["a", "b", "c"];
@@ -576,9 +586,9 @@ mod tests {
         );
 
         let mut slot = MockScpSlot::new();
-        slot.expect_propose_values()
+        slot.expect_propose_values_with_admission()
             .times(1)
-            .return_const(Ok(Some(msg.clone()))); //  Outgoing Msg, not an Externalize.
+            .return_const(Ok((Some(msg.clone()), true))); //  Outgoing Msg, not an Externalize.
         slot.expect_get_index().return_const(slot_index);
         node.current_slot = Box::new(slot);
 
