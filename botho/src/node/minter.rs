@@ -234,10 +234,6 @@ pub struct MinterHealth {
     active: Arc<AtomicBool>,
     /// The worker threads' cumulative hash counter (shared with [`Minter`]).
     total_hashes: Arc<AtomicU64>,
-    /// Test-only completed-hash observation: production publishes in batches
-    /// of 10,000, too coarse for the bounded expiry regression (#1958).
-    #[cfg(test)]
-    pub(crate) completed_hashes: Arc<AtomicU64>,
     /// When the miner started, for uptime/hashrate.
     start_time: Instant,
     /// `total_hashes` value observed at the last progress check.
@@ -274,8 +270,6 @@ impl MinterHealth {
         Self {
             active: Arc::new(AtomicBool::new(false)),
             total_hashes,
-            #[cfg(test)]
-            completed_hashes: Arc::new(AtomicU64::new(0)),
             start_time,
             last_observed_hashes: Arc::new(AtomicU64::new(0)),
             last_progress_secs: Arc::new(AtomicU64::new(0)),
@@ -612,8 +606,6 @@ impl Minter {
             let live_workers = self.live_workers.clone();
             let health = self.health.clone();
             let fast_dataset = self.fast_dataset.clone();
-            #[cfg(test)]
-            let completed_hashes = self.health.completed_hashes.clone();
 
             let handle = thread::spawn(move || {
                 // The exit guard fires on EVERY way this worker can terminate —
@@ -635,8 +627,6 @@ impl Minter {
                     current_work,
                     work_version,
                     fast_dataset,
-                    #[cfg(test)]
-                    completed_hashes,
                 );
             });
 
@@ -707,15 +697,11 @@ fn mint_loop(
     current_work: Arc<std::sync::RwLock<MintingWork>>,
     work_version: Arc<AtomicU64>,
     fast_dataset: Arc<Mutex<Option<FastDataset>>>,
-    #[cfg(test)] completed_hashes: Arc<AtomicU64>,
 ) {
     // Each thread starts at a different nonce to avoid overlap
     let mut nonce: u64 = (thread_id as u64) << 56;
-    let mut local_hashes: u64 = 0;
     let mut last_work_version = 0u64;
     let mut cached_work: Option<MintingWork> = None;
-
-    const BATCH_SIZE: u64 = 10000;
 
     // Minter keys (constant for this session) - bound into the PoW preimage.
     let minter_view_key = address.view_public_key().to_bytes();
@@ -835,8 +821,9 @@ fn mint_loop(
             &minter_spend_key,
         );
         let hash = hasher.hash(&preimage);
-        #[cfg(test)]
-        completed_hashes.fetch_add(1, Ordering::Relaxed);
+        // The stall timer observes this counter. Publish each completed hash
+        // even when a slow worker takes minutes to reach 10,000 attempts.
+        total_hashes.fetch_add(1, Ordering::Relaxed);
 
         // Check if hash meets difficulty target
         let hash_value = pow::pow_value(&hash);
@@ -906,18 +893,6 @@ fn mint_loop(
         }
 
         nonce = nonce.wrapping_add(1);
-        local_hashes += 1;
-
-        // Periodically update global counter
-        if local_hashes >= BATCH_SIZE {
-            total_hashes.fetch_add(local_hashes, Ordering::Relaxed);
-            local_hashes = 0;
-        }
-    }
-
-    // Flush remaining hashes
-    if local_hashes > 0 {
-        total_hashes.fetch_add(local_hashes, Ordering::Relaxed);
     }
 }
 
