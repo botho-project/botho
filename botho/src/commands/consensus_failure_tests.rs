@@ -98,6 +98,7 @@ struct Stopped {
     delivered: usize,
     queued_remaining: usize,
     cache_retained: bool,
+    fee_fullness: Vec<f64>,
 }
 
 impl FailureTestHooks {
@@ -190,6 +191,7 @@ impl FailureTestHooks {
                 .get_chain_state()
                 .unwrap()
                 .height,
+            fee_fullness: node.dynamic_fee_state().unwrap().recent_fullness,
             delivered: self.delivered,
             queued_remaining: self.queued.len(),
             cache_retained: self
@@ -855,6 +857,7 @@ fn gossip_apply_runs_off_loop_and_failure_is_non_terminal() {
 
     let stopped = stop_cleanly(harness);
     assert_eq!(stopped.ledger_height, 0);
+    assert!(stopped.fee_fullness.is_empty());
     assert_eq!(stopped.delivered, 0);
 }
 
@@ -927,6 +930,31 @@ fn sync_batch_apply_runs_off_loop_and_hooks_run_once_after_completion() {
 
     let stopped = stop_cleanly(harness);
     assert_eq!(stopped.ledger_height, 3);
+    // The three committed blocks each contribute once. Replaying the batch adds
+    // none.
+    assert_eq!(stopped.fee_fullness, [0.0; 3]);
+}
+
+#[test]
+fn sync_fee_samples_follow_the_committed_prefix() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut blocks = valid_chain(scratch.path(), 4);
+    blocks.remove(2); // Heights 1 and 2 can commit. Height 4 needs its missing parent.
+    let harness = spawn_harness_with(None, true);
+    harness
+        .network_blocks
+        .send(InjectedBlocks::Sync(libp2p::PeerId::random(), blocks))
+        .unwrap();
+    wait_for_sample(&harness, "partial sync batch never completed", |_| {
+        !harness.completions.lock().unwrap().is_empty()
+    });
+
+    let completion = harness.completions.lock().unwrap()[0];
+    assert!(completion.failed);
+    assert_eq!(completion.committed, 2);
+    let stopped = stop_cleanly(harness);
+    assert_eq!(stopped.ledger_height, 2);
+    assert_eq!(stopped.fee_fullness, [0.0; 2]);
 }
 
 /// #1566 / #421: our own decision for height 1, queued behind a gossiped
@@ -978,6 +1006,7 @@ fn consensus_job_behind_same_height_gossip_is_benign_duplicate_and_advances_once
     assert_eq!(stopped.initial_slot, slot_before);
     assert_eq!(stopped.final_slot, stopped.initial_slot + 1);
     assert_eq!(stopped.ledger_height, 1);
+    assert_eq!(stopped.fee_fullness, [0.0]);
 }
 
 // ---- #1583: a decision above tip + 1 is parked, not terminal ----
@@ -1090,6 +1119,9 @@ fn exercise_parked_fill(fill: impl FnOnce(Block) -> InjectedBlocks) {
     assert_eq!(stopped.initial_slot, slot);
     assert_eq!(stopped.final_slot, slot + 1, "advance_slot ran once");
     assert_eq!(stopped.ledger_height, 2, "the parked decision committed");
+    // The network parent and the locally externalized child both inform the relay
+    // fee.
+    assert_eq!(stopped.fee_fullness, [0.0; 2]);
 }
 
 #[test]
