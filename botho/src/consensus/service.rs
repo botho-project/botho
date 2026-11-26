@@ -1948,6 +1948,20 @@ impl ConsensusService {
             .filter(|_| self.proposal_verdicts.0 == slot);
         let trace_selection = || {
             if let Some(parent) = checked_parent {
+                if tracing::enabled!(target: "botho::consensus::fee_handoff", tracing::Level::TRACE)
+                {
+                    use sha2::{Digest, Sha256};
+                    // The set is in ascending hash order. The digest binds the
+                    // accepted transfers to the recorded mint and proposal parent.
+                    let mut digest = Sha256::new();
+                    for value in to_propose.iter().filter(|v| !v.is_minting_tx) {
+                        digest.update(value.tx_hash);
+                    }
+                    trace!(target: "botho::consensus::fee_handoff", slot, parent_height = parent.height,
+                        parent_hash = %hex::encode(parent.hash), mint = %hex::encode(minting_tx.tx_hash),
+                        transfers = to_propose.len() - 1, digest = %hex::encode(digest.finalize()),
+                        "Admitted proposal transfer digest");
+                }
                 trace_proposal_selection(
                     slot,
                     parent,

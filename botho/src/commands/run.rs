@@ -2929,7 +2929,9 @@ async fn run_async_with_shutdown(
                 let refeed_now = Instant::now();
                 let (mut refeed_published, mut refeed_suppressed) = (0usize, 0usize);
                 let refeed_txs = if !apply_queue.is_busy() {
-                    node.get_pending_transactions(10)
+                    node.shared_mempool().read().map(|pool| {
+                        pool.transactions_for_mint(minting_tx, consensus_config.max_txs_per_slot)
+                    }).unwrap_or_default()
                 } else {
                     Vec::new()
                 };

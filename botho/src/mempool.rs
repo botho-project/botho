@@ -1278,14 +1278,55 @@ impl Mempool {
     /// higher fees to achieve the same priority as smaller clusters.
     /// Formula: `density = fee / (size × cluster_factor)`
     pub fn get_transactions(&self, max_count: usize) -> Vec<Transaction> {
-        let mut txs: Vec<_> = self.txs.values().collect();
-
-        // Sort by fee density (highest first) - accounts for cluster factor
-        txs.sort_by(|a, b| b.fee_density.cmp(&a.fee_density));
-
-        txs.into_iter()
+        self.by_fee_density()
+            .into_iter()
             .take(max_count)
-            .map(|p| p.tx.clone())
+            .map(|(_, pending)| pending.tx.clone())
+            .collect()
+    }
+
+    fn by_fee_density(&self) -> Vec<(&[u8; 32], &PendingTx)> {
+        let mut ranked: Vec<_> = self.txs.iter().collect();
+        ranked.sort_unstable_by(|(left_hash, left), (right_hash, right)| {
+            right
+                .fee_density
+                .cmp(&left.fee_density)
+                .then_with(|| left_hash.cmp(right_hash))
+        });
+        ranked
+    }
+
+    /// Fill the transfer positions left by the one mint in a proposal.
+    pub fn transactions_for_mint(
+        &self,
+        mint: &crate::block::MintingTx,
+        slot_capacity: usize,
+    ) -> Vec<Transaction> {
+        let transfer_slots = slot_capacity.saturating_sub(1);
+        let ranked = self.by_fee_density();
+        if ranked.len() > transfer_slots
+            && tracing::enabled!(target: "botho::consensus::fee_handoff", tracing::Level::TRACE)
+        {
+            // The full list is optional diagnostic evidence. Only selected
+            // transaction payloads are cloned, even for a full mempool.
+            let complete = ranked.len() <= 256;
+            let rows: Vec<_> = if complete {
+                ranked
+                    .iter()
+                    .map(|(hash, pending)| (hex::encode(hash), pending.tx.fee, pending.fee_density))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            tracing::trace!(target: "botho::consensus::fee_handoff",
+                height = mint.block_height, parent_hash = %hex::encode(mint.prev_block_hash),
+                mint = %hex::encode(mint.hash()), transfer_slots, pending = ranked.len(), complete,
+                ranked = %serde_json::json!(rows), "Ranked mempool for mint");
+        }
+        ranked
+            .into_iter()
+            .take(transfer_slots)
+            .map(|(_, pending)| pending.tx.clone())
             .collect()
     }
 
@@ -1295,14 +1336,10 @@ impl Mempool {
     /// Used by block builder to calculate lottery pool. `cluster_wealth` is
     /// u128 pico (#626 PR3).
     pub fn get_transactions_with_fees(&self, max_count: usize) -> Vec<(Transaction, u64, u128)> {
-        let mut txs: Vec<_> = self.txs.values().collect();
-
-        // Sort by fee density (highest first)
-        txs.sort_by(|a, b| b.fee_density.cmp(&a.fee_density));
-
-        txs.into_iter()
+        self.by_fee_density()
+            .into_iter()
             .take(max_count)
-            .map(|p| (p.tx.clone(), p.tx.fee, p.cluster_wealth))
+            .map(|(_, p)| (p.tx.clone(), p.tx.fee, p.cluster_wealth))
             .collect()
     }
 
@@ -2236,6 +2273,35 @@ mod tests {
         // Removing again should return None
         let removed_again = mempool.remove_tx(&tx_hash);
         assert!(removed_again.is_none());
+    }
+
+    #[test]
+    fn mint_fills_configured_slots_in_density_order() {
+        let mut pool = Mempool::new();
+        let mut expected = Vec::new();
+        for i in 0..180u64 {
+            let tx = test_tx(MIN_TX_FEE + i, i);
+            let hash = tx.hash();
+            let mut entry = PendingTx::new(tx);
+            // Include ties and make the stored density order differ from raw fee.
+            entry.fee_density = 100 - i / 2;
+            expected.push((std::cmp::Reverse(entry.fee_density), hash));
+            pool.txs.insert(hash, entry);
+        }
+        expected.sort_unstable();
+        let mint = crate::block::Block::genesis().minting_tx;
+        let default_capacity = crate::consensus::ConsensusConfig::default().max_txs_per_slot;
+        for capacity in [0, 1, 7, default_capacity, 256] {
+            let offered = pool.transactions_for_mint(&mint, capacity);
+            assert_eq!(
+                offered.iter().map(Transaction::hash).collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .take(capacity.saturating_sub(1))
+                    .map(|(_, h)| *h)
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
