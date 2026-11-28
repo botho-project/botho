@@ -1797,8 +1797,9 @@ impl ConsensusService {
 
         // Try to propose values if we have pending ones
         if !self.pending_values.is_empty() && self.last_slot_attempt.elapsed() >= slot_duration {
-            self.propose_pending_values();
+            // Start the interval here so validation time counts toward the cadence.
             self.last_slot_attempt = Instant::now();
+            self.propose_pending_values();
         }
 
         // Check if slot externalized
@@ -3866,6 +3867,28 @@ mod tests {
             ConsensusConfig::fixed_timing(1),
             ChainState::default(),
         )
+    }
+
+    #[test]
+    fn proposal_interval_starts_before_proposal_work() {
+        let mut svc = solo_service();
+        let interval = Duration::from_secs(60);
+        svc.config.slot_duration = interval;
+        submit_mint(&mut svc);
+        svc.last_slot_attempt = Instant::now();
+
+        svc.tick();
+        assert!(svc.externalized.is_none(), "the interval has not elapsed");
+
+        svc.last_slot_attempt = Instant::now() - interval;
+        svc.tick();
+        let decision = svc
+            .last_externalized_at
+            .expect("the due attempt closed the slot");
+        assert!(
+            svc.last_slot_attempt <= decision,
+            "proposal work must count toward the interval between attempts"
+        );
     }
 
     #[test]
