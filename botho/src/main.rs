@@ -171,7 +171,7 @@ enum SnapshotAction {
         verify_hash: Option<String>,
     },
 
-    /// Show snapshot metadata and verify its integrity (exits nonzero on failure)
+    /// Show snapshot metadata and return an error if verification fails
     Info {
         /// Snapshot file path
         file: String,
