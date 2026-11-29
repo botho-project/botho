@@ -295,7 +295,7 @@ async fn rpc_result(
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let mut response: serde_json::Value = client
+    let response = client
         .post(endpoint)
         .json(&serde_json::json!({
             "jsonrpc": "2.0",
@@ -304,10 +304,13 @@ async fn rpc_result(
             "id": 1
         }))
         .send()
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
+    anyhow::ensure!(
+        response.status().is_success(),
+        "HTTP {} from {method}",
+        response.status()
+    );
+    let mut response: serde_json::Value = response.json().await?;
     anyhow::ensure!(
         response.get("error").is_none_or(serde_json::Value::is_null)
             && !response["result"].is_null(),
@@ -456,4 +459,89 @@ fn show_status(config: &ScannerConfig) -> Result<()> {
     let state = SyncState::load(&config.state_file)?;
     println!("{}", state.summary());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    // Serve exactly the scripted methods. An output request to a rejected
+    // candidate, or a missing genesis request on the selected one, fails.
+    async fn endpoint(script: Vec<(&'static str, Value)>) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            for (method, result) in script {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut length = None;
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((key, value)) = line.split_once(':') {
+                        if key.eq_ignore_ascii_case("content-length") {
+                            length = Some(value.trim().parse::<usize>().unwrap());
+                        }
+                    }
+                }
+                let mut body = vec![0; length.unwrap()];
+                reader.read_exact(&mut body).await.unwrap();
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(request["method"], method);
+                if method == "getBlockByHeight" {
+                    assert_eq!(request["params"], json!({"height": 0}));
+                }
+                let reply =
+                    json!({"jsonrpc":"2.0", "id":request["id"], "result":result}).to_string();
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+                reader
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        (format!("http://{address}/rpc"), task)
+    }
+
+    #[tokio::test]
+    async fn scanner_skips_wrong_genesis_before_selecting_a_tip() {
+        let network = Network::Mainnet;
+        let status = json!({"network":network.chain_id(),"chainHeight":12});
+        let (bad, bad_requests) = endpoint(vec![
+            ("node_getStatus", status.clone()),
+            (
+                "getBlockByHeight",
+                json!({"height":0, "hash":Network::Testnet.genesis_hash()}),
+            ),
+        ])
+        .await;
+        let (good, good_requests) = endpoint(vec![
+            ("node_getStatus", status),
+            (
+                "getBlockByHeight",
+                json!({"height":0, "hash":network.genesis_hash()}),
+            ),
+        ])
+        .await;
+        let endpoints = [bad, good];
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let (url, height) = verified_endpoint(&reqwest::Client::new(), &endpoints, network)
+                .await
+                .unwrap();
+            assert_eq!((url, height), (endpoints[1].as_str(), 12));
+            bad_requests.await.unwrap();
+            good_requests.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
 }
