@@ -8,7 +8,7 @@ use crate::{
     transaction::format_amount,
 };
 
-use crate::transaction::sync_wallet;
+use crate::transaction::wallet_balance_snapshot;
 
 use super::{decrypt_wallet_with_rate_limiting, print_error, print_success};
 
@@ -43,12 +43,12 @@ pub async fn run(wallet_path: &Path, detailed: bool) -> Result<()> {
 
     #[cfg(feature = "pq")]
     {
-        display_balance_pq(&mut rpc, &keys, &wallet, detailed).await
+        display_balance_pq(&mut rpc, &keys, detailed).await
     }
 
     #[cfg(not(feature = "pq"))]
     {
-        display_balance_classical(&mut rpc, &keys, &wallet, detailed).await
+        display_balance_classical(&mut rpc, &keys, detailed).await
     }
 }
 
@@ -57,10 +57,9 @@ pub async fn run(wallet_path: &Path, detailed: bool) -> Result<()> {
 async fn display_balance_classical(
     rpc: &mut RpcPool,
     keys: &WalletKeys,
-    wallet: &EncryptedWallet,
     detailed: bool,
 ) -> Result<()> {
-    let (utxos, height) = sync_wallet(rpc, keys, wallet.sync_height).await?;
+    let (utxos, height) = wallet_balance_snapshot(rpc, keys).await?;
 
     // Calculate balance
     let total: u64 = utxos.iter().map(|u| u.amount).sum();
@@ -88,17 +87,12 @@ async fn display_balance_classical(
 
 /// Display balance with hybrid (quantum-safe) UTXO scanning.
 ///
-/// Since issue #970 there is a single scan path: `sync_wallet` detects both
+/// Since issue #970 there is a single scan path: the scanner detects both
 /// classical and hybrid (ML-KEM) outputs. Hybrid UTXOs are those carrying a KEM
 /// ciphertext; the breakdown below classifies discovered UTXOs on that field.
 #[cfg(feature = "pq")]
-async fn display_balance_pq(
-    rpc: &mut RpcPool,
-    keys: &WalletKeys,
-    wallet: &EncryptedWallet,
-    detailed: bool,
-) -> Result<()> {
-    let (utxos, height) = sync_wallet(rpc, keys, wallet.sync_height).await?;
+async fn display_balance_pq(rpc: &mut RpcPool, keys: &WalletKeys, detailed: bool) -> Result<()> {
+    let (utxos, height) = wallet_balance_snapshot(rpc, keys).await?;
 
     // Classify on the unified scan result: KEM ciphertext present => hybrid.
     let (pq_utxos, classical_utxos): (Vec<_>, Vec<_>) =

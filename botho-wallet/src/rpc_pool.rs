@@ -438,6 +438,71 @@ impl RpcPool {
         Ok(blocks)
     }
 
+    /// Older nodes only expose a per-wallet image lookup. Never send the
+    /// wallet's image set to a dynamically discovered remote peer or
+    /// through failover.
+    pub(crate) async fn wallet_spend_status(
+        &self,
+        images: &[String],
+        tip: &ChainInfo,
+    ) -> Result<Vec<bool>> {
+        let local;
+        let client = if let Some(endpoint) = &self.pinned {
+            anyhow::ensure!(endpoint.verified, "Pinned endpoint requires successful network verification");
+            &endpoint.client
+        } else {
+            let addr = self
+                .clients
+                .keys()
+                .find(|addr| addr.ip().is_loopback())
+                .ok_or_else(|| {
+                    anyhow!("Wallet spend data unavailable. Use an upgraded node or a local node.")
+                })?;
+            // A redirect from a loopback endpoint must not forward the query to another
+            // host.
+            local = RpcClient::pinned(&format!("http://{addr}"))?;
+            &local
+        };
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Status {
+            key_image: String,
+            spent: bool,
+            pending: bool,
+            error: Option<String>,
+        }
+        let verify_anchor = || async {
+            let (block, _) = client
+                .call::<Value>("getBlockByHeight", json!({"height":tip.height}))
+                .await?;
+            anyhow::ensure!(
+                block["hash"].as_str() == Some(tip.tip_hash.as_str()),
+                "Wallet scan tip changed"
+            );
+            Ok::<_, anyhow::Error>(())
+        };
+        verify_anchor().await?;
+        let mut spent = Vec::with_capacity(images.len());
+        for chunk in images.chunks(128) {
+            let (rows, _) = client
+                .call::<Vec<Status>>("chain_areKeyImagesSpent", json!({"keyImages":chunk}))
+                .await?;
+            anyhow::ensure!(
+                rows.len() == chunk.len(),
+                "Incomplete wallet spend response"
+            );
+            for (row, image) in rows.into_iter().zip(chunk) {
+                anyhow::ensure!(
+                    row.error.is_none() && row.key_image == *image,
+                    "Invalid wallet spend response"
+                );
+                spent.push(row.spent || row.pending);
+            }
+        }
+        verify_anchor().await?;
+        Ok(spent)
+    }
+
     /// Submit a signed transaction
     pub async fn submit_transaction(&mut self, tx_hex: &str) -> Result<String> {
         let result: SubmitTxResult = self.call("tx_submit", json!({ "tx_hex": tx_hex })).await?;
@@ -1138,19 +1203,10 @@ mod tests {
             .is_err());
     }
 
-    /// A loopback node that caps `chain_getOutputs` at `cap` blocks and has
-    /// blocks `0..=tip`, one output each (`txHash` = the height). Serves
-    /// `node_getStatus` too, so `connect_endpoint` works. Counts the
-    /// `chain_getOutputs` calls it answered.
-    async fn capped_outputs_node(
-        tip: u64,
-        cap: u64,
-    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    async fn rpc_fixture(reply: impl Fn(&Value) -> Value + Send + 'static) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counter = calls.clone();
         tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
@@ -1180,41 +1236,133 @@ mod tests {
                 };
                 let Some(body) = body else { continue };
                 let request: Value = serde_json::from_str(&body).unwrap();
-                let result = match request["method"].as_str().unwrap() {
-                    "node_getStatus" => json!({
-                        "version":"fixture", "network":"botho-testnet", "uptimeSeconds":0,
-                        "syncStatus":"synced", "chainHeight":tip, "tipHash":"00",
-                        "peerCount":0,"mempoolSize":0,"mintingActive":false
-                    }),
-                    "getBlockByHeight" => {
-                        json!({"height":0, "hash":Network::Testnet.genesis_hash()})
-                    }
-                    "chain_getOutputs" => {
-                        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        let start = request["params"]["start_height"].as_u64().unwrap();
-                        let end = request["params"]["end_height"].as_u64().unwrap();
-                        let end = end.min(start.saturating_add(cap - 1));
-                        let blocks: Vec<Value> = (start..=end)
-                            .take_while(|h| *h <= tip)
-                            .map(|h| {
-                                json!({"height": h, "outputs": [{
-                                    "txHash": format!("{h:064x}"), "outputIndex": 0,
-                                    "targetKey": "aa", "publicKey": "bb",
-                                    "amountCommitment": "0100000000000000", "clusterTags": [],
-                                }]})
-                            })
-                            .collect();
-                        json!(blocks)
-                    }
-                    other => panic!("unexpected method {other}"),
-                };
+                let result = reply(&request);
                 let body =
                     json!({"jsonrpc":"2.0","id":request["id"].clone(),"result":result}).to_string();
                 let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                 stream.write_all(response.as_bytes()).await.unwrap();
             }
         });
-        (format!("http://{addr}/rpc"), calls)
+        format!("http://{addr}/rpc")
+    }
+
+    /// A loopback node that caps `chain_getOutputs` at `cap` blocks and has
+    /// blocks `0..=tip`, one output each (`txHash` = the height). Serves
+    /// `node_getStatus` too, so `connect_endpoint` works. Counts the
+    /// `chain_getOutputs` calls it answered.
+    async fn capped_outputs_node(
+        tip: u64,
+        cap: u64,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let url = rpc_fixture(move |request| match request["method"].as_str().unwrap() {
+            "node_getStatus" => json!({
+                "version":"fixture", "network":"botho-testnet", "uptimeSeconds":0,
+                "syncStatus":"synced", "chainHeight":tip, "tipHash":"00",
+                "peerCount":0,"mempoolSize":0,"mintingActive":false
+            }),
+            "getBlockByHeight" => json!({"height": 0, "hash": Network::Testnet.genesis_hash()}),
+            "chain_getOutputs" => {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let start = request["params"]["start_height"].as_u64().unwrap();
+                let end = request["params"]["end_height"].as_u64().unwrap();
+                let end = end.min(start.saturating_add(cap - 1));
+                let blocks: Vec<Value> = (start..=end)
+                    .take_while(|h| *h <= tip)
+                    .map(|h| {
+                        json!({"height": h, "outputs": [{
+                            "txHash": format!("{h:064x}"), "outputIndex": 0,
+                            "targetKey": "aa", "publicKey": "bb",
+                            "amountCommitment": "0100000000000000", "clusterTags": [],
+                        }]})
+                    })
+                    .collect();
+                json!(blocks)
+            }
+            other => panic!("unexpected method {other}"),
+        })
+        .await;
+        (url, calls)
+    }
+
+    #[tokio::test]
+    async fn full_balance_scan_removes_confirmed_and_pending_spends_across_pages() {
+        use crate::{
+            keys::WalletKeys,
+            lottery_fixtures::ordinary_row,
+            transaction::{wallet_balance_snapshot, WalletScanner},
+        };
+        use bth_crypto_ring_signature::KeyImage;
+        use bth_transaction_clsag::TxOutput as SignedOutput;
+        let keys = WalletKeys::generate().unwrap();
+        let rows: Vec<_> = (1..=3u8)
+            .map(|n| {
+                ordinary_row(
+                    &SignedOutput::new(n as u64, &keys.public_address()),
+                    [n; 32],
+                    0,
+                )
+            })
+            .collect();
+        let block: BlockOutputs =
+            serde_json::from_value(json!({"height":99,"outputs":rows})).unwrap();
+        let images: Vec<_> = WalletScanner::new(&keys)
+            .scan_outputs(&[block])
+            .iter()
+            .map(|o| hex::encode(KeyImage::from(&o.recover_spend_key(&keys).unwrap()).as_bytes()))
+            .collect();
+        assert_eq!(images.len(), 3);
+        let url=rpc_fixture(move |req| {
+            let params=&req["params"];
+            match req["method"].as_str().unwrap() {
+                "node_getStatus"=>json!({"version":"fixture","network":"botho-testnet","uptimeSeconds":0,
+                    "syncStatus":"synced","chainHeight":100,"tipHash":"tip","peerCount":0,"mempoolSize":1,"mintingActive":false}),
+                "getChainInfo"=>json!({"height":100,"tipHash":"tip","difficulty":1,"totalMined":"0","mempoolSize":1,"mempoolFees":0}),
+                "chain_getOutputs"=>{
+                    assert_eq!(params["includeSpendImages"],true);
+                    let start=params["start_height"].as_u64().unwrap();
+                    let end=params["end_height"].as_u64().unwrap();
+                    assert!((start,end)==(0,99) || (start,end)==(100,100));
+                    json!((start..=end).map(|h|json!({"height":h,
+                        "outputs":if h==99 {rows.clone()}else{vec![]},
+                        "spentKeyImages":if h==100 {vec![images[0].clone()]}else{vec![]}
+                    })).collect::<Vec<_>>())
+                }
+                "getMempoolInfo"=>{assert_eq!(params["includeSpendImages"],true);json!({"pendingKeyImages":[images[1]]})}
+                "getBlockByHeight" if params["height"] == 0 => json!({"height":0, "hash":Network::Testnet.genesis_hash()}),
+                "getBlockByHeight"=>{assert_eq!(params["height"],100);json!({"hash":"tip"})}
+                method=>panic!("unexpected snapshot request: {method}"),
+            }
+        }).await;
+        let mut rpc = RpcPool::connect_endpoint(&url, "botho-testnet")
+            .await
+            .unwrap();
+        let (utxos, height) = wallet_balance_snapshot(&mut rpc, &keys).await.unwrap();
+        assert_eq!(height, 100);
+        assert_eq!(utxos.iter().map(|u| u.amount).collect::<Vec<_>>(), vec![3]);
+    }
+
+    #[tokio::test]
+    async fn legacy_wallet_images_require_pinned_or_loopback_client() {
+        let mut pool = RpcPool::new(NodeDiscovery::new());
+        let addr = "192.0.2.1:8545".parse().unwrap();
+        pool.clients.insert(addr, RpcClient::new(addr));
+        let tip = ChainInfo {
+            height: 1,
+            tip_hash: "test-tip".into(),
+            difficulty: 1,
+            total_mined: "0".into(),
+            mempool_size: 0,
+            mempool_fees: 0,
+        };
+        let err = pool
+            .wallet_spend_status(&["00".repeat(32)], &tip)
+            .await
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Use an upgraded node or a local node"));
     }
 
     #[test]
