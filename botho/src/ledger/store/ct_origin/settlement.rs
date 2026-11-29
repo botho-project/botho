@@ -25,6 +25,7 @@ const VERSION: u32 = 0x43540101;
 const MAX_BLOCK: usize = 20 * 1024 * 1024;
 const MAX_NATIVE_BLOCK: usize = 16 * 1024 * 1024; // Native ledger decoder limit.
 const MAX_TX: usize = 102400;
+mod pool;
 mod wire;
 pub use wire::CandidateBlock;
 use wire::{append_blob, blob, uint};
@@ -92,6 +93,7 @@ pub(super) fn stored_commitment(
 }
 
 struct Batch {
+    work: pool::ProofWork,
     bytes: Vec<u8>,
     images: BTreeSet<Hash>,
     targets: BTreeSet<Hash>,
@@ -364,38 +366,53 @@ impl ConfidentialLedger {
         verify_settled_transfer(anchor, &records, raw).map_err(|s| anyhow!(s))
     }
     fn batch(&self, txn: &RoTxn<'_>, block: &Block, txs: &[Vec<u8>]) -> Result<Batch> {
+        let images = block
+            .transactions
+            .iter()
+            .flat_map(|t| t.key_images())
+            .collect();
+        self.batch_at(
+            txn,
+            block.header.prev_block_hash,
+            block.height(),
+            &images,
+            txs,
+        )
+    }
+    fn batch_at(
+        &self,
+        txn: &RoTxn<'_>,
+        parent: Hash,
+        height: u64,
+        native_images: &BTreeSet<Hash>,
+        txs: &[Vec<u8>],
+    ) -> Result<Batch> {
         let l = &self.inner;
-        let p = l.ct_parent(txn, block.header.prev_block_hash)?;
+        let p = l.ct_parent(txn, parent)?;
         ensure!(
-            p.block.height().checked_add(1) == Some(block.height()),
+            p.block.height().checked_add(1) == Some(height),
             "wrong candidate height"
         );
         let view = l.production_view(txn);
         let mut result = Batch {
+            work: pool::ProofWork::default(),
             bytes: (txs.len() as u32).to_le_bytes().to_vec(),
             images: BTreeSet::new(),
             targets: BTreeSet::new(),
             ids: Vec::new(),
             fees: 0,
         };
-        let native_images: BTreeSet<_> = block
-            .transactions
-            .iter()
-            .flat_map(|t| t.key_images())
-            .collect();
-        let mut gates = 0;
-        let mut constraints = 0;
-        let mut rings = 0;
         let mut positions = BTreeMap::new();
         for raw in txs {
             let checked = self.verify(txn, &p, raw, &mut positions)?;
-            gates += checked.multipliers;
-            constraints += checked.constraints;
-            rings += 20 * checked.key_images.len();
-            ensure!(
-                gates <= 1_048_576 && constraints <= 4_194_304 && rings <= 5120,
-                "confidential block proof budget exceeded"
-            );
+            result.work = result
+                .work
+                .add(pool::ProofWork {
+                    gates: checked.multipliers,
+                    constraints: checked.constraints,
+                    rings: 20 * checked.key_images.len(),
+                })
+                .context("confidential block proof budget exceeded")?;
             result.fees = result
                 .fees
                 .checked_add(checked.fee)
@@ -624,6 +641,7 @@ impl ConfidentialLedger {
             "certificate differs from proposed block"
         );
         let hash = self.stage(candidate, &mut w)?;
+        self.clear_pool(&mut w)?;
         for id in self.pending_ids_in(&w)? {
             l.meta_db.delete(&mut w, &pending_key(&id))?;
         }

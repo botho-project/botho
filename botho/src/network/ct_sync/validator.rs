@@ -15,6 +15,9 @@ use std::{
     path::PathBuf,
 };
 mod journal;
+mod production;
+mod rpc;
+pub use production::{run_live, LiveOptions};
 mod round;
 mod service;
 use journal::Journal;
@@ -30,6 +33,8 @@ struct Bulletin {
 }
 fn reply(l: &ConfidentialLedger, r: &Round, request: Request) -> Result<Vec<u8>> {
     match request {
+        Request::Pool { parent } => Ok(bincode::serialize(&l.pool_ids(parent)?)?),
+        Request::Transfer { parent, id } => l.pool_body(parent, id),
         Request::Block { height, hash } if height == r.height => l.pending_body(hash),
         Request::Block { height, hash } => l.candidate_block(height, hash)?.encode(),
         Request::Round { height } => {
@@ -119,6 +124,17 @@ pub async fn run(
     listen: Multiaddr,
     proposals: Option<&Path>,
 ) -> Result<()> {
+    serve_validator(l, n, config, key_file, listen, proposals, None).await
+}
+async fn serve_validator(
+    l: &ConfidentialLedger,
+    n: Network,
+    config: &Path,
+    key_file: &Path,
+    listen: Multiaddr,
+    proposals: Option<&Path>,
+    live: Option<production::MiningOptions>,
+) -> Result<()> {
     let c = Committee::load(config, n)?;
     let k = load_or_create_keypair(key_file)?;
     let id = k.public().try_into_ed25519()?.to_bytes();
@@ -155,13 +171,26 @@ pub async fn run(
     let round = Round::new(&c, id, &journal, l)?;
     let mut swarm = swarm(n, k.clone(), ProtocolSupport::Full, true)?;
     let listener = swarm.listen_on(listen)?;
+    let live_mode = live.is_some();
+    let mut producer = live
+        .map(|options| production::Producer::start(options, l))
+        .transpose()?
+        .flatten();
     let mut service = service::Service::new(l, c, k, id, journal, round);
+    let mut pool_tick = tokio::time::interval(Duration::from_secs(1));
+    pool_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut tick = tokio::time::interval(Duration::from_millis(350));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let shutdown = tokio::signal::ctrl_c();
+    tokio::pin!(shutdown);
     loop {
         let event = tokio::select! {
-            _ = tokio::signal::ctrl_c() => return Ok(()),
-            _ = tick.tick() => { service.tick(&mut swarm,proposals)?; continue; }
+            result = &mut shutdown => {result?;return Ok(())},
+            _ = pool_tick.tick(), if live_mode => { service.poll_pool(&mut swarm); continue; }
+            _ = tick.tick() => {
+                if let Some(miner)=producer.as_mut() {miner.propose(l,&mut service.round)?;}
+                service.tick(&mut swarm,proposals)?; continue;
+            }
             event = swarm.select_next_some() => event,
         };
         match event {

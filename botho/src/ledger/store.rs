@@ -50,7 +50,7 @@ mod v2_activation_tests;
 mod v2_tests;
 
 pub mod backup;
-#[cfg(feature = "ct1-audit")]
+#[cfg(feature = "ct1")]
 pub(crate) mod ct_origin;
 pub(super) mod snapshot_v2;
 pub(super) mod v2;

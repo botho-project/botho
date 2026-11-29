@@ -10,7 +10,7 @@
 
 mod compact_block;
 mod connection_limiter;
-#[cfg(feature = "ct1-audit")]
+#[cfg(feature = "ct1")]
 pub mod ct_sync;
 mod discovery;
 #[cfg(test)]

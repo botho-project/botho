@@ -73,7 +73,9 @@ fn swarm(
 
 fn archive_reply(ledger: &ConfidentialLedger, request: Request) -> Result<Vec<u8>> {
     match request {
-        Request::Round { .. } => bail!("validator protocol required"),
+        Request::Round { .. } | Request::Pool { .. } | Request::Transfer { .. } => {
+            bail!("validator protocol required")
+        }
         Request::Block { height, hash } => ledger.candidate_block(height, hash)?.encode(),
         Request::Headers {
             height,

@@ -11,6 +11,8 @@ pub(super) enum Request {
     Headers { height: u64, hash: Hash, count: u16 },
     Block { height: u64, hash: Hash },
     Round { height: u64 },
+    Pool { parent: Hash },
+    Transfer { parent: Hash, id: Hash },
 }
 #[derive(Debug)]
 pub(super) enum Reply {
@@ -42,7 +44,7 @@ impl Codec for BlockCodec {
         _: &StreamProtocol,
         io: &mut T,
     ) -> io::Result<Request> {
-        let raw = read_bounded(io, 64).await?;
+        let raw = read_bounded(io, 4 + 2 * 32).await?;
         bincode::DefaultOptions::new()
             .with_fixint_encoding()
             .reject_trailing_bytes()

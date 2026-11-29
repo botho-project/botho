@@ -10,6 +10,7 @@ pub(super) struct Service<'a> {
     member_keys: BTreeMap<PeerId, Hash>,
     pending: HashMap<request_response::OutboundRequestId, Pending>,
     sending: HashSet<request_response::InboundRequestId>,
+    rejected_transfers: HashMap<PeerId, BTreeSet<Hash>>,
 }
 impl<'a> Service<'a> {
     pub fn new(
@@ -35,6 +36,7 @@ impl<'a> Service<'a> {
             member_keys,
             pending: HashMap::new(),
             sending: HashSet::new(),
+            rejected_transfers: HashMap::new(),
         }
     }
     pub fn tick(&mut self, swarm: &mut Swarm<Behaviour>, proposals: Option<&Path>) -> Result<()> {
@@ -46,10 +48,16 @@ impl<'a> Service<'a> {
         self.round
             .drive(&self.committee, &self.key, &mut self.journal)?;
         if self.round.commit(&self.committee, self.ledger)? {
+            self.rejected_transfers.clear();
             self.round = Round::new(&self.committee, self.id, &self.journal, self.ledger)?;
         }
         for (key, m) in &self.committee.members {
-            if *key != self.id && !self.pending.values().any(|p| p.peer == m.peer) {
+            if *key != self.id
+                && !self.pending.values().any(|p| {
+                    p.peer == m.peer
+                        && matches!(p.request, Request::Round { .. } | Request::Block { .. })
+                })
+            {
                 send(
                     swarm,
                     &mut self.pending,
@@ -61,6 +69,25 @@ impl<'a> Service<'a> {
             }
         }
         Ok(())
+    }
+    pub fn poll_pool(&mut self, swarm: &mut Swarm<Behaviour>) {
+        for (key, m) in &self.committee.members {
+            if *key != self.id
+                && !self.pending.values().any(|p| {
+                    p.peer == m.peer
+                        && matches!(p.request, Request::Pool { .. } | Request::Transfer { .. })
+                })
+            {
+                send(
+                    swarm,
+                    &mut self.pending,
+                    m,
+                    Request::Pool {
+                        parent: self.round.parent,
+                    },
+                );
+            }
+        }
     }
     pub fn handle(
         &mut self,
@@ -139,6 +166,45 @@ impl<'a> Service<'a> {
             return Ok(());
         };
         match request {
+            Request::Pool { parent } if parent == self.round.parent => {
+                let limit = ConfidentialLedger::MAX_POOL_ITEMS;
+                let Ok(ids) = decode::<Vec<Hash>>(bytes, 8 + limit * 32) else {
+                    return Ok(());
+                };
+                if ids.len() > limit {
+                    return Ok(());
+                }
+                let have = self.ledger.pool_ids(parent)?;
+                if let Some(id) = ids.into_iter().find(|wanted| {
+                    !have.contains(wanted)
+                        && !self
+                            .rejected_transfers
+                            .get(&peer)
+                            .is_some_and(|ids| ids.contains(wanted))
+                        && !self
+                            .pending
+                            .values()
+                            .any(|p| matches!(p.request,Request::Transfer{id,..} if id==*wanted))
+                }) {
+                    send(
+                        swarm,
+                        &mut self.pending,
+                        &self.committee.members[&key],
+                        Request::Transfer { parent, id },
+                    );
+                }
+            }
+            Request::Transfer { parent, id } if parent == self.round.parent => {
+                let valid = bytes.len() <= ConfidentialLedger::MAX_TRANSFER_BYTES
+                    && ConfidentialLedger::transaction_id(bytes) == id
+                    && self.ledger.submit_transfer(bytes.to_vec()).is_ok();
+                if !valid {
+                    let ids = self.rejected_transfers.entry(peer).or_default();
+                    if ids.len() < ConfidentialLedger::MAX_POOL_ITEMS {
+                        ids.insert(id);
+                    }
+                }
+            }
             Request::Block { height, hash } if height == self.round.height => {
                 if let Err(error) = self.round.admit(self.ledger, bytes, Some(hash)) {
                     tracing::debug!(%peer,%error,"discarded candidate block");

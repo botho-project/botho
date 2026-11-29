@@ -57,6 +57,9 @@ enum Commands {
 
     /// Run the node (sync, scan wallet, optionally mine)
     Run {
+        #[cfg(feature = "ct1")]
+        #[command(flatten)]
+        confidential: ConfidentialRun,
         /// Enable minting
         #[arg(long)]
         mint: bool,
@@ -125,6 +128,68 @@ enum Commands {
         #[command(subcommand)]
         action: OperatorAction,
     },
+}
+
+#[cfg(feature = "ct1")]
+#[derive(clap::Args, Debug)]
+struct ConfidentialRun {
+    /// Run the confidential block protocol with this enrolled committee.
+    #[arg(long,requires_all=["ct_ledger","ct_key","ct_listen","ct_rpc"],conflicts_with_all=["testnet_mint_until","metrics_port"])]
+    ct_committee: Option<std::path::PathBuf>,
+    /// Separate confidential ledger directory with a pinned starting
+    /// checkpoint.
+    #[arg(long, requires = "ct_committee")]
+    ct_ledger: Option<std::path::PathBuf>,
+    /// Validator signing identity file.
+    #[arg(long, requires = "ct_committee")]
+    ct_key: Option<std::path::PathBuf>,
+    /// Committee transport listen address.
+    #[arg(long, requires = "ct_committee")]
+    ct_listen: Option<libp2p::Multiaddr>,
+    /// Loopback JSON-RPC address for signed wallet transactions.
+    #[arg(long, requires = "ct_committee")]
+    ct_rpc: Option<std::net::SocketAddr>,
+    /// Network-specific address for new mining rewards.
+    #[arg(long, requires = "ct_committee")]
+    ct_payout: Option<String>,
+}
+#[cfg(feature = "ct1")]
+impl ConfidentialRun {
+    fn start(
+        self,
+        network: Network,
+        committee: std::path::PathBuf,
+        mint: bool,
+        threads: u32,
+    ) -> Result<()> {
+        use anyhow::Context;
+        use botho::network::ct_sync::validator::{run_live, LiveOptions};
+        anyhow::ensure!(
+            mint == self.ct_payout.is_some(),
+            "confidential minting requires both minting enablement and --ct-payout"
+        );
+        let payout = self
+            .ct_payout
+            .as_deref()
+            .map(|address| botho::address::parse_classical_address(address, network))
+            .transpose()?;
+        let ledger = botho::ledger::ConfidentialLedger::open(
+            &self.ct_ledger.context("missing confidential ledger")?,
+            network,
+        )?;
+        let options = LiveOptions {
+            committee,
+            key: self.ct_key.context("missing signer key")?,
+            listen: self.ct_listen.context("missing listen address")?,
+            rpc: self.ct_rpc.context("missing wallet RPC address")?,
+            payout,
+            threads: botho::node::minter::effective_mint_threads(threads),
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(run_live(ledger, network, options))
+    }
 }
 
 #[derive(Subcommand)]
@@ -294,13 +359,29 @@ fn main() -> Result<()> {
             mint_threads,
             testnet_mint_until,
             metrics_port,
-        } => commands::run::run(
-            &config_path,
-            mint,
-            mint_threads,
-            metrics_port,
-            testnet_mint_until,
-        ),
+            #[cfg(feature = "ct1")]
+            mut confidential,
+        } => {
+            #[cfg(feature = "ct1")]
+            if let Some(committee) = confidential.ct_committee.take() {
+                let configured = existing_config.as_ref().map(|c| &c.minting);
+                return confidential.start(
+                    network,
+                    committee,
+                    mint || configured.is_some_and(|c| c.enabled),
+                    mint_threads
+                        .or_else(|| configured.map(|c| c.threads))
+                        .unwrap_or(0),
+                );
+            }
+            commands::run::run(
+                &config_path,
+                mint,
+                mint_threads,
+                metrics_port,
+                testnet_mint_until,
+            )
+        }
         Commands::Status => commands::status::run(&config_path),
         Commands::Balance => commands::balance::run(&config_path),
         Commands::Address { save } => commands::address::run(&config_path, save.as_deref()),
