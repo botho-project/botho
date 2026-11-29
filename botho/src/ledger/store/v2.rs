@@ -742,7 +742,7 @@ pub(in crate::ledger) struct ProductionView<'a, 'env> {
 }
 
 impl ProductionView<'_, '_> {
-    pub(super) fn tip_hash(&self) -> Result<[u8; 32], LedgerError> {
+    fn tip_hash(&self) -> Result<[u8; 32], LedgerError> {
         fixed(
             self.ledger
                 .meta_db

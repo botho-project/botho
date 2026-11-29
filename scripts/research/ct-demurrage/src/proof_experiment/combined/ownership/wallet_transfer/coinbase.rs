@@ -118,8 +118,14 @@ pub(super) fn from_rewards(
 
 /// Candidate references are untrusted until the caller resolves them and the
 /// full proof verifies. Each coinbase uses output index zero of its block hash.
-pub fn coinbase_references(tx: &[u8]) -> Result<Vec<[u8; 32]>, String> {
-    wire::input_references(tx)?
+pub fn coinbase_references(
+    tx: &[u8],
+    network: u32,
+    genesis: [u8; 32],
+    tip: [u8; 32],
+    parent_height: u64,
+) -> Result<Vec<[u8; 32]>, String> {
+    wire::input_references(tx, network, genesis, tip, parent_height)?
         .into_iter()
         .map(|(id, index)| {
             if index == 0 {
@@ -137,7 +143,13 @@ pub fn verify_coinbase_transfer(
     tx: &[u8],
 ) -> Result<archive::VerifiedTransfer, String> {
     let p = from_rewards(anchor, records)?;
-    if p.coins.keys().map(|id| id.0).ne(coinbase_references(tx)?) {
+    if p.coins.keys().map(|id| id.0).ne(coinbase_references(
+        tx,
+        anchor.network,
+        anchor.genesis,
+        anchor.tip,
+        anchor.height,
+    )?) {
         return Err("coinbase funding set differs from referenced outpoints".into());
     }
     archive::verified_transfer(
@@ -231,6 +243,13 @@ mod tests {
         let mut non_coinbase = tx.clone();
         let first_index = 4 + 4 + 3 * 32 + 4 * 8 + 2 + 32;
         non_coinbase[first_index] = 1;
-        assert!(coinbase_references(&non_coinbase).is_err());
+        assert!(coinbase_references(
+            &non_coinbase,
+            anchor.network,
+            anchor.genesis,
+            anchor.tip,
+            anchor.height
+        )
+        .is_err());
     }
 }

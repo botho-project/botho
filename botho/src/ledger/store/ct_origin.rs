@@ -26,6 +26,12 @@ pub struct DomesticTransfer {
     pub outputs: usize,
 }
 
+struct AcceptedParent {
+    block: Block,
+    genesis: [u8; 32],
+    total_mined: u128,
+}
+
 type Blocks = Database<U64<heed::byteorder::LE>, Bytes>;
 
 fn block_at(blocks: Blocks, txn: &RoTxn<'_>, height: u64) -> Result<Block> {
@@ -158,7 +164,8 @@ impl Ledger {
         let created = funding_height(funding, funding_root).map_err(|s| anyhow!(s))?;
         let epoch = created / ORIGIN_EPOCH_BLOCKS;
         let txn = self.env.read_txn()?;
-        let anchor = self.ct_anchor(&txn, expected_tip, epoch)?;
+        let parent = self.ct_parent(&txn, expected_tip)?;
+        let anchor = self.ct_anchor(&txn, &parent, epoch)?;
         let checked =
             verify_at_ledger(anchor, funding, funding_root, tx).map_err(|s| anyhow!(s))?;
         self.finish_transfer(&txn, anchor, tx, checked)
@@ -172,13 +179,17 @@ impl Ledger {
         expected_tip: [u8; 32],
         tx: &[u8],
     ) -> Result<DomesticTransfer> {
-        let ids = coinbase_references(tx).map_err(|s| anyhow!(s))?;
         let txn = self.env.read_txn()?;
+        let parent = self.ct_parent(&txn, expected_tip)?;
+        let ids = coinbase_references(
+            tx,
+            u32::from_le_bytes(self.network().magic_bytes()),
+            parent.genesis,
+            expected_tip,
+            parent.block.height(),
+        )
+        .map_err(|s| anyhow!(s))?;
         let view = self.production_view(&txn);
-        ensure!(
-            view.tip_hash()? == expected_tip,
-            "accepted parent differs from checkpoint"
-        );
         let mut records = Vec::with_capacity(ids.len());
         for hash in ids {
             let id = UtxoId::new(hash, 0);
@@ -208,17 +219,12 @@ impl Ledger {
             });
         }
         let epoch = records.first().context("empty coinbase ring")?.height / ORIGIN_EPOCH_BLOCKS;
-        let anchor = self.ct_anchor(&txn, expected_tip, epoch)?;
+        let anchor = self.ct_anchor(&txn, &parent, epoch)?;
         let verified = verify_coinbase_transfer(anchor, &records, tx).map_err(|s| anyhow!(s))?;
         self.finish_transfer(&txn, anchor, tx, verified)
     }
 
-    fn ct_anchor(
-        &self,
-        txn: &RoTxn<'_>,
-        expected_tip: [u8; 32],
-        epoch: u64,
-    ) -> Result<LedgerAnchor> {
+    fn ct_parent(&self, txn: &RoTxn<'_>, expected_tip: [u8; 32]) -> Result<AcceptedParent> {
         let view = self.production_view(txn);
         let supply = view.supply_snapshot()?;
         ensure!(
@@ -232,20 +238,33 @@ impl Ledger {
             parent.hash() == expected_tip,
             "tip block differs from checkpoint"
         );
+        Ok(AcceptedParent {
+            block: parent,
+            genesis,
+            total_mined: supply.total_mined,
+        })
+    }
+
+    fn ct_anchor(
+        &self,
+        txn: &RoTxn<'_>,
+        parent: &AcceptedParent,
+        epoch: u64,
+    ) -> Result<LedgerAnchor> {
         let issued = epoch_total(
             txn,
             self.blocks_db,
-            supply.total_mined,
+            parent.total_mined,
             self.contexts_db,
-            &parent,
+            &parent.block,
             epoch,
         )?;
         let network = self.network();
         Ok(LedgerAnchor {
             network: u32::from_le_bytes(network.magic_bytes()),
-            genesis,
-            height,
-            tip: expected_tip,
+            genesis: parent.genesis,
+            height: parent.block.height(),
+            tip: parent.block.hash(),
             epoch,
             gross_issuance: issued,
         })

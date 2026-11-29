@@ -29,13 +29,28 @@ pub(super) fn policy<O: RingOutput>(parent: &Parent<O>) -> [u8; 32] {
     hash(&[b"Botho research wallet transfer v3: split-rate-10 exit ratios; radix bits=2; base=250000000000; issuance=11000; domestic output weight=950000"])
 }
 fn prefix(parent: &Parent<impl RingOutput>) -> Vec<u8> {
+    prefix_fields(
+        parent.terms.network,
+        parent.terms.genesis,
+        policy(parent),
+        parent.id,
+        parent.height,
+    )
+}
+fn prefix_fields(
+    network: u32,
+    genesis: [u8; 32],
+    policy: [u8; 32],
+    tip: [u8; 32],
+    inclusion: u64,
+) -> Vec<u8> {
     let mut b = b"BCT1".to_vec();
-    b.extend(parent.terms.network.to_le_bytes());
-    b.extend(parent.terms.genesis);
-    b.extend(policy(parent));
-    b.extend(parent.id);
-    b.extend(parent.height.to_le_bytes());
-    b.extend(parent.height.to_le_bytes());
+    b.extend(network.to_le_bytes());
+    b.extend(genesis);
+    b.extend(policy);
+    b.extend(tip);
+    b.extend(inclusion.to_le_bytes());
+    b.extend(inclusion.to_le_bytes());
     b.extend(0u64.to_le_bytes());
     b
 }
@@ -136,7 +151,13 @@ fn read_inputs(rest: &mut &[u8], ni: u8) -> Result<Vec<Input>, String> {
 /// Read only bounded candidate references before consulting the accepted
 /// ledger. Full proof verification checks the entire prefix, body and
 /// signatures.
-pub(super) fn input_references(raw: &[u8]) -> Result<Vec<Outpoint>, String> {
+pub(super) fn input_references(
+    raw: &[u8],
+    network: u32,
+    genesis: [u8; 32],
+    tip: [u8; 32],
+    parent_height: u64,
+) -> Result<Vec<Outpoint>, String> {
     if raw.len() > MAX_TX {
         return Err("transaction size".into());
     }
@@ -145,7 +166,14 @@ pub(super) fn input_references(raw: &[u8]) -> Result<Vec<Outpoint>, String> {
     if word::<32>(&mut rest)? != coinbase_policy() {
         return Err("expected coinbase funding policy".into());
     }
-    read(&mut rest, 32 + 4 * 8)?; // parent, inclusion, expiry, reserved and fee
+    let height = parent_height
+        .checked_add(1)
+        .ok_or("inclusion height overflow")?;
+    let expected = prefix_fields(network, genesis, coinbase_policy(), tip, height);
+    let mut rest = raw
+        .strip_prefix(expected.as_slice())
+        .ok_or("network, parent, policy, height or expiry")?;
+    read(&mut rest, 8)?; // fee
     let [ni, no] = word(&mut rest)?;
     if !(1..=16).contains(&ni) || !(1..=16).contains(&no) {
         return Err("input/output count".into());
