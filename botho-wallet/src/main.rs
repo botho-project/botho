@@ -70,7 +70,7 @@ enum Commands {
         address: String,
 
         /// Amount to send in BTH
-        amount: f64,
+        amount: String,
 
         /// Skip confirmation prompt
         #[arg(long)]

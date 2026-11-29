@@ -7,9 +7,6 @@ use crate::{
     wallet::Wallet,
 };
 
-/// Picocredits per BTH (10^12) - the single base unit (#649/#694)
-const PICOCREDITS_PER_BTH: u64 = 1_000_000_000_000;
-
 /// The CLI wallet's spendable balance, as discovered on the ledger.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WalletBalance {
@@ -68,11 +65,10 @@ pub fn run(config_path: &Path) -> Result<()> {
     // Convert to display units: BTH (formatted) with the raw picocredit base
     // amount alongside. Picocredits are the only unit below the UI edge
     // (#649/#694); the former nanoBTH display tier is retired.
-    let balance_bth = balance.picocredits as f64 / PICOCREDITS_PER_BTH as f64;
 
     println!();
     println!("=== Wallet Balance ===");
-    println!("Balance: {:.12} BTH", balance_bth);
+    println!("Balance: {}", super::format_bth(balance.picocredits));
     println!("         {} picocredits (base unit)", balance.picocredits);
     println!("UTXOs: {}", balance.utxo_count);
     if balance.lottery_payout_count > 0 {
@@ -84,8 +80,8 @@ pub fn run(config_path: &Path) -> Result<()> {
     println!();
     println!("Chain height: {}", state.height);
     println!(
-        "Total network mined: {:.12} BTH",
-        state.total_mined as f64 / PICOCREDITS_PER_BTH as f64
+        "Total network mined: {}",
+        super::format_bth(state.total_mined)
     );
     println!();
 
