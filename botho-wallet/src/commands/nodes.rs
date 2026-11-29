@@ -28,7 +28,8 @@ pub async fn run(wallet_path: &Path, discover: bool) -> Result<()> {
         println!("Discovering nodes...");
 
         // Discover new nodes
-        let nodes = discovery.discover().await;
+        let network = wallet.address_network()?;
+        let nodes = discovery.discover_for_network(network).await;
 
         if nodes.is_empty() {
             print_error("No nodes found");
@@ -37,7 +38,7 @@ pub async fn run(wallet_path: &Path, discover: bool) -> Result<()> {
         }
 
         // Try to connect and get more peers
-        let mut rpc = RpcPool::for_network(discovery, wallet.address_network()?);
+        let mut rpc = RpcPool::for_network(discovery, network);
         if rpc.connect().await.is_ok() {
             // Request peers from connected nodes
             if let Ok(peers) = rpc.get_peers().await {

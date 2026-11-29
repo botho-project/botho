@@ -228,7 +228,10 @@ impl RpcPool {
             );
             return Ok(());
         }
-        let nodes = self.discovery.discover().await;
+        let nodes = match self.network {
+            Some(network) => self.discovery.discover_for_network(network).await,
+            None => self.discovery.discover().await,
+        };
 
         if nodes.is_empty() {
             return Err(anyhow!("No nodes available"));

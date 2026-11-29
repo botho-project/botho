@@ -129,6 +129,28 @@ impl NodeDiscovery {
         self.bootstrap_nodes.push(addr);
     }
 
+    /// Try a co-located node on the selected network's standard port first.
+    /// DNS seeds, cached peers and custom or legacy bootstrap ports remain
+    /// candidates.
+    pub async fn discover_for_network(
+        &mut self,
+        network: bth_address_codec::Network,
+    ) -> Vec<SocketAddr> {
+        use bth_transaction_types::constants::Network;
+        let node_network = match network {
+            bth_address_codec::Network::Mainnet => Network::Mainnet,
+            bth_address_codec::Network::Testnet => Network::Testnet,
+        };
+        let local = SocketAddr::from((
+            std::net::Ipv4Addr::LOCALHOST,
+            node_network.default_rpc_port(),
+        ));
+        let mut nodes = self.discover().await;
+        nodes.retain(|addr| *addr != local);
+        nodes.insert(0, local);
+        nodes
+    }
+
     /// Discover nodes using layered fallback strategy
     pub async fn discover(&mut self) -> Vec<SocketAddr> {
         let mut nodes = Vec::new();
@@ -309,6 +331,26 @@ struct DiscoveryState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn default_local_node_matches_wallet_network_and_preserves_bootstrap_ports() {
+        for (network, port) in [
+            (bth_address_codec::Network::Mainnet, 7101),
+            (bth_address_codec::Network::Testnet, 17101),
+        ] {
+            let local = SocketAddr::from(([127, 0, 0, 1], port));
+            let custom = SocketAddr::from(([127, 0, 0, 1], 49123));
+            let mut discovery = NodeDiscovery::new();
+            discovery.dns_seeds.clear();
+            discovery.add_bootstrap_node(local);
+            discovery.add_bootstrap_node(custom);
+            let nodes = discovery.discover_for_network(network).await;
+            assert_eq!(nodes[0], local);
+            assert_eq!(nodes.iter().filter(|addr| **addr == local).count(), 1);
+            assert!(nodes.contains(&custom));
+            assert!(nodes.contains(&SocketAddr::from(([127, 0, 0, 1], 8545))));
+        }
+    }
 
     #[test]
     fn test_node_health_score() {
