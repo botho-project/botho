@@ -260,7 +260,7 @@ export function SendModal({
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="relative w-full max-w-md rounded-2xl border border-[--color-steel] bg-[--color-abyss] p-6 shadow-2xl"
+        className="relative max-h-dvh w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-[--color-steel] bg-[--color-abyss] p-6 shadow-2xl"
       >
           {/* Close button */}
           <button
