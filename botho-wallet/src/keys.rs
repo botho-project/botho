@@ -396,10 +396,16 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_not_test_mnemonic_in_debug() {
-        // In debug builds, validate_not_test_mnemonic always succeeds
+    fn known_test_phrase_validation_matches_the_build_profile() {
         let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
-        assert!(keys.validate_not_test_mnemonic().is_ok());
+        assert_eq!(
+            keys.validate_not_test_mnemonic().is_ok(),
+            cfg!(debug_assertions)
+        );
+        assert!(WalletKeys::generate()
+            .unwrap()
+            .validate_not_test_mnemonic()
+            .is_ok());
     }
 
     #[test]
