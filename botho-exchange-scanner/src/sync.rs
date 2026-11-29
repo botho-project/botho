@@ -3,12 +3,17 @@
 //! This module handles persisting the scanner's sync progress to disk,
 //! enabling resumable scanning after restarts.
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Persistent sync state for the scanner.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SyncState {
+    /// Hash of block zero on the verified RPC network for this checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genesis_hash: Option<String>,
+
     /// Last fully scanned block height. Only blocks that have reached
     /// `min_confirmations` are ever scanned (#1779), so every deposit at or
     /// below this height has already been credited.
@@ -41,6 +46,50 @@ impl SyncState {
         Self::default()
     }
 
+    /// Keep a single scanner writer for this state file across atomic renames.
+    /// The OS releases this lock if the scanner exits unexpectedly.
+    pub fn lock(path: &Path) -> anyhow::Result<std::fs::File> {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(name)?;
+        file.try_lock()
+            .with_context(|| format!("Could not lock scanner state {}", path.display()))?;
+        Ok(file)
+    }
+
+    /// Check identity before any height override or deposit delivery. Older
+    /// checkpoints with progress require the operator to identify the chain.
+    pub fn check_network(
+        &self,
+        network: bth_address_codec::Network,
+        explicitly_selected: bool,
+    ) -> anyhow::Result<()> {
+        if let Some(saved) = &self.genesis_hash {
+            anyhow::ensure!(
+                saved == network.genesis_hash(),
+                "Checkpoint genesis differs from the configured {} genesis",
+                network.chain_id()
+            );
+        } else {
+            let has_progress = self.scanned_any
+                || self.last_scanned_height != 0
+                || self.last_sync_timestamp != 0
+                || self.total_deposits != 0
+                || self.total_outputs_scanned != 0
+                || self.total_amount != 0;
+            anyhow::ensure!(
+                !has_progress || explicitly_selected,
+                "Legacy checkpoint has no chain identity. Set network in the configuration to its original chain before resuming"
+            );
+        }
+        Ok(())
+    }
+
     /// Load sync state from a file.
     ///
     /// Returns default state if the file doesn't exist.
@@ -71,7 +120,8 @@ impl SyncState {
         let content = serde_json::to_string_pretty(self)?;
 
         // Write to temp file first
-        let temp_path = path.with_extension("tmp");
+        let mut temp_path = path.as_os_str().to_owned();
+        temp_path.push(".tmp");
         std::fs::write(&temp_path, &content)?;
 
         // Atomic rename
@@ -188,6 +238,31 @@ mod tests {
         let state = SyncState::default();
         assert_eq!(state.last_scanned_height, 0);
         assert_eq!(state.total_deposits, 0);
+    }
+
+    #[test]
+    fn checkpoint_chain_binding_and_legacy_migration() {
+        use bth_address_codec::Network::{Mainnet, Testnet};
+        let mut state = SyncState::default();
+        state.check_network(Mainnet, false).unwrap();
+        state.update_after_batch(0, 0, 0, 0);
+        assert!(state.check_network(Mainnet, false).is_err());
+        state.check_network(Testnet, true).unwrap();
+        state.genesis_hash = Some(Testnet.genesis_hash().into());
+        state.set_start_height(0);
+        assert!(state.check_network(Mainnet, true).is_err());
+        state.check_network(Testnet, true).unwrap();
+    }
+
+    #[test]
+    fn only_one_scanner_can_bind_or_advance_a_checkpoint() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let lock = SyncState::lock(&path).unwrap();
+        SyncState::new().save(&path).unwrap();
+        assert!(SyncState::lock(&path).is_err());
+        drop(lock);
+        assert!(SyncState::lock(&path).is_ok());
     }
 
     #[test]

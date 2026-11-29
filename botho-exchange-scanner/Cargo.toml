@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Core crypto
+bth-address-codec = { path = "../address-codec" }
 bth-account-keys = { path = "../account-keys" }
 bth-crypto-keys = { path = "../crypto/keys" }
 bth-crypto-ring-signature = { path = "../crypto/ring-signature" }

@@ -1,5 +1,6 @@
 //! Configuration for the exchange scanner.
 
+use bth_address_codec::Network;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -19,6 +20,9 @@ pub enum OutputMode {
 /// Scanner configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScannerConfig {
+    /// Canonical chain ID. New scans use mainnet when this is omitted.
+    pub network: Option<String>,
+
     /// View private key (64-character hex string, 32 bytes)
     pub view_private_key: String,
 
@@ -100,6 +104,7 @@ fn default_batch_size() -> u64 {
 impl Default for ScannerConfig {
     fn default() -> Self {
         Self {
+            network: None,
             view_private_key: String::new(),
             spend_public_key: String::new(),
             rpc_endpoints: default_rpc_endpoints(),
@@ -117,6 +122,15 @@ impl Default for ScannerConfig {
 }
 
 impl ScannerConfig {
+    /// The chain selected by the operator, independent of RPC responses.
+    pub fn expected_network(&self) -> anyhow::Result<Network> {
+        match self.network.as_deref() {
+            Some(id) => Network::from_chain_id(id)
+                .ok_or_else(|| anyhow::anyhow!("Unknown scanner network {id}")),
+            None => Ok(Network::Mainnet),
+        }
+    }
+
     /// The batch size actually requested per `chain_getOutputs` call:
     /// `batch_size` bounded to `1..=MAX_GET_OUTPUTS_BLOCKS` (#1656).
     pub fn effective_batch_size(&self) -> u64 {
@@ -133,6 +147,7 @@ impl ScannerConfig {
 
     /// Validate the configuration.
     pub fn validate(&self) -> anyhow::Result<()> {
+        self.expected_network()?;
         // Check view private key format
         if self.view_private_key.len() != 64 {
             anyhow::bail!(

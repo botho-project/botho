@@ -96,6 +96,14 @@ impl Network {
         }
     }
 
+    /// Hex-encoded hash of the block-zero header for this address network.
+    pub const fn genesis_hash(self) -> &'static str {
+        match self {
+            Self::Mainnet => "34ccd72482b8bc48d294951a1644062e96f67db9f726ebe63b59f08f910cb09b",
+            Self::Testnet => "9ba39a7a724ce1c954d9cbf9b83c019e898a5129ef5f485c0488a3fad6d396df",
+        }
+    }
+
     /// Look up the address network for an exact node or wallet network
     /// identifier.
     pub fn from_chain_id(id: &str) -> Option<Self> {

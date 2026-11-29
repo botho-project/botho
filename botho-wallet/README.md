@@ -9,8 +9,9 @@ the wallet.
 `botho-wallet init` creates a mainnet wallet. Use `botho-wallet init --testnet`
 for test BTH. With the default build, copy the full address printed by
 `botho-wallet address` into `botho-wallet send <address> <amount>`.
-The recipient prefix and the RPC node's reported network must match the
-wallet's network. `address --pq` also displays the raw public keys.
+The recipient prefix must match the wallet's network. When the wallet
+connects to a node, it checks the reported network and the hash of block zero.
+`address --pq` also displays the raw public keys.
 
 Older CLI versions recorded mainnet in every wallet file. To use such a wallet
 on testnet, recover the same phrase into a separate wallet directory with

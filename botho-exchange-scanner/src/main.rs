@@ -2,7 +2,8 @@
 //!
 //! A deposit detection tool for cryptocurrency exchanges.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use bth_address_codec::Network;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -99,6 +100,7 @@ async fn main() -> Result<()> {
         Commands::Status => show_status(&config),
         Commands::ValidateConfig => {
             println!("Configuration is valid.");
+            println!("  Network: {}", config.expected_network()?.chain_id());
             println!("  RPC endpoints: {:?}", config.rpc_endpoints);
             println!(
                 "  Subaddress range: {} - {} ({} addresses)",
@@ -125,8 +127,14 @@ fn init_logging(level: &str) -> Result<()> {
     Ok(())
 }
 
-async fn run_scanner(config: &ScannerConfig, from_height: Option<u64>, once: bool) -> Result<()> {
+async fn run_scanner(
+    config: &ScannerConfig,
+    mut from_height: Option<u64>,
+    once: bool,
+) -> Result<()> {
     tracing::info!("Starting exchange scanner");
+
+    let network = config.expected_network()?;
 
     // Initialize scanner
     let scanner = ExchangeScanner::from_config(config)?;
@@ -136,13 +144,10 @@ async fn run_scanner(config: &ScannerConfig, from_height: Option<u64>, once: boo
     );
 
     // Load or create sync state
+    let _state_lock = SyncState::lock(&config.state_file)?;
     let mut sync_state = SyncState::load(&config.state_file)?;
 
-    // Override start height if specified
-    if let Some(height) = from_height {
-        tracing::info!("Starting from specified height: {}", height);
-        sync_state.set_start_height(height);
-    }
+    sync_state.check_network(network, config.network.is_some())?;
 
     // Create output handler
     let handler = create_handler(
@@ -153,12 +158,23 @@ async fn run_scanner(config: &ScannerConfig, from_height: Option<u64>, once: boo
 
     // Create HTTP client for RPC
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
 
     // Main scanning loop
     loop {
-        match scan_batch(&client, &scanner, handler.as_ref(), &mut sync_state, config).await {
+        match scan_batch(
+            &client,
+            &scanner,
+            handler.as_ref(),
+            &mut sync_state,
+            config,
+            network,
+            &mut from_height,
+        )
+        .await
+        {
             Ok(deposits_found) => {
                 if deposits_found > 0 {
                     tracing::info!(
@@ -171,6 +187,7 @@ async fn run_scanner(config: &ScannerConfig, from_height: Option<u64>, once: boo
                 // Save state after each batch
                 sync_state.save(&config.state_file)?;
             }
+            Err(e) if once => return Err(e),
             Err(e) => {
                 tracing::error!("Scan error: {}", e);
             }
@@ -194,8 +211,22 @@ async fn scan_batch(
     handler: &dyn OutputHandler,
     sync_state: &mut SyncState,
     config: &ScannerConfig,
+    network: Network,
+    from_height: &mut Option<u64>,
 ) -> Result<u64> {
-    let chain_info = get_chain_info(client, &config.rpc_endpoints[0]).await?;
+    let (endpoint, tip) = verified_endpoint(client, &config.rpc_endpoints, network).await?;
+    if sync_state.genesis_hash.is_none() {
+        // Persist identity before the first webhook can be delivered, even if
+        // the process exits before checkpointing that delivery.
+        let mut bound = sync_state.clone();
+        bound.genesis_hash = Some(network.genesis_hash().to_owned());
+        bound.save(&config.state_file)?;
+        *sync_state = bound;
+    }
+    if let Some(height) = from_height.take() {
+        tracing::info!("Starting from specified height: {height}");
+        sync_state.set_start_height(height);
+    }
 
     // Scans only blocks that already have `min_confirmations` (#1779), at
     // most `effective_batch_size` of them (#1656), and checkpoints there.
@@ -203,38 +234,86 @@ async fn scan_batch(
         scanner,
         handler,
         sync_state,
-        chain_info.height,
+        tip,
         config.min_confirmations,
         config.effective_batch_size(),
-        |start, end| get_outputs(client, &config.rpc_endpoints[0], start, end),
+        |start, end| get_outputs(client, endpoint, start, end),
     )
     .await
 }
 
-#[derive(serde::Deserialize)]
-struct ChainInfo {
-    height: u64,
+async fn verified_endpoint<'a>(
+    client: &reqwest::Client,
+    endpoints: &'a [String],
+    network: Network,
+) -> Result<(&'a str, u64)> {
+    let mut last_error = anyhow::anyhow!("No scanner RPC endpoints configured");
+    for endpoint in endpoints {
+        match verified_chain_height(client, endpoint, network).await {
+            Ok(height) => return Ok((endpoint, height)),
+            Err(error) => {
+                tracing::warn!("Skipping scanner RPC endpoint: {error}");
+                last_error = error;
+            }
+        }
+    }
+    Err(last_error).context("No scanner RPC endpoint passed chain verification")
 }
 
-async fn get_chain_info(client: &reqwest::Client, endpoint: &str) -> Result<ChainInfo> {
-    let response: serde_json::Value = client
+async fn verified_chain_height(
+    client: &reqwest::Client,
+    endpoint: &str,
+    network: Network,
+) -> Result<u64> {
+    let status = rpc_result(client, endpoint, "node_getStatus", serde_json::json!({})).await?;
+    anyhow::ensure!(
+        status["network"].as_str() == Some(network.chain_id()),
+        "RPC network differs from the configured {}",
+        network.chain_id()
+    );
+    let block = rpc_result(
+        client,
+        endpoint,
+        "getBlockByHeight",
+        serde_json::json!({"height": 0}),
+    )
+    .await?;
+    anyhow::ensure!(
+        block["height"].as_u64() == Some(0)
+            && block["hash"].as_str() == Some(network.genesis_hash()),
+        "RPC block zero differs from the expected {} genesis",
+        network.chain_id()
+    );
+    status["chainHeight"]
+        .as_u64()
+        .context("Missing chain height in node status")
+}
+
+async fn rpc_result(
+    client: &reqwest::Client,
+    endpoint: &str,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value> {
+    let mut response: serde_json::Value = client
         .post(endpoint)
         .json(&serde_json::json!({
             "jsonrpc": "2.0",
-            "method": "getChainInfo",
-            "params": {},
+            "method": method,
+            "params": params,
             "id": 1
         }))
         .send()
         .await?
+        .error_for_status()?
         .json()
         .await?;
-
-    let result = response
-        .get("result")
-        .ok_or_else(|| anyhow::anyhow!("No result in response"))?;
-
-    Ok(serde_json::from_value(result.clone())?)
+    anyhow::ensure!(
+        response.get("error").is_none_or(serde_json::Value::is_null)
+            && !response["result"].is_null(),
+        "Missing successful result from {method}"
+    );
+    Ok(response["result"].take())
 }
 
 async fn get_outputs(
@@ -243,25 +322,13 @@ async fn get_outputs(
     start_height: u64,
     end_height: u64,
 ) -> Result<Vec<RpcOutput>> {
-    let response: serde_json::Value = client
-        .post(endpoint)
-        .json(&serde_json::json!({
-            "jsonrpc": "2.0",
-            "method": "chain_getOutputs",
-            "params": {
-                "start_height": start_height,
-                "end_height": end_height
-            },
-            "id": 1
-        }))
-        .send()
-        .await?
-        .json()
-        .await?;
-
-    let result = response
-        .get("result")
-        .ok_or_else(|| anyhow::anyhow!("No result in response"))?;
+    let result = rpc_result(
+        client,
+        endpoint,
+        "chain_getOutputs",
+        serde_json::json!({"start_height": start_height, "end_height": end_height}),
+    )
+    .await?;
 
     // The node returns the block list as the result itself; accept a legacy
     // `{blocks: [...]}` wrapper too.
