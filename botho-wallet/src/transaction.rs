@@ -343,9 +343,15 @@ impl TransactionBuilder {
         }
     }
 
-    /// Get total balance from UTXOs
+    /// Total inventory, bounded to the range of this single-transfer API.
     pub fn balance(&self) -> u64 {
-        self.utxos.iter().map(|u| u.amount).sum()
+        u64::try_from(self.total_balance()).unwrap_or(u64::MAX)
+    }
+
+    /// Total inventory for wallet reporting, including amounts above a single
+    /// output.
+    pub fn total_balance(&self) -> u128 {
+        self.utxos.iter().map(|u| u128::from(u.amount)).sum()
     }
 
     /// Build and sign a CLSAG transaction (fetches decoy ring members via RPC).
@@ -720,7 +726,9 @@ impl TransactionBuilder {
             if total >= target {
                 break;
             }
-            total = total.saturating_add(utxo.amount);
+            total = total
+                .checked_add(utxo.amount)
+                .ok_or_else(|| anyhow!("Selected inputs exceed the transfer amount range"))?;
             selected.push(utxo);
         }
 
@@ -1136,8 +1144,14 @@ pub fn apply_pending_change_tags(
 
 /// Format the exact balance, keeping at least six decimal places.
 pub fn format_amount(picocredits: u64) -> String {
-    let whole = picocredits / PICOCREDITS_PER_BTH;
-    let fraction = format!("{:012}", picocredits % PICOCREDITS_PER_BTH);
+    format_balance(u128::from(picocredits))
+}
+
+/// Format an aggregate wallet balance without narrowing it to an output amount.
+pub fn format_balance(picocredits: u128) -> String {
+    let unit = u128::from(PICOCREDITS_PER_BTH);
+    let whole = picocredits / unit;
+    let fraction = format!("{:012}", picocredits % unit);
     let digits = fraction.trim_end_matches('0').len().max(6);
     format!("{whole}.{} BTH", &fraction[..digits])
 }
@@ -1257,6 +1271,27 @@ mod tests {
             "fixture UTXO must be spendable by the wallet"
         );
         utxo
+    }
+
+    #[test]
+    fn aggregate_balance_and_selected_input_range_are_distinct() {
+        let keys = WalletKeys::generate().unwrap();
+        let outputs = vec![
+            owned_fixture_utxo(&keys, u64::MAX - 1, 1),
+            owned_fixture_utxo(&keys, 2, 2),
+        ];
+        let wallet = TransactionBuilder::new(keys, outputs, 100);
+        assert_eq!(wallet.total_balance(), u128::from(u64::MAX) + 1);
+        assert_eq!(
+            format_balance(wallet.total_balance()),
+            "18446744.073709551616 BTH"
+        );
+        assert_eq!(wallet.balance(), u64::MAX);
+        assert!(wallet
+            .select_inputs(u64::MAX)
+            .unwrap_err()
+            .to_string()
+            .contains("exceed"));
     }
 
     /// Build a ring of `n` random-but-valid decoy members.

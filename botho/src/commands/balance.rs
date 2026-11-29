@@ -11,7 +11,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WalletBalance {
     /// Sum of every unspent owned output, in picocredits.
-    pub(crate) picocredits: u64,
+    pub(crate) picocredits: u128,
     /// Number of unspent owned outputs.
     pub(crate) utxo_count: usize,
     /// How many of those are V2 lottery payouts.
@@ -32,7 +32,7 @@ pub(crate) fn summarize(ledger: &Ledger, wallet: &Wallet) -> Result<WalletBalanc
         .unspent_wallet_outputs(wallet)
         .map_err(|e| anyhow::anyhow!("Failed to scan wallet UTXOs: {}", e))?;
     Ok(WalletBalance {
-        picocredits: owned.iter().map(|o| o.utxo.output.amount).sum(),
+        picocredits: owned.iter().map(|o| u128::from(o.utxo.output.amount)).sum(),
         utxo_count: owned.len(),
         lottery_payout_count: owned.iter().filter(|o| o.lottery_payout).count(),
     })

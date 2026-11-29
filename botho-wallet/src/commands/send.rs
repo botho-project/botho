@@ -10,8 +10,9 @@ use crate::{
     rpc_pool::RpcPool,
     storage::EncryptedWallet,
     transaction::{
-        apply_pending_change_tags, format_amount, parse_amount, to_tx_hex, wallet_balance_snapshot,
-        OwnedUtxo, TransactionBuilder, DUST_THRESHOLD, MIN_TX_FEE, PICOCREDITS_PER_CAD,
+        apply_pending_change_tags, format_amount, format_balance, parse_amount, to_tx_hex,
+        wallet_balance_snapshot, OwnedUtxo, TransactionBuilder, DUST_THRESHOLD, MIN_TX_FEE,
+        PICOCREDITS_PER_CAD,
     },
 };
 
@@ -162,16 +163,16 @@ async fn run_classical(
 
     // Build transaction
     let builder = TransactionBuilder::new(keys.clone(), utxos, height);
-    let balance = builder.balance();
+    let balance = builder.total_balance();
 
     // Check sufficient funds for the local estimate first (cheap, no RPC).
     let estimated_total = amount_picocredits
         .checked_add(fee)
         .ok_or_else(|| anyhow!("Amount plus fee exceeds the picocredit range"))?;
-    if balance < estimated_total {
+    if balance < u128::from(estimated_total) {
         print_error(&format!(
             "Insufficient funds. Balance: {}, needed: {}",
-            format_amount(balance),
+            format_balance(balance),
             format_amount(estimated_total)
         ));
         return Ok(());
@@ -227,7 +228,7 @@ async fn run_classical(
     }
     println!(
         "  Balance after: {}",
-        format_amount(balance.saturating_sub(total))
+        format_balance(balance - u128::from(total))
     );
 
     // Confirm

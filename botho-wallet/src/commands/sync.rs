@@ -9,7 +9,7 @@ use crate::{
     keys::WalletKeys,
     rpc_pool::RpcPool,
     storage::EncryptedWallet,
-    transaction::{apply_pending_change_tags, format_amount, wallet_balance_snapshot},
+    transaction::{apply_pending_change_tags, format_balance, wallet_balance_snapshot},
 };
 
 use super::{decrypt_wallet_with_rate_limiting, print_error, print_success};
@@ -65,7 +65,7 @@ pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
     }
 
     // Calculate balance
-    let total: u64 = utxos.iter().map(|u| u.amount).sum();
+    let total: u128 = utxos.iter().map(|u| u128::from(u.amount)).sum();
 
     // Update wallet state
     wallet.set_sync_height(height);
@@ -77,7 +77,7 @@ pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
     println!();
     println!("Synced to block: {}", height);
     println!("UTXOs found: {}", utxos.len());
-    println!("Balance: {}", format_amount(total));
+    println!("Balance: {}", format_balance(total));
 
     Ok(())
 }
