@@ -1,5 +1,5 @@
 //! Read-only verification of the first-epoch CT1 rehearsal archive format.
-use super::{block::Delta, context, Context, Output, Parent, HEIGHT};
+use super::{block::Delta, Context, Output, Parent, HEIGHT};
 
 /// An ordinary output authenticated by the funding anchor or a verified block.
 pub struct ArchiveOutput<'a> {
@@ -56,8 +56,36 @@ impl VerifiedArchive {
                 txid,
                 index,
                 height: record.created,
-                context: context(index as usize),
+                context: self.parent.terms.context(index as usize),
                 output: &record.output,
             })
     }
+}
+
+pub use super::parent::{funding_height, LedgerAnchor, ORIGIN_EPOCH_BLOCKS};
+
+/// Results from verification against an independently trusted confidential
+/// funding set.
+pub struct VerifiedTransfer {
+    pub fee: u64,
+    pub key_images: Vec<[u8; 32]>,
+    pub outputs: usize,
+}
+
+/// Verify the detached proof and ring signatures at the supplied accepted
+/// parent. The caller authenticates the parent and checks key images against
+/// its ledger.
+pub fn verify_at_ledger(
+    anchor: LedgerAnchor,
+    funding: &[u8],
+    root: [u8; 32],
+    tx: &[u8],
+) -> Result<VerifiedTransfer, String> {
+    let parent = Parent::at_ledger(funding, root, anchor)?;
+    let (body, _) = super::checked_body(&parent, tx)?;
+    Ok(VerifiedTransfer {
+        fee: body.fee,
+        key_images: body.inputs.iter().map(|i| i.image).collect(),
+        outputs: body.outputs.len(),
+    })
 }

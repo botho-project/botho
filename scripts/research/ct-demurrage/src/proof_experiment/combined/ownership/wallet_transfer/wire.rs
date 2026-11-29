@@ -14,16 +14,19 @@ pub(super) struct Body {
     pub inputs: Vec<Input>,
     pub outputs: Vec<Output>,
 }
-pub(super) fn policy() -> [u8; 32] {
+pub(super) fn policy(parent: &Parent) -> [u8; 32] {
+    if parent.terms.funding_root.is_some() {
+        return hash(&[b"Botho detached CT1 domestic epoch v1: split-rate-10; radix bits=2; base=250000000000; output weight=950000"]);
+    }
     // Dedicated research policy. The split-rate circuit has no deployed CT1 policy
     // identifier.
     hash(&[b"Botho research wallet transfer v3: split-rate-10 exit ratios; radix bits=2; base=250000000000; issuance=11000; domestic output weight=950000"])
 }
 fn prefix(parent: &Parent) -> Vec<u8> {
     let mut b = b"BCT1".to_vec();
-    b.extend(NETWORK.to_le_bytes());
-    b.extend(GENESIS);
-    b.extend(policy());
+    b.extend(parent.terms.network.to_le_bytes());
+    b.extend(parent.terms.genesis);
+    b.extend(policy(parent));
     b.extend(parent.id);
     b.extend(parent.height.to_le_bytes());
     b.extend(parent.height.to_le_bytes());
@@ -130,9 +133,11 @@ pub(super) fn unpack(raw: &[u8], p: &Parent) -> Result<(Body, Vec<[u8; 32]>, Env
     let mut outputs = Vec::new();
     let mut keys = BTreeSet::new();
     for i in 0..no {
-        let out =
-            Output::read(&mut rest, &context(i.into())).map_err(|_| "invalid encrypted output")?;
-        if out.tags() != [payment_tag()] || !keys.insert(*out.ring_member().target_key.as_bytes()) {
+        let out = Output::read(&mut rest, &p.terms.context(i.into()))
+            .map_err(|_| "invalid encrypted output")?;
+        if out.tags() != [p.terms.tag(950_000)]
+            || !keys.insert(*out.ring_member().target_key.as_bytes())
+        {
             return Err("output policy or duplicate key".into());
         }
         outputs.push(out);

@@ -196,6 +196,48 @@ pub(in crate::ledger) fn root(block: &Block, records: &[Record]) -> Result<[u8; 
     ))
 }
 
+/// Rebuild payout records and authenticate the stored body through its header.
+pub(in crate::ledger) fn stored_records(
+    block: &Block,
+    mut load: impl FnMut(UtxoId) -> Result<StoredContext, LedgerError>,
+) -> Result<Vec<Record>, LedgerError> {
+    let hash = block.hash();
+    let mut records = Vec::with_capacity(block.lottery_outputs.len());
+    for (ordinal, o) in block.lottery_outputs.iter().enumerate() {
+        let id = UtxoId::new(hash, ordinal as u32 + 1);
+        let context = match load(id)? {
+            StoredContext::Lottery {
+                ordinal: stored,
+                height,
+                context,
+            } if stored as usize == ordinal && height == block.height() => context,
+            _ => {
+                return Err(LedgerError::InconsistentRecord(
+                    "payout without its lottery context".into(),
+                ))
+            }
+        };
+        records.push(Record {
+            ordinal: ordinal as u32,
+            winner: Outpoint {
+                hash: o.winner_tx_hash,
+                index: o.winner_output_index,
+            },
+            amount: o.payout,
+            target: o.target_key,
+            public_key: o.public_key,
+            ciphertext: o.kem_ciphertext.clone(),
+            context,
+        });
+    }
+    if block.height() > 0 && root(block, &records)? != block.header.tx_root {
+        return Err(LedgerError::InconsistentRecord(
+            "stored payouts/contexts do not reproduce the body root".into(),
+        ));
+    }
+    Ok(records)
+}
+
 fn source<R: DerivationReads + ?Sized>(
     reads: &R,
     id: &Outpoint,

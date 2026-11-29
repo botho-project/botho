@@ -17,6 +17,7 @@ pq = ["bth-account-keys/pq", "bth-crypto-pq", "bth-transaction-clsag/pq"]
 # a node/operator build: the seeder writes Direct derivation contexts for
 # arbitrary rows (#1286 P2, #1652).
 test-fixtures = []
+ct1-audit = ["dep:bth-ct1-archive"]
 
 [lib]
 name = "botho"
@@ -34,7 +35,13 @@ path = "src/bin/scp_sim.rs"
 name = "botho-testnet"
 path = "src/bin/botho_testnet.rs"
 
+[[bin]]
+name = "botho-ct1-verify"
+path = "src/bin/ct1_verify.rs"
+required-features = ["ct1-audit"]
+
 [dependencies]
+bth-ct1-archive = { path = "../scripts/research/ct-demurrage/archive", optional = true }
 # CLI
 clap = { version = "4", features = ["derive"] }
 

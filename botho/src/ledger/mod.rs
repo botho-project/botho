@@ -10,6 +10,8 @@ mod lottery_v2;
 mod snapshot;
 mod store;
 pub use store::backup;
+#[cfg(feature = "ct1-audit")]
+pub use store::ct_origin::{verify_detached_domestic_transfer, DomesticTransfer};
 // TEST/DRT ONLY (#1706, #1707): the V2 drawing over an in-memory
 // DerivationReads double, for the Lean differential tests in formal-drt/.
 // Gated like the ledger fixture API; never in a node build.

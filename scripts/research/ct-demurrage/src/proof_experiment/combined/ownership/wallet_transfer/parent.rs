@@ -10,13 +10,59 @@ pub(super) const NETWORK: u32 = 90;
 pub(super) const GENESIS: [u8; 32] = [0x35; 32];
 const SLOTS: usize = 35;
 const MAGIC: &[u8] = b"CT1 research parent v1\0";
-pub(super) fn context(index: usize) -> Context<'static> {
-    Context {
-        network: NETWORK,
-        genesis: GENESIS,
-        index: index as u32,
-        bridge_domains: &[],
+/// Public monetary state at the accepted parent of a proposed detached
+/// transfer.
+#[derive(Clone, Copy)]
+pub struct LedgerAnchor {
+    pub network: u32,
+    pub genesis: [u8; 32],
+    pub height: u64,
+    pub tip: [u8; 32],
+    pub epoch: u64,
+    pub gross_issuance: u128,
+}
+pub const ORIGIN_EPOCH_BLOCKS: u64 = 17_280;
+
+#[derive(Clone, Copy)]
+pub(super) struct Terms {
+    pub network: u32,
+    pub genesis: [u8; 32],
+    pub created: u64,
+    pub issued: u128,
+    pub funding_root: Option<[u8; 32]>,
+}
+pub(super) const LEGACY: Terms = Terms {
+    network: NETWORK,
+    genesis: GENESIS,
+    created: CREATED,
+    issued: 11_000_000_000_000_000,
+    funding_root: None,
+};
+impl Terms {
+    pub(super) fn context(self, index: usize) -> Context<'static> {
+        Context {
+            network: self.network,
+            genesis: self.genesis,
+            index: index as u32,
+            bridge_domains: &[],
+        }
     }
+    pub(super) fn tag(self, weight: u32) -> Tag {
+        let mut origin = [0; 41];
+        origin[1..33].copy_from_slice(&self.genesis);
+        origin[33..].copy_from_slice(&(self.created / ORIGIN_EPOCH_BLOCKS).to_le_bytes());
+        Tag { origin, weight }
+    }
+    pub(super) fn factor(self, weight: u32) -> u64 {
+        let base = bth_cluster_tax::ClusterFactorCurve::default_params()
+            .factor(self.issued)
+            .max(1500);
+        1000 + (base - 1000) * u64::from(weight) / 1_000_000
+    }
+}
+#[cfg(test)]
+pub(super) fn context(index: usize) -> Context<'static> {
+    LEGACY.context(index)
 }
 
 #[cfg(test)]
@@ -56,33 +102,47 @@ pub(super) struct Record {
     pub created: u64,
 }
 pub(super) struct Parent {
+    pub terms: Terms,
     pub id: [u8; 32],
     pub height: u64,
     pub coins: BTreeMap<Outpoint, Record>,
     pub targets: BTreeSet<[u8; 32]>,
     pub spent: BTreeSet<[u8; 32]>,
 }
+#[cfg(test)]
 pub(super) fn tag() -> Tag {
-    let mut origin = [0; 41];
-    origin[1..33].copy_from_slice(&GENESIS);
-    Tag {
-        origin,
-        weight: 1_000_000,
+    LEGACY.tag(1_000_000)
+}
+
+pub(super) const NATIVE_MAGIC: &[u8] = b"Botho detached CT1 domestic funding v1\0";
+/// The trusted funding checkpoint covers the creation height and every CT
+/// output.
+pub fn funding_height(raw: &[u8], expected_sha256: [u8; 32]) -> Result<u64, String> {
+    if raw.len() > 256 * 1024 || hash(&[raw]) != expected_sha256 {
+        return Err("detached funding checksum or size".into());
     }
+    let bytes = raw
+        .strip_prefix(NATIVE_MAGIC)
+        .and_then(|rest| rest.get(..8))
+        .ok_or("detached funding format")?;
+    Ok(u64::from_le_bytes(bytes.try_into().unwrap()))
 }
 #[cfg(test)]
 pub(super) fn bank() -> Vec<u8> {
+    bank_with(LEGACY, MAGIC.to_vec())
+}
+#[cfg(test)]
+pub(super) fn bank_with(terms: Terms, mut raw: Vec<u8>) -> Vec<u8> {
     let owner = Wallet::fixture(1);
     let other = Wallet::fixture(3);
-    let mut raw = MAGIC.to_vec();
     for i in 0..SLOTS {
         let recipient = if i % 2 == 0 && i < 32 { &owner } else { &other };
         let (out, _) = seal(
-            &context(0),
+            &terms.context(0),
             &recipient.address,
             2_000_000_000_000 + 7103 * i as u64,
             None,
-            &[tag()],
+            &[terms.tag(1_000_000)],
         )
         .unwrap();
         raw.extend(out.encode());
@@ -94,13 +154,50 @@ impl Parent {
         if height <= CREATED + 10 || height >= 17280 {
             return Err("fixture height outside mature issuance epoch".into());
         }
-        let mut rest = raw.strip_prefix(MAGIC).ok_or("parent format")?;
+        let rest = raw.strip_prefix(MAGIC).ok_or("parent format")?;
+        let id = hash(&[MAGIC, &(height - 1).to_le_bytes(), raw]);
+        Self::read_records(rest, LEGACY, height, id)
+    }
+
+    pub(super) fn at_ledger(
+        raw: &[u8],
+        funding_root: [u8; 32],
+        anchor: LedgerAnchor,
+    ) -> Result<Self, String> {
+        let created = funding_height(raw, funding_root)?;
+        let height = anchor
+            .height
+            .checked_add(1)
+            .ok_or("inclusion height overflow")?;
+        if created == 0
+            || created / ORIGIN_EPOCH_BLOCKS != anchor.epoch
+            || anchor.gross_issuance == 0
+            || !height.checked_sub(created).is_some_and(|age| age > 10)
+        {
+            return Err("unknown or immature domestic origin".into());
+        }
+        let terms = Terms {
+            network: anchor.network,
+            genesis: anchor.genesis,
+            created,
+            issued: anchor.gross_issuance,
+            funding_root: Some(funding_root),
+        };
+        Self::read_records(&raw[NATIVE_MAGIC.len() + 8..], terms, height, anchor.tip)
+    }
+
+    fn read_records(
+        mut rest: &[u8],
+        terms: Terms,
+        height: u64,
+        id: [u8; 32],
+    ) -> Result<Self, String> {
         let mut coins = BTreeMap::new();
         let mut targets = BTreeSet::new();
         for _ in 0..SLOTS {
             let original = rest;
-            let output = Output::read(&mut rest, &context(0)).map_err(|_| "parent record")?;
-            if output.tags() != [tag()]
+            let output = Output::read(&mut rest, &terms.context(0)).map_err(|_| "parent record")?;
+            if output.tags() != [terms.tag(1_000_000)]
                 || !targets.insert(*output.ring_member().target_key.as_bytes())
             {
                 return Err("unexpected funding tag or duplicate key".into());
@@ -115,7 +212,7 @@ impl Parent {
                     (txid, 0),
                     Record {
                         output,
-                        created: CREATED,
+                        created: terms.created,
                     },
                 )
                 .is_some()
@@ -126,8 +223,8 @@ impl Parent {
         if !rest.is_empty() {
             return Err("parent trailing bytes".into());
         }
-        let id = hash(&[MAGIC, &(height - 1).to_le_bytes(), raw]);
         Ok(Self {
+            terms,
             id,
             height,
             coins,

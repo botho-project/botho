@@ -44,14 +44,6 @@ fn blind() -> Scalar {
 fn commitment_of(o: &Output) -> [u8; 32] {
     *AsRef::<[u8; 32]>::as_ref(&o.ring_member().commitment)
 }
-fn origin_factor(weight: u32) -> u64 {
-    // The private funding snapshot has one domestic origin with fixed issuance.
-    let base = bth_cluster_tax::ClusterFactorCurve::default_params()
-        .factor(11_000_000_000_000_000)
-        .max(1500);
-    1000 + (base - 1000) * u64::from(weight) / 1_000_000
-}
-
 fn ring_terms(parent: &Parent, records: &[&Record]) -> Result<(u64, u64), String> {
     let mut weight = 0;
     let mut oldest = 0;
@@ -59,22 +51,20 @@ fn ring_terms(parent: &Parent, records: &[&Record]) -> Result<(u64, u64), String
         let [entry] = record.output.tags() else {
             return Err("expected one domestic origin".into());
         };
-        if entry.origin != tag().origin {
+        if entry.origin != parent.terms.tag(1_000_000).origin {
             return Err("unexpected origin".into());
         }
         weight = weight.max(entry.weight);
         oldest = oldest.max(parent.height - record.created);
     }
-    if weight < payment_tag().weight {
+    if weight < 950_000 {
         return Err("output exceeds ring origin weight".into());
     }
-    Ok((origin_factor(weight), oldest))
+    Ok((parent.terms.factor(weight), oldest))
 }
+#[cfg(test)]
 fn payment_tag() -> Tag {
-    Tag {
-        weight: 950_000,
-        ..tag()
-    }
+    LEGACY.tag(950_000)
 }
 
 // The receiver of the transaction reconstructs the arithmetic and rings using
@@ -84,8 +74,8 @@ fn statement(parent: &Parent, body: &Body, charges: &[[u8; 32]]) -> Result<Publi
         return Err("charge count".into());
     }
     let mut network = [0; 32];
-    network[..4].copy_from_slice(&NETWORK.to_le_bytes());
-    let fo = origin_factor(payment_tag().weight);
+    network[..4].copy_from_slice(&parent.terms.network.to_le_bytes());
+    let fo = parent.terms.factor(950_000);
     let mut inputs = Vec::new();
     let mut rings = Vec::new();
     for (i, charge) in body.inputs.iter().zip(charges) {
@@ -94,6 +84,11 @@ fn statement(parent: &Parent, body: &Body, charges: &[[u8; 32]]) -> Result<Publi
         let ring: Vec<_> = records.iter().map(|r| r.output.ring_member()).collect();
         let mut context = Sha256::new();
         context.update(b"CT1 research resolved ring v1\0");
+        if let Some(root) = parent.terms.funding_root {
+            context.update(b"Botho detached domestic inputs v1\0");
+            context.update(root);
+            context.update(parent.terms.issued.to_le_bytes());
+        }
         for (((id, index), member), record) in i.refs.iter().zip(&ring).zip(records) {
             context.update(id);
             context.update(index.to_le_bytes());
@@ -126,9 +121,9 @@ fn statement(parent: &Parent, body: &Body, charges: &[[u8; 32]]) -> Result<Publi
     let arithmetic = Statement {
         version: public_ratio::EXIT_VERSION,
         network,
-        genesis: GENESIS,
+        genesis: parent.terms.genesis,
         parent: parent.id,
-        policy: wire::policy(),
+        policy: wire::policy(parent),
         body: hash(&[b"CT1 research unsigned body v1\0", &body.encode(parent)]),
         height: parent.height,
         expiry: parent.height,
@@ -200,7 +195,7 @@ fn prepare_payment(
         if !parent.mature(record) {
             continue;
         }
-        match recover(&context(id.1 as usize), &record.output)? {
+        match recover(&parent.terms.context(id.1 as usize), &record.output)? {
             Some((opening, key)) if !parent.spent.contains(KeyImage::from(&key).as_bytes()) => {
                 coins.push(Coin {
                     id: *id,
@@ -219,7 +214,7 @@ fn prepare_payment(
     // exercise rings composed entirely of descendants. Ties keep outpoint order.
     decoys.sort_by_key(|id| std::cmp::Reverse(parent.coins[id].created));
     decoys.truncate(RING_SIZE - 1);
-    let fo = origin_factor(payment_tag().weight);
+    let fo = parent.terms.factor(950_000);
     let schedule = ChargeSchedule::Protocol10 {
         height: parent.height,
     };
@@ -249,11 +244,11 @@ fn prepare_payment(
         )
         .map_err(|_| "output amount")?;
         let (out, w) = seal(
-            &context(i),
+            &parent.terms.context(i),
             recipient,
             value,
             Some([0x72; 66]),
-            &[payment_tag()],
+            &[parent.terms.tag(950_000)],
         )
         .map_err(|_| "seal output")?;
         let b = Option::<Scalar>::from(Scalar::from_canonical_bytes(w.blinding))
@@ -429,8 +424,8 @@ fn reconcile(snapshot: &[u8], raw: &[u8], height: u64) -> Result<(u128, u64), St
 fn wallet_public_ratio_circuit_sizes() {
     assert_eq!(
         (
-            origin_factor(tag().weight),
-            origin_factor(payment_tag().weight)
+            LEGACY.factor(tag().weight),
+            LEGACY.factor(payment_tag().weight)
         ),
         (1992, 1942)
     );

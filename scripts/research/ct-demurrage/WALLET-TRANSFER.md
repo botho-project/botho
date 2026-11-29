@@ -115,3 +115,19 @@ is measured at the selected tip and includes immature outputs.
 This format uses the first-epoch research rules on network 90. Consensus
 activation, public-network finality and legacy-balance migration have separate
 acceptance requirements.
+
+## Checking a detached transfer at a validator checkpoint
+
+Build the offline verifier with `cargo build --locked --release -p botho --features ct1-audit --bin botho-ct1-verify`. Supply the accepted tip of a local protocol 10 ledger and the SHA-256 digest from an independently trusted confidential funding checkpoint.
+
+```sh
+botho-ct1-verify --network testnet --ledger /path/to/ledger \
+  --parent "$accepted_block_hash" --funding funding.bin \
+  --funding-sha256 "$trusted_funding_sha256" --transaction transfer.bin
+```
+
+The verifier opens LMDB read-only. One read transaction covers the genesis, tip, domestic issuance and spent key images. Epoch zero uses the accepted gross issuance counter while the parent is in that epoch. For later parents the verifier sums accepted coinbases for the requested epoch, up to the parent. It checks header links and rebuilds the V2 body roots from stored payout contexts. Missing archival blocks or contexts return an error. Fees, burns and lottery redistribution do not contribute to domestic issuance.
+
+The detached funding format begins with ASCII `Botho detached CT1 domestic funding v1`, a zero byte and the common creation height as a little-endian u64. It contains 35 canonical confidential outputs. Each carries a full-weight domestic tag for the ledger genesis and the epoch of that height. The funding checkpoint supplies their provenance. Protocol 10 stores no confidential output set.
+
+The detached policy uses the four protocol network magic bytes, the actual genesis and accepted parent hash. Each input statement also binds the exact funding digest and gross epoch issuance. A successful result verifies one proposed transfer with 20-member rings and 95% domestic payment outputs. Production CT admission, on-chain confidential funding and general multi-origin transfers require additional implementation.
