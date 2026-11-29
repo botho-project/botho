@@ -3,6 +3,7 @@
 //! Snapshot command for creating and loading UTXO snapshots.
 
 use anyhow::{Context, Result};
+use hex::FromHex;
 use std::path::Path;
 use tracing::info;
 
@@ -42,6 +43,7 @@ pub fn create(config_path: &Path, output: &str) -> Result<()> {
         size as f64 / 1_048_576.0
     );
     println!("  Block hash: {}", hex::encode(state.tip_hash));
+    println!("  Commitment: {}", hex::encode(snapshot.commitment));
 
     info!(
         path = %output_path.display(),
@@ -55,27 +57,28 @@ pub fn create(config_path: &Path, output: &str) -> Result<()> {
 
 /// Load a snapshot from a file.
 pub fn load(config_path: &Path, input: &str, verify_hash: Option<&str>) -> Result<()> {
+    load_with_checkpoint(config_path, input, verify_hash, None)
+}
+
+/// Import a V2 snapshot, optionally pinning its block and state independently.
+pub fn load_with_checkpoint(
+    config_path: &Path,
+    input: &str,
+    verify_hash: Option<&str>,
+    verify_commitment: Option<&str>,
+) -> Result<()> {
+    let expected_hash = verify_hash
+        .map(<[u8; 32]>::from_hex)
+        .transpose()
+        .context("Expected block hash must be 64 hex digits")?;
+    let expected_commitment = verify_commitment
+        .map(<[u8; 32]>::from_hex)
+        .transpose()
+        .context("Expected snapshot commitment must be 64 hex digits")?;
     let config =
         Config::load(config_path).context("Failed to load config. Run 'botho init' first.")?;
 
-    let ledger_path = ledger_db_path_from_config(config_path);
-    let ledger = Ledger::open_for_network(&ledger_path, config.network_type())
-        .context("Failed to open ledger")?;
-
     let input_path = Path::new(input);
-
-    // Parse optional block hash for verification
-    let expected_hash = if let Some(hash_hex) = verify_hash {
-        let bytes = hex::decode(hash_hex).context("Invalid block hash hex")?;
-        if bytes.len() != 32 {
-            anyhow::bail!("Block hash must be 32 bytes (64 hex characters)");
-        }
-        let mut arr = [0u8; 32];
-        arr.copy_from_slice(&bytes);
-        Some(arr)
-    } else {
-        None
-    };
 
     println!("Loading UTXO snapshot from {}...", input_path.display());
 
@@ -95,8 +98,15 @@ pub fn load(config_path: &Path, input: &str, verify_hash: Option<&str>) -> Resul
     println!("  Commitment: {}", hex::encode(snapshot.commitment));
     println!("  Compressed size: {} bytes", snapshot.compressed_size());
 
-    if verify_hash.is_some() {
-        println!("  Verifying against provided block hash...");
+    // Check external anchors before opening or creating the destination ledger.
+    if let Some(expected) = expected_hash {
+        anyhow::ensure!(expected == snapshot.block_hash, "Block hash mismatch");
+    }
+    if let Some(expected) = expected_commitment {
+        anyhow::ensure!(
+            expected == snapshot.commitment,
+            "Snapshot state commitment differs from the trusted checkpoint"
+        );
     }
 
     println!("\nVerifying snapshot integrity...");
@@ -106,6 +116,9 @@ pub fn load(config_path: &Path, input: &str, verify_hash: Option<&str>) -> Resul
     println!("\nLoading snapshot into ledger...");
     println!("  (V2 snapshots load only into a freshly initialized, genesis-only ledger)");
 
+    let ledger_path = ledger_db_path_from_config(config_path);
+    let ledger = Ledger::open_for_network(&ledger_path, config.network_type())
+        .context("Failed to open ledger")?;
     let utxo_count = ledger.load_from_snapshot(&snapshot, expected_hash.as_ref())?;
 
     println!("\nSnapshot loaded successfully!");

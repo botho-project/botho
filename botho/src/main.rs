@@ -166,9 +166,14 @@ enum SnapshotAction {
         #[arg(short, long)]
         input: String,
 
-        /// Expected block hash (hex) for verification
+        /// Expected tip block hash from a trusted checkpoint (64 hex digits)
         #[arg(long)]
         verify_hash: Option<String>,
+
+        /// Expected V2 state commitment from a trusted checkpoint (64 hex
+        /// digits)
+        #[arg(long)]
+        verify_commitment: Option<String>,
     },
 
     /// Show snapshot metadata and return an error if verification fails
@@ -279,9 +284,16 @@ fn main() -> Result<()> {
         } => commands::send::run(&config_path, &address, &amount, private, memo.as_deref()),
         Commands::Snapshot { action } => match action {
             SnapshotAction::Create { output } => commands::snapshot::create(&config_path, &output),
-            SnapshotAction::Load { input, verify_hash } => {
-                commands::snapshot::load(&config_path, &input, verify_hash.as_deref())
-            }
+            SnapshotAction::Load {
+                input,
+                verify_hash,
+                verify_commitment,
+            } => commands::snapshot::load_with_checkpoint(
+                &config_path,
+                &input,
+                verify_hash.as_deref(),
+                verify_commitment.as_deref(),
+            ),
             SnapshotAction::Info { file } => commands::snapshot::info(&file),
         },
         Commands::Operator { action } => match action {
