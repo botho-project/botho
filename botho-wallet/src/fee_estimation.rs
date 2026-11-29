@@ -608,8 +608,8 @@ pub struct DraftFeeQuote {
     pub resign_fee: u64,
 }
 
-/// Most sign-quote passes a send makes before giving up: each pass draws a
-/// fresh ring, so the floor moves; the `botho send` and faucet loops use 8.
+/// Maximum pricing passes per send. The floor can change with the chain or
+/// when covering the fee requires another input.
 pub const MAX_FEE_PASSES: usize = 8;
 
 /// One pricing pass: `None` when a draft signed at `fee` settles against
