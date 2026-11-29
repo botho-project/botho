@@ -820,3 +820,11 @@ the same hash even after the chain advances. If the node has advanced and has
 no confirmed copy, it returns `status: parentChanged`. Wallets can use this
 explicit response to reprice the transaction and request fresh approval.
 Transport failures leave the submission outcome unknown.
+
+After acceptance, `wallet_getInclusion` takes `txHash`, `parent` and
+`parentHeight` for the signed proof. It returns `undecided` while that
+parent is the accepted tip. Once its child is certified, the node checks the
+committed block body and transaction index and returns `confirmed` or
+`expired` with the parent, height and block hash. A missing certificate or
+inconsistent index returns an error. After expiry, a wallet can construct a
+fresh payment for review.

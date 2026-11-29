@@ -317,6 +317,60 @@ impl ConfidentialLedger {
             .collect();
         ids
     }
+    /// Check the only block allowed to contain a parent-bound proof. A missing
+    /// mempool entry alone says nothing about whether another validator has it.
+    pub(crate) fn wallet_inclusion(
+        &self,
+        id: Hash,
+        parent: Hash,
+        parent_height: u64,
+    ) -> Result<serde_json::Value> {
+        let ledger = &self.inner;
+        let txn = ledger.env.read_txn()?;
+        ensure!(
+            ledger.meta_db.get(&txn, v2::SCHEMA_KEY)? == Some(CERTIFIED_SCHEMA),
+            "certified wallet ledger required"
+        );
+        let height = parent_height
+            .checked_add(1)
+            .context("inclusion height overflow")?;
+        let state = ledger.chain_state_in(&txn)?;
+        if state.height < height {
+            ensure!(
+                state.height == parent_height && state.tip_hash == parent,
+                "wallet parent differs from accepted tip"
+            );
+            return Ok(serde_json::json!({"status":"undecided","txHash":hex::encode(id)}));
+        }
+        let block = block_at(ledger.blocks_db, &txn, height)?;
+        ensure!(
+            block.header.prev_block_hash == parent
+                && ledger.meta_db.get(&txn, &cert_key(height))?.is_some(),
+            "no certified decision for the reviewed parent"
+        );
+        authenticate_body(&txn, ledger.contexts_db, ledger.meta_db, &block)?;
+        let body = ledger
+            .meta_db
+            .get(&txn, &batch_key(height))?
+            .context("missing certified transfer batch")?;
+        let mut included = false;
+        for offset in wire::receipt_offsets(body)? {
+            let raw = blob(&mut &body[offset..], MAX_TX)?;
+            if transaction_id(raw) == id {
+                included = true;
+                break;
+            }
+        }
+        ensure!(
+            self.confirmation(&txn, &id)? == included.then_some(height),
+            "transaction index disagrees with certified batch"
+        );
+        Ok(
+            serde_json::json!({"status": if included {"confirmed"} else {"expired"},
+            "txHash":hex::encode(id), "height":height,"parent":hex::encode(parent),"block":hex::encode(block.hash())}),
+        )
+    }
+
     pub(crate) fn transfer_status(&self, id: Hash) -> Result<serde_json::Value> {
         let read = self.inner.env.read_txn()?;
         let meta = self.inner.meta_db;

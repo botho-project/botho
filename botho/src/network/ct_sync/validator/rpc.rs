@@ -127,6 +127,21 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
                 },
             )
         }
+        "wallet_getInclusion" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Inclusion {
+                tx_hash: String,
+                parent: String,
+                parent_height: u64,
+            }
+            let q: Inclusion = serde_json::from_value(request.params)?;
+            let mut id = [0; 32];
+            let mut parent = [0; 32];
+            hex::decode_to_slice(q.tx_hash, &mut id)?;
+            hex::decode_to_slice(q.parent, &mut parent)?;
+            l.wallet_inclusion(id, parent, q.parent_height)
+        }
         "tx_getStatus" => {
             let mut id = [0; 32];
             hex::decode_to_slice(

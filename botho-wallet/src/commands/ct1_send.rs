@@ -240,8 +240,56 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
                 "node returned a different transaction ID; check {expected} before retrying"
             ),
         }
-        println!("Transaction submitted: {expected}");
-        return Ok(());
+        println!("Validator accepted {expected}. Waiting for its block.");
+        let decision = wait_for_inclusion(&node, &expected, parent, anchor.height).await
+            .with_context(|| format!("Acceptance was acknowledged for {expected}. Check wallet_getInclusion before retrying"))?;
+        if decision {
+            println!("Transaction confirmed: {expected}");
+            return Ok(());
+        }
+        println!("The certified block excluded {expected}. Review the replacement payment before submitting.");
     }
-    bail!("The chain advanced during eight payment preparations. No payment was submitted.")
+    bail!("The payment could not settle within eight reviews. Check the reported transaction IDs.")
+}
+
+async fn wait_for_inclusion(node: &Node, id: &str, parent: [u8; 32], height: u64) -> Result<bool> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Inclusion {
+        status: String,
+        tx_hash: String,
+        height: Option<u64>,
+        parent: Option<String>,
+        block: Option<String>,
+    }
+    let parent = hex::encode(parent);
+    let params = json!({"txHash":id,"parent":parent,"parentHeight":height});
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    loop {
+        let reply: Inclusion = node.call("wallet_getInclusion", params.clone()).await?;
+        ensure!(
+            reply.tx_hash == id,
+            "wrong transaction in inclusion response"
+        );
+        match reply.status.as_str() {
+            "confirmed" | "expired" => {
+                ensure!(
+                    reply.height
+                        == Some(height.checked_add(1).context("inclusion height overflow")?)
+                        && reply.parent.as_ref() == Some(&parent),
+                    "inclusion decision differs from reviewed slot"
+                );
+                decode(&reply.block.context("missing certified block")?)?;
+                return Ok(reply.status == "confirmed");
+            }
+            "undecided" => {
+                ensure!(
+                    tokio::time::Instant::now() < deadline,
+                    "timed out waiting for certified inclusion"
+                );
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            _ => bail!("unknown inclusion decision"),
+        }
+    }
 }

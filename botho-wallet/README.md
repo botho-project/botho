@@ -90,6 +90,8 @@ botho-wallet --wallet payer.wallet ct1-send "$recipient" 1.250000000001 \
 The CLI checks the network genesis, prepares the recipient and change outputs,
 then displays the parent, exact amount, fee and change. A parent change during
 review discards the old approval. The wallet requires a fresh confirmation
-before submitting the new proof. A transport error during submission reports
+before submitting the new proof. After acceptance it waits for the certified
+block. If that block excludes the proof, the wallet requests a new approval.
+A transport error during submission reports
 the locally computed transaction ID. Check that ID with the committee's
 `tx_getStatus` before initiating another payment.
