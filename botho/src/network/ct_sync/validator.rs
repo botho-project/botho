@@ -30,7 +30,7 @@ struct Bulletin {
 }
 fn reply(l: &ConfidentialLedger, r: &Round, request: Request) -> Result<Vec<u8>> {
     match request {
-        Request::Block { height, hash } if height == r.height => r.body(hash),
+        Request::Block { height, hash } if height == r.height => l.pending_body(hash),
         Request::Block { height, hash } => l.candidate_block(height, hash)?.encode(),
         Request::Round { height } => {
             let bulletin = if height == r.height {
@@ -110,8 +110,7 @@ pub fn certificate(
         serde_json::json!({"height":height,"block":hex::encode(cert.block()),"parent":hex::encode(cert.parent()),"committee":hex::encode(c.digest),"signers":cert.signers(),"certificate":hex::encode(bytes)}),
     )
 }
-/// Run a voting validator or resume an interrupted slot as a certificate
-/// observer.
+/// Run a validator and recover its latest durable local SCP state.
 pub async fn run(
     l: &ConfidentialLedger,
     n: Network,
@@ -127,7 +126,7 @@ pub async fn run(
         c.members.contains_key(&id),
         "signing identity is outside the validator committee"
     );
-    let journal = Journal::open(key_file)?;
+    let mut journal = Journal::open(key_file, &k, l)?;
     let state = l.state()?;
     journal.recover(
         &c,
@@ -153,6 +152,7 @@ pub async fn run(
         );
     }
     l.enroll(c.digest, c.anchor_height, c.anchor)?;
+    journal.finish_recovery(c.digest)?;
     let round = Round::new(&c, id, &journal, l)?;
     let mut swarm = swarm(n, k.clone(), ProtocolSupport::Full, true)?;
     let listener = swarm.listen_on(listen)?;
@@ -170,7 +170,7 @@ pub async fn run(
                 let listen = address.with(Protocol::P2p(*swarm.local_peer_id()));
                 println!(
                     "{}",
-                    serde_json::json!({"listen":listen.to_string(),"slot":service.round.height,"committee":hex::encode(service.committee.digest),"replaying_persisted_vote":service.round.latest.is_some()})
+                    serde_json::json!({"listen":listen.to_string(),"slot":service.round.height,"committee":hex::encode(service.committee.digest),"replaying_persisted_vote":service.round.latest.is_some(),"resumed_scp_state":service.round.restored})
                 );
                 std::io::stdout().flush()?;
             }

@@ -8,13 +8,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Hash = [u8; 32];
 const SCHEMA: &[u8] = b"botho.candidate.confidential.1";
-const CERTIFIED_SCHEMA: &[u8] = b"botho.candidate.confidential.scp.1";
+const OLD_CERTIFIED_SCHEMA: &[u8] = b"botho.candidate.confidential.scp.1";
+const CERTIFIED_SCHEMA: &[u8] = b"botho.candidate.confidential.scp.2";
 const COMMITTEE: &[u8] = b"ct1/scp/committee";
+const PENDING: &[u8] = b"ct1/scp/pending/";
+fn pending_key(hash: &Hash) -> Vec<u8> {
+    [PENDING, hash].concat()
+}
 fn cert_key(height: u64) -> Vec<u8> {
     [b"ct1/scp/cert/".as_slice(), &height.to_be_bytes()].concat()
 }
 fn candidate_schema(value: Option<&[u8]>) -> bool {
-    value == Some(SCHEMA) || value == Some(CERTIFIED_SCHEMA)
+    [SCHEMA, OLD_CERTIFIED_SCHEMA, CERTIFIED_SCHEMA].contains(&value.unwrap_or_default())
 }
 const VERSION: u32 = 0x43540101;
 const MAX_BLOCK: usize = 20 * 1024 * 1024;
@@ -464,7 +469,8 @@ impl ConfidentialLedger {
     pub(crate) fn enroll(&self, committee: Hash, height: u64, anchor: Hash) -> Result<()> {
         let l = &self.inner;
         let mut w = l.env.write_txn()?;
-        if l.meta_db.get(&w, v2::SCHEMA_KEY)? == Some(CERTIFIED_SCHEMA) {
+        let schema = l.meta_db.get(&w, v2::SCHEMA_KEY)?;
+        if schema == Some(CERTIFIED_SCHEMA) || schema == Some(OLD_CERTIFIED_SCHEMA) {
             ensure!(
                 l.meta_db.get(&w, COMMITTEE)? == Some(committee.as_slice()),
                 "different validator committee"
@@ -476,9 +482,93 @@ impl ConfidentialLedger {
                 "committee starting checkpoint differs from local tip"
             );
             l.meta_db.put(&mut w, COMMITTEE, &committee)?;
-            l.meta_db.put(&mut w, v2::SCHEMA_KEY, CERTIFIED_SCHEMA)?;
         }
+        l.meta_db.put(&mut w, v2::SCHEMA_KEY, CERTIFIED_SCHEMA)?;
         w.commit()?;
+        Ok(())
+    }
+    /// Persist a proposal only after the full writer accepts it in an aborted
+    /// child transaction.
+    pub(crate) fn save_proposal(&self, b: &CandidateBlock) -> Result<Hash> {
+        let l = &self.inner;
+        let mut write = l.env.write_txn()?;
+        ensure!(
+            l.meta_db.get(&write, v2::SCHEMA_KEY)? == Some(CERTIFIED_SCHEMA),
+            "proposal requires validator ledger"
+        );
+        let hash = {
+            let mut trial = l.env.nested_write_txn(&mut write)?;
+            self.stage(b, &mut trial)?
+        };
+        let key = pending_key(&hash);
+        if l.meta_db.get(&write, &key)?.is_none() {
+            ensure!(
+                self.pending_ids_in(&write)?.len() < crate::consensus::ct::MAX_MEMBERS,
+                "pending proposal limit"
+            );
+            l.meta_db.put(&mut write, &key, &b.encode()?)?;
+        }
+        write.commit()?;
+        Ok(hash)
+    }
+    fn pending_ids_in(&self, txn: &RoTxn<'_>) -> Result<Vec<Hash>> {
+        let mut ids = Vec::new();
+        for entry in self.inner.meta_db.prefix_iter(txn, PENDING)? {
+            let (key, _) = entry?;
+            ensure!(
+                ids.len() < crate::consensus::ct::MAX_MEMBERS,
+                "excess stored proposals"
+            );
+            ids.push(key[PENDING.len()..].try_into()?);
+        }
+        Ok(ids)
+    }
+    pub(crate) fn pending_ids(&self) -> Result<Vec<Hash>> {
+        let txn = self.inner.env.read_txn()?;
+        self.pending_ids_in(&txn)
+    }
+    pub(crate) fn pending_body(&self, hash: Hash) -> Result<Vec<u8>> {
+        let txn = self.inner.env.read_txn()?;
+        let bytes = self
+            .inner
+            .meta_db
+            .get(&txn, &pending_key(&hash))?
+            .context("missing pending proposal")?;
+        ensure!(bytes.len() <= MAX_BLOCK, "oversized pending proposal");
+        Ok(bytes.to_vec())
+    }
+    pub(crate) fn signer_checkpoint(&self, key: &Hash) -> Result<Option<Vec<u8>>> {
+        let l = &self.inner;
+        let txn = l.env.read_txn()?;
+        let key = [b"ct1/scp/signer/".as_slice(), key].concat();
+        let raw = l.meta_db.get(&txn, &key)?;
+        ensure!(
+            raw.is_none_or(|b| b.len() <= crate::consensus::ct::MAX_CHECKPOINT),
+            "oversized signer checkpoint"
+        );
+        Ok(raw.map(<[u8]>::to_vec))
+    }
+    pub(crate) fn store_signer_checkpoint(
+        &self,
+        key: &Hash,
+        committee: Hash,
+        expected: Option<Hash>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let l = &self.inner;
+        let mut txn = l.env.write_txn()?;
+        let key = [b"ct1/scp/signer/".as_slice(), key].concat();
+        ensure!(
+            l.meta_db.get(&txn, COMMITTEE)? == Some(committee.as_slice()),
+            "signer checkpoint committee differs from ledger"
+        );
+        let current = l
+            .meta_db
+            .get(&txn, &key)?
+            .map(|raw| Hash::from(Sha256::digest(raw)));
+        ensure!(current == expected, "durable signer checkpoint changed");
+        l.meta_db.put(&mut txn, &key, bytes)?;
+        txn.commit()?;
         Ok(())
     }
     pub fn certificate(&self, height: u64) -> Result<Option<Vec<u8>>> {
@@ -505,6 +595,9 @@ impl ConfidentialLedger {
             "certificate differs from proposed block"
         );
         let hash = self.stage(candidate, &mut w)?;
+        for id in self.pending_ids_in(&w)? {
+            l.meta_db.delete(&mut w, &pending_key(&id))?;
+        }
         l.meta_db
             .put(&mut w, &cert_key(cert.height()), cert.bytes())?;
         w.commit()?;

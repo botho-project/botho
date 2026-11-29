@@ -1,6 +1,10 @@
 use super::*;
 use crate::consensus::ConsensusValue;
-use bth_consensus_scp::{Node, ScpNode};
+use bth_consensus_scp::{
+    slot::{CombineFn, SlotValidityFn},
+    slot_state::SlotCheckpoint,
+    Msg, Node, ScpNode,
+};
 use parking_lot::RwLock;
 use std::sync::Arc;
 
@@ -8,7 +12,8 @@ pub(super) struct Round {
     pub height: u64,
     pub parent: Hash,
     node: Node<Hash, String>,
-    bodies: tempfile::TempDir,
+    resume: Option<(SlotCheckpoint<Hash>, Msg<Hash>)>,
+    pub restored: bool,
     admitted: Arc<RwLock<BTreeMap<Hash, ConsensusValue>>>,
     pub latest: Option<Statement>,
     passive: bool,
@@ -28,60 +33,109 @@ impl Round {
         let state = ledger.state()?;
         let height = state.height.checked_add(1).context("slot overflow")?;
         let parent = state.tip_hash;
-        let admitted = Arc::new(RwLock::new(BTreeMap::<Hash, ConsensusValue>::new()));
-        let ranks = Arc::clone(&admitted);
-        let lookup = Arc::clone(&admitted);
-        let node = Node::new_slot_aware(
-            c.members[&id].id.clone(),
-            c.quorum.clone(),
-            Arc::new(move |h, value| {
-                if h == height && lookup.read().contains_key(value) {
-                    Ok(())
-                } else {
-                    Err("unverified candidate block".to_owned())
-                }
-            }),
-            Arc::new(move |values| {
-                let ranks = ranks.read();
-                let mut best = None;
-                for hash in values {
-                    let mint = ranks
-                        .get(hash)
-                        .ok_or_else(|| "unverified candidate block".to_owned())?;
-                    let candidate = (mint.mint_order(), *hash);
-                    if best.is_none_or(|current| candidate < current) {
-                        best = Some(candidate);
-                    }
-                }
-                best.map(|(_, hash)| vec![hash])
-                    .ok_or_else(|| "empty block candidate set".into())
-            }),
-            height,
-            bth_consensus_scp::create_null_logger(),
-        );
+        let admitted = Arc::new(RwLock::new(BTreeMap::new()));
+        for hash in ledger.pending_ids()? {
+            let b = CandidateBlock::decode(&ledger.pending_body(hash)?)?;
+            ensure!(
+                b.native.hash() == hash
+                    && b.native.height() == height
+                    && b.native.header.prev_block_hash == parent,
+                "stored proposal differs from its index or parent"
+            );
+            ledger
+                .validate_candidate(&b)
+                .context("revalidating stored proposal")?;
+            let mint = &b.native.minting_tx;
+            admitted.write().insert(
+                hash,
+                ConsensusValue::from_minting_tx(mint.hash(), mint.pow_priority()),
+            );
+        }
+        let node = Self::make_node(c, id, height, &admitted, None)?;
         let latest = journal.recover(c, height, parent, id, ledger)?;
         let statements = latest.iter().map(|s| (id, s.clone())).collect();
-        Ok(Self {
+        let resume = latest
+            .as_ref()
+            .and_then(|s| journal.slot().map(|slot| (s, slot)))
+            .map(|(s, slot)| Ok::<_, anyhow::Error>((slot, s.verify(c, height, parent)?)))
+            .transpose()?;
+        let mut round = Self {
             height,
             parent,
             node,
-            bodies: tempfile::tempdir()?,
+            resume,
+            restored: false,
             admitted,
             passive: latest.is_some(),
             latest,
             statements,
             cert: None,
             own_file: None,
-        })
+        };
+        round.try_resume(c, id)?;
+        Ok(round)
+    }
+    fn make_node(
+        c: &Committee,
+        id: Hash,
+        height: u64,
+        admitted: &Arc<RwLock<BTreeMap<Hash, ConsensusValue>>>,
+        recovered: Option<(SlotCheckpoint<Hash>, Msg<Hash>)>,
+    ) -> Result<Node<Hash, String>> {
+        let ranks = Arc::clone(admitted);
+        let lookup = Arc::clone(admitted);
+        let validity: SlotValidityFn<Hash, String> = Arc::new(move |h, value| {
+            if h == height && lookup.read().contains_key(value) {
+                Ok(())
+            } else {
+                Err("unverified candidate block".to_owned())
+            }
+        });
+        let combine: CombineFn<Hash, String> = Arc::new(move |values| {
+            let ranks = ranks.read();
+            let mut best = None;
+            for hash in values {
+                let mint = ranks
+                    .get(hash)
+                    .ok_or_else(|| "unverified candidate block".to_owned())?;
+                let candidate = (mint.mint_order(), *hash);
+                if best.is_none_or(|current| candidate < current) {
+                    best = Some(candidate);
+                }
+            }
+            best.map(|(_, hash)| vec![hash])
+                .ok_or_else(|| "empty block candidate set".into())
+        });
+        let logger = bth_consensus_scp::create_null_logger();
+        match recovered {
+            Some((state, statement)) => {
+                Node::from_checkpoint(&statement, state, validity, combine, logger)
+                    .map_err(|e| anyhow!(e))
+            }
+            None => Ok(Node::new_slot_aware(
+                c.members[&id].id.clone(),
+                c.quorum.clone(),
+                validity,
+                combine,
+                height,
+                logger,
+            )),
+        }
+    }
+    fn try_resume(&mut self, c: &Committee, id: Hash) -> Result<()> {
+        let Some((state, _)) = &self.resume else {
+            return Ok(());
+        };
+        if !state.validated_values().is_subset(&self.ids()) {
+            return Ok(());
+        }
+        self.node = Self::make_node(c, id, self.height, &self.admitted, self.resume.take())?;
+        self.passive = false;
+        self.restored = true;
+        Ok(())
     }
     pub fn ids(&self) -> BTreeSet<Hash> {
         self.admitted.read().keys().copied().collect()
-    }
-    fn path(&self, h: Hash) -> PathBuf {
-        self.bodies.path().join(hex::encode(h))
-    }
-    pub fn body(&self, h: Hash) -> Result<Vec<u8>> {
-        Ok(fs::read(self.path(h))?)
     }
     pub fn admit(
         &mut self,
@@ -101,8 +155,7 @@ impl Round {
             return Ok(h);
         }
         ensure!(self.ids().len() < MAX_MEMBERS, "candidate cache full");
-        l.validate_candidate(&b)?;
-        fs::write(self.path(h), bytes)?;
+        l.save_proposal(&b)?;
         println!(
             "{}",
             serde_json::json!({"admitted":self.height,"block":hex::encode(h)})
@@ -153,12 +206,26 @@ impl Round {
         if self.latest.as_ref() == Some(&statement) {
             return Ok(());
         }
-        j.record(c, self.height, self.parent, statement.clone())?;
+        let checkpoint = self
+            .node
+            .checkpoint(self.height)
+            .context("missing SCP state for outgoing statement")?;
+        j.record(
+            c,
+            self.height,
+            self.parent,
+            statement.clone(),
+            checkpoint,
+            k,
+        )?;
         self.statements.insert(statement.key, statement.clone());
         self.latest = Some(statement);
         Ok(())
     }
     pub fn drive(&mut self, c: &Committee, k: &identity::Keypair, j: &mut Journal) -> Result<()> {
+        if self.resume.is_some() {
+            self.try_resume(c, k.public().try_into_ed25519()?.to_bytes())?;
+        }
         if self.passive || self.node.current_slot_index() != self.height {
             return Ok(());
         }
@@ -246,11 +313,11 @@ impl Round {
         if !self.ids().contains(&cert.block()) {
             return Ok(false);
         }
-        let block = CandidateBlock::decode(&self.body(cert.block())?)?;
+        let block = CandidateBlock::decode(&l.pending_body(cert.block())?)?;
         l.apply_certified(&block, cert)?;
         println!(
             "{}",
-            serde_json::json!({"finalized":self.height,"block":hex::encode(cert.block()),"signers":cert.signers(),"resumed_as_observer":self.passive})
+            serde_json::json!({"finalized":self.height,"block":hex::encode(cert.block()),"signers":cert.signers(),"resumed_as_observer":self.passive,"resumed_scp_state":self.restored})
         );
         Ok(true)
     }

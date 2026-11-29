@@ -5,7 +5,7 @@ pub(super) struct Service<'a> {
     pub committee: Committee,
     key: identity::Keypair,
     id: Hash,
-    journal: Journal,
+    journal: Journal<'a>,
     pub round: Round,
     member_keys: BTreeMap<PeerId, Hash>,
     pending: HashMap<request_response::OutboundRequestId, Pending>,
@@ -17,7 +17,7 @@ impl<'a> Service<'a> {
         committee: Committee,
         key: identity::Keypair,
         id: Hash,
-        journal: Journal,
+        journal: Journal<'a>,
         round: Round,
     ) -> Self {
         let member_keys = committee

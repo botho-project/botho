@@ -121,17 +121,26 @@ impl<V: Value, ValidationError: Clone + Display + 'static> Node<V, ValidationErr
         logger: Logger,
     ) -> Self {
         let slot = Slot::new(
-            node_id.clone(),
-            quorum_set.clone(),
+            node_id,
+            quorum_set,
             current_slot_index,
             Self::bind_slot(&validity_fn, current_slot_index),
             combine_fn.clone(),
             logger.clone(),
         );
 
+        Self::with_initial_slot(slot, validity_fn, combine_fn, logger)
+    }
+
+    fn with_initial_slot(
+        slot: Slot<V, ValidationError>,
+        validity_fn: SlotValidityFn<V, ValidationError>,
+        combine_fn: CombineFn<V, ValidationError>,
+        logger: Logger,
+    ) -> Self {
         Self {
-            ID: node_id,
-            Q: quorum_set,
+            ID: slot.node_id.clone(),
+            Q: slot.quorum_set.clone(),
             current_slot: Box::new(slot),
             max_externalized_slots: MAX_EXTERNALIZED_SLOTS,
             externalized_slots: Vec::new(),
@@ -140,6 +149,46 @@ impl<V: Value, ValidationError: Clone + Display + 'static> Node<V, ValidationErr
             logger,
             scp_timebase: Duration::from_millis(1000),
         }
+    }
+
+    /// Capture a current or retained externalized slot at a publish boundary.
+    pub fn checkpoint(&self, index: SlotIndex) -> Option<crate::slot_state::SlotCheckpoint<V>> {
+        if index == self.current_slot.get_index() {
+            Some(self.current_slot.checkpoint())
+        } else {
+            self.get_externalized_slot(index)
+                .map(|slot| slot.checkpoint())
+        }
+    }
+
+    /// Continue from an authenticated local checkpoint and its independently
+    /// verified outgoing statement. Check every cached value against the
+    /// restored parent before the node can process messages or vote.
+    pub fn from_checkpoint(
+        expected: &Msg<V>,
+        checkpoint: crate::slot_state::SlotCheckpoint<V>,
+        validity: SlotValidityFn<V, ValidationError>,
+        combine: CombineFn<V, ValidationError>,
+        logger: Logger,
+    ) -> Result<Self, String> {
+        expected.validate()?;
+        for value in checkpoint.validated_values() {
+            validity(expected.slot_index, value).map_err(|e| e.to_string())?;
+        }
+        let mut slot = Slot::new(
+            expected.sender_id.clone(),
+            expected.quorum_set.clone(),
+            expected.slot_index,
+            Self::bind_slot(&validity, expected.slot_index),
+            combine.clone(),
+            logger.clone(),
+        );
+        checkpoint.install(&mut slot, expected)?;
+        let mut node = Self::with_initial_slot(slot, validity, combine, logger);
+        if let Topic::Externalize(payload) = &expected.topic {
+            node.externalize(payload)?;
+        }
+        Ok(node)
     }
 
     /// `validity_fn` with `slot_index` bound, as one slot's [`ValidityFn`].
@@ -947,6 +996,22 @@ mod tests {
         let messages = node.process_timeouts();
         assert_eq!(messages.len(), 1);
         assert!(matches!(messages[0].topic, Topic::Externalize(_)));
+        let checkpoint = node.checkpoint(7).unwrap();
+        let message = &messages[0];
+        let restored = |expected: &Msg<&'static str>, validity| {
+            Node::from_checkpoint(
+                expected,
+                checkpoint.clone(),
+                validity,
+                node.combine_fn.clone(),
+                node.logger.clone(),
+            )
+        };
+        assert!(restored(message, Arc::new(|_, _| Err(TransactionValidationError))).is_err());
+        let mut wrong = message.clone();
+        wrong.slot_index += 1;
+        assert!(restored(&wrong, node.validity_fn.clone()).is_err());
+        let mut node = restored(message, node.validity_fn.clone()).unwrap();
         assert_eq!(
             node.current_slot_index(),
             8,

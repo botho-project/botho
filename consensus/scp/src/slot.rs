@@ -10,7 +10,7 @@ use crate::{
     predicates::{
         BallotRangePredicate, BallotSetPredicate, FuncPredicate, Predicate, ValueSetPredicate,
     },
-    slot_state::SlotState,
+    slot_state::{SlotCheckpoint, SlotState},
     utils, QuorumSet, QuorumSetExt, SlotIndex, Value,
 };
 use bth_common::{
@@ -78,6 +78,9 @@ pub trait ScpSlot<V: Value>: Send {
 
     /// Last message sent by this node, if any.
     fn get_last_message_sent(&self) -> Option<Msg<V>>;
+
+    /// Capture the local protocol state before publishing a statement.
+    fn checkpoint(&self) -> SlotCheckpoint<V>;
 
     /// Processes any timeouts that may have occurred.
     fn process_timeouts(&mut self) -> Vec<Msg<V>>;
@@ -247,8 +250,11 @@ impl<V: Value, ValidationError: Display> ScpSlot<V> for Slot<V, ValidationError>
         self.last_sent_msg.clone()
     }
 
-    /// Processes any timeouts that may have occurred.
-    /// Returns list of messages to broadcast to network.
+    fn checkpoint(&self) -> SlotCheckpoint<V> {
+        SlotCheckpoint::capture(self)
+    }
+
+    /// Process timeouts and return any statement to broadcast.
     fn process_timeouts(&mut self) -> Vec<Msg<V>> {
         let mut msgs = Vec::<Msg<V>>::new();
 

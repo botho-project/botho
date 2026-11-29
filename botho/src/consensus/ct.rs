@@ -16,6 +16,7 @@ use std::{
 };
 
 pub(crate) type Hash = [u8; 32];
+pub(crate) const MAX_CHECKPOINT: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_MEMBERS: usize = 32;
 pub(crate) const MAX_STATEMENT: usize = 8192;
 pub(crate) const MAX_CERT: usize = MAX_MEMBERS * (MAX_STATEMENT + 160) + 256;
