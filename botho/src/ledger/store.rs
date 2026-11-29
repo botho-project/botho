@@ -7296,6 +7296,23 @@ mod tests {
              plain={floor_rich_plain}"
         );
     }
+    fn seed_decoy_fixture(ledger: &Ledger, utxos: &[Utxo]) {
+        let state = ChainState {
+            height: 100,
+            ..ChainState::default()
+        };
+        let snapshot = crate::ledger::snapshot::UtxoSnapshot::new(
+            state.height,
+            [0; 32],
+            state,
+            utxos.to_vec(),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        ledger.seed_fixture_snapshot_unvalidated(&snapshot).unwrap();
+    }
+
     #[test]
     fn legacy_lottery_aliases_never_enter_native_decoy_pools() {
         use rand::{rngs::StdRng, SeedableRng};
@@ -7318,16 +7335,7 @@ mod tests {
         payout.output.amount = 20_000_000;
         payout.created_at = 90;
         utxos.extend([original.clone(), payout.clone()]);
-        insert_test_utxos(&ledger, &utxos);
-        let mut wtxn = ledger.env.write_txn().unwrap();
-        for utxo in &utxos {
-            ledger.add_to_address_index(&mut wtxn, utxo).unwrap();
-        }
-        ledger
-            .meta_db
-            .put(&mut wtxn, META_HEIGHT, &100u64.to_le_bytes())
-            .unwrap();
-        wtxn.commit().unwrap();
+        seed_decoy_fixture(&ledger, &utxos);
         let expected = RingMember::from_output(&original.output);
         assert_ne!(expected, RingMember::from_output(&payout.output));
         use crate::wallet::WalletRead;
@@ -7407,16 +7415,7 @@ mod tests {
             })
             .collect();
         utxos.sort_by_key(|u| u.id.to_bytes());
-        insert_test_utxos(&ledger, &utxos);
-        let mut wtxn = ledger.env.write_txn().unwrap();
-        for utxo in &utxos {
-            ledger.add_to_address_index(&mut wtxn, utxo).unwrap();
-        }
-        ledger
-            .meta_db
-            .put(&mut wtxn, META_HEIGHT, &100u64.to_le_bytes())
-            .unwrap();
-        wtxn.commit().unwrap();
+        seed_decoy_fixture(&ledger, &utxos);
         let excluded = [utxos[0].output.target_key];
         let selected = ledger
             .get_decoy_outputs_for_input(
