@@ -875,18 +875,24 @@ impl Ledger {
             None => {
                 // A previous version could commit the schema before genesis.
                 // Recover that empty store, but never reset an existing chain.
-                if !blocks_db
-                    .is_empty(&wtxn)
-                    .map_err(|e| LedgerError::Database(format!("check empty block table: {e}")))?
-                    || meta_db
-                        .get(&wtxn, META_HEIGHT)
-                        .map_err(|e| LedgerError::Database(format!("check ledger height: {e}")))?
-                        .is_some()
-                    || meta_db
-                        .get(&wtxn, META_TIP_HASH)
-                        .map_err(|e| LedgerError::Database(format!("check ledger tip: {e}")))?
-                        .is_some()
-                {
+                let mut has_records = meta_db.len(&wtxn).map_err(|e| {
+                    LedgerError::Database(format!("check genesis metadata count: {e}"))
+                })? != 1; // Only the verified schema marker belongs to an empty store.
+                for table in [
+                    blocks_db.remap_types::<Bytes, Bytes>(),
+                    utxo_db,
+                    address_index_db,
+                    key_images_db,
+                    tx_index_db,
+                    cluster_wealth_db,
+                    bridge_import_clusters_db,
+                    contexts_db,
+                ] {
+                    has_records |= !table.is_empty(&wtxn).map_err(|e| {
+                        LedgerError::Database(format!("check empty genesis tables: {e}"))
+                    })?;
+                }
+                if has_records {
                     return Err(LedgerError::InconsistentRecord(
                         "missing genesis block".into(),
                     ));
@@ -3427,6 +3433,44 @@ mod tests {
                     .hash(),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn genesis_recovery_requires_only_the_schema_marker() {
+        for (orphan_controller, orphan_output) in [(false, false), (true, false), (false, true)] {
+            let dir = tempdir().unwrap();
+            let ledger = Ledger::open_for_network(dir.path(), Network::Testnet).unwrap();
+            let mut w = ledger.env.write_txn().unwrap();
+            ledger.blocks_db.clear(&mut w).unwrap();
+            ledger.meta_db.clear(&mut w).unwrap();
+            ledger
+                .meta_db
+                .put(&mut w, v2::SCHEMA_KEY, v2::LEDGER_SCHEMA_V2)
+                .unwrap();
+            if orphan_controller {
+                ledger
+                    .meta_db
+                    .put(&mut w, META_TOTAL_MINED, &100u128.to_le_bytes())
+                    .unwrap();
+            }
+            if orphan_output {
+                ledger.utxo_db.put(&mut w, &[1; 36], b"orphan").unwrap();
+            }
+            w.commit().unwrap();
+            drop(ledger);
+
+            let before = std::fs::read(dir.path().join("data.mdb")).unwrap();
+            let reopened = Ledger::open_for_network(dir.path(), Network::Mainnet);
+            if orphan_controller || orphan_output {
+                assert!(matches!(reopened, Err(LedgerError::InconsistentRecord(_))));
+                assert_eq!(std::fs::read(dir.path().join("data.mdb")).unwrap(), before);
+            } else {
+                assert_eq!(
+                    reopened.unwrap().get_block(0).unwrap().hash(),
+                    Block::genesis_for_network(Network::Mainnet).hash()
+                );
+            }
         }
     }
 
