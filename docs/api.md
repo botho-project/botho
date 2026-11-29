@@ -330,7 +330,7 @@ curl -X POST http://localhost:7101/ \
 
 Get mempool information.
 
-**Parameters:** None
+The optional boolean `includeSpendImages` requests the current set of pending key images.
 
 **Response:**
 | Field | Type | Description |
@@ -338,6 +338,7 @@ Get mempool information.
 | `size` | integer | Number of transactions |
 | `totalFees` | integer | Sum of all fees |
 | `txHashes` | string[] | Transaction hashes (up to 100) |
+| `pendingKeyImages` | string[] | Hex-encoded pending key images when `includeSpendImages` is true |
 
 ---
 
@@ -350,6 +351,7 @@ Get transaction outputs for a range of blocks. Used by thin wallets to scan for 
 |------|------|----------|-------------|
 | `start_height` | integer | Yes | Start block height |
 | `end_height` | integer | No | End block height (default: start + 100) |
+| `includeSpendImages` | boolean | No | Include each block's confirmed transaction key images in a `spentKeyImages` array |
 
 **Range cap (#1656):** one call serves at most **1000 blocks**
 (`MAX_GET_OUTPUTS_BLOCKS`). A longer range is clamped to
