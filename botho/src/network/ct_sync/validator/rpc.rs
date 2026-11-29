@@ -154,6 +154,17 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
             )?;
             l.transfer_status(id)
         }
+        "wallet_scanFunding" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Page {
+                through: u64,
+                height: u64,
+                offset: usize,
+            }
+            let q: Page = serde_json::from_value(request.params)?;
+            l.wallet_scan_funding(q.height, q.offset, q.through)
+        }
         "wallet_getFundingContext" => funding_context(request.params, l),
         "node_getStatus" => {
             let state = l.state()?;

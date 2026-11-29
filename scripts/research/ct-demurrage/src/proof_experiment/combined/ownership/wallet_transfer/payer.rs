@@ -17,6 +17,71 @@ pub struct WalletPayment {
     pub change: u64,
 }
 
+/// Price an input before the wallet has fetched its final public ring.
+pub fn wallet_input_charge(
+    anchor: LedgerAnchor,
+    amount: u64,
+    max_weight: u32,
+    oldest: u64,
+) -> Result<u64, String> {
+    let height = anchor
+        .height
+        .checked_add(1)
+        .ok_or("inclusion height overflow")?;
+    let age = height.checked_sub(oldest).ok_or("future ring member")?;
+    if age <= 10 || ![950_000, 1_000_000].contains(&max_weight) || anchor.gross_issuance == 0 {
+        return Err("invalid wallet ring terms".into());
+    }
+    let terms = Terms {
+        network: anchor.network,
+        genesis: anchor.genesis,
+        created: anchor
+            .epoch
+            .checked_mul(ORIGIN_EPOCH_BLOCKS)
+            .ok_or("epoch overflow")?,
+        issued: anchor.gross_issuance,
+        funding_root: None,
+    };
+    let candidate = Candidate::construct(
+        amount,
+        terms.factor(max_weight),
+        terms.factor(950_000),
+        age,
+        ChargeSchedule::Protocol10 { height },
+        YEAR,
+        HORIZON,
+    );
+    Ok(candidate.result("settled"))
+}
+
+/// The same one- or two-output fee and exact change used by the prover.
+pub fn wallet_quote(
+    sum: u128,
+    amount: u64,
+    inputs: usize,
+    total_charge: u128,
+) -> Option<(u64, u64)> {
+    if total_charge > inputs.min(MAX_COUNT) as u128 * u128::from(u64::MAX) {
+        return None;
+    }
+    allocation(sum, amount, inputs, bucket(total_charge, BITS))
+}
+fn allocation(sum: u128, amount: u64, inputs: usize, rounded: u128) -> Option<(u64, u64)> {
+    if amount == 0 || !(1..=MAX_COUNT).contains(&inputs) {
+        return None;
+    }
+    let price = |outputs| {
+        u64::try_from((u128::from(UNIT) * inputs.max(outputs) as u128).checked_add(rounded)?).ok()
+    };
+    let fee = price(1)?;
+    if sum == u128::from(amount) + u128::from(fee) {
+        return Some((fee, 0));
+    }
+    let fee = price(2)?;
+    let change = u64::try_from(sum.checked_sub(u128::from(amount) + u128::from(fee))?).ok()?;
+    (change > 0).then_some((fee, change))
+}
+
 /// Make a fresh parent-bound payment. The caller keeps the wire locally until
 /// the user approves the recipient, amount and exact fee at this parent.
 pub fn sign_wallet_payment(
@@ -77,22 +142,11 @@ pub fn sign_wallet_payment(
     }
     let mut change = 0;
     let prepared = prepare_rings(&parent, coins, rings, |sum, charge| {
-        let price = |outputs| {
-            u64::try_from(u128::from(UNIT) * count.max(outputs) as u128 + charge)
-                .map_err(|_| "fee overflow")
-        };
-        let fee = price(1)?;
-        if sum == u128::from(amount) + u128::from(fee) {
-            return Ok((fee, vec![(recipient, amount, None)]));
-        }
-        let fee = price(2)?;
-        change = u64::try_from(
-            sum.checked_sub(u128::from(amount) + u128::from(fee))
-                .ok_or("insufficient funds for amount and fee")?,
-        )
-        .map_err(|_| "change exceeds one output")?;
+        let (fee, remainder) = allocation(sum, amount, count, charge)
+            .ok_or("insufficient funds or unrepresentable change for amount and fee")?;
+        change = remainder;
         if change == 0 {
-            return Err("no positive change at the two-output fee".into());
+            return Ok((fee, vec![(recipient, amount, None)]));
         }
         Ok((
             fee,

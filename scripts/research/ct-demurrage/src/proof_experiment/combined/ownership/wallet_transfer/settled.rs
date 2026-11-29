@@ -78,6 +78,28 @@ pub fn settled_references(
     )
 }
 
+/// Read public spend markers from a transfer whose block body has already
+/// been authenticated by the ledger.
+pub fn committed_key_images(
+    raw: &[u8],
+    network: u32,
+    genesis: [u8; 32],
+    parent: [u8; 32],
+    parent_height: u64,
+) -> Result<Vec<[u8; 32]>, String> {
+    let policy = if is_settled_transfer(raw) {
+        wire::settlement_policy()
+    } else {
+        wire::coinbase_policy()
+    };
+    Ok(
+        wire::public_inputs(raw, network, genesis, parent, parent_height, policy)?
+            .into_iter()
+            .map(|input| input.image)
+            .collect(),
+    )
+}
+
 /// Supported number of distinct public outpoints in a domestic proof.
 pub const MIN_FUNDING_RECORDS: usize = RING_SIZE;
 pub const MAX_FUNDING_RECORDS: usize = RING_SIZE * MAX_COUNT;

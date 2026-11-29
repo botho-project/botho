@@ -798,6 +798,17 @@ Use `"*"` to allow all origins (not recommended for production).
 
 ### Confidential wallet funding context
 
+The local CT1 committee RPC method `wallet_scanFunding` takes a starting
+`height` (at least 1), transaction `offset` (initially 0), and inclusive
+`through` height from a pinned status response. It returns up to 32 block
+fragments within a 3 MiB payload budget. Each contains the block hash, parent,
+height, offset, mining or settled output records, public spent key images,
+and `nextOffset`. Continue at that offset in the same block if present,
+otherwise at offset 0 of the next block. Clients check the links from the
+selected network's genesis through the pinned tip. The method requires
+archival blocks and the local node authenticates each body against its
+commitment. Page requests are independent of wallet keys and ownership.
+
 An explicitly configured CT1 committee node serves `wallet_getFundingContext` on
 its local wallet RPC. Pass the `parent` hash from that endpoint’s
 `node_getStatus` and an `outpoints` array of objects with a hexadecimal

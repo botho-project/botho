@@ -22,7 +22,7 @@ pub(super) struct Context {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-enum Record {
+pub(super) enum Record {
     Reward {
         id: String,
         index: u32,
@@ -40,7 +40,29 @@ enum Record {
     },
 }
 impl Record {
-    fn unpack(self, expected: &Outpoint) -> Result<(SettledRecord, Option<Vec<u8>>)> {
+    pub(super) fn location(&self) -> (Outpoint, u64) {
+        match self {
+            Self::Reward {
+                id,
+                index,
+                created_at,
+                ..
+            }
+            | Self::Payment {
+                id,
+                index,
+                created_at,
+                ..
+            } => (
+                Outpoint {
+                    id: id.clone(),
+                    index: *index,
+                },
+                *created_at,
+            ),
+        }
+    }
+    pub(super) fn unpack(self, expected: &Outpoint) -> Result<(SettledRecord, Option<Vec<u8>>)> {
         match self {
             Self::Reward {
                 id,
@@ -104,13 +126,9 @@ impl Context {
         keys: &WalletKeys,
         extra: &[u64],
     ) -> Result<(LedgerAnchor, Vec<SettledRecord>, Vec<WalletInput>)> {
-        let chain = match network {
-            bth_address_codec::Network::Mainnet => bth_transaction_types::Network::Mainnet,
-            bth_address_codec::Network::Testnet => bth_transaction_types::Network::Testnet,
-        };
+        let magic = network_magic(network);
         ensure!(
-            self.genesis == network.genesis_hash()
-                && self.network_magic == u32::from_le_bytes(chain.magic_bytes()),
+            self.genesis == network.genesis_hash() && self.network_magic == magic,
             "funding context belongs to another network"
         );
         ensure!(
@@ -128,69 +146,15 @@ impl Context {
         let mut selected: BTreeMap<_, _> = plan.rings.iter().map(|r| (&r.spend, r)).collect();
         let mut records = Vec::with_capacity(self.records.len());
         let mut inputs = Vec::with_capacity(selected.len());
-        let mut indices = extra.to_vec();
-        indices.extend([DEFAULT_SUBADDRESS_INDEX, CHANGE_SUBADDRESS_INDEX]);
-        indices.sort_unstable();
-        indices.dedup();
+        let indices = scan_indices(extra);
         for (raw, outpoint) in self.records.into_iter().zip(&plan.public) {
             let (record, kem) = raw.unpack(outpoint)?;
             if let Some(selection) = selected.remove(outpoint) {
-                let owned = match &record {
-                    SettledRecord::Reward(r) => {
-                        let output = bth_transaction_clsag::TxOutput {
-                            amount: r.amount,
-                            public_key: r.public_key,
-                            target_key: r.target_key,
-                            kem_ciphertext: kem,
-                            cluster_tags: bth_transaction_types::ClusterTagVector::empty(),
-                            e_memo: None,
-                        };
-                        indices
-                            .iter()
-                            .find_map(|i| recover_base_key(&output, keys, *i, 0))
-                            .map(|k| {
-                                (
-                                    Opening {
-                                        amount: r.amount,
-                                        blinding: [0; 32],
-                                        memo: None,
-                                    },
-                                    k,
-                                )
-                            })
-                    }
-                    SettledRecord::Payment { index, bytes, .. } => {
-                        let domain = bth_ct_opening_reference::Context {
-                            network: anchor.network,
-                            genesis: anchor.genesis,
-                            index: *index,
-                            bridge_domains: &[],
-                        };
-                        let output = Output::decode(bytes, &domain)
-                            .map_err(|e| anyhow!("invalid confidential output: {e:?}"))?;
-                        let mut found = None;
-                        'accounts: for account in scan_accounts(keys) {
-                            for i in &indices {
-                                match recover_spend(
-                                    &domain,
-                                    &output,
-                                    account.view_private_key(),
-                                    &account.subaddress_spend_private(*i),
-                                    keys.kem_keypair(),
-                                ) {
-                                    Ok(o) => {
-                                        found = Some(o);
-                                        break 'accounts;
-                                    }
-                                    Err(bth_ct_opening_reference::Error::InvalidOpening) => {}
-                                    Err(e) => bail!("confidential opening: {e:?}"),
-                                }
-                            }
-                        }
-                        found
-                    }
-                }
-                .context("wallet does not own the selected input at the specified subaddresses")?;
+                let owned =
+                    recover_owned(&record, kem, anchor.network, anchor.genesis, keys, &indices)?
+                        .context(
+                            "wallet does not own the selected input at the specified subaddresses",
+                        )?;
                 inputs.push(WalletInput {
                     outpoint: outpoint.binary()?,
                     opening: owned.0,
@@ -207,4 +171,85 @@ impl Context {
         ensure!(selected.is_empty(), "missing selected wallet input");
         Ok((anchor, records, inputs))
     }
+}
+
+pub(super) fn recover_owned(
+    record: &SettledRecord,
+    kem: Option<Vec<u8>>,
+    network: u32,
+    genesis: [u8; 32],
+    keys: &WalletKeys,
+    indices: &[u64],
+) -> Result<Option<(Opening, bth_crypto_keys::RistrettoPrivate)>> {
+    Ok(match record {
+        SettledRecord::Reward(r) => {
+            let output = bth_transaction_clsag::TxOutput {
+                amount: r.amount,
+                public_key: r.public_key,
+                target_key: r.target_key,
+                kem_ciphertext: kem,
+                cluster_tags: bth_transaction_types::ClusterTagVector::empty(),
+                e_memo: None,
+            };
+            indices
+                .iter()
+                .find_map(|i| recover_base_key(&output, keys, *i, 0))
+                .map(|k| {
+                    (
+                        Opening {
+                            amount: r.amount,
+                            blinding: [0; 32],
+                            memo: None,
+                        },
+                        k,
+                    )
+                })
+        }
+        SettledRecord::Payment { index, bytes, .. } => {
+            let domain = bth_ct_opening_reference::Context {
+                network,
+                genesis,
+                index: *index,
+                bridge_domains: &[],
+            };
+            let output = Output::decode(bytes, &domain)
+                .map_err(|e| anyhow!("invalid confidential output: {e:?}"))?;
+            let mut found = None;
+            'accounts: for account in scan_accounts(keys) {
+                for i in indices {
+                    match recover_spend(
+                        &domain,
+                        &output,
+                        account.view_private_key(),
+                        &account.subaddress_spend_private(*i),
+                        keys.kem_keypair(),
+                    ) {
+                        Ok(o) => {
+                            found = Some(o);
+                            break 'accounts;
+                        }
+                        Err(bth_ct_opening_reference::Error::InvalidOpening) => {}
+                        Err(e) => bail!("confidential opening: {e:?}"),
+                    }
+                }
+            }
+            found
+        }
+    })
+}
+
+pub(super) fn scan_indices(extra: &[u64]) -> Vec<u64> {
+    let mut indices = extra.to_vec();
+    indices.extend([DEFAULT_SUBADDRESS_INDEX, CHANGE_SUBADDRESS_INDEX]);
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+}
+
+pub(super) fn network_magic(network: bth_address_codec::Network) -> u32 {
+    let chain = match network {
+        bth_address_codec::Network::Mainnet => bth_transaction_types::Network::Mainnet,
+        bth_address_codec::Network::Testnet => bth_transaction_types::Network::Testnet,
+    };
+    u32::from_le_bytes(chain.magic_bytes())
 }

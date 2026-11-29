@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+mod discovery;
 mod funding;
 
 #[derive(clap::Args)]
@@ -29,9 +30,9 @@ pub struct Args {
     /// Socket address of the locally configured CT1 validator
     #[arg(long)]
     rpc: SocketAddr,
-    /// Local JSON file with each selected outpoint and its full public ring
+    /// Override automatic local discovery with an explicit funding ring file
     #[arg(long)]
-    rings: PathBuf,
+    rings: Option<PathBuf>,
     /// Additional owned subaddress indexes to check when recovering inputs
     #[arg(long)]
     subaddress: Vec<u64>,
@@ -73,7 +74,9 @@ impl Plan {
             .take(128 * 1024 + 1)
             .read_to_end(&mut data)?;
         ensure!(data.len() <= 128 * 1024, "ring file too large");
-        let mut rings: Vec<Selection> = serde_json::from_slice(&data)?;
+        Self::new(serde_json::from_slice(&data)?)
+    }
+    fn new(mut rings: Vec<Selection>) -> Result<Self> {
         ensure!(
             (1..=16).contains(&rings.len()),
             "expected one to sixteen input rings"
@@ -160,7 +163,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     );
     let amount = parse_amount(&args.amount)?;
     ensure!(amount > 0, "amount must be positive");
-    let plan = Plan::load(&args.rings)?;
+    let explicit = args.rings.as_deref().map(Plan::load).transpose()?;
     let (wallet, phrase, _) = decrypt_wallet_with_rate_limiting(path)?;
     let network = wallet.address_network()?;
     let recipient = super::send::parse_address(&args.address, network)?;
@@ -172,6 +175,10 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .build()?,
+    };
+    let plan = match explicit {
+        Some(plan) => plan,
+        None => discovery::discover(&node, network, &keys, &args.subaddress, amount).await?,
     };
     for _ in 0..8 {
         let parent = node.tip().await?;

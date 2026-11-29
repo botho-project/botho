@@ -75,17 +75,24 @@ crates for constructing spends.
 
 Build the standalone CLI with `--features ct1-wallet` for an explicitly
 configured CT1 committee. The regular encrypted wallet supplies the private
-keys. The local funding file specifies each selected outpoint and the twenty
-distinct public ring members for that input. Each array element has a
-`spend` object and a `ring` array. Each outpoint has a hexadecimal 32-byte
-`id` and a numeric `index`. Keep the file private. The wallet sends only
-the sorted union of public ring members to obtain their canonical ledger
-records. It recovers the openings, prices the payment and signs locally.
+keys. The wallet scans public blocks from genesis to a pinned tip through its
+local committee validator. It recovers owned rewards and confidential outputs,
+applies public spend markers, and selects mature inputs from one domestic
+origin epoch. Each input needs nineteen distinct decoys in the CLI's randomly
+placed age window. The wallet prices candidate sets locally and reuses the
+selected rings through approval and expiry retries.
 
 ```sh
 botho-wallet --wallet payer.wallet ct1-send "$recipient" 1.250000000001 \
-  --rpc 127.0.0.1:17110 --rings funding.json
+  --rpc 127.0.0.1:17110
 ```
+
+An operator can supply explicit rings with `--rings funding.json`. Each array
+element has a `spend` object and a `ring` array containing twenty outpoints.
+Each outpoint has a hexadecimal 32-byte `id` and a numeric `index`. Keep
+that file private. The wallet requests the sorted union of the chosen rings
+when binding the proof to the current parent. Automatic discovery requires
+complete local block history.
 
 The CLI checks the network genesis, prepares the recipient and change outputs,
 then displays the parent, exact amount, fee and change. A parent change during

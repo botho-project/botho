@@ -165,6 +165,24 @@ pub(super) fn input_references(
     parent_height: u64,
     policy: [u8; 32],
 ) -> Result<Vec<Outpoint>, String> {
+    let inputs = public_inputs(raw, network, genesis, tip, parent_height, policy)?;
+    let mut unique = BTreeSet::new();
+    for input in inputs {
+        if input.refs.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("ring outpoints must be distinct and ordered".into());
+        }
+        unique.extend(input.refs);
+    }
+    Ok(unique.into_iter().collect())
+}
+pub(super) fn public_inputs(
+    raw: &[u8],
+    network: u32,
+    genesis: [u8; 32],
+    tip: [u8; 32],
+    parent_height: u64,
+    policy: [u8; 32],
+) -> Result<Vec<Input>, String> {
     if raw.len() > MAX_TX {
         return Err("transaction size".into());
     }
@@ -190,14 +208,7 @@ pub(super) fn input_references(
     if !(1..=16).contains(&ni) || !(1..=16).contains(&no) {
         return Err("input/output count".into());
     }
-    let mut unique = BTreeSet::new();
-    for input in read_inputs(&mut rest, ni)? {
-        if input.refs.windows(2).any(|w| w[0] >= w[1]) {
-            return Err("ring outpoints must be distinct and ordered".into());
-        }
-        unique.extend(input.refs);
-    }
-    Ok(unique.into_iter().collect())
+    read_inputs(&mut rest, ni)
 }
 pub(super) fn unpack(
     raw: &[u8],
