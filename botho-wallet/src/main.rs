@@ -82,6 +82,12 @@ enum Commands {
         quantum_private: bool,
     },
 
+    /// Look up a submitted transaction on the wallet's network
+    Status {
+        /// Full 64-character transaction hash printed by send
+        tx_hash: String,
+    },
+
     /// Sync wallet with the network
     Sync {
         /// Force full rescan from genesis
@@ -149,6 +155,7 @@ async fn main() -> Result<()> {
             yes,
             quantum_private,
         } => commands::send::run(&wallet_path, &address, amount, yes, quantum_private).await,
+        Commands::Status { tx_hash } => commands::status::run(&wallet_path, &tx_hash).await,
         Commands::Sync { full } => commands::sync::run(&wallet_path, full).await,
         Commands::History { limit } => commands::history::run(&wallet_path, limit).await,
         Commands::Export { output } => commands::export::run(&wallet_path, output).await,

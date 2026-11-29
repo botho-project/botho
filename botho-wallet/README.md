@@ -13,6 +13,13 @@ The recipient prefix must match the wallet's network. When the wallet
 connects to a node, it checks the reported network and the hash of block zero.
 `address --pq` also displays the raw public keys.
 
+After submitting a payment, use `botho-wallet status <transaction-hash>`
+with the same wallet to check for confirmation. A pending payment is in the
+responding node's queue. An unknown result means that node has no record of
+the hash. Confirm receipt with the recipient before making another payment.
+If the fee changes while the approval prompt is open and the approved amount
+falls below the current wallet fee, `send` stops so you can review a new quote.
+
 Older CLI versions recorded mainnet in every wallet file. To use such a wallet
 on testnet, recover the same phrase into a separate wallet directory with
 `botho-wallet --wallet /path/to/testnet/wallet.dat init --recover --testnet`.

@@ -108,7 +108,7 @@ pub fn run(
     }
     println!("Privacy: Ring signatures hide which UTXO was spent");
     println!();
-    println!("Transaction hash: {}", hex::encode(&tx_hash[0..16]));
+    println!("Transaction hash: {}", hex::encode(tx_hash));
     println!("Inputs: {}", num_inputs);
     println!("Outputs: {}", tx.outputs.len());
 

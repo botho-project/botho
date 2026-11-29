@@ -9,6 +9,7 @@ pub mod history;
 pub mod init;
 pub mod nodes;
 pub mod send;
+pub mod status;
 pub mod sync;
 
 use anyhow::Result;
