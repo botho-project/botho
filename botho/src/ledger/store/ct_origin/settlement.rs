@@ -466,7 +466,13 @@ impl ConfidentialLedger {
         candidate.encode()?;
         Ok(candidate)
     }
-    pub(crate) fn enroll(&self, committee: Hash, height: u64, anchor: Hash) -> Result<()> {
+    pub(crate) fn enroll(
+        &self,
+        committee: Hash,
+        height: u64,
+        anchor: Hash,
+        checkpoint: Option<(&Hash, Option<Hash>, &[u8])>,
+    ) -> Result<()> {
         let l = &self.inner;
         let mut w = l.env.write_txn()?;
         let schema = l.meta_db.get(&w, v2::SCHEMA_KEY)?;
@@ -484,6 +490,9 @@ impl ConfidentialLedger {
             l.meta_db.put(&mut w, COMMITTEE, &committee)?;
         }
         l.meta_db.put(&mut w, v2::SCHEMA_KEY, CERTIFIED_SCHEMA)?;
+        if let Some((key, expected, raw)) = checkpoint {
+            self.put_checkpoint(&mut w, key, expected, raw)?;
+        }
         w.commit()?;
         Ok(())
     }
@@ -557,18 +566,32 @@ impl ConfidentialLedger {
     ) -> Result<()> {
         let l = &self.inner;
         let mut txn = l.env.write_txn()?;
-        let key = [b"ct1/scp/signer/".as_slice(), key].concat();
         ensure!(
             l.meta_db.get(&txn, COMMITTEE)? == Some(committee.as_slice()),
             "signer checkpoint committee differs from ledger"
         );
-        let current = l
-            .meta_db
-            .get(&txn, &key)?
+        self.put_checkpoint(&mut txn, key, expected, bytes)?;
+        txn.commit()?;
+        Ok(())
+    }
+    fn put_checkpoint(
+        &self,
+        txn: &mut heed::RwTxn<'_>,
+        key: &Hash,
+        expected: Option<Hash>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        ensure!(
+            bytes.len() <= crate::consensus::ct::MAX_CHECKPOINT,
+            "oversized signer checkpoint"
+        );
+        let key = [b"ct1/scp/signer/".as_slice(), key].concat();
+        let meta = self.inner.meta_db;
+        let current = meta
+            .get(txn, &key)?
             .map(|raw| Hash::from(Sha256::digest(raw)));
         ensure!(current == expected, "durable signer checkpoint changed");
-        l.meta_db.put(&mut txn, &key, bytes)?;
-        txn.commit()?;
+        meta.put(txn, &key, bytes)?;
         Ok(())
     }
     pub fn certificate(&self, height: u64) -> Result<Option<Vec<u8>>> {

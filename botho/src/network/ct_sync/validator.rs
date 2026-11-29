@@ -151,8 +151,7 @@ pub async fn run(
             "stored certificate disagrees with validator tip"
         );
     }
-    l.enroll(c.digest, c.anchor_height, c.anchor)?;
-    journal.finish_recovery(c.digest)?;
+    journal.finish_recovery(&c)?;
     let round = Round::new(&c, id, &journal, l)?;
     let mut swarm = swarm(n, k.clone(), ProtocolSupport::Full, true)?;
     let listener = swarm.listen_on(listen)?;

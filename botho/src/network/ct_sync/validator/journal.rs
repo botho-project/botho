@@ -111,10 +111,6 @@ impl<'a> Journal<'a> {
             Err(e) => return Err(e.into()),
         };
         let db = ledger.signer_checkpoint(&key)?;
-        ensure!(
-            db.as_deref().is_none_or(|b| b.starts_with(MAGIC)),
-            "invalid ledger signer checkpoint format"
-        );
         let head = db.as_deref().map(digest);
         let disk = file
             .as_deref()
@@ -130,7 +126,6 @@ impl<'a> Journal<'a> {
                 .map(|b| Version::decode(b, &public))
                 .transpose()?;
             match (disk, stored) {
-                (Some(Version::Legacy(r)), None) => Some(Version::Legacy(r)),
                 (Some(v), _) if v.previous() == head => {
                     repair_ledger = file;
                     Some(v)
@@ -156,16 +151,21 @@ impl<'a> Journal<'a> {
         })
     }
 
-    /// Reconcile a missing copy or a crash between the two durable writes.
-    /// Call after checking the recovered statement and enrolled ledger tip.
-    pub fn finish_recovery(&mut self, committee: Hash) -> Result<()> {
-        if let Some(raw) = self.repair_file.take() {
-            atomic_save(&self.path, &raw)?
-        }
+    /// Bind the committee, schema and any missing ledger witness in one
+    /// transaction. An upgraded last-statement-only signer must preserve its
+    /// observer restriction even if its old vote file subsequently disappears.
+    pub fn finish_recovery(&mut self, c: &Committee) -> Result<()> {
+        let pending = self
+            .repair_ledger
+            .as_deref()
+            .map(|raw| (&self.key, self.head, raw));
+        self.ledger
+            .enroll(c.digest, c.anchor_height, c.anchor, pending)?;
         if let Some(raw) = self.repair_ledger.take() {
-            self.ledger
-                .store_signer_checkpoint(&self.key, committee, self.head, &raw)?;
             self.head = Some(digest(&raw));
+        }
+        if let Some(raw) = self.repair_file.take() {
+            atomic_save(&self.path, &raw)?;
         }
         Ok(())
     }
