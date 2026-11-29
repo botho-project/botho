@@ -476,6 +476,12 @@ impl ConfidentialLedger {
         let l = &self.inner;
         let mut w = l.env.write_txn()?;
         let schema = l.meta_db.get(&w, v2::SCHEMA_KEY)?;
+        // The old schema stored the only record of the last vote beside the
+        // key. Without that record an unfinished ballot cannot be excluded.
+        ensure!(
+            schema != Some(OLD_CERTIFIED_SCHEMA) || checkpoint.is_some(),
+            "upgrading a legacy validator ledger requires its retained signer journal"
+        );
         if schema == Some(CERTIFIED_SCHEMA) || schema == Some(OLD_CERTIFIED_SCHEMA) {
             ensure!(
                 l.meta_db.get(&w, COMMITTEE)? == Some(committee.as_slice()),
