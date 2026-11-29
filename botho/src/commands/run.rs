@@ -1741,13 +1741,16 @@ async fn run_async_with_shutdown(
                             let shared_ledger = node.shared_ledger();
                             let response = match shared_ledger.read() {
                                 Ok(ledger) => match request {
-                                    SyncRequest::GetStatus => {
-                                        let state = ledger.get_chain_state().unwrap_or_default();
-                                        SyncResponse::Status {
+                                    SyncRequest::GetStatus => match ledger.get_chain_state() {
+                                        Ok(state) => SyncResponse::Status {
                                             height: state.height,
                                             tip_hash: state.tip_hash,
+                                        },
+                                        Err(e) => {
+                                            warn!(error = %e, "Failed to read sync status");
+                                            SyncResponse::Error("Ledger state unavailable".into())
                                         }
-                                    }
+                                    },
                                     SyncRequest::GetBlocks { start_height, count } => {
                                         let mut blocks = Vec::new();
                                         let end_height = start_height.saturating_add(count as u64).saturating_sub(1);

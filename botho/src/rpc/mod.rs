@@ -6306,7 +6306,7 @@ mod tests {
         // node state rather than a fabricated value.
         let expected = {
             let ledger = state.ledger.read().unwrap();
-            ledger.get_chain_state().unwrap_or_default()
+            ledger.get_chain_state().unwrap()
         };
         assert_eq!(result["chainHeight"], json!(expected.height));
         let tip_hash = result["tipHash"].as_str().unwrap();
