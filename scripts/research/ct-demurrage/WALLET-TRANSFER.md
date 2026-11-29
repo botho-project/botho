@@ -158,3 +158,33 @@ uses published test-vector wallets to sign against an isolated validator
 database. It opens every resulting encrypted output and checks that payouts
 equal received value plus fees. Consensus activation and ongoing storage of
 confidential outputs require separate changes.
+
+## Native settlement on an isolated candidate fork
+
+Build `botho-ct1-ledger` with the node's `ct1-audit` feature. The tool copies
+a pinned archival protocol 10 database and marks the copy with the candidate
+schema. The destination must be a new directory on the same filesystem as
+its temporary staging directory.
+
+```sh
+botho-ct1-ledger --network mainnet --ledger candidate fork --source validator-ledger --parent "$tip"
+botho-ct1-ledger --network mainnet --ledger candidate apply 247.ctblock
+botho-ct1-ledger --network mainnet --ledger candidate status
+botho-ct1-ledger --network mainnet --ledger candidate output "$settled_txid" 0
+```
+
+The candidate block commits to the protocol 10 body root and the ordered batch
+of signed payments and encrypted outputs. Admission verifies the native block
+and proof of work, confidential proofs, and key-image uniqueness across both
+payment formats. One LMDB transaction records the new tip, spent inputs,
+encrypted outputs, and fee accounting. An output lookup authenticates its
+birth block's body and transaction ID before returning the original ciphertext.
+
+The wallet rehearsal exercises one domestic origin epoch. A wallet can spend
+direct mining rewards or mature outputs of earlier confidential payments.
+Public mining rewards and stored confidential outputs can share a ring. Each
+payment binds its parent block and can require a new proof after the tip
+moves. The rehearsal uses the production burn and lottery pool calculation.
+Lottery candidate selection still uses public UTXOs. Confidential lottery
+eligibility, peer consensus, snapshot migration, and production activation
+remain open.

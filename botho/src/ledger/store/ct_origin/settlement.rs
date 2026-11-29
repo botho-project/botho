@@ -1,0 +1,546 @@
+//! Isolated native ledger for the proposed confidential block format.
+use super::*;
+use crate::ledger::lottery_v2;
+use bth_ct1_archive::{
+    is_settled_transfer, payment_epoch, settled_references, verify_settled_transfer, SettledRecord,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Hash = [u8; 32];
+const SCHEMA: &[u8] = b"botho.candidate.confidential.1";
+const VERSION: u32 = 0x43540101;
+const MAX_BLOCK: usize = 20 * 1024 * 1024;
+const MAX_NATIVE_BLOCK: usize = 16 * 1024 * 1024; // Native ledger decoder limit.
+const MAX_TX: usize = 102400;
+mod wire;
+pub use wire::CandidateBlock;
+use wire::{append_blob, blob, uint};
+pub struct ConfidentialLedger {
+    inner: Ledger,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct SettledPayment {
+    pub txid: Hash,
+    pub index: u32,
+    pub height: u64,
+    pub bytes: Vec<u8>,
+}
+
+fn batch_key(height: u64) -> Vec<u8> {
+    [b"ct1/block/".as_slice(), &height.to_be_bytes()].concat()
+}
+fn tx_key(id: &Hash) -> Vec<u8> {
+    [b"ct1/tx/".as_slice(), id].concat()
+}
+fn target_key(key: &Hash) -> Vec<u8> {
+    [b"ct1/target/".as_slice(), key].concat()
+}
+pub(super) fn combined_root(native: Hash, ct: Hash) -> Hash {
+    let mut h = Sha256::new();
+    h.update(b"Botho confidential candidate body v1\0");
+    h.update(native);
+    h.update(ct);
+    h.finalize().into()
+}
+fn transaction_id(tx: &[u8]) -> Hash {
+    let mut h = Sha256::new();
+    h.update(b"Botho settled CT1 transaction v1\0");
+    h.update(tx);
+    h.finalize().into()
+}
+pub(super) fn stored_commitment(
+    txn: &RoTxn<'_>,
+    meta: Database<Bytes, Bytes>,
+    block: &Block,
+) -> Result<Option<Hash>> {
+    if meta.get(txn, v2::SCHEMA_KEY)? != Some(SCHEMA) {
+        return Ok(None);
+    }
+    let fork = u64::from_le_bytes(
+        meta.get(txn, b"ct1/fork-height")?
+            .context("missing fork checkpoint")?
+            .try_into()?,
+    );
+    if block.height() <= fork {
+        return Ok(None);
+    }
+    ensure!(
+        block.header.version == VERSION,
+        "missing candidate body version"
+    );
+    let batch = meta
+        .get(txn, &batch_key(block.height()))?
+        .context("missing confidential block body")?;
+    ensure!(
+        batch.len() <= 2 * MAX_BLOCK,
+        "stored confidential batch exceeds bound"
+    );
+    Ok(Some(Sha256::digest(batch).into()))
+}
+
+struct Batch {
+    bytes: Vec<u8>,
+    images: BTreeSet<Hash>,
+    targets: BTreeSet<Hash>,
+    ids: Vec<Hash>,
+    fees: u64,
+}
+
+impl ConfidentialLedger {
+    /// Create a separately marked database from a consistent copy of an
+    /// existing V2 checkpoint.
+    pub fn fork(
+        source: &Path,
+        destination: &Path,
+        network: Network,
+        expected: Hash,
+    ) -> Result<Self> {
+        let original = Ledger::open_read_only_for_network(source, network)?;
+        ensure!(!destination.exists(), "candidate destination exists");
+        let directory = destination
+            .parent()
+            .context("missing candidate parent directory")?;
+        let directory = if directory.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            directory
+        };
+        let stage = tempfile::tempdir_in(directory)?;
+        original
+            .env
+            .copy_to_path(
+                stage.path().join("data.mdb"),
+                heed::CompactionOption::Disabled,
+            )?
+            .sync_all()?;
+        {
+            let env = Self::env(stage.path())?;
+            let ledger = Ledger::existing_tables(env, network)?;
+            let mut txn = ledger.env.write_txn()?;
+            ensure!(
+                v2::classify(&ledger.env, &txn, stage.path())? == v2::StoreSchema::V2,
+                "V2 source required"
+            );
+            let parent = ledger.ct_parent(&txn, expected)?;
+            ledger.meta_db.put(
+                &mut txn,
+                b"ct1/fork-height",
+                &parent.block.height().to_le_bytes(),
+            )?;
+            ledger.meta_db.put(&mut txn, b"ct1/fork-hash", &expected)?;
+            ledger.meta_db.put(&mut txn, v2::SCHEMA_KEY, SCHEMA)?;
+            txn.commit()?;
+            ledger.env.force_sync()?;
+        }
+        std::fs::create_dir(destination)?;
+        std::fs::hard_link(stage.path().join("data.mdb"), destination.join("data.mdb"))?;
+        std::fs::File::open(destination)?.sync_all()?;
+        std::fs::File::open(directory)?.sync_all()?;
+        Self::open(destination, network)
+    }
+    fn env(path: &Path) -> Result<heed::Env> {
+        ensure!(path.join("data.mdb").is_file(), "missing candidate ledger");
+        // Standard locked LMDB environment. Readers and the exclusive writer share the
+        // same mapping.
+        Ok(unsafe {
+            EnvOpenOptions::new()
+                .max_dbs(9)
+                .map_size(OPEN_MAP_SIZE)
+                .open(path)?
+        })
+    }
+    pub fn open(path: &Path, network: Network) -> Result<Self> {
+        let inner = Ledger::existing_tables(Self::env(path)?, network)?;
+        let txn = inner.env.read_txn()?;
+        ensure!(
+            inner.meta_db.get(&txn, v2::SCHEMA_KEY)? == Some(SCHEMA),
+            "confidential candidate schema required"
+        );
+        let state = inner.chain_state_in(&txn)?;
+        let fork = u64::from_le_bytes(
+            inner
+                .meta_db
+                .get(&txn, b"ct1/fork-height")?
+                .context("missing fork height")?
+                .try_into()?,
+        );
+        ensure!(fork <= state.height, "fork checkpoint exceeds the tip");
+        let checkpoint = block_at(inner.blocks_db, &txn, fork)?;
+        ensure!(
+            Some(checkpoint.hash().as_slice()) == inner.meta_db.get(&txn, b"ct1/fork-hash")?,
+            "fork checkpoint hash mismatch"
+        );
+        let parent = inner.ct_parent(&txn, state.tip_hash)?;
+        authenticate_body(&txn, inner.contexts_db, inner.meta_db, &parent.block)?;
+        drop(txn);
+        Ok(Self { inner })
+    }
+    pub fn state(&self) -> Result<ChainState> {
+        Ok(self.inner.get_chain_state()?)
+    }
+    pub fn block(&self, h: u64) -> Result<Block> {
+        Ok(self.inner.get_block(h)?)
+    }
+    pub fn lottery_pool(&self) -> Result<u128> {
+        Ok(self.inner.get_lottery_pool()?)
+    }
+    pub fn spent_height(&self, ki: &Hash) -> Result<Option<u64>> {
+        Ok(self.inner.is_key_image_spent(ki)?)
+    }
+    pub fn output(&self, id: Hash, index: u32) -> Result<SettledPayment> {
+        let txn = self.inner.env.read_txn()?;
+        self.output_in(&txn, id, index, &mut BTreeMap::new())?
+            .context("missing settled transaction")
+    }
+    fn output_in(
+        &self,
+        txn: &RoTxn<'_>,
+        id: Hash,
+        index: u32,
+        positions: &mut BTreeMap<u64, Vec<usize>>,
+    ) -> Result<Option<SettledPayment>> {
+        let l = &self.inner;
+        let Some(pos) = l.meta_db.get(txn, &tx_key(&id))? else {
+            return Ok(None);
+        };
+        ensure!(pos.len() == 12, "invalid settled lookup");
+        let height = u64::from_le_bytes(pos[..8].try_into()?);
+        let ordinal = u32::from_le_bytes(pos[8..].try_into()?) as usize;
+        let stored = l
+            .meta_db
+            .get(txn, &batch_key(height))?
+            .context("missing settled body")?;
+        let offsets = match positions.entry(height) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let block = block_at(l.blocks_db, txn, height)?;
+                ensure!(
+                    block.header.version == VERSION,
+                    "settled lookup points outside candidate chain"
+                );
+                authenticate_body(txn, l.contexts_db, l.meta_db, &block)?;
+                let mut b = stored;
+                let count = uint(&mut b)?;
+                ensure!(count <= 256, "invalid stored transfer count");
+                let mut offsets = Vec::with_capacity(count);
+                for _ in 0..count {
+                    offsets.push(stored.len() - b.len());
+                    blob(&mut b, MAX_TX)?;
+                    let outputs = uint(&mut b)?;
+                    ensure!((1..=16).contains(&outputs), "invalid stored output count");
+                    for _ in 0..outputs {
+                        blob(&mut b, MAX_TX)?;
+                    }
+                }
+                ensure!(b.is_empty(), "trailing stored batch data");
+                entry.insert(offsets)
+            }
+        };
+        let at = *offsets
+            .get(ordinal)
+            .context("settled ordinal outside block")?;
+        let mut bytes = &stored[at..];
+        let raw = blob(&mut bytes, MAX_TX)?;
+        ensure!(
+            transaction_id(raw) == id,
+            "settled transaction index mismatch"
+        );
+        let outputs = uint(&mut bytes)?;
+        ensure!(
+            (index as usize) < outputs,
+            "settled output index outside transfer"
+        );
+        for _ in 0..index {
+            blob(&mut bytes, MAX_TX)?;
+        }
+        Ok(Some(SettledPayment {
+            txid: id,
+            index,
+            height,
+            bytes: blob(&mut bytes, MAX_TX)?.to_vec(),
+        }))
+    }
+    fn verify(
+        &self,
+        txn: &RoTxn<'_>,
+        p: &AcceptedParent,
+        raw: &[u8],
+        positions: &mut BTreeMap<u64, Vec<usize>>,
+    ) -> Result<VerifiedTransfer> {
+        let l = &self.inner;
+        if !is_settled_transfer(raw) {
+            return Ok(l.verify_coinbases_in(txn, p, raw)?.1);
+        }
+        let network = u32::from_le_bytes(l.network().magic_bytes());
+        let refs = settled_references(raw, network, p.genesis, p.block.hash(), p.block.height())
+            .map_err(|s| anyhow!(s))?;
+        let mut records = Vec::with_capacity(refs.len());
+        let mut epoch = None;
+        for (id, index) in refs {
+            let (record, origin) = if let Some(o) = self.output_in(txn, id, index, positions)? {
+                let e =
+                    payment_epoch(network, p.genesis, index, &o.bytes).map_err(|s| anyhow!(s))?;
+                (
+                    SettledRecord::Payment {
+                        txid: id,
+                        index,
+                        created: o.height,
+                        bytes: o.bytes,
+                    },
+                    e,
+                )
+            } else {
+                ensure!(index == 0, "unknown confidential outpoint");
+                let reward = l.reward_in(txn, id)?;
+                (
+                    SettledRecord::Reward(reward),
+                    reward.height / ORIGIN_EPOCH_BLOCKS,
+                )
+            };
+            ensure!(
+                epoch.is_none_or(|e| e == origin),
+                "multiple domestic epochs in transfer"
+            );
+            epoch = Some(origin);
+            records.push(record);
+        }
+        let anchor = l.ct_anchor(txn, p, epoch.context("no referenced records")?)?;
+        verify_settled_transfer(anchor, &records, raw).map_err(|s| anyhow!(s))
+    }
+    fn batch(&self, txn: &RoTxn<'_>, block: &Block, txs: &[Vec<u8>]) -> Result<Batch> {
+        let l = &self.inner;
+        let p = l.ct_parent(txn, block.header.prev_block_hash)?;
+        ensure!(
+            p.block.height().checked_add(1) == Some(block.height()),
+            "wrong candidate height"
+        );
+        let view = l.production_view(txn);
+        let mut result = Batch {
+            bytes: (txs.len() as u32).to_le_bytes().to_vec(),
+            images: BTreeSet::new(),
+            targets: BTreeSet::new(),
+            ids: Vec::new(),
+            fees: 0,
+        };
+        let native_images: BTreeSet<_> = block
+            .transactions
+            .iter()
+            .flat_map(|t| t.key_images())
+            .collect();
+        let mut gates = 0;
+        let mut constraints = 0;
+        let mut rings = 0;
+        let mut positions = BTreeMap::new();
+        for raw in txs {
+            let checked = self.verify(txn, &p, raw, &mut positions)?;
+            gates += checked.multipliers;
+            constraints += checked.constraints;
+            rings += 20 * checked.key_images.len();
+            ensure!(
+                gates <= 1_048_576 && constraints <= 4_194_304 && rings <= 5120,
+                "confidential block proof budget exceeded"
+            );
+            result.fees = result
+                .fees
+                .checked_add(checked.fee)
+                .context("confidential fee overflow")?;
+            let id = transaction_id(raw);
+            ensure!(
+                l.meta_db.get(txn, &tx_key(&id))?.is_none() && !result.ids.contains(&id),
+                "duplicate settled transaction"
+            );
+            result.ids.push(id);
+            for image in checked.key_images {
+                ensure!(
+                    !native_images.contains(&image)
+                        && view.is_key_image_spent(&image)?.is_none()
+                        && result.images.insert(image),
+                    "spent or repeated block key image"
+                );
+            }
+            for target in checked.output_keys {
+                ensure!(
+                    view.get_utxo_by_target_key(&target)?.is_none()
+                        && l.meta_db.get(txn, &target_key(&target))?.is_none()
+                        && result.targets.insert(target),
+                    "repeated confidential output target"
+                );
+            }
+            append_blob(&mut result.bytes, raw)?;
+            result.bytes.extend((checked.outputs as u32).to_le_bytes());
+            for o in checked.encrypted_outputs {
+                append_blob(&mut result.bytes, &o)?;
+            }
+        }
+        Ok(result)
+    }
+    fn native_targets(&self, txn: &RoTxn<'_>, block: &Block, batch: &Batch) -> Result<()> {
+        let ordinary = block
+            .transactions
+            .iter()
+            .flat_map(|tx| tx.outputs.iter().map(|o| o.target_key));
+        for key in std::iter::once(block.minting_tx.target_key)
+            .chain(ordinary)
+            .chain(block.lottery_outputs.iter().map(|o| o.target_key))
+        {
+            ensure!(
+                !batch.targets.contains(&key)
+                    && self.inner.meta_db.get(txn, &target_key(&key))?.is_none(),
+                "native output reuses a confidential target"
+            );
+        }
+        Ok(())
+    }
+    pub fn seal(&self, mut block: Block, transfers: Vec<Vec<u8>>) -> Result<CandidateBlock> {
+        block.header.version = VERSION;
+        let mut candidate = CandidateBlock {
+            native: block,
+            transfers,
+        };
+        candidate.encode()?;
+        let l = &self.inner;
+        let txn = l.env.read_txn()?;
+        let batch = self.batch(&txn, &candidate.native, &candidate.transfers)?;
+        let (mut block, _) =
+            lottery_v2::derive_with_fees(&l.production_view(&txn), candidate.native, batch.fees)?;
+        self.native_targets(&txn, &block, &batch)?;
+        block.header.tx_root =
+            combined_root(block.header.tx_root, Sha256::digest(&batch.bytes).into());
+        candidate.native = block;
+        candidate.encode()?;
+        Ok(candidate)
+    }
+    pub fn apply(&self, candidate: &CandidateBlock) -> Result<Hash> {
+        candidate.encode()?;
+        let block = &candidate.native;
+        ensure!(
+            block.header.version == VERSION,
+            "wrong confidential block version"
+        );
+        let l = &self.inner;
+        let mut write = l.env.write_txn()?;
+        let txn = l.env.read_txn()?;
+        let view = l.production_view(&txn);
+        let state = l.chain_state_in(&txn)?;
+        view.validate_ordinary_header(block, &state)?;
+        let batch = self.batch(&txn, block, &candidate.transfers)?;
+        self.native_targets(&txn, block, &batch)?;
+        let commitment = Sha256::digest(&batch.bytes).into();
+        let (records, pool) =
+            lottery_v2::validate_block_with_fees(&view, block, &state, batch.fees, |r| {
+                combined_root(r, commitment)
+            })?;
+        let mut controller = crate::block::difficulty::EmissionController::from_chain_state(
+            state.difficulty,
+            state.total_mined,
+            state.total_fees_burned,
+            state.total_tx,
+            state.epoch_tx,
+            state.epoch_emission,
+            state.epoch_burns,
+            state.current_reward,
+        );
+        let elapsed = crate::block::difficulty::observed_block_time(
+            state.tip_timestamp,
+            block.header.timestamp,
+        );
+        let (difficulty, reward) = controller.record_block(
+            (block.transactions.len() + candidate.transfers.len()) as u64,
+            block.minting_tx.reward,
+            block.lottery_summary.amount_burned,
+            elapsed,
+        );
+        let emission = EmissionStateUpdate {
+            difficulty,
+            total_tx: controller.total_tx,
+            epoch_tx: controller.epoch_tx,
+            epoch_emission: controller.epoch_emission,
+            epoch_burns: controller.epoch_burns,
+            current_reward: reward,
+        };
+        l.write_tables().block_effects(
+            &mut write,
+            block,
+            &state,
+            pool,
+            Some(emission),
+            &bincode::serialize(block)?,
+            writer::Representation::Production {
+                contexts: l.contexts_db,
+                records: &records,
+            },
+            &mut |t| view.verify_transaction(t),
+            &mut || Ok(()),
+        )?;
+        let height = block.height().to_le_bytes();
+        for image in &batch.images {
+            l.key_images_db.put(&mut write, image, &height)?;
+        }
+        for target in &batch.targets {
+            l.meta_db.put(&mut write, &target_key(target), &height)?;
+        }
+        for (ordinal, id) in batch.ids.iter().enumerate() {
+            l.meta_db.put(
+                &mut write,
+                &tx_key(id),
+                &[height.as_slice(), &(ordinal as u32).to_le_bytes()].concat(),
+            )?;
+        }
+        l.meta_db
+            .put(&mut write, &batch_key(block.height()), &batch.bytes)?;
+        drop(txn);
+        write.commit()?;
+        Ok(block.hash())
+    }
+    pub fn transaction_id(raw: &[u8]) -> Hash {
+        transaction_id(raw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fork_preserves_checkpoint_and_requires_candidate_schema() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("native");
+        let dest = tmp.path().join("candidate");
+        let n = Network::Testnet;
+        let original = Ledger::open_for_network(&source, n).unwrap();
+        let state = original.get_chain_state().unwrap();
+        drop(original);
+        let before = std::fs::read(source.join("data.mdb")).unwrap();
+        assert!(ConfidentialLedger::fork(&source, &dest, n, [0; 32]).is_err());
+        assert!(!dest.exists());
+        let candidate = ConfidentialLedger::fork(&source, &dest, n, state.tip_hash).unwrap();
+        assert_eq!(candidate.state().unwrap().tip_hash, state.tip_hash);
+        drop(candidate);
+        assert!(Ledger::open_for_network(&dest, n).is_err());
+        assert!(ConfidentialLedger::open(&source, n).is_err());
+        assert!(ConfidentialLedger::open(&dest, Network::Mainnet).is_err());
+        assert!(ConfidentialLedger::fork(&source, &dest, n, state.tip_hash).is_err());
+        assert_eq!(before, std::fs::read(source.join("data.mdb")).unwrap());
+    }
+    #[test]
+    fn bounded_candidate_block_codec_rejects_noncanonical_frames() {
+        let block = CandidateBlock {
+            native: Block::genesis(),
+            transfers: vec![vec![1, 2, 3]],
+        };
+        let bytes = block.encode().unwrap();
+        assert_eq!(
+            CandidateBlock::decode(&bytes).unwrap().encode().unwrap(),
+            bytes
+        );
+        for n in [0, 1, bytes.len() - 1] {
+            assert!(CandidateBlock::decode(&bytes[..n]).is_err());
+        }
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(CandidateBlock::decode(&trailing).is_err());
+        let mut large = bytes.clone();
+        let off = large.len() - 7;
+        large[off..off + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(CandidateBlock::decode(&large).is_err());
+    }
+}

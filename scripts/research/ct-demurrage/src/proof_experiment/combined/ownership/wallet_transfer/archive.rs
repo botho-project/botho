@@ -74,6 +74,9 @@ pub struct VerifiedTransfer {
     pub fee: u64,
     pub key_images: Vec<[u8; 32]>,
     pub outputs: usize,
+    pub encrypted_outputs: Vec<Vec<u8>>,
+    pub multipliers: usize,
+    pub constraints: usize,
 }
 
 /// Verify the detached proof and ring signatures at the supplied accepted
@@ -94,9 +97,12 @@ pub(super) fn verified_transfer(
     root: [u8; 32],
     tx: &[u8],
 ) -> Result<VerifiedTransfer, String> {
-    let (body, _) = super::checked_body(parent, tx)?;
+    let (body, metrics) = super::checked_body(parent, tx)?;
     Ok(VerifiedTransfer {
         funding_digest: root,
+        encrypted_outputs: body.outputs.iter().map(Output::encode).collect(),
+        multipliers: metrics.multipliers,
+        constraints: metrics.constraints,
         output_keys: body
             .outputs
             .iter()
@@ -107,3 +113,7 @@ pub(super) fn verified_transfer(
         outputs: body.outputs.len(),
     })
 }
+
+pub use super::settled::{
+    is_settled_transfer, payment_epoch, settled_references, verify_settled_transfer, SettledRecord,
+};

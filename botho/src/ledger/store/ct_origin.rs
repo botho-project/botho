@@ -1,7 +1,7 @@
 //! Detached CT validation against a single read transaction on a protocol 10
 //! store.
 use super::{validation::ValidationReads, *};
-use crate::ledger::lottery_v2::{stored_records, DerivationReads, StoredContext};
+use crate::ledger::lottery_v2::{stored_records_with_root, DerivationReads, StoredContext};
 use anyhow::{anyhow, ensure, Context, Result};
 use bth_ct1_archive::{
     coinbase_references, funding_height, verify_at_ledger, verify_coinbase_transfer,
@@ -11,6 +11,8 @@ use heed::{EnvFlags, RoTxn};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+mod settlement;
+pub use settlement::{CandidateBlock, ConfidentialLedger, SettledPayment};
 #[derive(Serialize)]
 pub struct DomesticTransfer {
     pub parent_height: u64,
@@ -49,15 +51,21 @@ fn block_at(blocks: Blocks, txn: &RoTxn<'_>, height: u64) -> Result<Block> {
 fn authenticate_body(
     txn: &RoTxn<'_>,
     contexts: Database<Bytes, Bytes>,
+    meta: Database<Bytes, Bytes>,
     block: &Block,
 ) -> Result<()> {
-    stored_records(block, |id| {
-        let raw = contexts
-            .get(txn, &id.to_bytes())
-            .map_err(|err| LedgerError::Database(err.to_string()))?
-            .ok_or_else(|| LedgerError::InconsistentRecord("missing payout context".into()))?;
-        StoredContext::decode(raw)
-    })?;
+    let extension = settlement::stored_commitment(txn, meta, block)?;
+    stored_records_with_root(
+        block,
+        |id| {
+            let raw = contexts
+                .get(txn, &id.to_bytes())
+                .map_err(|err| LedgerError::Database(err.to_string()))?
+                .ok_or_else(|| LedgerError::InconsistentRecord("missing payout context".into()))?;
+            StoredContext::decode(raw)
+        },
+        |root| extension.map_or(root, |ct| settlement::combined_root(root, ct)),
+    )?;
     Ok(())
 }
 
@@ -66,6 +74,7 @@ fn epoch_total(
     blocks: Blocks,
     total_mined: u128,
     contexts: Database<Bytes, Bytes>,
+    meta: Database<Bytes, Bytes>,
     parent: &Block,
     epoch: u64,
 ) -> Result<u128> {
@@ -95,7 +104,7 @@ fn epoch_total(
             block.hash() == expected,
             "broken domestic issuance history at {h}"
         );
-        authenticate_body(txn, contexts, &block)?;
+        authenticate_body(txn, contexts, meta, &block)?;
         total = total
             .checked_add(u128::from(block.minting_tx.reward))
             .context("domestic issuance overflow")?;
@@ -120,6 +129,12 @@ impl Ledger {
             v2::classify(&env, &txn, path)? == v2::StoreSchema::V2,
             "production V2 ledger required"
         );
+        drop(txn);
+        Self::existing_tables(env, network)
+    }
+
+    fn existing_tables(env: heed::Env, network: Network) -> Result<Self> {
+        let txn = env.read_txn()?;
         fn table<K: 'static, V: 'static>(
             env: &heed::Env,
             txn: &RoTxn<'_>,
@@ -181,47 +196,60 @@ impl Ledger {
     ) -> Result<DomesticTransfer> {
         let txn = self.env.read_txn()?;
         let parent = self.ct_parent(&txn, expected_tip)?;
+        let (anchor, verified) = self.verify_coinbases_in(&txn, &parent, tx)?;
+        self.finish_transfer(&txn, anchor, tx, verified)
+    }
+
+    fn reward_in(&self, txn: &RoTxn<'_>, hash: [u8; 32]) -> Result<CoinbaseRecord> {
+        let id = UtxoId::new(hash, 0);
+        let (utxo, context) = self.production_view(txn).output_context(&id)?;
+        ensure!(
+            matches!(context, StoredContext::Direct { height, base_index: 0 } if height == utxo.created_at),
+            "coinbase requires direct derivation at its creation height"
+        );
+        let block = block_at(self.blocks_db, txn, utxo.created_at)?;
+        ensure!(
+            utxo.created_at > 0
+                && block.hash() == hash
+                && block.minting_tx.block_height == utxo.created_at,
+            "outpoint is not the canonical coinbase at its recorded height"
+        );
+        authenticate_body(txn, self.contexts_db, self.meta_db, &block)?;
+        ensure!(
+            utxo.output == block.minting_tx.to_tx_output(),
+            "coinbase output differs from accepted mint"
+        );
+        Ok(CoinbaseRecord {
+            block: hash,
+            height: utxo.created_at,
+            amount: utxo.output.amount,
+            target_key: utxo.output.target_key,
+            public_key: utxo.output.public_key,
+        })
+    }
+
+    fn verify_coinbases_in(
+        &self,
+        txn: &RoTxn<'_>,
+        parent: &AcceptedParent,
+        tx: &[u8],
+    ) -> Result<(LedgerAnchor, VerifiedTransfer)> {
         let ids = coinbase_references(
             tx,
             u32::from_le_bytes(self.network().magic_bytes()),
             parent.genesis,
-            expected_tip,
+            parent.block.hash(),
             parent.block.height(),
         )
         .map_err(|s| anyhow!(s))?;
-        let view = self.production_view(&txn);
-        let mut records = Vec::with_capacity(ids.len());
-        for hash in ids {
-            let id = UtxoId::new(hash, 0);
-            let (utxo, context) = view.output_context(&id)?;
-            ensure!(
-                matches!(context, StoredContext::Direct { height, base_index: 0 } if height == utxo.created_at),
-                "coinbase requires direct derivation at its creation height"
-            );
-            let block = block_at(self.blocks_db, &txn, utxo.created_at)?;
-            ensure!(
-                utxo.created_at > 0
-                    && block.hash() == hash
-                    && block.minting_tx.block_height == utxo.created_at,
-                "outpoint is not the canonical coinbase at its recorded height"
-            );
-            authenticate_body(&txn, self.contexts_db, &block)?;
-            ensure!(
-                utxo.output == block.minting_tx.to_tx_output(),
-                "coinbase output differs from accepted mint"
-            );
-            records.push(CoinbaseRecord {
-                block: hash,
-                height: utxo.created_at,
-                amount: utxo.output.amount,
-                target_key: utxo.output.target_key,
-                public_key: utxo.output.public_key,
-            });
-        }
+        let records = ids
+            .into_iter()
+            .map(|id| self.reward_in(txn, id))
+            .collect::<Result<Vec<_>>>()?;
         let epoch = records.first().context("empty coinbase ring")?.height / ORIGIN_EPOCH_BLOCKS;
-        let anchor = self.ct_anchor(&txn, &parent, epoch)?;
+        let anchor = self.ct_anchor(txn, parent, epoch)?;
         let verified = verify_coinbase_transfer(anchor, &records, tx).map_err(|s| anyhow!(s))?;
-        self.finish_transfer(&txn, anchor, tx, verified)
+        Ok((anchor, verified))
     }
 
     fn ct_parent(&self, txn: &RoTxn<'_>, expected_tip: [u8; 32]) -> Result<AcceptedParent> {
@@ -256,6 +284,7 @@ impl Ledger {
             self.blocks_db,
             parent.total_mined,
             self.contexts_db,
+            self.meta_db,
             &parent.block,
             epoch,
         )?;
@@ -364,6 +393,7 @@ mod tests {
                 ledger.blocks_db,
                 issued,
                 ledger.contexts_db,
+                ledger.meta_db,
                 parent,
                 epoch,
             )
@@ -388,6 +418,7 @@ mod tests {
             ledger.blocks_db,
             issued,
             ledger.contexts_db,
+            ledger.meta_db,
             &block,
             0
         )
@@ -398,6 +429,7 @@ mod tests {
                 ledger.blocks_db,
                 issued,
                 ledger.contexts_db,
+                ledger.meta_db,
                 &block,
                 1
             )

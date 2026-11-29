@@ -14,10 +14,16 @@ pub(super) struct Body {
     pub inputs: Vec<Input>,
     pub outputs: Vec<Output>,
 }
-fn coinbase_policy() -> [u8; 32] {
+pub(super) fn coinbase_policy() -> [u8; 32] {
     hash(&[b"Botho CT1 protocol 10 coinbase boundary v1: zero blind; split-rate-10; radix bits=2; base=250000000000; output weight=950000"])
 }
+pub(super) fn settlement_policy() -> [u8; 32] {
+    hash(&[b"Botho CT1 settled domestic ring v1: split-rate-10; radix bits=2; base=250000000000; output weight=950000"])
+}
 pub(super) fn policy<O: RingOutput>(parent: &Parent<O>) -> [u8; 32] {
+    if O::SETTLED {
+        return settlement_policy();
+    }
     if O::PUBLIC_COINBASE {
         return coinbase_policy();
     }
@@ -157,19 +163,25 @@ pub(super) fn input_references(
     genesis: [u8; 32],
     tip: [u8; 32],
     parent_height: u64,
+    policy: [u8; 32],
 ) -> Result<Vec<Outpoint>, String> {
     if raw.len() > MAX_TX {
         return Err("transaction size".into());
     }
     let mut rest = raw.strip_prefix(b"BCT1").ok_or("transaction format")?;
     read(&mut rest, 4 + 32)?; // network and genesis
-    if word::<32>(&mut rest)? != coinbase_policy() {
-        return Err("expected coinbase funding policy".into());
+    if word::<32>(&mut rest)? != policy {
+        return Err(if policy == coinbase_policy() {
+            "expected coinbase funding policy"
+        } else {
+            "expected settled funding policy"
+        }
+        .into());
     }
     let height = parent_height
         .checked_add(1)
         .ok_or("inclusion height overflow")?;
-    let expected = prefix_fields(network, genesis, coinbase_policy(), tip, height);
+    let expected = prefix_fields(network, genesis, policy, tip, height);
     let mut rest = raw
         .strip_prefix(expected.as_slice())
         .ok_or("network, parent, policy, height or expiry")?;

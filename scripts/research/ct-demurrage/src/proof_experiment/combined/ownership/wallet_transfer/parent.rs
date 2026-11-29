@@ -99,6 +99,7 @@ impl Wallet {
 pub(super) type Outpoint = ([u8; 32], u32);
 pub(super) trait RingOutput {
     const PUBLIC_COINBASE: bool;
+    const SETTLED: bool = false;
     fn ring_member(&self) -> ReducedTxOut;
     fn tags(&self) -> &[Tag];
 }

@@ -24,6 +24,14 @@ mod coinbase;
 ))]
 mod coinbase_rehearsal;
 mod parent;
+mod settled;
+#[cfg(all(
+    test,
+    feature = "coinbase-rehearsal",
+    feature = "standalone-wallet",
+    any(target_os = "linux", target_os = "macos")
+))]
+mod settlement_rehearsal;
 mod wire;
 use parent::*;
 use wire::Body;

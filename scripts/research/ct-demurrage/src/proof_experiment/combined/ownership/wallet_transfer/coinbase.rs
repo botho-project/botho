@@ -39,6 +39,17 @@ fn point(bytes: &[u8; 32]) -> Result<CompressedRistrettoPublic, String> {
     Ok(CompressedRistrettoPublic::from(&key))
 }
 
+pub(super) fn reward_member(r: &CoinbaseRecord) -> Result<ReducedTxOut, String> {
+    Ok(ReducedTxOut {
+        public_key: point(&r.public_key)?,
+        target_key: point(&r.target_key)?,
+        commitment: CompressedCommitment::new(
+            r.amount,
+            curve25519_dalek::Scalar::ZERO,
+            &generators(0),
+        ),
+    })
+}
 pub(super) fn from_rewards(
     anchor: LedgerAnchor,
     records: &[CoinbaseRecord],
@@ -68,15 +79,7 @@ pub(super) fn from_rewards(
         {
             return Err("invalid coinbase amount, epoch or maturity".into());
         }
-        let member = ReducedTxOut {
-            public_key: point(&r.public_key)?,
-            target_key: point(&r.target_key)?,
-            commitment: CompressedCommitment::new(
-                r.amount,
-                curve25519_dalek::Scalar::ZERO,
-                &generators(0),
-            ),
-        };
+        let member = reward_member(r)?;
         if !targets.insert(r.target_key)
             || coins
                 .insert(
@@ -125,16 +128,23 @@ pub fn coinbase_references(
     tip: [u8; 32],
     parent_height: u64,
 ) -> Result<Vec<[u8; 32]>, String> {
-    wire::input_references(tx, network, genesis, tip, parent_height)?
-        .into_iter()
-        .map(|(id, index)| {
-            if index == 0 {
-                Ok(id)
-            } else {
-                Err("expected coinbase output index zero".into())
-            }
-        })
-        .collect()
+    wire::input_references(
+        tx,
+        network,
+        genesis,
+        tip,
+        parent_height,
+        wire::coinbase_policy(),
+    )?
+    .into_iter()
+    .map(|(id, index)| {
+        if index == 0 {
+            Ok(id)
+        } else {
+            Err("expected coinbase output index zero".into())
+        }
+    })
+    .collect()
 }
 
 pub fn verify_coinbase_transfer(
