@@ -181,6 +181,62 @@ impl ConfidentialLedger {
     pub fn block(&self, h: u64) -> Result<Block> {
         Ok(self.inner.get_block(h)?)
     }
+    /// Descending headers ending at a hash supplied by the caller. Each header
+    /// is checked against its successor in the same archival read transaction.
+    pub fn sync_headers(
+        &self,
+        height: u64,
+        mut hash: Hash,
+        count: u16,
+    ) -> Result<Vec<crate::block::BlockHeader>> {
+        ensure!(
+            (1..=Self::MAX_SYNC_HEADERS).contains(&count),
+            "invalid header count"
+        );
+        let txn = self.inner.env.read_txn()?;
+        let mut result = Vec::with_capacity(usize::from(count));
+        for delta in 0..u64::from(count) {
+            let at = height
+                .checked_sub(delta)
+                .context("header request precedes genesis")?;
+            let raw = self
+                .inner
+                .blocks_db
+                .get(&txn, &at)?
+                .context("header unavailable")?;
+            // Native rows begin with the fixed-width BlockHeader. Decode only that prefix.
+            let header: crate::block::BlockHeader = bincode::deserialize_from(raw)?;
+            ensure!(
+                header.version == VERSION && header.height == at && header.hash() == hash,
+                "candidate header differs from requested checkpoint"
+            );
+            hash = header.prev_block_hash;
+            result.push(header);
+        }
+        Ok(result)
+    }
+    pub const MAX_SYNC_HEADERS: u16 = 16;
+
+    /// Reconstruct the original candidate wire body from committed receipts.
+    pub fn candidate_block(&self, height: u64, expected: Hash) -> Result<CandidateBlock> {
+        let l = &self.inner;
+        let txn = l.env.read_txn()?;
+        let native = block_at(l.blocks_db, &txn, height)?;
+        ensure!(
+            native.header.version == VERSION && native.hash() == expected,
+            "candidate block differs from requested checkpoint"
+        );
+        authenticate_body(&txn, l.contexts_db, l.meta_db, &native)?;
+        let stored = l
+            .meta_db
+            .get(&txn, &batch_key(height))?
+            .context("missing confidential block body")?;
+        let transfers = wire::receipt_offsets(stored)?
+            .into_iter()
+            .map(|at| Ok(blob(&mut &stored[at..], MAX_TX)?.to_vec()))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(CandidateBlock { native, transfers })
+    }
     pub fn lottery_pool(&self) -> Result<u128> {
         Ok(self.inner.get_lottery_pool()?)
     }
@@ -219,20 +275,7 @@ impl ConfidentialLedger {
                     "settled lookup points outside candidate chain"
                 );
                 authenticate_body(txn, l.contexts_db, l.meta_db, &block)?;
-                let mut b = stored;
-                let count = uint(&mut b)?;
-                ensure!(count <= 256, "invalid stored transfer count");
-                let mut offsets = Vec::with_capacity(count);
-                for _ in 0..count {
-                    offsets.push(stored.len() - b.len());
-                    blob(&mut b, MAX_TX)?;
-                    let outputs = uint(&mut b)?;
-                    ensure!((1..=16).contains(&outputs), "invalid stored output count");
-                    for _ in 0..outputs {
-                        blob(&mut b, MAX_TX)?;
-                    }
-                }
-                ensure!(b.is_empty(), "trailing stored batch data");
+                let offsets = wire::receipt_offsets(stored)?;
                 entry.insert(offsets)
             }
         };

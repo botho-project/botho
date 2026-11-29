@@ -188,3 +188,31 @@ moves. The rehearsal uses the production burn and lottery pool calculation.
 Lottery candidate selection still uses public UTXOs. Confidential lottery
 eligibility, peer consensus, snapshot migration, and production activation
 remain open.
+
+### Recovering a candidate ledger from archive peers
+
+An operator with a trusted target height and header hash can recover the
+confidential fork from a peer. On a node with the settled blocks, start the
+archive service. It prints its listening multiaddress including its peer ID.
+The default listener uses loopback. The archive keeps its transport identity
+in the ledger directory across restarts.
+
+```sh
+botho-ct1-ledger --network mainnet --ledger archive serve --listen /ip4/127.0.0.1/tcp/7300
+```
+
+On the receiving node, fork the archival protocol 10 checkpoint once, then
+supply the trusted candidate target and one or more archive addresses.
+
+```sh
+botho-ct1-ledger --network mainnet --ledger replica fork --source validator-ledger --parent "$fork_hash"
+botho-ct1-ledger --network mainnet --ledger replica sync --peer "$archive" --height "$height" --tip "$tip"
+```
+
+Sync authenticates the header chain back to the receiver's current tip before
+requesting bodies. Each body goes through normal candidate block validation
+and an atomic ledger write. A restarted receiver continues from the last
+committed block. Repeat `--peer` to supply additional archives. A completed
+replica can serve the original signed blocks to another node. Selecting a
+checkpoint through validator agreement and discovering peers automatically
+remain separate release requirements.

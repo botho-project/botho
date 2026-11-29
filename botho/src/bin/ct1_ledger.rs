@@ -4,6 +4,7 @@ use anyhow::{ensure, Result};
 use botho::ledger::{CandidateBlock, ConfidentialLedger};
 use bth_transaction_types::Network;
 use clap::{Parser, Subcommand, ValueEnum};
+use libp2p::Multiaddr;
 use std::{fs::File, io::Read, path::PathBuf};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -33,6 +34,22 @@ enum Command {
     Apply {
         file: PathBuf,
     },
+    /// Serve the accepted candidate chain from the ledger.
+    Serve {
+        #[arg(long, default_value = "/ip4/127.0.0.1/tcp/0")]
+        listen: Multiaddr,
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+    },
+    /// Catch up from explicit archive peers to a trusted height and block hash.
+    Sync {
+        #[arg(long, required = true)]
+        peer: Vec<Multiaddr>,
+        #[arg(long)]
+        height: u64,
+        #[arg(long, value_parser=hash)]
+        tip: [u8; 32],
+    },
     Status,
     Output {
         #[arg(value_parser=hash)]
@@ -49,7 +66,8 @@ fn hash(s: &str) -> Result<[u8; 32], String> {
     hex::decode_to_slice(s, &mut v).map_err(|_| "expected 32-byte hexadecimal hash".to_owned())?;
     Ok(v)
 }
-fn main() -> Result<()> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
     let a = Args::parse();
     let n = match a.network {
         Chain::Mainnet => Network::Mainnet,
@@ -62,6 +80,14 @@ fn main() -> Result<()> {
         _ => ConfidentialLedger::open(&a.ledger, n)?,
     };
     match a.command {
+        Command::Serve { listen, key_file } => {
+            let path = key_file.unwrap_or_else(|| a.ledger.join("ct1-peer.key"));
+            botho::network::ct_sync::serve(&l, n, &path, listen).await?;
+        }
+        Command::Sync { peer, height, tip } => {
+            let result = botho::network::ct_sync::catch_up(&l, n, peer, height, tip).await?;
+            println!("{}", serde_json::to_string(&result)?);
+        }
         Command::Apply { file } => {
             let mut bytes = Vec::new();
             File::open(file)?

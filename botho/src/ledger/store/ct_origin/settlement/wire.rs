@@ -27,7 +27,27 @@ pub(super) fn append_blob(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
     buf.extend(bytes);
     Ok(())
 }
+pub(super) fn receipt_offsets(stored: &[u8]) -> Result<Vec<usize>> {
+    let mut body = stored;
+    let count = uint(&mut body)?;
+    ensure!(count <= 256, "invalid stored transfer count");
+    let mut offsets = Vec::with_capacity(count);
+    for _ in 0..count {
+        offsets.push(stored.len() - body.len());
+        blob(&mut body, MAX_TX)?;
+        let outputs = uint(&mut body)?;
+        ensure!((1..=16).contains(&outputs), "invalid stored output count");
+        for _ in 0..outputs {
+            blob(&mut body, MAX_TX)?;
+        }
+    }
+    ensure!(body.is_empty(), "trailing stored batch data");
+    Ok(offsets)
+}
+
 impl CandidateBlock {
+    pub const MAX_WIRE_BYTES: usize = MAX_BLOCK;
+
     pub fn encode(&self) -> Result<Vec<u8>> {
         ensure!(
             self.transfers.len() <= 256,
