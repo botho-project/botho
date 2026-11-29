@@ -17,6 +17,7 @@ use bth_transaction_types::{ClusterId, ClusterTagEntry, ClusterTagVector};
 use bth_util_from_random::OsRng;
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::{
     fee_estimation::StoredTags,
@@ -272,6 +273,11 @@ pub fn to_tx_hex(tx: &Transaction) -> Result<String> {
     Ok(hex::encode(bytes))
 }
 
+/// Encode a pricing copy without revealing spend authorization or key images.
+pub(crate) fn fee_quote_hex(draft: Transaction) -> Result<String> {
+    to_tx_hex(&draft.into_fee_quote())
+}
+
 /// Result of building a transfer transaction.
 ///
 /// Contains the transaction and metadata needed for cluster tag propagation.
@@ -300,13 +306,8 @@ impl TransactionBuilder {
     /// Build, sign and price a transfer against the node's fee floor
     /// (#2001).
     ///
-    /// Signs at `seed_fee` (raised to [`MIN_TX_FEE`]), quotes the signed
-    /// draft with RPC `estimateFee` (`tx_hex`), and re-signs at the quoted
-    /// `resignFee` until the draft's fee settles, as `botho send` does with
-    /// its local ledger. The quote is `Ledger::consensus_fee_floor` (and the
-    /// relay floor), so the result pays the demurrage, the epoch-0 class-exit
-    /// charge (#1685) and the input import floor (#1687) that a local
-    /// estimate cannot see. Every pass draws a fresh ring.
+    /// A fee retry keeps the original ordered rings, recipient and change keys.
+    /// If the fee needs another input, only that input needs a new ring.
     pub async fn build_priced_transfer(
         &self,
         rpc: &mut RpcPool,
@@ -314,17 +315,17 @@ impl TransactionBuilder {
         amount: u64,
         seed_fee: u64,
     ) -> Result<TransferResult> {
-        let mut fee = seed_fee.max(MIN_TX_FEE);
-        for _ in 0..crate::fee_estimation::MAX_FEE_PASSES {
-            let result = self
-                .build_transfer_with_metadata(rpc, recipient, amount, fee)
-                .await?;
-            let quote = rpc
-                .quote_draft_fee(&to_tx_hex(&result.transaction)?)
-                .await?;
-            match crate::fee_estimation::next_fee_pass(result.transaction.fee, &quote) {
-                None => return Ok(result),
-                Some(next) => fee = next,
+        let mut transfer = self
+            .build_transfer_with_metadata(rpc, recipient, amount, seed_fee.max(MIN_TX_FEE))
+            .await?;
+        for pass in 0..crate::fee_estimation::MAX_FEE_PASSES {
+            let quote = rpc.quote_transfer_fee(transfer.transaction.clone()).await?;
+            let Some(next) = crate::fee_estimation::next_fee_pass(transfer.actual_fee, &quote)
+            else {
+                return Ok(transfer);
+            };
+            if pass + 1 < crate::fee_estimation::MAX_FEE_PASSES {
+                transfer = self.reprice_transfer(rpc, transfer, next).await?;
             }
         }
         Err(anyhow!(
@@ -411,6 +412,24 @@ impl TransactionBuilder {
         // Exclude our own inputs from every ring's decoy pool.
         let exclude_keys: Vec<[u8; 32]> = selected.iter().map(|u| u.target_key).collect();
 
+        let decoy_rings = self.fetch_decoys(rpc, &selected, &exclude_keys).await?;
+
+        self.build_signed_transaction(
+            recipient,
+            amount,
+            fee,
+            selected,
+            total_selected,
+            decoy_rings,
+        )
+    }
+
+    async fn fetch_decoys(
+        &self,
+        rpc: &mut RpcPool,
+        selected: &[OwnedUtxo],
+        exclude_keys: &[[u8; 32]],
+    ) -> Result<Vec<Vec<RingMember>>> {
         if selected.iter().any(|utxo| {
             self.sync_height.saturating_sub(utxo.created_at)
                 < crate::decoy_selection::MIN_DECOY_AGE_BLOCKS
@@ -424,7 +443,7 @@ impl TransactionBuilder {
         let canonical = canonical_rpc_history(&history);
         let decoys_needed = MIN_RING_SIZE - 1;
         let mut decoy_rings = Vec::with_capacity(selected.len());
-        for utxo in &selected {
+        for utxo in selected {
             if !canonical.iter().flat_map(|b| &b.outputs).any(|out| {
                 out.tx_hash == hex::encode(utxo.tx_hash)
                     && out.output_index == utxo.output_index
@@ -438,20 +457,61 @@ impl TransactionBuilder {
                 &history,
                 self.sync_height,
                 self.sync_height.saturating_sub(utxo.created_at),
-                &exclude_keys,
+                exclude_keys,
                 decoys_needed,
                 &mut OsRng,
             )?);
         }
 
-        self.build_signed_transaction(
-            recipient,
-            amount,
-            fee,
-            selected,
-            total_selected,
-            decoy_rings,
-        )
+        Ok(decoy_rings)
+    }
+
+    async fn reprice_transfer(
+        &self,
+        rpc: &mut RpcPool,
+        previous: TransferResult,
+        fee: u64,
+    ) -> Result<TransferResult> {
+        let mut selected = previous.selected_inputs;
+        let mut rings: Vec<_> = previous
+            .transaction
+            .inputs
+            .0
+            .into_iter()
+            .map(|i| i.ring)
+            .collect();
+        let mut outputs = previous.transaction.outputs;
+        let amount = outputs[0].amount;
+        let needed = amount
+            .checked_add(fee)
+            .ok_or_else(|| anyhow!("Amount overflow"))?;
+        let mut total = selected
+            .iter()
+            .try_fold(0u64, |sum, u| sum.checked_add(u.amount))
+            .ok_or_else(|| anyhow!("Input sum overflow"))?;
+        if total < needed {
+            // A previously quoted decoy cannot become a real input in the same
+            // transfer. Keep the initial rings intact and select from the rest.
+            let used = rings.iter().flatten().map(|m| m.target_key).collect();
+            let (additional, added_value) = self.select_utxos_excluding(needed - total, &used)?;
+            let all_real = selected
+                .iter()
+                .chain(&additional)
+                .map(|u| u.target_key)
+                .collect::<Vec<_>>();
+            let decoys = self.fetch_decoys(rpc, &additional, &all_real).await?;
+            rings.extend(Self::assemble_rings(&additional, decoys)?);
+            total = total
+                .checked_add(added_value)
+                .ok_or_else(|| anyhow!("Input sum overflow"))?;
+            selected.extend(additional);
+            // All outputs must inherit the tags of the expanded input set.
+            let tags = inherited_cluster_tags(&selected);
+            for output in &mut outputs {
+                output.cluster_tags = tags.clone();
+            }
+        }
+        self.finish_transfer(outputs, fee, total - needed, selected, rings)
     }
 
     /// Assemble and CLSAG-sign the transaction from pre-fetched decoy rings.
@@ -471,12 +531,43 @@ impl TransactionBuilder {
         total_selected: u64,
         decoy_rings: Vec<Vec<RingMember>>,
     ) -> Result<TransferResult> {
+        let rings = Self::assemble_rings(&selected, decoy_rings)?;
+        let total_needed = amount
+            .checked_add(fee)
+            .ok_or_else(|| anyhow!("Amount overflow"))?;
+        let change = total_selected
+            .checked_sub(total_needed)
+            .ok_or_else(|| anyhow!("Insufficient funds"))?;
+
+        // All outputs inherit the same merged+decayed cluster-tag vector from
+        // the inputs (matches the node's create_private_transaction).
+        // Recipient output (index 0): a hybrid post-quantum stealth output.
+        // The sender encapsulates a shared secret against the recipient's
+        // published ML-KEM-768 key and attaches the 1,088-byte ciphertext,
+        // folding the secret into the one-time key (issue #958 sub-issue 4,
+        // whitepaper §4.2). Fails loudly if the address is not v2 (post-quantum).
+        let outputs = vec![TxOutput::new_hybrid_to_address(
+            amount,
+            recipient,
+            0,
+            None,
+            inherited_cluster_tags(&selected),
+        )
+        .map_err(|e| anyhow!("recipient address is not post-quantum: {}", e))?];
+
+        self.finish_transfer(outputs, fee, change, selected, rings)
+    }
+
+    fn assemble_rings(
+        selected: &[OwnedUtxo],
+        decoy_rings: Vec<Vec<RingMember>>,
+    ) -> Result<Vec<Vec<RingMember>>> {
         if selected.iter().any(OwnedUtxo::is_legacy_lottery) {
             return Err(anyhow!(
                 "Legacy lottery payouts cannot be spent independently yet"
             ));
         }
-        let mut input_keys = std::collections::HashSet::new();
+        let mut input_keys = HashSet::new();
         if selected
             .iter()
             .any(|utxo| !input_keys.insert(utxo.target_key))
@@ -491,49 +582,50 @@ impl TransactionBuilder {
             ));
         }
 
-        let total_needed = amount
-            .checked_add(fee)
-            .ok_or_else(|| anyhow!("Amount overflow"))?;
-        let change = total_selected
-            .checked_sub(total_needed)
-            .ok_or_else(|| anyhow!("Insufficient funds"))?;
+        selected
+            .iter()
+            .zip(decoy_rings)
+            .map(|(utxo, decoys)| {
+                if decoys.len() < MIN_RING_SIZE - 1 {
+                    return Err(anyhow!(
+                        "insufficient decoys for ring: need {}, have {}",
+                        MIN_RING_SIZE - 1,
+                        decoys.len()
+                    ));
+                }
+                let mut ring: Vec<_> = decoys.into_iter().take(MIN_RING_SIZE - 1).collect();
+                ring.push(RingMember::from_output(&utxo.as_tx_output()));
+                ring.shuffle(&mut OsRng);
+                Ok(ring)
+            })
+            .collect()
+    }
 
-        // All outputs inherit the same merged+decayed cluster-tag vector from
-        // the inputs (matches the node's create_private_transaction).
-        let inherited_tags = inherited_cluster_tags(&selected);
-
-        // Recipient output (index 0): a hybrid post-quantum stealth output.
-        // The sender encapsulates a shared secret against the recipient's
-        // published ML-KEM-768 key and attaches the 1,088-byte ciphertext,
-        // folding the secret into the one-time key (issue #958 sub-issue 4,
-        // whitepaper §4.2). Fails loudly if the address is not v2 (post-quantum).
-        let mut outputs = vec![TxOutput::new_hybrid_to_address(
-            amount,
-            recipient,
-            0,
-            None,
-            inherited_tags.clone(),
-        )
-        .map_err(|e| anyhow!("recipient address is not post-quantum: {}", e))?];
-
-        // Change: if above dust, create a change output back to ourselves;
-        // otherwise absorb the dust into the fee to avoid an unspendable UTXO.
-        // The change output (index 1) is a self-send whose ciphertext is
-        // encapsulated to our OWN published address so we can later scan and
-        // recover it under the hybrid scheme.
+    fn finish_transfer(
+        &self,
+        mut outputs: Vec<TxOutput>,
+        fee: u64,
+        change: u64,
+        selected: Vec<OwnedUtxo>,
+        rings: Vec<Vec<RingMember>>,
+    ) -> Result<TransferResult> {
         let (actual_fee, change_output_public_key) = if change >= DUST_THRESHOLD {
-            let change_output = TxOutput::new_hybrid_to_address(
-                change,
-                &self.keys.public_address(),
-                1,
-                None,
-                inherited_tags.clone(),
-            )
-            .map_err(|e| anyhow!("wallet address is not post-quantum: {}", e))?;
-            let change_key = change_output.public_key;
-            outputs.push(change_output);
-            (fee, Some(change_key))
+            if let Some(existing) = outputs.get_mut(1) {
+                existing.amount = change;
+            } else {
+                let change_output = TxOutput::new_hybrid_to_address(
+                    change,
+                    &self.keys.public_address(),
+                    1,
+                    None,
+                    outputs[0].cluster_tags.clone(),
+                )
+                .map_err(|e| anyhow!("wallet address is not post-quantum: {}", e))?;
+                outputs.push(change_output);
+            }
+            (fee, Some(outputs[1].public_key))
         } else {
+            outputs.truncate(1);
             (fee + change, None)
         };
 
@@ -546,15 +638,7 @@ impl TransactionBuilder {
         let mut rng = OsRng;
         let mut ring_inputs = Vec::with_capacity(selected.len());
 
-        for (utxo, decoys) in selected.iter().zip(decoy_rings.into_iter()) {
-            if decoys.len() < MIN_RING_SIZE - 1 {
-                return Err(anyhow!(
-                    "insufficient decoys for ring: need {}, have {}",
-                    MIN_RING_SIZE - 1,
-                    decoys.len()
-                ));
-            }
-
+        for (utxo, ring) in selected.iter().zip(rings) {
             // Recover the one-time private key for this UTXO on the unified
             // hybrid scan/spend path (issue #970).
             let onetime_private = utxo.recover_spend_key(&self.keys).ok_or_else(|| {
@@ -563,24 +647,6 @@ impl TransactionBuilder {
                     hex::encode(&utxo.tx_hash[0..8])
                 )
             })?;
-
-            // Real ring member: transparent commitment over the spent amount.
-            let real_output = TxOutput {
-                amount: utxo.amount,
-                target_key: utxo.target_key,
-                public_key: utxo.public_key,
-                e_memo: None,
-                cluster_tags: ClusterTagVector::empty(),
-                kem_ciphertext: None,
-            };
-            let real_member = RingMember::from_output(&real_output);
-
-            // Assemble ring = real + decoys, then randomize the real input's
-            // position (CLSAG requires the signer index to be secret).
-            let mut ring: Vec<RingMember> = Vec::with_capacity(MIN_RING_SIZE);
-            ring.push(real_member);
-            ring.extend(decoys.into_iter().take(MIN_RING_SIZE - 1));
-            ring.shuffle(&mut rng);
 
             let real_index = ring
                 .iter()
@@ -620,6 +686,14 @@ impl TransactionBuilder {
 
     /// Select UTXOs using largest-first algorithm
     fn select_utxos(&self, target: u64) -> Result<(Vec<OwnedUtxo>, u64)> {
+        self.select_utxos_excluding(target, &HashSet::new())
+    }
+
+    fn select_utxos_excluding(
+        &self,
+        target: u64,
+        used: &HashSet<[u8; 32]>,
+    ) -> Result<(Vec<OwnedUtxo>, u64)> {
         if self.utxos.is_empty() {
             return Err(anyhow!("No UTXOs available"));
         }
@@ -631,7 +705,7 @@ impl TransactionBuilder {
         let mut sorted: Vec<_> = self
             .utxos
             .iter()
-            .filter(|utxo| !utxo.is_legacy_lottery())
+            .filter(|utxo| !utxo.is_legacy_lottery() && !used.contains(&utxo.target_key))
             .cloned()
             .collect();
         sorted.sort_by_key(|utxo| utxo.created_at);
@@ -1316,6 +1390,141 @@ mod tests {
         );
         assert_eq!(decoded.fee, tx.fee);
         assert_eq!(decoded.outputs.len(), tx.outputs.len());
+    }
+
+    #[tokio::test]
+    async fn fee_retry_preserves_ordered_rings_and_payment_outputs() {
+        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
+        let receiver = WalletKeys::from_mnemonic(RECIPIENT_MNEMONIC).unwrap();
+        let first = owned_fixture_utxo(&keys, 3_000_000_000_000, 50);
+        let mut second = owned_fixture_utxo(&keys, 2_000_000_000_000, 51);
+        second.tx_hash = [8; 32];
+        let total = first.amount + second.amount;
+        let amount = 1_000_000_000_000;
+        let selected = vec![first, second];
+        let builder = TransactionBuilder::new(keys, selected.clone(), 1_000);
+        let mut transfer = builder
+            .build_signed_transaction(
+                &receiver.public_address(),
+                amount,
+                MIN_TX_FEE,
+                selected,
+                total,
+                vec![
+                    fixture_decoys(MIN_RING_SIZE - 1),
+                    fixture_decoys(MIN_RING_SIZE - 1),
+                ],
+            )
+            .unwrap();
+        let ordered_rings = |tx: &Transaction| {
+            tx.inputs
+                .clsag()
+                .iter()
+                .map(|input| bincode::serialize(&input.ring).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let rings = ordered_rings(&transfer.transaction);
+        let recipient = bincode::serialize(&transfer.transaction.outputs[0]).unwrap();
+        let original_change = transfer.transaction.outputs[1].clone();
+        let mut rpc = RpcPool::new(crate::discovery::NodeDiscovery::new());
+        for fee in [
+            MIN_TX_FEE + DUST_THRESHOLD,
+            MIN_TX_FEE + 2 * DUST_THRESHOLD,
+            total - amount - DUST_THRESHOLD + 1,
+        ] {
+            transfer = builder
+                .reprice_transfer(&mut rpc, transfer, fee)
+                .await
+                .unwrap();
+            assert!(transfer.transaction.verify_ring_signatures().is_ok());
+            assert_eq!(ordered_rings(&transfer.transaction), rings);
+            assert_eq!(
+                bincode::serialize(&transfer.transaction.outputs[0]).unwrap(),
+                recipient
+            );
+            let change = total - amount - fee;
+            if change >= DUST_THRESHOLD {
+                let mut expected = original_change.clone();
+                expected.amount = change;
+                assert_eq!(transfer.transaction.outputs.len(), 2);
+                assert_eq!(
+                    bincode::serialize(&transfer.transaction.outputs[1]).unwrap(),
+                    bincode::serialize(&expected).unwrap()
+                );
+                assert_eq!(transfer.change_output_public_key, Some(expected.public_key));
+                assert_eq!(transfer.actual_fee, fee);
+            } else {
+                assert_eq!(transfer.transaction.outputs.len(), 1);
+                assert_eq!(transfer.change_output_public_key, None);
+                assert_eq!(transfer.actual_fee, fee + change);
+            }
+        }
+    }
+
+    #[test]
+    fn fee_retry_funds_additional_inputs_from_unused_targets() {
+        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
+        let previous_input = owned_fixture_utxo(&keys, 9_000_000_000, 50);
+        let previous_decoy = owned_fixture_utxo(&keys, 8_000_000_000, 51);
+        let available = owned_fixture_utxo(&keys, 2_000_000_000, 52);
+        let spent_or_quoted = HashSet::from([previous_input.target_key, previous_decoy.target_key]);
+        let builder = TransactionBuilder::new(
+            keys,
+            vec![previous_input, previous_decoy, available.clone()],
+            1_000,
+        );
+        let (additional, value) = builder
+            .select_utxos_excluding(1_000_000_000, &spent_or_quoted)
+            .unwrap();
+        assert_eq!(value, available.amount);
+        assert_eq!(additional.len(), 1);
+        assert_eq!(additional[0].target_key, available.target_key);
+        assert!(builder
+            .select_utxos_excluding(available.amount + 1, &spent_or_quoted)
+            .is_err());
+    }
+
+    #[test]
+    fn fee_quote_withholds_authorization_for_every_input() {
+        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
+        let receiver = WalletKeys::from_mnemonic(RECIPIENT_MNEMONIC).unwrap();
+        let first = owned_fixture_utxo(&keys, 3_000_000_000_000, 50);
+        let mut second = owned_fixture_utxo(&keys, 2_000_000_000_000, 51);
+        second.tx_hash = [8; 32];
+        let inputs = vec![first, second];
+        let balance = inputs.iter().map(|input| input.amount).sum();
+        let builder = TransactionBuilder::new(keys, inputs.clone(), 1_000);
+        let original = builder
+            .build_signed_transaction(
+                &receiver.public_address(),
+                1_000_000_000_000,
+                MIN_TX_FEE,
+                inputs,
+                balance,
+                vec![
+                    fixture_decoys(MIN_RING_SIZE - 1),
+                    fixture_decoys(MIN_RING_SIZE - 1),
+                ],
+            )
+            .unwrap()
+            .transaction;
+        let bytes = hex::decode(fee_quote_hex(original.clone()).unwrap()).unwrap();
+        let mut pricing: Transaction = bincode::deserialize(&bytes).unwrap();
+        assert!(pricing.check_consensus_structure().is_ok());
+        assert!(pricing.verify_ring_signatures().is_err());
+        assert_eq!(pricing.estimate_size(), original.estimate_size());
+        assert_eq!(pricing.inputs.len(), 2);
+        for (quote, signed) in pricing.inputs.0.iter_mut().zip(original.inputs.clsag()) {
+            assert_eq!(quote.key_image, [0; 32]);
+            assert_eq!(quote.commitment_key_image, [0; 32]);
+            assert_eq!(quote.clsag_signature, vec![0; signed.clsag_signature.len()]);
+            quote.key_image = signed.key_image;
+            quote.commitment_key_image = signed.commitment_key_image;
+            quote.clsag_signature.clone_from(&signed.clsag_signature);
+        }
+        // Every other field, including ring membership, fee and outputs, is identical.
+        assert_eq!(to_tx_hex(&pricing).unwrap(), to_tx_hex(&original).unwrap());
+        assert!(original.verify_ring_signatures().is_ok());
     }
 
     /// Protocol 10.0.0 (#1687): an honest spend of tagged coins keeps at least

@@ -517,14 +517,23 @@ impl RpcPool {
         Ok(result.recommended_fee)
     }
 
-    /// Quote a signed draft (bincode hex, as for `tx_submit`) with RPC
-    /// `estimateFee` (#2001): the fee the node's consensus and relay floors
-    /// require of it. See [`crate::fee_estimation::DraftFeeQuote`].
+    /// Price an encoded transaction using a copy with the spend authorizations
+    /// removed.
     pub async fn quote_draft_fee(
         &mut self,
         tx_hex: &str,
     ) -> Result<crate::fee_estimation::DraftFeeQuote> {
-        self.call("estimateFee", json!({ "tx_hex": tx_hex })).await
+        self.quote_transfer_fee(bincode::deserialize(&hex::decode(tx_hex)?)?)
+            .await
+    }
+
+    pub(crate) async fn quote_transfer_fee(
+        &mut self,
+        draft: bth_transaction_clsag::Transaction,
+    ) -> Result<crate::fee_estimation::DraftFeeQuote> {
+        let pricing_hex = crate::transaction::fee_quote_hex(draft)?;
+        self.call("estimateFee", json!({ "tx_hex": pricing_hex }))
+            .await
     }
 
     /// Get current network fee rate.

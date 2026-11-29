@@ -159,9 +159,9 @@ async fn run_classical(
     // Sign and price against the node's consensus fee floor (#2001). The
     // local estimate above cannot see the demurrage / class-exit charge
     // (#1685) or the input import floor (#1687), which depend on the ring
-    // and on node-side cluster wealth; the node quotes the signed draft and
-    // the wallet re-signs until the fee settles. Signing happens before the
-    // confirmation prompt so the fee shown is the fee that will be paid.
+    // and on node-side cluster wealth. The node prices a copy with the input
+    // signatures and key images removed. The wallet keeps the signed transaction
+    // locally until the user confirms the settled fee.
     println!();
     println!("Signing transaction...");
     let transfer_result = builder
@@ -219,7 +219,7 @@ async fn run_classical(
     }
 
     // The user can leave the confirmation prompt open across several blocks.
-    // Check the approved bytes again immediately before submission.
+    // Recheck the fee with an unsigned pricing copy immediately before submission.
     let wire = to_tx_hex(&transfer_result.transaction)?;
     let quote = rpc.quote_draft_fee(&wire).await?;
     ensure!(

@@ -1399,6 +1399,17 @@ pub struct Transaction {
 }
 
 impl Transaction {
+    /// Prepare a fee quote without exposing spend authorization or input key images.
+    /// The encoded size, ordered rings and payment outputs are used by node pricing.
+    pub fn into_fee_quote(mut self) -> Self {
+        for input in &mut self.inputs.0 {
+            input.key_image = [0; 32];
+            input.commitment_key_image = [0; 32];
+            input.clsag_signature.fill(0);
+        }
+        self
+    }
+
     /// Create a new transaction with CLSAG ring signatures.
     ///
     /// Uses classical CLSAG ring signatures with ~700 bytes per input.
