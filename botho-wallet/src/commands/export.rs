@@ -84,7 +84,7 @@ pub async fn run(wallet_path: &Path, output: Option<String>) -> Result<()> {
         }
 
         println!();
-        println!("Your recovery phrase (24 words):");
+        println!("Your recovery phrase ({} words):", words.len());
         println!();
 
         // Display in 4 columns
