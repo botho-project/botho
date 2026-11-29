@@ -121,7 +121,7 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
         "node_getStatus" => {
             let state = l.state()?;
             Ok(
-                json!({"height":state.height,"tip":hex::encode(state.tip_hash),"pending":l.pool_ids(state.tip_hash)?.len()}),
+                json!({"height":state.height,"tip":hex::encode(state.tip_hash),"pending":l.pool_ids(state.tip_hash)?.len()+l.native_ids(state.tip_hash)?.len()}),
             )
         }
         _ => bail!("unknown confidential wallet RPC method"),

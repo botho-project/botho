@@ -33,6 +33,8 @@ struct Bulletin {
 }
 fn reply(l: &ConfidentialLedger, r: &Round, request: Request) -> Result<Vec<u8>> {
     match request {
+        Request::NativePool { parent } => Ok(bincode::serialize(&l.native_ids(parent)?)?),
+        Request::NativeTransfer { parent, id } => l.native_body(parent, id),
         Request::Pool { parent } => Ok(bincode::serialize(&l.pool_ids(parent)?)?),
         Request::Transfer { parent, id } => l.pool_body(parent, id),
         Request::Block { height, hash } if height == r.height => l.pending_body(hash),

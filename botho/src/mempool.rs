@@ -1638,7 +1638,13 @@ impl Mempool {
         self.spent_key_images.keys()
     }
 
-    /// Get a transaction by hash
+    /// Read the cluster-adjusted fee priority computed at admission.
+    #[cfg(feature = "ct1")]
+    pub(crate) fn admitted_fee_density(&self, hash: &[u8; 32]) -> Option<u64> {
+        self.txs.get(hash).map(|entry| entry.fee_density)
+    }
+
+    /// Get a transaction by hash.
     pub fn get(&self, tx_hash: &[u8; 32]) -> Option<&Transaction> {
         self.txs.get(tx_hash).map(|p| &p.tx)
     }

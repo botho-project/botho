@@ -30,6 +30,7 @@ impl Round {
         journal: &Journal,
         ledger: &ConfidentialLedger,
     ) -> Result<Self> {
+        ledger.refresh_native()?;
         let state = ledger.state()?;
         let height = state.height.checked_add(1).context("slot overflow")?;
         let parent = state.tip_hash;

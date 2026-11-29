@@ -71,21 +71,23 @@ impl<'a> Service<'a> {
         Ok(())
     }
     pub fn poll_pool(&mut self, swarm: &mut Swarm<Behaviour>) {
+        let parent = self.round.parent;
         for (key, m) in &self.committee.members {
-            if *key != self.id
-                && !self.pending.values().any(|p| {
+            if *key == self.id {
+                continue;
+            }
+            for request in [Request::Pool { parent }, Request::NativePool { parent }] {
+                let native = matches!(request, Request::NativePool { .. });
+                if !self.pending.values().any(|p| {
                     p.peer == m.peer
-                        && matches!(p.request, Request::Pool { .. } | Request::Transfer { .. })
-                })
-            {
-                send(
-                    swarm,
-                    &mut self.pending,
-                    m,
-                    Request::Pool {
-                        parent: self.round.parent,
-                    },
-                );
+                        && match p.request {
+                            Request::Pool { .. } | Request::Transfer { .. } => !native,
+                            Request::NativePool { .. } | Request::NativeTransfer { .. } => native,
+                            _ => false,
+                        }
+                }) {
+                    send(swarm, &mut self.pending, m, request);
+                }
             }
         }
     }
@@ -166,7 +168,10 @@ impl<'a> Service<'a> {
             return Ok(());
         };
         match request {
-            Request::Pool { parent } if parent == self.round.parent => {
+            Request::Pool { parent } | Request::NativePool { parent }
+                if parent == self.round.parent =>
+            {
+                let native = matches!(request, Request::NativePool { .. });
                 let limit = ConfidentialLedger::MAX_POOL_ITEMS;
                 let Ok(ids) = decode::<Vec<Hash>>(bytes, 8 + limit * 32) else {
                     return Ok(());
@@ -174,7 +179,11 @@ impl<'a> Service<'a> {
                 if ids.len() > limit {
                     return Ok(());
                 }
-                let have = self.ledger.pool_ids(parent)?;
+                let have = if native {
+                    self.ledger.native_ids(parent)?
+                } else {
+                    self.ledger.pool_ids(parent)?
+                };
                 if let Some(id) = ids.into_iter().find(|wanted| {
                     !have.contains(wanted)
                         && !self
@@ -184,20 +193,25 @@ impl<'a> Service<'a> {
                         && !self
                             .pending
                             .values()
-                            .any(|p| matches!(p.request,Request::Transfer{id,..} if id==*wanted))
+                            .any(|p| matches!(p.request,Request::Transfer{id,..}|Request::NativeTransfer{id,..} if id==*wanted))
                 }) {
                     send(
                         swarm,
                         &mut self.pending,
                         &self.committee.members[&key],
-                        Request::Transfer { parent, id },
+                        if native {Request::NativeTransfer{parent,id}} else {Request::Transfer { parent, id }},
                     );
                 }
             }
-            Request::Transfer { parent, id } if parent == self.round.parent => {
+            Request::Transfer { parent, id } | Request::NativeTransfer { parent, id }
+                if parent == self.round.parent =>
+            {
+                let native = matches!(request, Request::NativeTransfer { .. });
                 let valid = bytes.len() <= ConfidentialLedger::MAX_TRANSFER_BYTES
-                    && ConfidentialLedger::transaction_id(bytes) == id
-                    && self.ledger.submit_transfer(bytes.to_vec()).is_ok();
+                    && self
+                        .ledger
+                        .admit_wire(bytes.to_vec(), Some((parent, id, native)))
+                        .is_ok();
                 if !valid {
                     let ids = self.rejected_transfers.entry(peer).or_default();
                     if ids.len() < ConfidentialLedger::MAX_POOL_ITEMS {

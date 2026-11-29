@@ -94,7 +94,7 @@ impl Producer {
             self.proposed = true;
             println!(
                 "{}",
-                serde_json::json!({"mined_proposal":r.height,"block":hex::encode(hash),"transfers":candidate.transfers.len()})
+                serde_json::json!({"mined_proposal":r.height,"block":hex::encode(hash),"transfers":candidate.transfers.len(),"native_transfers":candidate.native.transactions.len()})
             );
         }
         Ok(())

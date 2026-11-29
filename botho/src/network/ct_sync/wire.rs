@@ -13,6 +13,8 @@ pub(super) enum Request {
     Round { height: u64 },
     Pool { parent: Hash },
     Transfer { parent: Hash, id: Hash },
+    NativePool { parent: Hash },
+    NativeTransfer { parent: Hash, id: Hash },
 }
 #[derive(Debug)]
 pub(super) enum Reply {

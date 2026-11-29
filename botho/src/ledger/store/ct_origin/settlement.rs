@@ -642,6 +642,7 @@ impl ConfidentialLedger {
         );
         let hash = self.stage(candidate, &mut w)?;
         self.clear_pool(&mut w)?;
+        self.prune_native(&mut w)?;
         for id in self.pending_ids_in(&w)? {
             l.meta_db.delete(&mut w, &pending_key(&id))?;
         }
