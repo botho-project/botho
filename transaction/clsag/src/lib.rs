@@ -1399,8 +1399,9 @@ pub struct Transaction {
 }
 
 impl Transaction {
-    /// Prepare a fee quote without exposing spend authorization or input key images.
-    /// The encoded size, ordered rings and payment outputs are used by node pricing.
+    /// Prepare a fee quote without exposing spend authorization or input key
+    /// images. The encoded size, ordered rings and payment outputs are used
+    /// by node pricing.
     pub fn into_fee_quote(mut self) -> Self {
         for input in &mut self.inputs.0 {
             input.key_image = [0; 32];

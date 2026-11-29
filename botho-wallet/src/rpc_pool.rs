@@ -448,7 +448,10 @@ impl RpcPool {
     ) -> Result<Vec<bool>> {
         let local;
         let client = if let Some(endpoint) = &self.pinned {
-            anyhow::ensure!(endpoint.verified, "Pinned endpoint requires successful network verification");
+            anyhow::ensure!(
+                endpoint.verified,
+                "Pinned endpoint requires successful network verification"
+            );
             &endpoint.client
         } else {
             let addr = self
