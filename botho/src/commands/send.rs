@@ -225,7 +225,7 @@ pub(crate) fn prepare(
     // drops a rejected pending tx with only a warning. The faucet and
     // `botho-wallet` seed the same way.
     let mut fee = fee.saturating_add(demurrage).max(MIN_TX_FEE);
-    let total_balance: u64 = utxos.iter().map(|u| u.output.amount).sum();
+    let total_balance: u128 = utxos.iter().map(|u| u128::from(u.output.amount)).sum();
 
     // The typical-size estimate assumes a small transaction; a send that
     // gathers many inputs (e.g. a wallet holding several lottery payouts) is
@@ -296,7 +296,7 @@ fn sign(
     ledger: &Ledger,
     wallet: &Wallet,
     utxos: &[Utxo],
-    total_balance: u64,
+    total_balance: u128,
     recipient: &PublicAddress,
     amount: u64,
     fee: u64,
@@ -307,7 +307,7 @@ fn sign(
         .checked_add(fee)
         .context("Amount plus fee exceeds the picocredit range")?;
 
-    if total_balance < required {
+    if total_balance < u128::from(required) {
         return Err(anyhow::anyhow!(
             "Insufficient balance: have {}, need {} (including {} fee)",
             format_bth(total_balance),
@@ -325,7 +325,9 @@ fn sign(
             break;
         }
         selected_utxos.push(utxo.clone());
-        selected_amount += utxo.output.amount;
+        selected_amount = selected_amount
+            .checked_add(utxo.output.amount)
+            .context("Selected inputs exceed the transfer amount range")?;
     }
 
     // Build outputs.

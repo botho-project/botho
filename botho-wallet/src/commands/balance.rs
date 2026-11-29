@@ -4,8 +4,11 @@ use anyhow::Result;
 use std::path::Path;
 
 use crate::{
-    discovery::NodeDiscovery, keys::WalletKeys, rpc_pool::RpcPool, storage::EncryptedWallet,
-    transaction::format_amount,
+    discovery::NodeDiscovery,
+    keys::WalletKeys,
+    rpc_pool::RpcPool,
+    storage::EncryptedWallet,
+    transaction::{format_amount, format_balance},
 };
 
 use crate::transaction::wallet_balance_snapshot;
@@ -62,10 +65,10 @@ async fn display_balance_classical(
     let (utxos, height) = wallet_balance_snapshot(rpc, keys).await?;
 
     // Calculate balance
-    let total: u64 = utxos.iter().map(|u| u.amount).sum();
+    let total: u128 = utxos.iter().map(|u| u128::from(u.amount)).sum();
 
     println!();
-    print_success(&format!("Balance: {}", format_amount(total)));
+    print_success(&format!("Balance: {}", format_balance(total)));
     println!();
     println!("Synced to block {}", height);
 
@@ -98,21 +101,21 @@ async fn display_balance_pq(rpc: &mut RpcPool, keys: &WalletKeys, detailed: bool
     let (pq_utxos, classical_utxos): (Vec<_>, Vec<_>) =
         utxos.iter().partition(|u| u.kem_ciphertext.is_some());
 
-    let classical_total: u64 = classical_utxos.iter().map(|u| u.amount).sum();
-    let pq_total: u64 = pq_utxos.iter().map(|u| u.amount).sum();
+    let classical_total: u128 = classical_utxos.iter().map(|u| u128::from(u.amount)).sum();
+    let pq_total: u128 = pq_utxos.iter().map(|u| u128::from(u.amount)).sum();
     let total = classical_total + pq_total;
 
     println!();
 
     // Show combined balance prominently
-    print_success(&format!("Total Balance: {}", format_amount(total)));
+    print_success(&format!("Total Balance: {}", format_balance(total)));
 
     // Show breakdown if there are both types or if detailed mode
     if pq_total > 0 || detailed {
         println!();
         println!("Balance Breakdown:");
-        println!("  Classical:    {}", format_amount(classical_total));
-        println!("  Quantum-safe: {}", format_amount(pq_total));
+        println!("  Classical:    {}", format_balance(classical_total));
+        println!("  Quantum-safe: {}", format_balance(pq_total));
     }
 
     println!();
