@@ -8,6 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Hash = [u8; 32];
 const SCHEMA: &[u8] = b"botho.candidate.confidential.1";
+const CERTIFIED_SCHEMA: &[u8] = b"botho.candidate.confidential.scp.1";
+const COMMITTEE: &[u8] = b"ct1/scp/committee";
+fn cert_key(height: u64) -> Vec<u8> {
+    [b"ct1/scp/cert/".as_slice(), &height.to_be_bytes()].concat()
+}
+fn candidate_schema(value: Option<&[u8]>) -> bool {
+    value == Some(SCHEMA) || value == Some(CERTIFIED_SCHEMA)
+}
 const VERSION: u32 = 0x43540101;
 const MAX_BLOCK: usize = 20 * 1024 * 1024;
 const MAX_NATIVE_BLOCK: usize = 16 * 1024 * 1024; // Native ledger decoder limit.
@@ -53,7 +61,7 @@ pub(super) fn stored_commitment(
     meta: Database<Bytes, Bytes>,
     block: &Block,
 ) -> Result<Option<Hash>> {
-    if meta.get(txn, v2::SCHEMA_KEY)? != Some(SCHEMA) {
+    if !candidate_schema(meta.get(txn, v2::SCHEMA_KEY)?) {
         return Ok(None);
     }
     let fork = u64::from_le_bytes(
@@ -153,7 +161,7 @@ impl ConfidentialLedger {
         let inner = Ledger::existing_tables(Self::env(path)?, network)?;
         let txn = inner.env.read_txn()?;
         ensure!(
-            inner.meta_db.get(&txn, v2::SCHEMA_KEY)? == Some(SCHEMA),
+            candidate_schema(inner.meta_db.get(&txn, v2::SCHEMA_KEY)?),
             "confidential candidate schema required"
         );
         let state = inner.chain_state_in(&txn)?;
@@ -453,7 +461,73 @@ impl ConfidentialLedger {
         candidate.encode()?;
         Ok(candidate)
     }
+    pub(crate) fn enroll(&self, committee: Hash, height: u64, anchor: Hash) -> Result<()> {
+        let l = &self.inner;
+        let mut w = l.env.write_txn()?;
+        if l.meta_db.get(&w, v2::SCHEMA_KEY)? == Some(CERTIFIED_SCHEMA) {
+            ensure!(
+                l.meta_db.get(&w, COMMITTEE)? == Some(committee.as_slice()),
+                "different validator committee"
+            );
+        } else {
+            let state = l.chain_state_in(&w)?;
+            ensure!(
+                state.height == height && state.tip_hash == anchor,
+                "committee starting checkpoint differs from local tip"
+            );
+            l.meta_db.put(&mut w, COMMITTEE, &committee)?;
+            l.meta_db.put(&mut w, v2::SCHEMA_KEY, CERTIFIED_SCHEMA)?;
+        }
+        w.commit()?;
+        Ok(())
+    }
+    pub fn certificate(&self, height: u64) -> Result<Option<Vec<u8>>> {
+        let l = &self.inner;
+        let r = l.env.read_txn()?;
+        Ok(l.meta_db.get(&r, &cert_key(height))?.map(<[u8]>::to_vec))
+    }
+    pub(crate) fn apply_certified(
+        &self,
+        candidate: &CandidateBlock,
+        cert: &crate::consensus::ct::VerifiedCertificate,
+    ) -> Result<Hash> {
+        let l = &self.inner;
+        let mut w = l.env.write_txn()?;
+        ensure!(
+            l.meta_db.get(&w, v2::SCHEMA_KEY)? == Some(CERTIFIED_SCHEMA)
+                && l.meta_db.get(&w, COMMITTEE)? == Some(cert.committee().as_slice()),
+            "certificate committee differs from ledger"
+        );
+        ensure!(
+            candidate.native.height() == cert.height()
+                && candidate.native.hash() == cert.block()
+                && candidate.native.header.prev_block_hash == cert.parent(),
+            "certificate differs from proposed block"
+        );
+        let hash = self.stage(candidate, &mut w)?;
+        l.meta_db
+            .put(&mut w, &cert_key(cert.height()), cert.bytes())?;
+        w.commit()?;
+        Ok(hash)
+    }
+    /// Run the entire normal writer against a transaction that is rolled back
+    /// before voting.
+    pub fn validate_candidate(&self, candidate: &CandidateBlock) -> Result<Hash> {
+        let mut w = self.inner.env.write_txn()?;
+        self.stage(candidate, &mut w)
+    }
     pub fn apply(&self, candidate: &CandidateBlock) -> Result<Hash> {
+        let l = &self.inner;
+        let mut w = l.env.write_txn()?;
+        ensure!(
+            l.meta_db.get(&w, v2::SCHEMA_KEY)? == Some(SCHEMA),
+            "validator ledger requires an SCP certificate"
+        );
+        let hash = self.stage(candidate, &mut w)?;
+        w.commit()?;
+        Ok(hash)
+    }
+    fn stage(&self, candidate: &CandidateBlock, write: &mut heed::RwTxn<'_>) -> Result<Hash> {
         candidate.encode()?;
         let block = &candidate.native;
         ensure!(
@@ -461,7 +535,6 @@ impl ConfidentialLedger {
             "wrong confidential block version"
         );
         let l = &self.inner;
-        let mut write = l.env.write_txn()?;
         let txn = l.env.read_txn()?;
         let view = l.production_view(&txn);
         let state = l.chain_state_in(&txn)?;
@@ -502,7 +575,7 @@ impl ConfidentialLedger {
             current_reward: reward,
         };
         l.write_tables().block_effects(
-            &mut write,
+            write,
             block,
             &state,
             pool,
@@ -517,22 +590,21 @@ impl ConfidentialLedger {
         )?;
         let height = block.height().to_le_bytes();
         for image in &batch.images {
-            l.key_images_db.put(&mut write, image, &height)?;
+            l.key_images_db.put(write, image, &height)?;
         }
         for target in &batch.targets {
-            l.meta_db.put(&mut write, &target_key(target), &height)?;
+            l.meta_db.put(write, &target_key(target), &height)?;
         }
         for (ordinal, id) in batch.ids.iter().enumerate() {
             l.meta_db.put(
-                &mut write,
+                write,
                 &tx_key(id),
                 &[height.as_slice(), &(ordinal as u32).to_le_bytes()].concat(),
             )?;
         }
         l.meta_db
-            .put(&mut write, &batch_key(block.height()), &batch.bytes)?;
+            .put(write, &batch_key(block.height()), &batch.bytes)?;
         drop(txn);
-        write.commit()?;
         Ok(block.hash())
     }
     pub fn transaction_id(raw: &[u8]) -> Hash {

@@ -878,11 +878,7 @@ impl ConsensusService {
             }
 
             // Sort minting txs by priority (highest first) - best PoW wins
-            minting_txs.sort_by(|a, b| {
-                b.priority
-                    .cmp(&a.priority)
-                    .then_with(|| a.tx_hash.cmp(&b.tx_hash))
-            });
+            minting_txs.sort_by_key(ConsensusValue::mint_order);
 
             // Only keep the best minting tx (one coinbase per block)
             minting_txs.truncate(1);

@@ -10,6 +10,7 @@ use std::io;
 pub(super) enum Request {
     Headers { height: u64, hash: Hash, count: u16 },
     Block { height: u64, hash: Hash },
+    Round { height: u64 },
 }
 #[derive(Debug)]
 pub(super) enum Reply {

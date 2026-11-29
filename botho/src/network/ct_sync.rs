@@ -23,6 +23,7 @@ use std::{
     path::Path,
     time::Duration,
 };
+pub mod validator;
 mod wire;
 use wire::{BlockCodec, Reply, Request};
 type Hash = [u8; 32];
@@ -36,10 +37,13 @@ fn swarm(
     network: Network,
     identity: identity::Keypair,
     direction: ProtocolSupport,
+    voting: bool,
 ) -> Result<Swarm<Behaviour>> {
-    let name = match network {
-        Network::Mainnet => "/botho/ct1-sync/mainnet/1.0.0",
-        Network::Testnet => "/botho/ct1-sync/testnet/1.0.0",
+    let name = match (network, voting) {
+        (Network::Mainnet, true) => "/botho/ct1-scp/mainnet/1.0.0",
+        (Network::Testnet, true) => "/botho/ct1-scp/testnet/1.0.0",
+        (Network::Mainnet, false) => "/botho/ct1-sync/mainnet/1.0.0",
+        (Network::Testnet, false) => "/botho/ct1-sync/testnet/1.0.0",
     };
     Ok(SwarmBuilder::with_existing_identity(identity)
         .with_tokio()
@@ -69,6 +73,7 @@ fn swarm(
 
 fn archive_reply(ledger: &ConfidentialLedger, request: Request) -> Result<Vec<u8>> {
     match request {
+        Request::Round { .. } => bail!("validator protocol required"),
         Request::Block { height, hash } => ledger.candidate_block(height, hash)?.encode(),
         Request::Headers {
             height,
@@ -96,6 +101,7 @@ pub async fn serve(
         network,
         load_or_create_keypair(key_file)?,
         ProtocolSupport::Inbound,
+        false,
     )?;
     let listener = swarm.listen_on(listen)?;
     let mut limiter = SyncRateLimiter::default();
@@ -186,6 +192,7 @@ impl ArchivePeers {
                 network,
                 identity::Keypair::generate_ed25519(),
                 ProtocolSupport::Outbound,
+                false,
             )?,
             addresses,
             preferred: 0,

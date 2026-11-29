@@ -50,6 +50,28 @@ enum Command {
         #[arg(long, value_parser=hash)]
         tip: [u8; 32],
     },
+    /// Read or create the Ed25519 peer identity at this path.
+    ValidatorId {
+        #[arg(long)]
+        key_file: PathBuf,
+    },
+    /// Validate and vote on new blocks with the configured SCP committee.
+    Validator {
+        #[arg(long)]
+        committee: PathBuf,
+        #[arg(long)]
+        key_file: PathBuf,
+        #[arg(long)]
+        listen: Multiaddr,
+        #[arg(long)]
+        proposals: Option<PathBuf>,
+    },
+    /// Verify the persisted quorum signatures for this block.
+    Certificate {
+        #[arg(long)]
+        committee: PathBuf,
+        height: u64,
+    },
     Status,
     Output {
         #[arg(value_parser=hash)]
@@ -73,6 +95,11 @@ async fn main() -> Result<()> {
         Chain::Mainnet => Network::Mainnet,
         Chain::Testnet => Network::Testnet,
     };
+    use botho::network::ct_sync::validator;
+    if let Command::ValidatorId { key_file } = &a.command {
+        println!("{}", validator::identity(key_file)?);
+        return Ok(());
+    }
     let l = match &a.command {
         Command::Fork { source, parent } => {
             ConfidentialLedger::fork(source, &a.ledger, n, *parent)?
@@ -80,6 +107,16 @@ async fn main() -> Result<()> {
         _ => ConfidentialLedger::open(&a.ledger, n)?,
     };
     match a.command {
+        Command::ValidatorId { .. } => unreachable!(),
+        Command::Validator {
+            committee,
+            key_file,
+            listen,
+            proposals,
+        } => validator::run(&l, n, &committee, &key_file, listen, proposals.as_deref()).await?,
+        Command::Certificate { committee, height } => {
+            println!("{}", validator::certificate(&l, n, &committee, height)?)
+        }
         Command::Serve { listen, key_file } => {
             let path = key_file.unwrap_or_else(|| a.ledger.join("ct1-peer.key"));
             botho::network::ct_sync::serve(&l, n, &path, listen).await?;

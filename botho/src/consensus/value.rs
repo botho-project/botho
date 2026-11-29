@@ -61,6 +61,12 @@ impl ConsensusValue {
         }
     }
 
+    /// Canonical order among competing mining rewards. Higher work priority
+    /// wins, followed by the smaller mint transaction hash.
+    pub(crate) fn mint_order(&self) -> (std::cmp::Reverse<u64>, [u8; 32]) {
+        (std::cmp::Reverse(self.priority), self.tx_hash)
+    }
+
     /// Get the hash of this consensus value
     pub fn hash(&self) -> ConsensusValueHash {
         let mut hasher = Sha256::new();

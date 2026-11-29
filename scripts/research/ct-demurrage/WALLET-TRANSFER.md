@@ -216,3 +216,49 @@ committed block. Repeat `--peer` to supply additional archives. A completed
 replica can serve the original signed blocks to another node. Selecting a
 checkpoint through validator agreement and discovering peers automatically
 remain separate release requirements.
+
+### Agreeing on new confidential blocks
+
+The candidate validator uses Botho's SCP engine with whole block hashes as
+values. Each validator checks the complete block through a rolled-back ledger
+transaction before nominating or accepting it. When SCP combines multiple valid
+nominees it uses the production mining priority and mint transaction tie-break.
+When two proposed bodies contain the same mint, the smaller block hash wins.
+Validators sign their own SCP statements with their Ed25519 transport keys.
+Each signature covers the committee, slot, parent and SCP topic.
+
+Configure the same starting checkpoint, threshold and member identities on
+each validator. A five-member rehearsal uses a threshold of four. To obtain
+each member's peer ID, run the following command on its host.
+
+```sh
+botho-ct1-ledger --network mainnet --ledger validator-ledger validator-id --key-file validator.key
+```
+
+The committee JSON contains `anchor_height`, `anchor_hash`, `threshold` and
+`members`. Each member is a libp2p multiaddress ending in its Ed25519 peer ID.
+Start each validator on its own candidate fork at the common checkpoint. On
+a proposing host, the proposals directory accepts a candidate block named
+`HEIGHT.ctblock`. Other members receive its bytes over authenticated peer
+connections.
+
+```sh
+botho-ct1-ledger --network mainnet --ledger validator-ledger validator \
+  --committee committee.json --key-file validator.key \
+  --listen /ip4/127.0.0.1/tcp/7300 --proposals private-proposals
+botho-ct1-ledger --network mainnet --ledger validator-ledger certificate --committee committee.json 247
+```
+
+Enrollment binds the ledger to this committee. A subsequent write requires a
+threshold of distinct signed SCP externalizations for its exact parent, height
+and block hash. A single transaction stores the certificate with the block and
+monetary state. A returning member requests missing certificates and bodies
+from its configured peers and verifies each one at its own tip.
+
+Keep the signer key and its adjacent `.ct1-vote` journal together. The signer
+syncs its latest statement to disk before offering it to peers. After a crash
+in an unfinished slot, the signer replays that stored statement and waits for
+a verified certificate before voting in a new slot. If too many voters lose
+in-progress state before producing externalizations, progress can halt. This
+candidate uses static membership. Full network recovery, membership changes
+and integration with the standard validator and miner need release qualification.
