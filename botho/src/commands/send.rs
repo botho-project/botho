@@ -1,5 +1,6 @@
 // Copyright (c) 2024 Botho Foundation
 
+use super::format_bth;
 use anyhow::{Context, Result};
 use bth_account_keys::PublicAddress;
 use bth_cluster_tax::{FeeConfig, TransactionType};
@@ -84,7 +85,7 @@ pub fn run(
     println!("=== {} Transaction Created ===", tx_type_str);
     println!("From: your wallet");
     println!("To: {}", address_str);
-    println!("Amount: {:.12} BTH", amount as f64 / 1_000_000_000_000.0);
+    println!("Amount: {}", format_bth(amount));
     println!();
     println!("Fee breakdown:");
     println!("  Type: {} (ring signatures)", tx_type_str);
@@ -100,10 +101,10 @@ pub fn run(
             fee_config.fee_per_memo
         );
     }
-    println!("  Total fee: {:.12} BTH", fee as f64 / 1_000_000_000_000.0);
+    println!("  Total fee: {}", format_bth(fee));
     println!();
     if change > 0 {
-        println!("Change: {:.12} BTH", change as f64 / 1_000_000_000_000.0);
+        println!("Change: {}", format_bth(change));
     }
     println!("Privacy: Ring signatures hide which UTXO was spent");
     println!();
@@ -302,14 +303,16 @@ fn sign(
     memo: Option<&str>,
     height: u64,
 ) -> Result<(Transaction, u64)> {
-    let required = amount + fee;
+    let required = amount
+        .checked_add(fee)
+        .context("Amount plus fee exceeds the picocredit range")?;
 
     if total_balance < required {
         return Err(anyhow::anyhow!(
-            "Insufficient balance: have {:.12} BTH, need {:.12} BTH (including {:.12} fee)",
-            total_balance as f64 / 1_000_000_000_000.0,
-            required as f64 / 1_000_000_000_000.0,
-            fee as f64 / 1_000_000_000_000.0
+            "Insufficient balance: have {}, need {} (including {} fee)",
+            format_bth(total_balance),
+            format_bth(required),
+            format_bth(fee)
         ));
     }
 
@@ -412,40 +415,15 @@ pub fn clear_pending_txs(path: &Path) -> Result<()> {
 
 /// Parse an amount string (in credits) to picocredits
 fn parse_amount(s: &str) -> Result<u64> {
-    let amount: f64 = s
-        .parse()
-        .context("Invalid amount. Please enter a number.")?;
-
-    if amount <= 0.0 {
-        return Err(anyhow::anyhow!("Amount must be positive"));
-    }
-
-    // Maximum safe amount that can be converted without overflow
-    // u64::MAX / 1_000_000_000_000 ≈ 18,446 credits
-    const MAX_CREDITS: f64 = 18_000.0; // Conservative limit
-
-    if amount > MAX_CREDITS {
-        return Err(anyhow::anyhow!(
-            "Amount too large. Maximum is {} credits",
-            MAX_CREDITS
-        ));
-    }
-
-    // Convert credits to picocredits with explicit rounding
-    let picocredits_f64 = (amount * 1_000_000_000_000.0).round();
-
-    // Verify the conversion is valid
-    if picocredits_f64 < 0.0 || picocredits_f64 > u64::MAX as f64 {
-        return Err(anyhow::anyhow!("Amount conversion overflow"));
-    }
-
-    let picocredits = picocredits_f64 as u64;
-
-    if picocredits == 0 {
-        return Err(anyhow::anyhow!("Amount too small"));
-    }
-
-    Ok(picocredits)
+    let amount = bth_transaction_types::parse_bth_amount(s).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(amount > 0, "Amount must be positive");
+    // The node CLI's existing per-payment limit is denominated in BTH.
+    let limit = 18_000 * bth_transaction_types::constants::BTH_TO_PICOCREDITS;
+    anyhow::ensure!(
+        amount <= limit,
+        "Amount too large. Maximum is 18000 credits"
+    );
+    Ok(amount)
 }
 
 // NOTE (issue #903 / ADR 0006): the quantum-private send path (run_quantum,

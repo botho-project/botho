@@ -1069,21 +1069,13 @@ pub fn format_amount(picocredits: u64) -> String {
 }
 
 /// Parse a BTH amount string to picocredits
-pub fn parse_amount(cad: &str) -> Result<u64> {
-    let value: f64 = cad
-        .trim()
-        .trim_end_matches("BTH")
-        .trim_end_matches("CAD")
-        .trim_end()
-        .parse()
-        .map_err(|_| anyhow!("Invalid amount format"))?;
-
-    if value < 0.0 {
-        return Err(anyhow!("Amount cannot be negative"));
-    }
-
-    let picocredits = (value * PICOCREDITS_PER_CAD as f64) as u64;
-    Ok(picocredits)
+pub fn parse_amount(input: &str) -> Result<u64> {
+    let input = input.trim();
+    let number = input
+        .strip_suffix("BTH")
+        .or_else(|| input.strip_suffix("CAD"))
+        .unwrap_or(input);
+    bth_transaction_types::parse_bth_amount(number).map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@
 extern crate alloc;
 
 pub use crate::{
-    amount::{Amount, AmountError},
+    amount::{parse_bth_amount, Amount, AmountError},
     block_version::{BlockVersion, BlockVersionError, BlockVersionIterator},
     constants::{
         Network, MAX_BLOCK_SIZE, MAX_INPUTS, MAX_OUTPUTS, MAX_SCP_MESSAGE_SIZE,

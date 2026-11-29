@@ -576,19 +576,15 @@ mod amount_formatting {
             PICOCREDITS_PER_CAD,
             500_000_000_000,
             1_234_567_890_000,
+            9_007_199_254_740_993,
+            u64::MAX,
             1_000_000,
         ];
 
         for original in amounts {
             let formatted = format_amount(original);
             let parsed = parse_amount(&formatted).unwrap();
-            // May lose some precision due to float conversion
-            let diff = if original > parsed {
-                original - parsed
-            } else {
-                parsed - original
-            };
-            assert!(diff < 1_000_000, "Roundtrip failed for {}", original);
+            assert_eq!(parsed, original);
         }
     }
 }

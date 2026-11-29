@@ -23,7 +23,7 @@ use super::{
 pub async fn run(
     wallet_path: &Path,
     address: &str,
-    amount: f64,
+    amount: impl ToString,
     skip_confirm: bool,
     quantum_private: bool,
 ) -> Result<()> {
@@ -39,14 +39,15 @@ pub async fn run(
     }
 
     // Standard transaction flow with CLSAG ring signatures
-    run_classical(wallet_path, address, amount, skip_confirm).await
+    let picocredits = parse_amount(&amount.to_string())?;
+    run_classical(wallet_path, address, picocredits, skip_confirm).await
 }
 
 /// Run a classical (non-PQ) transaction
 async fn run_classical(
     wallet_path: &Path,
     address: &str,
-    amount: f64,
+    amount_picocredits: u64,
     skip_confirm: bool,
 ) -> Result<()> {
     // Check wallet exists
@@ -54,10 +55,6 @@ async fn run_classical(
         print_error("No wallet found. Run 'botho-wallet init' first.");
         return Ok(());
     }
-
-    // Parse amount
-    let amount_str = format!("{}", amount);
-    let amount_picocredits = parse_amount(&amount_str)?;
 
     if amount_picocredits == 0 {
         return Err(anyhow!("Amount must be greater than 0"));
@@ -147,11 +144,14 @@ async fn run_classical(
     let balance = builder.balance();
 
     // Check sufficient funds for the local estimate first (cheap, no RPC).
-    if balance < amount_picocredits + fee {
+    let estimated_total = amount_picocredits
+        .checked_add(fee)
+        .ok_or_else(|| anyhow!("Amount plus fee exceeds the picocredit range"))?;
+    if balance < estimated_total {
         print_error(&format!(
             "Insufficient funds. Balance: {}, needed: {}",
             format_amount(balance),
-            format_amount(amount_picocredits + fee)
+            format_amount(estimated_total)
         ));
         return Ok(());
     }
@@ -173,7 +173,10 @@ async fn run_classical(
         .iter()
         .map(|u| u.amount)
         .sum();
-    let change = spent.saturating_sub(amount_picocredits + actual_fee);
+    let total = amount_picocredits
+        .checked_add(actual_fee)
+        .ok_or_else(|| anyhow!("Amount plus fee exceeds the picocredit range"))?;
+    let change = spent - total;
 
     // Show transaction details
     println!();
@@ -187,10 +190,7 @@ async fn run_classical(
             format_amount(fee)
         );
     }
-    println!(
-        "  Total:     {}",
-        format_amount(amount_picocredits + actual_fee)
-    );
+    println!("  Total:     {}", format_amount(total));
     println!();
 
     // Show progressive fee breakdown
@@ -206,7 +206,7 @@ async fn run_classical(
     }
     println!(
         "  Balance after: {}",
-        format_amount(balance.saturating_sub(amount_picocredits + actual_fee))
+        format_amount(balance.saturating_sub(total))
     );
 
     // Confirm
