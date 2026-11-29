@@ -571,14 +571,14 @@ pub fn format_fee_estimate(estimate: &FeeEstimate, picocredits_per_cad: u64) -> 
     let cluster_multiplier = estimate.cluster_factor as f64 / 1000.0;
 
     let mut lines = vec![
-        format!("Estimated Fee: {:.6} CAD", fee_cad),
+        format!("Estimated Fee: {:.6} BTH", fee_cad),
         format!("  Transaction size: {} bytes", estimate.tx_size),
         format!("  Cluster factor: {:.2}x", cluster_multiplier),
     ];
 
     if estimate.output_penalty > 0 {
         let penalty_cad = estimate.output_penalty as f64 / picocredits_per_cad as f64;
-        lines.push(format!("  Output penalty: {:.6} CAD", penalty_cad));
+        lines.push(format!("  Output penalty: {:.6} BTH", penalty_cad));
     }
 
     lines.push(format!("  {}", estimate.explanation));

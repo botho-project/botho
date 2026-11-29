@@ -10,8 +10,8 @@ use crate::{
     rpc_pool::RpcPool,
     storage::EncryptedWallet,
     transaction::{
-        apply_pending_change_tags, format_amount, parse_amount, sync_wallet, to_tx_hex, OwnedUtxo,
-        TransactionBuilder, DUST_THRESHOLD, MIN_TX_FEE, PICOCREDITS_PER_CAD,
+        apply_pending_change_tags, format_amount, parse_amount, to_tx_hex, wallet_balance_snapshot,
+        OwnedUtxo, TransactionBuilder, DUST_THRESHOLD, MIN_TX_FEE, PICOCREDITS_PER_CAD,
     },
 };
 
@@ -108,7 +108,7 @@ async fn run_classical(
 
     // Sync wallet
     println!("Syncing wallet...");
-    let (mut utxos, height) = sync_wallet(&mut rpc, &keys, wallet.sync_height).await?;
+    let (mut utxos, height) = wallet_balance_snapshot(&mut rpc, &keys).await?;
 
     // Apply pending change tags to discovered UTXOs (issue #249)
     // This ensures accurate fee estimation for change outputs from previous txs.

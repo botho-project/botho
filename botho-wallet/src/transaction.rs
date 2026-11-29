@@ -31,8 +31,10 @@ use crate::{
 // directly.
 pub use bth_transaction_clsag::MIN_TX_FEE;
 
-/// Picocredits per CAD
-pub const PICOCREDITS_PER_CAD: u64 = 1_000_000_000_000;
+/// Picocredits per BTH.
+pub const PICOCREDITS_PER_BTH: u64 = 1_000_000_000_000;
+/// Historical name retained for source compatibility.
+pub const PICOCREDITS_PER_CAD: u64 = PICOCREDITS_PER_BTH;
 
 /// Minimum transaction fee (legacy display constant).
 ///
@@ -895,6 +897,110 @@ impl<'a> WalletScanner<'a> {
     }
 }
 
+/// Rebuild the wallet's current inventory. The native wallet file stores a
+/// height but no output inventory, so a height alone cannot resume this scan.
+pub async fn wallet_balance_snapshot(
+    rpc: &mut RpcPool,
+    keys: &WalletKeys,
+) -> Result<(Vec<OwnedUtxo>, u64)> {
+    use bth_crypto_ring_signature::KeyImage;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[derive(Deserialize)]
+    struct ScanBlock {
+        #[serde(flatten)]
+        block: BlockOutputs,
+        #[serde(rename = "spentKeyImages")]
+        spent: Option<Vec<String>>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Pending {
+        pending_key_images: Vec<String>,
+    }
+
+    let tip = rpc.get_chain_info().await?;
+    let scanner = WalletScanner::new(keys);
+    let mut owned = BTreeMap::new();
+    let mut public_spends = true;
+    let mut height = 0u64;
+    loop {
+        let end = height.saturating_add(99).min(tip.height);
+        let blocks: Vec<ScanBlock> = rpc
+            .call(
+                "chain_getOutputs",
+                json!({"start_height":height,"end_height":end,"includeSpendImages":true}),
+            )
+            .await?;
+        anyhow::ensure!(
+            !blocks.is_empty(),
+            "Incomplete wallet scan at height {height}"
+        );
+        let mut last = height;
+        for (index, page) in blocks.into_iter().enumerate() {
+            last = page.block.height;
+            anyhow::ensure!(
+                height.checked_add(index as u64) == Some(last) && last <= end,
+                "Non-contiguous wallet scan"
+            );
+            for output in scanner.scan_outputs(std::slice::from_ref(&page.block)) {
+                if output.is_legacy_lottery() {
+                    continue;
+                }
+                let private = output
+                    .recover_spend_key(keys)
+                    .ok_or_else(|| anyhow!("Owned output key recovery failed"))?;
+                let image = *KeyImage::from(&private).as_bytes();
+                anyhow::ensure!(
+                    owned.insert(image, output).is_none(),
+                    "Duplicate wallet output key image"
+                );
+            }
+            if let Some(images) = page.spent {
+                for image in images {
+                    owned.remove(&<[u8; 32] as hex::FromHex>::from_hex(image)?);
+                }
+            } else {
+                public_spends = false;
+            }
+        }
+        if last == tip.height {
+            break;
+        }
+        height = last + 1;
+    }
+    if public_spends {
+        let pending: Pending = rpc
+            .call("getMempoolInfo", json!({"includeSpendImages":true}))
+            .await?;
+        for image in pending.pending_key_images {
+            owned.remove(&<[u8; 32] as hex::FromHex>::from_hex(image)?);
+        }
+    } else if !owned.is_empty() {
+        let images: Vec<_> = owned.keys().copied().collect();
+        let encoded: Vec<_> = images.iter().map(hex::encode).collect();
+        for (image, spent) in images
+            .iter()
+            .zip(rpc.wallet_spend_status(&encoded, &tip).await?)
+        {
+            if spent {
+                owned.remove(image);
+            }
+        }
+    }
+    let anchor: serde_json::Value = rpc
+        .call("getBlockByHeight", json!({"height":tip.height}))
+        .await?;
+    anyhow::ensure!(
+        anchor["hash"].as_str() == Some(tip.tip_hash.as_str()),
+        "Wallet scan tip changed"
+    );
+    let mut outputs: Vec<_> = owned.into_values().collect();
+    outputs.sort_by_key(|u| (u.created_at, u.tx_hash, u.output_index));
+    Ok((outputs, tip.height))
+}
+
 /// Sync wallet UTXOs with the network
 pub async fn sync_wallet(
     rpc: &mut RpcPool,
@@ -954,18 +1060,21 @@ pub fn apply_pending_change_tags(
     applied_any
 }
 
-/// Format an amount in picocredits as CAD
+/// Format the exact balance, keeping at least six decimal places.
 pub fn format_amount(picocredits: u64) -> String {
-    let cad = picocredits as f64 / PICOCREDITS_PER_CAD as f64;
-    format!("{:.6} CAD", cad)
+    let whole = picocredits / PICOCREDITS_PER_BTH;
+    let fraction = format!("{:012}", picocredits % PICOCREDITS_PER_BTH);
+    let digits = fraction.trim_end_matches('0').len().max(6);
+    format!("{whole}.{} BTH", &fraction[..digits])
 }
 
 /// Parse a BTH amount string to picocredits
 pub fn parse_amount(cad: &str) -> Result<u64> {
     let value: f64 = cad
         .trim()
-        .trim_end_matches(" CAD")
+        .trim_end_matches("BTH")
         .trim_end_matches("CAD")
+        .trim_end()
         .parse()
         .map_err(|_| anyhow!("Invalid amount format"))?;
 
@@ -985,15 +1094,18 @@ mod tests {
 
     #[test]
     fn test_format_amount() {
-        assert_eq!(format_amount(1_000_000_000_000), "1.000000 CAD");
-        assert_eq!(format_amount(500_000_000_000), "0.500000 CAD");
-        assert_eq!(format_amount(1_000_000), "0.000001 CAD");
+        assert_eq!(format_amount(1_000_000_000_000), "1.000000 BTH");
+        assert_eq!(format_amount(500_000_000_000), "0.500000 BTH");
+        assert_eq!(format_amount(1_000_000), "0.000001 BTH");
+        assert_eq!(format_amount(1), "0.000000000001 BTH");
+        assert_eq!(format_amount(u64::MAX), "18446744.073709551615 BTH");
     }
 
     #[test]
     fn test_parse_amount() {
         assert_eq!(parse_amount("1.0").unwrap(), 1_000_000_000_000);
         assert_eq!(parse_amount("0.5").unwrap(), 500_000_000_000);
+        assert_eq!(parse_amount("1.0 BTH").unwrap(), PICOCREDITS_PER_BTH);
         assert_eq!(parse_amount("1.0 CAD").unwrap(), 1_000_000_000_000);
     }
 
