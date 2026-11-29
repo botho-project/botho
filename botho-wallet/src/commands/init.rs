@@ -15,6 +15,15 @@ use super::{print_error, print_success, print_warning, prompt_confirm, prompt_pa
 
 /// Run the init command
 pub async fn run(wallet_path: &Path, recover: bool) -> Result<()> {
+    run_on_network(wallet_path, recover, bth_address_codec::Network::Mainnet).await
+}
+
+/// Create or recover a wallet for a particular chain.
+pub async fn run_on_network(
+    wallet_path: &Path,
+    recover: bool,
+    network: bth_address_codec::Network,
+) -> Result<()> {
     // Check if wallet already exists
     if EncryptedWallet::exists(wallet_path) {
         print_error("Wallet already exists at this location");
@@ -46,15 +55,17 @@ pub async fn run(wallet_path: &Path, recover: bool) -> Result<()> {
     let keys = WalletKeys::from_mnemonic(&mnemonic)?;
 
     // Encrypt and save
-    let wallet = EncryptedWallet::encrypt(&mnemonic, &password)?;
+    let mut wallet = EncryptedWallet::encrypt(&mnemonic, &password)?;
+    wallet.network = network.chain_id().to_owned();
+    let (label, address) = super::address::display_address(&wallet, &keys)?;
     wallet.save(wallet_path)?;
 
     // Show success
     println!();
     print_success("Wallet created successfully!");
     println!();
-    println!("Your receiving address:");
-    println!("  {}", keys.address_string());
+    println!("{label}:");
+    println!("  {address}");
     println!();
     println!("Wallet saved to: {}", wallet_path.display());
 

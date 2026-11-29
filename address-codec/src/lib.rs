@@ -88,6 +88,22 @@ pub enum Network {
 }
 
 impl Network {
+    /// Network identifier used in wallet files and node status responses.
+    pub const fn chain_id(self) -> &'static str {
+        match self {
+            Self::Mainnet => "botho-mainnet",
+            Self::Testnet => "botho-testnet",
+        }
+    }
+
+    /// Look up the address network for an exact node or wallet network
+    /// identifier.
+    pub fn from_chain_id(id: &str) -> Option<Self> {
+        [Self::Mainnet, Self::Testnet]
+            .into_iter()
+            .find(|n| n.chain_id() == id)
+    }
+
     /// The v2 address-string prefix for this network.
     pub fn v2_prefix(self) -> &'static str {
         match self {

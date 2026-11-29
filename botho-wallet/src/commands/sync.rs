@@ -35,7 +35,7 @@ pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
         .get_discovery_state(&password)?
         .unwrap_or_else(NodeDiscovery::new);
 
-    let mut rpc = RpcPool::new(discovery);
+    let mut rpc = RpcPool::for_network(discovery, wallet.address_network()?);
     rpc.connect().await?;
 
     println!("Connected to {} nodes", rpc.connected_count());

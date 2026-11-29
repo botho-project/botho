@@ -90,7 +90,8 @@ async fn run_classical(
     let keys = WalletKeys::from_mnemonic(&mnemonic)?;
 
     // Parse recipient address
-    let recipient = parse_address(address)?;
+    let network = wallet.address_network()?;
+    let recipient = parse_address(address, network)?;
 
     // Connect to network
     println!();
@@ -100,7 +101,7 @@ async fn run_classical(
         .get_discovery_state(&password)?
         .unwrap_or_else(NodeDiscovery::new);
 
-    let mut rpc = RpcPool::new(discovery);
+    let mut rpc = RpcPool::for_network(discovery, network);
     rpc.connect().await?;
 
     println!("Connected to {} nodes", rpc.connected_count());
@@ -258,32 +259,30 @@ async fn run_classical(
     Ok(())
 }
 
-/// Parse a recipient address from string
-fn parse_address(address: &str) -> Result<bth_account_keys::PublicAddress> {
-    // Expected format: cad:<view_key_hex>:<spend_key_hex>
-    // or: view:<hex>\nspend:<hex>
+/// Decode the recipient's full keys and verify the chain before contacting any
+/// node.
+#[cfg(feature = "pq")]
+fn parse_address(
+    address: &str,
+    expected: bth_address_codec::Network,
+) -> Result<bth_account_keys::PublicAddress> {
+    let (recipient, network) = bth_address_codec::decode_address(address)
+        .map_err(|e| anyhow!("Invalid receiving address: {e}"))?;
+    anyhow::ensure!(
+        network == expected,
+        "Recipient address belongs to {}, wallet is on {}",
+        network.chain_id(),
+        expected.chain_id()
+    );
+    Ok(recipient)
+}
 
-    if address.starts_with("cad:") {
-        let parts: Vec<&str> = address.split(':').collect();
-        if parts.len() != 3 {
-            return Err(anyhow!("Invalid address format"));
-        }
-
-        let view_bytes = hex::decode(parts[1]).map_err(|_| anyhow!("Invalid view key hex"))?;
-        let spend_bytes = hex::decode(parts[2]).map_err(|_| anyhow!("Invalid spend key hex"))?;
-
-        // For now, we need the full 32-byte keys
-        // The cad: format uses 16-byte prefixes for display
-        if view_bytes.len() < 16 || spend_bytes.len() < 16 {
-            return Err(anyhow!("Address keys too short"));
-        }
-
-        // This is a simplified version - in production we'd need full keys
-        return Err(anyhow!(
-            "Short address format not yet supported. Please provide full public keys."
-        ));
-    }
-
+// Legacy classical builds accept a pair of full public keys.
+#[cfg(not(feature = "pq"))]
+fn parse_address(
+    address: &str,
+    _network: bth_address_codec::Network,
+) -> Result<bth_account_keys::PublicAddress> {
     // Try parsing as view:<hex>\nspend:<hex> format
     if address.contains("view:") && address.contains("spend:") {
         let mut view_bytes = None;
@@ -312,7 +311,7 @@ fn parse_address(address: &str) -> Result<bth_account_keys::PublicAddress> {
     }
 
     Err(anyhow!(
-        "Invalid address format. Expected 'cad:<view>:<spend>' or 'view:<hex>\\nspend:<hex>'"
+        "Invalid classical address. Expected 'view:<hex>\\nspend:<hex>'"
     ))
 }
 
@@ -345,4 +344,38 @@ fn select_utxos_for_preview(utxos: &[OwnedUtxo], target_amount: u64) -> Vec<Owne
     }
 
     selected
+}
+
+#[cfg(all(test, feature = "pq"))]
+mod address_tests {
+    use super::*;
+    use bth_address_codec::Network;
+
+    #[test]
+    fn displayed_wallet_address_retains_recipient_keys_and_chain() {
+        let keys = WalletKeys::generate().unwrap();
+        let mut wallet = EncryptedWallet::encrypt(keys.mnemonic_phrase(), "test-password").unwrap();
+        for (chain, other) in [
+            (Network::Testnet, Network::Mainnet),
+            (Network::Mainnet, Network::Testnet),
+        ] {
+            wallet.network = chain.chain_id().to_owned();
+            let (_, text) = super::super::address::display_address(&wallet, &keys).unwrap();
+            let decoded = parse_address(&text, chain).unwrap();
+            assert_eq!(decoded, keys.public_address());
+            assert!(!decoded.kem_public_key().is_empty());
+            assert!(!decoded.dsa_public_key().is_empty());
+            assert!(parse_address(&text, other).is_err());
+            assert!(parse_address(&keys.address_string(), chain).is_err());
+            assert!(parse_address(
+                &format!(
+                    "view:{}\nspend:{}",
+                    hex::encode(keys.view_public_key_bytes()),
+                    hex::encode(keys.spend_public_key_bytes())
+                ),
+                chain
+            )
+            .is_err());
+        }
+    }
 }
