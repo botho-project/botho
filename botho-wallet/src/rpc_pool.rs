@@ -156,11 +156,17 @@ impl RpcClient {
     }
 }
 
+struct PinnedEndpoint {
+    client: RpcClient,
+    network: Network,
+    verified: bool,
+}
+
 /// Pool of RPC connections with failover
 pub struct RpcPool {
     /// Explicit endpoint mode never discovers, fails over, or repopulates
     /// clients.
-    pinned: Option<(RpcClient, Network)>,
+    pinned: Option<PinnedEndpoint>,
     /// Restrict discovered clients (including replacement connections) to this
     /// chain.
     network: Option<Network>,
@@ -228,17 +234,28 @@ impl RpcPool {
         let network = Network::from_chain_id(expected_network)
             .ok_or_else(|| anyhow!("Unrecognized wallet network"))?;
         let mut pool = Self::new(NodeDiscovery::new());
-        pool.pinned = Some((RpcClient::pinned(endpoint)?, network));
+        pool.pinned = Some(PinnedEndpoint {
+            client: RpcClient::pinned(endpoint)?,
+            network,
+            verified: false,
+        });
         pool.connect().await?;
         Ok(pool)
     }
 
     /// Initialize connections to nodes
     pub async fn connect(&mut self) -> Result<()> {
-        if let Some((client, network)) = &self.pinned {
-            client.check_network(Some(*network)).await?;
+        if let Some(endpoint) = &mut self.pinned {
+            endpoint.verified = false;
+            endpoint
+                .client
+                .check_network(Some(endpoint.network))
+                .await?;
+            endpoint.verified = true;
             return Ok(());
         }
+        self.clients.clear();
+        self.primary_addr = None;
         let nodes = match self.network {
             Some(network) => self.discovery.discover_for_network(network).await,
             None => self.discovery.discover().await,
@@ -268,8 +285,16 @@ impl RpcPool {
 
     /// Execute an RPC call with automatic failover
     pub async fn call<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
-        if let Some((client, _)) = &self.pinned {
-            return client.call(method, params).await.map(|(result, _)| result);
+        if let Some(endpoint) = &self.pinned {
+            anyhow::ensure!(
+                endpoint.verified,
+                "Pinned endpoint requires successful network verification"
+            );
+            return endpoint
+                .client
+                .call(method, params)
+                .await
+                .map(|(result, _)| result);
         }
         // Try primary node first
         if let Some(primary) = self.primary_addr {
@@ -501,8 +526,8 @@ impl RpcPool {
 
     /// Get number of connected clients
     pub fn connected_count(&self) -> usize {
-        if self.pinned.is_some() {
-            1
+        if let Some(endpoint) = &self.pinned {
+            usize::from(endpoint.verified)
         } else {
             self.clients.len()
         }
@@ -1064,6 +1089,31 @@ mod tests {
             assert!(err.to_string().contains("genesis"));
             assert!(server.await.unwrap()[1].contains("getBlockByHeight"));
         }
+    }
+
+    #[tokio::test]
+    async fn failed_recheck_revokes_the_pinned_endpoint_until_it_recovers() {
+        let mut responses = testnet_responses();
+        responses.extend([
+            status_response("botho-testnet"),
+            rpc_response(json!({"height": 0, "hash": Network::Mainnet.genesis_hash()})),
+        ]);
+        responses.extend(testnet_responses());
+        let (url, server) = fixture_endpoint(responses).await;
+        let mut pool = RpcPool::connect_endpoint(&url, "botho-testnet")
+            .await
+            .unwrap();
+        assert!(pool.maintain_connections().await.is_err());
+        assert_eq!(pool.connected_count(), 0);
+        assert!(pool
+            .get_node_status()
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("requires successful network verification"));
+        pool.connect().await.unwrap();
+        assert_eq!(pool.connected_count(), 1);
+        assert_eq!(server.await.unwrap().len(), 6);
     }
 
     #[tokio::test]
