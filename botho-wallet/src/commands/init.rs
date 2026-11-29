@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, Result};
 use std::{
-    io::{self, Write},
+    io::{self, BufRead, Write},
     path::Path,
 };
 
@@ -43,9 +43,6 @@ pub async fn run_on_network(
     } else {
         generate_mnemonic()?
     };
-
-    // Validate the mnemonic
-    validate_mnemonic(&mnemonic)?;
 
     // Get password
     println!();
@@ -121,46 +118,38 @@ fn generate_mnemonic() -> Result<String> {
     Ok(keys.mnemonic_phrase().to_string())
 }
 
-/// Prompt user to enter their recovery phrase
+/// Prompt user to enter their recovery phrase.
 fn prompt_mnemonic() -> Result<String> {
-    println!();
-    println!("Enter your 24-word recovery phrase:");
-    println!("(You can enter all words on one line, separated by spaces)");
-    println!();
+    println!("Enter your 12- or 24-word recovery phrase. You can paste all the words on one line.");
+    read_mnemonic(io::stdin().lock(), io::stdout().lock())
+}
 
+fn read_mnemonic(mut input: impl BufRead, mut output: impl Write) -> Result<String> {
     let mut words = Vec::new();
-
-    // Read input
-    print!("> ");
-    io::stdout().flush()?;
-
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-
-    // Parse words
-    for word in input.split_whitespace() {
-        words.push(word.to_lowercase());
-    }
-
-    // If not enough words, prompt for more
+    let mut line = String::new();
     while words.len() < 24 {
-        print!("Enter word #{}: ", words.len() + 1);
-        io::stdout().flush()?;
-
-        input.clear();
-        io::stdin().read_line(&mut input)?;
-
-        let word = input.trim().to_lowercase();
-        if !word.is_empty() {
-            words.push(word);
+        match words.len() {
+            0 => write!(output, "> ")?,
+            12 => write!(
+                output,
+                "Press Enter to finish with 12 words, or enter word #13: "
+            )?,
+            n => write!(output, "Enter word #{}: ", n + 1)?,
         }
+        output.flush()?;
+        line.clear();
+        let count = input.read_line(&mut line)?;
+        if words.len() == 12 && line.trim().is_empty() {
+            break;
+        }
+        if count == 0 {
+            return Err(anyhow!("Expected 12 or 24 words, got {}", words.len()));
+        }
+        words.extend(line.split_whitespace().map(str::to_lowercase));
     }
-
-    if words.len() != 24 {
-        return Err(anyhow!("Expected 24 words, got {}", words.len()));
-    }
-
-    Ok(words.join(" "))
+    let phrase = words.join(" ");
+    validate_mnemonic(&phrase)?;
+    Ok(phrase)
 }
 
 /// Prompt for a new password with confirmation
@@ -181,5 +170,31 @@ fn prompt_new_password() -> Result<String> {
         }
 
         return Ok(password);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_and_incremental_recovery_preserve_the_intended_word_count() {
+        use bip39::{Language, Mnemonic};
+        let short = Mnemonic::from_entropy(&[0; 16], Language::English).unwrap();
+        for input in [
+            short.phrase().to_string(),
+            format!("{}\n\n", short.phrase()),
+        ] {
+            assert_eq!(
+                read_mnemonic(input.as_bytes(), io::sink()).unwrap(),
+                short.phrase()
+            );
+        }
+        let long = Mnemonic::from_entropy(&[0; 32], Language::English).unwrap();
+        assert_eq!(
+            read_mnemonic(long.phrase().replace(' ', "\n").as_bytes(), io::sink()).unwrap(),
+            long.phrase()
+        );
+        assert!(read_mnemonic(&b"abandon\n"[..], io::sink()).is_err());
     }
 }
