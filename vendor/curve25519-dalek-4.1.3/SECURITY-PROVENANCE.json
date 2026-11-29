@@ -1,0 +1,13 @@
+{
+  "crate": "curve25519-dalek",
+  "version": "4.1.3",
+  "archive": "https://static.crates.io/crates/curve25519-dalek/curve25519-dalek-4.1.3.crate",
+  "archive_sha256": "97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2be",
+  "advisory": "https://github.com/rustsec/advisory-db/blob/main/crates/curve25519-dalek/RUSTSEC-2026-0620.md",
+  "modified_files": [
+    "build.rs"
+  ],
+  "original_build_rs_sha256": "c479ea95fa9cac8b3374564261c15cfcb110738ddcaa5e0852644b6083bd9189",
+  "modified_build_rs_sha256": "cc7e3308aa68e7ca2bd7855d314347cbb5b9c1b197b57cd48fe023c0f7a62b38",
+  "mitigation": "On x86-64 compile the upstream stable v4 code path on every toolchain and reject an explicitly injected nightly cfg. This removes the affected AVX-512 backend from the compiled crate. All arithmetic and encoding source files match the registry archive."
+}

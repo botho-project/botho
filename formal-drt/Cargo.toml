@@ -14,6 +14,8 @@ license = "GPL-3.0"
 # Same patches as the root workspace (an excluded crate does not inherit
 # them). randomx-rs is the one botho needs to build hermetically (#640).
 [patch.crates-io]
+# RUSTSEC-2026-0620: use stable upstream backends for legacy v4 consumers on x86-64.
+curve25519-dalek-v4 = { package = "curve25519-dalek", path = "../vendor/curve25519-dalek-4.1.3" }
 lru = { path = "../vendor/lru" }
 bulletproofs-og = { path = "../vendor/bulletproofs-og" }
 schnorrkel-og = { git = "https://github.com/mobilecoinfoundation/schnorrkel.git", rev = "049bf9d30f3bbe072e2ad1b5eefdf0f3c851215e" }
