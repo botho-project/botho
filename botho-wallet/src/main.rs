@@ -44,11 +44,15 @@ enum Commands {
         /// Recover from existing mnemonic
         #[arg(long)]
         recover: bool,
+
+        /// Create or recover a testnet wallet (default: mainnet)
+        #[arg(long)]
+        testnet: bool,
     },
 
     /// Show wallet receive address
     Address {
-        /// Show quantum-safe (post-quantum) address
+        /// Also display the raw quantum-safe public keys
         #[arg(long)]
         pq: bool,
     },
@@ -65,7 +69,7 @@ enum Commands {
         /// Recipient address
         address: String,
 
-        /// Amount to send in CAD
+        /// Amount to send in BTH
         amount: f64,
 
         /// Skip confirmation prompt
@@ -129,7 +133,14 @@ async fn main() -> Result<()> {
     });
 
     match cli.command {
-        Commands::Init { recover } => commands::init::run(&wallet_path, recover).await,
+        Commands::Init { recover, testnet } => {
+            let network = if testnet {
+                bth_address_codec::Network::Testnet
+            } else {
+                bth_address_codec::Network::Mainnet
+            };
+            commands::init::run_on_network(&wallet_path, recover, network).await
+        }
         Commands::Address { pq } => commands::address::run(&wallet_path, pq).await,
         Commands::Balance { detailed } => commands::balance::run(&wallet_path, detailed).await,
         Commands::Send {

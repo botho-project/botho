@@ -105,7 +105,7 @@ pub async fn run(wallet_path: &Path, limit: usize) -> Result<()> {
         .get_discovery_state(&password)?
         .unwrap_or_else(NodeDiscovery::new);
 
-    let mut rpc = RpcPool::new(discovery);
+    let mut rpc = RpcPool::for_network(discovery, wallet.address_network()?);
     if let Err(e) = rpc.connect().await {
         print_warning(&format!(
             "Could not connect to RPC: {}. Showing cached data only.",

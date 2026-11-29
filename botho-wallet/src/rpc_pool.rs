@@ -139,6 +139,9 @@ pub struct RpcPool {
     /// Explicit endpoint mode never discovers, fails over, or repopulates
     /// clients.
     pinned: Option<(RpcClient, String)>,
+    /// Restrict discovered clients (including replacement connections) to this
+    /// chain.
+    network: Option<bth_address_codec::Network>,
     /// Node discovery for finding new nodes
     discovery: NodeDiscovery,
 
@@ -157,6 +160,7 @@ impl RpcPool {
     pub fn new(discovery: NodeDiscovery) -> Self {
         Self {
             pinned: None,
+            network: None,
             discovery,
             clients: HashMap::new(),
             primary_addr: None,
@@ -164,9 +168,43 @@ impl RpcPool {
         }
     }
 
+    /// Discover nodes whose reported network matches the selected wallet.
+    pub fn for_network(discovery: NodeDiscovery, network: bth_address_codec::Network) -> Self {
+        Self {
+            network: Some(network),
+            ..Self::new(discovery)
+        }
+    }
+
+    async fn connect_discovered(&mut self, addr: SocketAddr) {
+        let client = RpcClient::new(addr);
+        match client.call::<NodeStatus>("node_getStatus", json!({})).await {
+            Ok((status, latency))
+                if self.network.is_none_or(|n| n.chain_id() == status.network) =>
+            {
+                debug!(
+                    "Connected to {} (v{}, height {})",
+                    addr, status.version, status.chain_height
+                );
+                self.discovery
+                    .record_success(addr, latency, status.chain_height);
+                self.clients.insert(addr, client);
+                self.primary_addr.get_or_insert(addr);
+                return;
+            }
+            Ok((status, _)) => debug!("Ignoring {} on network {}", addr, status.network),
+            Err(e) => debug!("Failed to connect to {}: {}", addr, e),
+        }
+
+        self.discovery.record_failure(addr);
+        self.clients.remove(&addr);
+        if self.primary_addr == Some(addr) {
+            self.primary_addr = None;
+        }
+    }
+
     /// Connect only to the selected endpoint and require its reported network.
     /// This checks trusted-node metadata, not authenticated chain headers.
-    /// Existing discovery-based CLI pools retain their previous behavior.
     pub async fn connect_endpoint(endpoint: &str, expected_network: &str) -> Result<Self> {
         anyhow::ensure!(
             matches!(expected_network, "botho-mainnet" | "botho-testnet"),
@@ -198,31 +236,16 @@ impl RpcPool {
 
         // Connect to the best nodes
         for addr in nodes.into_iter().take(MAX_CONNECTIONS) {
-            let client = RpcClient::new(addr);
-
-            // Verify the node is responsive
-            match client.call::<NodeStatus>("node_getStatus", json!({})).await {
-                Ok((status, latency)) => {
-                    debug!(
-                        "Connected to {} (v{}, height {})",
-                        addr, status.version, status.chain_height
-                    );
-                    self.discovery
-                        .record_success(addr, latency, status.chain_height);
-                    self.clients.insert(addr, client);
-
-                    if self.primary_addr.is_none() {
-                        self.primary_addr = Some(addr);
-                    }
-                }
-                Err(e) => {
-                    debug!("Failed to connect to {}: {}", addr, e);
-                    self.discovery.record_failure(addr);
-                }
-            }
+            self.connect_discovered(addr).await;
         }
 
         if self.clients.is_empty() {
+            if let Some(network) = self.network {
+                return Err(anyhow!(
+                    "No reachable nodes reported network {}",
+                    network.chain_id()
+                ));
+            }
             return Err(anyhow!("Failed to connect to any nodes"));
         }
 
@@ -505,18 +528,7 @@ impl RpcPool {
                     continue;
                 }
 
-                let client = RpcClient::new(addr);
-                if let Ok((status, latency)) =
-                    client.call::<NodeStatus>("node_getStatus", json!({})).await
-                {
-                    self.discovery
-                        .record_success(addr, latency, status.chain_height);
-                    self.clients.insert(addr, client);
-
-                    if self.primary_addr.is_none() {
-                        self.primary_addr = Some(addr);
-                    }
-                }
+                self.connect_discovered(addr).await;
             }
         }
 
@@ -977,6 +989,35 @@ mod tests {
         }})
         .to_string();
         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())
+    }
+
+    #[tokio::test]
+    async fn discovered_and_replacement_clients_must_report_the_wallet_network() {
+        let (wrong_url, wrong_request) = fixture_endpoint(status_response("botho-mainnet")).await;
+        let (right_url, right_request) = fixture_endpoint(status_response("botho-testnet")).await;
+        let addr = |url: &str| -> SocketAddr {
+            url.strip_prefix("http://")
+                .unwrap()
+                .split('/')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let wrong = addr(&wrong_url);
+        let right = addr(&right_url);
+        let mut pool =
+            RpcPool::for_network(NodeDiscovery::new(), bth_address_codec::Network::Testnet);
+        pool.connect_discovered(wrong).await;
+        assert!(wrong_request.await.unwrap().contains("node_getStatus"));
+        assert!(pool.clients.is_empty());
+        // Maintenance can also learn a node after the first connection.
+        pool.discovery.add_peers(&[right]);
+        pool.maintain_connections().await.unwrap();
+        assert!(right_request.await.unwrap().contains("node_getStatus"));
+        assert_eq!(pool.connected_count(), 1);
+        assert_eq!(pool.primary_addr, Some(right));
+        assert!(!pool.clients.contains_key(&wrong));
     }
 
     #[tokio::test]
