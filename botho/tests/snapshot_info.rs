@@ -36,7 +36,11 @@ fn snapshot_info_exit_status_reports_integrity() {
 fn snapshot_load_checks_operator_checkpoint_before_creating_ledger() {
     let dir = tempdir().unwrap();
     let config = dir.path().join("config.toml");
-    std::fs::write(&config, "network_type = \"testnet\"\n").unwrap();
+    std::fs::write(
+        &config,
+        "network_type = \"testnet\"\n[network]\n[minting]\nenabled = false\n",
+    )
+    .unwrap();
     let args = |block: &str, state: &str| {
         Command::new(env!("CARGO_BIN_EXE_botho"))
             .args(["--testnet", "--config"])
@@ -59,7 +63,8 @@ fn snapshot_load_checks_operator_checkpoint_before_creating_ledger() {
     ] {
         let result = args(block, state);
         assert!(!result.status.success());
-        assert!(String::from_utf8_lossy(&result.stderr).contains(message));
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains(message), "{error}");
         assert!(!dir.path().join("ledger").exists());
     }
     let restored = args(tip, commitment);
