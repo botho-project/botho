@@ -1,7 +1,7 @@
 //! Offline verification of an experimental CT transfer at a protocol 10
 //! checkpoint.
 use anyhow::{ensure, Context, Result};
-use botho::ledger::verify_detached_domestic_transfer;
+use botho::ledger::Ledger;
 use bth_transaction_types::Network;
 use clap::{Parser, ValueEnum};
 use std::{
@@ -59,9 +59,8 @@ fn main() -> Result<()> {
         Chain::Mainnet => Network::Mainnet,
         Chain::Testnet => Network::Testnet,
     };
-    let result = verify_detached_domestic_transfer(
-        &args.ledger,
-        network,
+    let ledger = Ledger::open_read_only_for_network(&args.ledger, network)?;
+    let result = ledger.verify_detached_domestic_transfer(
         args.parent,
         &bounded(&args.funding, 256 * 1024)?,
         args.funding_sha256,

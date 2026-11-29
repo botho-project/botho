@@ -1,11 +1,12 @@
 //! Detached CT validation against a single read transaction on a protocol 10
 //! store.
 use super::*;
-use crate::ledger::lottery_v2::{stored_records, StoredContext};
+use crate::ledger::lottery_v2::{stored_records, DerivationReads, StoredContext};
 use anyhow::{anyhow, ensure, Context, Result};
 use bth_ct1_archive::{funding_height, verify_at_ledger, LedgerAnchor, ORIGIN_EPOCH_BLOCKS};
 use heed::{EnvFlags, RoTxn};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 #[derive(Serialize)]
 pub struct DomesticTransfer {
@@ -13,6 +14,8 @@ pub struct DomesticTransfer {
     pub parent_hash: String,
     pub genesis: String,
     pub origin: String,
+    pub funding_sha256: String,
+    pub transaction_sha256: String,
     pub gross_issuance_picocredits: String,
     pub inclusion_height: u64,
     pub fee_picocredits: String,
@@ -37,30 +40,23 @@ fn block_at(blocks: Blocks, txn: &RoTxn<'_>, height: u64) -> Result<Block> {
 fn epoch_total(
     txn: &RoTxn<'_>,
     blocks: Blocks,
-    meta: Database<Bytes, Bytes>,
+    total_mined: u128,
     contexts: Database<Bytes, Bytes>,
     parent: &Block,
     epoch: u64,
 ) -> Result<u128> {
     let height = parent.height();
-    let start = epoch
+    let first = epoch
         .checked_mul(ORIGIN_EPOCH_BLOCKS)
-        .context("origin epoch overflow")?
-        .max(1);
+        .context("origin epoch overflow")?;
+    let start = first.max(1);
     ensure!(start <= height, "origin has no accepted issuance");
     if height < ORIGIN_EPOCH_BLOCKS {
         // There is only one domestic origin here. A V2 snapshot retains its exact
         // gross issuance even when it has pruned the earlier blocks.
-        let value = meta
-            .get(txn, META_TOTAL_MINED)?
-            .context("missing gross issuance")?;
-        return Ok(u128::from_le_bytes(
-            value.try_into().context("gross issuance width")?,
-        ));
+        return Ok(total_mined);
     }
-    let last = (epoch * ORIGIN_EPOCH_BLOCKS)
-        .saturating_add(ORIGIN_EPOCH_BLOCKS - 1)
-        .min(height);
+    let last = first.saturating_add(ORIGIN_EPOCH_BLOCKS - 1).min(height);
     // The accepted database indexes the canonical chain by height. Walk backward
     // from the accepted tip or the immediate successor of a completed epoch.
     let mut expected = if last == height {
@@ -90,100 +86,144 @@ fn epoch_total(
     Ok(total)
 }
 
-/// Verify one detached candidate against the named parent on an existing local
-/// ledger. The caller independently pins the confidential funding set. No CT
-/// outputs are present in the protocol 10 block store and this operation never
-/// admits a transaction.
-pub fn verify_detached_domestic_transfer(
-    path: &Path,
-    network: Network,
-    expected_tip: [u8; 32],
-    funding: &[u8],
-    funding_root: [u8; 32],
-    tx: &[u8],
-) -> Result<DomesticTransfer> {
-    let created = funding_height(funding, funding_root).map_err(|s| anyhow!(s))?;
-    let epoch = created / ORIGIN_EPOCH_BLOCKS;
-    // SAFETY: Open an existing LMDB environment read-only with normal reader
-    // locking. Every table read and the key-image checks share this transaction.
-    let env = unsafe {
-        EnvOpenOptions::new()
-            .max_dbs(9)
-            .flags(EnvFlags::READ_ONLY)
-            .open(path)
-    }?;
-    let txn = env.read_txn()?;
-    let meta: Database<Bytes, Bytes> = env
-        .open_database(&txn, Some("meta"))?
-        .context("missing metadata")?;
-    ensure!(
-        meta.get(&txn, v2::SCHEMA_KEY)? == Some(v2::LEDGER_SCHEMA_V2),
-        "production V2 ledger required"
-    );
-    let blocks: Blocks = env
-        .open_database(&txn, Some("blocks"))?
-        .context("missing blocks")?;
-    let images: Database<Bytes, Bytes> = env
-        .open_database(&txn, Some("key_images"))?
-        .context("missing key images")?;
-    let genesis = block_at(blocks, &txn, 0)?.hash();
-    ensure!(
-        genesis == Block::genesis_for_network(network).hash(),
-        "wrong ledger network"
-    );
-    ensure!(
-        meta.get(&txn, META_TIP_HASH)? == Some(&expected_tip),
-        "accepted parent differs from checkpoint"
-    );
-    let height = u64::from_le_bytes(
-        meta.get(&txn, META_HEIGHT)?
-            .context("missing height")?
-            .try_into()
-            .context("height width")?,
-    );
-    let parent = block_at(blocks, &txn, height)?;
-    ensure!(
-        parent.hash() == expected_tip,
-        "tip block differs from checkpoint"
-    );
-    let contexts = env
-        .open_database(&txn, Some(v2::CONTEXTS_TABLE))?
-        .context("missing derivation contexts")?;
-    let issued = epoch_total(&txn, blocks, meta, contexts, &parent, epoch)?;
-    let anchor = LedgerAnchor {
-        network: u32::from_le_bytes(network.magic_bytes()),
-        genesis,
-        height,
-        tip: expected_tip,
-        epoch,
-        gross_issuance: issued,
-    };
-    let checked = verify_at_ledger(anchor, funding, funding_root, tx).map_err(|s| anyhow!(s))?;
-    for image in &checked.key_images {
+impl Ledger {
+    /// Open only existing production V2 tables. No initialization or repair is
+    /// possible through this environment.
+    pub fn open_read_only_for_network(path: &Path, network: Network) -> Result<Self> {
+        // SAFETY: LMDB holds normal reader locks; no NO_LOCK or writable mapping.
+        let env = unsafe {
+            EnvOpenOptions::new()
+                .max_dbs(9)
+                .flags(EnvFlags::READ_ONLY)
+                .open(path)
+        }?;
+        let txn = env.read_txn()?;
         ensure!(
-            images.get(&txn, image)?.is_none(),
-            "key image already spent at accepted parent"
+            v2::classify(&env, &txn, path)? == v2::StoreSchema::V2,
+            "production V2 ledger required"
         );
+        fn table<K: 'static, V: 'static>(
+            env: &heed::Env,
+            txn: &RoTxn<'_>,
+            name: &str,
+        ) -> Result<Database<K, V>> {
+            env.open_database(txn, Some(name))?
+                .with_context(|| format!("missing ledger table {name}"))
+        }
+        let ledger = Self {
+            blocks_db: table(&env, &txn, "blocks")?,
+            meta_db: table(&env, &txn, "meta")?,
+            utxo_db: table(&env, &txn, "utxos")?,
+            address_index_db: table(&env, &txn, "address_index")?,
+            key_images_db: table(&env, &txn, "key_images")?,
+            tx_index_db: table(&env, &txn, "tx_index")?,
+            cluster_wealth_db: table(&env, &txn, "cluster_wealth")?,
+            bridge_import_clusters_db: table(&env, &txn, "bridge_import_clusters")?,
+            contexts_db: table(&env, &txn, v2::CONTEXTS_TABLE)?,
+            env: env.clone(),
+            network,
+            map_full: std::sync::atomic::AtomicBool::new(false),
+        };
+        ensure!(
+            ledger.production_view(&txn).genesis_hash()?
+                == Block::genesis_for_network(network).hash(),
+            "wrong ledger network"
+        );
+        txn.commit()?;
+        Ok(ledger)
     }
-    let mut origin = vec![0];
-    origin.extend(genesis);
-    origin.extend(epoch.to_le_bytes());
-    Ok(DomesticTransfer {
-        parent_height: height,
-        parent_hash: hex::encode(expected_tip),
-        genesis: hex::encode(genesis),
-        origin: hex::encode(origin),
-        gross_issuance_picocredits: issued.to_string(),
-        inclusion_height: height.checked_add(1).context("inclusion height overflow")?,
-        fee_picocredits: checked.fee.to_string(),
-        inputs: checked.key_images.len(),
-        outputs: checked.outputs,
-    })
+
+    /// Verify one detached proof and its key images at a single accepted
+    /// parent. The separately trusted funding set supplies confidential
+    /// output provenance.
+    pub fn verify_detached_domestic_transfer(
+        &self,
+        expected_tip: [u8; 32],
+        funding: &[u8],
+        funding_root: [u8; 32],
+        tx: &[u8],
+    ) -> Result<DomesticTransfer> {
+        let created = funding_height(funding, funding_root).map_err(|s| anyhow!(s))?;
+        let epoch = created / ORIGIN_EPOCH_BLOCKS;
+        let txn = self.env.read_txn()?;
+        let view = self.production_view(&txn);
+        let supply = view.supply_snapshot()?;
+        ensure!(
+            supply.tip_hash == expected_tip,
+            "accepted parent differs from checkpoint"
+        );
+        let genesis = view.genesis_hash()?;
+        let height = supply.height;
+        let parent = block_at(self.blocks_db, &txn, height)?;
+        ensure!(
+            parent.hash() == expected_tip,
+            "tip block differs from checkpoint"
+        );
+        let issued = epoch_total(
+            &txn,
+            self.blocks_db,
+            supply.total_mined,
+            self.contexts_db,
+            &parent,
+            epoch,
+        )?;
+        let network = self.network();
+        let anchor = LedgerAnchor {
+            network: u32::from_le_bytes(network.magic_bytes()),
+            genesis,
+            height,
+            tip: expected_tip,
+            epoch,
+            gross_issuance: issued,
+        };
+        let checked =
+            verify_at_ledger(anchor, funding, funding_root, tx).map_err(|s| anyhow!(s))?;
+        for image in &checked.key_images {
+            ensure!(
+                self.key_images_db.get(&txn, image)?.is_none(),
+                "key image already spent at accepted parent"
+            );
+        }
+        let mut origin = vec![0];
+        origin.extend(genesis);
+        origin.extend(epoch.to_le_bytes());
+        Ok(DomesticTransfer {
+            parent_height: height,
+            parent_hash: hex::encode(expected_tip),
+            genesis: hex::encode(genesis),
+            origin: hex::encode(origin),
+            funding_sha256: hex::encode(funding_root),
+            transaction_sha256: hex::encode(Sha256::digest(tx)),
+            gross_issuance_picocredits: issued.to_string(),
+            inclusion_height: height.checked_add(1).context("inclusion height overflow")?,
+            fee_picocredits: checked.fee.to_string(),
+            inputs: checked.key_images.len(),
+            outputs: checked.outputs,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_only_ledger_checks_network_and_preserves_existing_data() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Ledger::open_read_only_for_network(dir.path(), Network::Testnet).is_err());
+        assert!(!dir.path().join("data.mdb").exists());
+        let genesis = Ledger::open_for_network(dir.path(), Network::Testnet)
+            .unwrap()
+            .get_tip()
+            .unwrap()
+            .hash();
+        let bytes = std::fs::read(dir.path().join("data.mdb")).unwrap();
+        assert!(Ledger::open_read_only_for_network(dir.path(), Network::Mainnet).is_err());
+        let ledger = Ledger::open_read_only_for_network(dir.path(), Network::Testnet).unwrap();
+        assert_eq!(ledger.get_chain_state().unwrap().tip_hash, genesis);
+        assert!(ledger.set_difficulty(1).is_err());
+        assert_eq!(bytes, std::fs::read(dir.path().join("data.mdb")).unwrap());
+    }
+
     #[test]
     fn canonical_epoch_closes_before_next_epoch_issuance() {
         let dir = tempfile::tempdir().unwrap();
@@ -213,7 +253,7 @@ mod tests {
             epoch_total(
                 &read,
                 ledger.blocks_db,
-                ledger.meta_db,
+                issued,
                 ledger.contexts_db,
                 parent,
                 epoch,
@@ -237,7 +277,7 @@ mod tests {
         assert!(epoch_total(
             &read,
             ledger.blocks_db,
-            ledger.meta_db,
+            issued,
             ledger.contexts_db,
             &block,
             0
@@ -247,7 +287,7 @@ mod tests {
             epoch_total(
                 &read,
                 ledger.blocks_db,
-                ledger.meta_db,
+                issued,
                 ledger.contexts_db,
                 &block,
                 1

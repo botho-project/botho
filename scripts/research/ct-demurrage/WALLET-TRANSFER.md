@@ -126,7 +126,7 @@ botho-ct1-verify --network testnet --ledger /path/to/ledger \
   --funding-sha256 "$trusted_funding_sha256" --transaction transfer.bin
 ```
 
-The verifier opens LMDB read-only. One read transaction covers the genesis, tip, domestic issuance and spent key images. Epoch zero uses the accepted gross issuance counter while the parent is in that epoch. For later parents the verifier sums accepted coinbases for the requested epoch, up to the parent. It checks header links and rebuilds the V2 body roots from stored payout contexts. Missing archival blocks or contexts return an error. Fees, burns and lottery redistribution do not contribute to domestic issuance.
+The CLI opens LMDB read-only and calls the node library’s `Ledger::verify_detached_domestic_transfer` method. One read transaction covers the genesis, tip, domestic issuance and spent key images. Epoch zero uses the accepted gross issuance counter while the parent is in that epoch. For later parents the verifier sums accepted coinbases for the requested epoch, up to the parent. It checks header links and rebuilds the V2 body roots from stored payout contexts. Missing archival blocks or contexts return an error. Fees, burns and lottery redistribution do not contribute to domestic issuance.
 
 The detached funding format begins with ASCII `Botho detached CT1 domestic funding v1`, a zero byte and the common creation height as a little-endian u64. It contains 35 canonical confidential outputs. Each carries a full-weight domestic tag for the ledger genesis and the epoch of that height. The funding checkpoint supplies their provenance. Protocol 10 stores no confidential output set.
 
