@@ -1,6 +1,6 @@
 //! Send transaction command
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use std::path::Path;
 
 use crate::{
@@ -218,17 +218,31 @@ async fn run_classical(
         }
     }
 
-    // Submit transaction
+    // The user can leave the confirmation prompt open across several blocks.
+    // Check the approved bytes again immediately before submission.
+    let wire = to_tx_hex(&transfer_result.transaction)?;
+    let quote = rpc.quote_draft_fee(&wire).await?;
+    ensure!(
+        actual_fee >= quote.settle_fee,
+        "The approved fee of {} is below the current wallet fee of {}. Run send again to review a fresh quote.",
+        format_amount(actual_fee),
+        format_amount(quote.settle_fee),
+    );
+
+    let tx_hash = hex::encode(transfer_result.transaction.hash());
+    let lookup = format!("botho-wallet status {tx_hash}");
     println!("Submitting transaction...");
-
-    let tx_hash = rpc
-        .submit_transaction(&to_tx_hex(&transfer_result.transaction)?)
-        .await?;
-
-    println!();
-    print_success("Transaction sent!");
-    println!();
-    println!("Transaction hash: {}", tx_hash);
+    println!("Transaction hash: {tx_hash}");
+    let reported_hash = rpc
+        .submit_transaction(&wire)
+        .await
+        .with_context(|| format!("Submission could not be verified. Check with `{lookup}`."))?;
+    ensure!(
+        tx_hash.eq_ignore_ascii_case(&reported_hash),
+        "The node returned a different transaction hash. Check the signed payment with `{lookup}`."
+    );
+    print_success("Transaction submitted. Awaiting confirmation.");
+    println!("Check confirmation with `{lookup}`.");
 
     // Store pending change tags for cluster tag propagation (issue #249)
     // If there's a change output, compute blended tags from inputs and store them
