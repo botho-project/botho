@@ -828,6 +828,11 @@ impl UtxoSnapshotV2 {
                 "snapshot commitment mismatch".into(),
             ));
         }
+        if self.chain_state.total_fees_burned > self.chain_state.total_mined {
+            return Err(SnapshotError::Invalid(
+                "burned fees exceed gross issuance".into(),
+            ));
+        }
         let contents = self.contents()?;
         contents.check_canonical()?;
         let counts = [

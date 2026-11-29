@@ -747,12 +747,21 @@ fn recommit(
 }
 
 #[test]
-fn tip_timestamp_and_key_image_heights_are_checked() {
+fn inconsistent_snapshot_chain_state_and_key_image_heights_are_rejected() {
     let src_dir = TempDir::new().unwrap();
     let src = source_chain(src_dir.path());
     let snapshot = src.ledger.create_snapshot().unwrap();
     let dst_dir = TempDir::new().unwrap();
     let dst = Ledger::open(dst_dir.path()).unwrap();
+
+    let excess_burns = recommit(&snapshot, |s, _| s.total_fees_burned = s.total_mined + 1);
+    assert!(excess_burns.verify().is_err());
+    let err = assert_refused_untouched(&dst, |l| l.load_from_snapshot(&excess_burns, None));
+    assert!(
+        err.to_string()
+            .contains("burned fees exceed gross issuance"),
+        "{err}"
+    );
 
     let skewed = recommit(&snapshot, |s, _| s.tip_timestamp += 1);
     skewed.verify().unwrap();

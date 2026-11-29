@@ -61,6 +61,19 @@ macro_rules! read_lock {
     };
 }
 
+/// Return an RPC error when authoritative ledger state is unavailable.
+macro_rules! ledger_read {
+    ($result:expr, $id:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(e) => {
+                error!(error = %e, "Failed to read ledger state");
+                return JsonRpcResponse::error($id, INTERNAL_ERROR, "Failed to read ledger state")
+            }
+        }
+    };
+}
+
 /// Helper macro to acquire a write lock, returning a JSON-RPC error if poisoned
 macro_rules! write_lock {
     ($lock:expr, $id:expr) => {
@@ -1228,7 +1241,7 @@ fn status_fault_flags(
 
 async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
     // Ledger LMDB map usage (#1535), read live from the environment.
     let storage = ledger.storage_usage();
     let minting = *read_lock!(state.minting_active, id.clone());
@@ -1464,7 +1477,7 @@ async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
 /// meaning.
 async fn handle_node_identity(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
     drop(ledger);
 
     let identity = &state.identity;
@@ -1497,13 +1510,7 @@ async fn handle_node_identity(id: Value, state: &RpcState) -> JsonRpcResponse {
 
 async fn handle_chain_info(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let supply = match ledger.supply_snapshot() {
-        Ok(snapshot) => snapshot,
-        Err(e) => {
-            error!(error = %e, "Failed to read ledger supply");
-            return JsonRpcResponse::error(id, INTERNAL_ERROR, "Failed to read ledger supply");
-        }
-    };
+    let supply = ledger_read!(ledger.supply_snapshot(), id);
     let mempool = read_lock!(state.mempool, id.clone());
 
     JsonRpcResponse::success(
@@ -1539,13 +1546,7 @@ async fn handle_chain_info(id: Value, state: &RpcState) -> JsonRpcResponse {
 /// - `circulatingSupply`: Net supply = totalMined - totalFeesBurned
 async fn handle_supply_info(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let supply = match ledger.supply_snapshot() {
-        Ok(snapshot) => snapshot,
-        Err(e) => {
-            error!(error = %e, "Failed to read ledger supply");
-            return JsonRpcResponse::error(id, INTERNAL_ERROR, "Failed to read ledger supply");
-        }
-    };
+    let supply = ledger_read!(ledger.supply_snapshot(), id);
 
     JsonRpcResponse::success(
         id,
@@ -2566,7 +2567,7 @@ async fn handle_get_transaction(id: Value, params: &Value, state: &RpcState) -> 
     };
 
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
 
     // First check mempool
     let mempool = read_lock!(state.mempool, id.clone());
@@ -2677,7 +2678,7 @@ async fn handle_get_transaction_status(
     };
 
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
 
     // Check mempool first
     let mempool = read_lock!(state.mempool, id.clone());
@@ -2803,7 +2804,7 @@ async fn handle_validate_address(id: Value, params: &Value, _state: &RpcState) -
 async fn handle_minting_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     let active = *read_lock!(state.minting_active, id.clone());
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
     drop(ledger);
 
     // Live hashrate / total-hashes and the stuck-miner verdict come from the
@@ -3823,7 +3824,7 @@ async fn handle_entropy_estimate_fee(
     state: &RpcState,
 ) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
     let mempool = read_lock!(state.mempool, id.clone());
 
     // Parse parameters
@@ -3899,7 +3900,7 @@ async fn handle_entropy_estimate_fee(
 /// - `minimalDecayRate`: Decay rate without proof (transition period)
 async fn handle_entropy_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
 
     let entropy_proof_required = is_entropy_proof_required(chain_state.height);
     let entropy_proof_mandatory = is_entropy_proof_mandatory(chain_state.height);
@@ -4846,6 +4847,42 @@ mod tests {
             vec![],
             Arc::new(WsBroadcaster::new(16)),
         )
+    }
+
+    #[tokio::test]
+    async fn ledger_read_errors_reach_public_rpc_callers() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = RpcState::new(
+            crate::ledger::Ledger::open_single_reader(dir.path()).unwrap(),
+            crate::mempool::Mempool::new(),
+            Network::Testnet,
+            None,
+            None,
+            vec![],
+            Arc::new(WsBroadcaster::new(16)),
+        );
+        let ledger = state.ledger.read().unwrap();
+        let reader = ledger.read_txn_for_test().unwrap();
+        for method in [
+            "node_getStatus",
+            "node_getIdentity",
+            "getChainInfo",
+            "getSupplyInfo",
+            "minting_getStatus",
+            "entropy_estimateFee",
+            "entropy_getStatus",
+        ] {
+            let request = serde_json::from_value(json!({
+                "jsonrpc": "2.0", "id": 17, "method": method, "params": {}
+            }))
+            .unwrap();
+            let response = handle_rpc_method(&request, &state).await;
+            assert_eq!(response.id, json!(17));
+            assert!(response.result.is_none(), "{method}");
+            assert_eq!(response.error.unwrap().code, INTERNAL_ERROR, "{method}");
+        }
+        drop(reader);
+        assert!(handle_supply_info(json!(18), &state).await.result.is_some());
     }
 
     /// #2001 review follow-up 3: the draft quote runs the structural rules

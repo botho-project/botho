@@ -170,7 +170,10 @@ impl WriteTables {
 
         let new_hash = block.hash();
         let new_height = block.height();
-        let new_total_mined = state.total_mined + block.minting_tx.reward as u128;
+        let new_total_mined = state
+            .total_mined
+            .checked_add(u128::from(block.minting_tx.reward))
+            .ok_or_else(|| LedgerError::InconsistentRecord("gross issuance overflow".into()))?;
 
         // Fee accounting. Only the burn share of fees is actually destroyed;
         // the remainder flows to the redistribution lottery pool (and is paid
@@ -183,7 +186,10 @@ impl WriteTables {
         //
         // The V1 caller already ran its checked fee-sum guard.
         let actually_burned = block.lottery_summary.amount_burned;
-        let new_total_fees_burned = state.total_fees_burned + actually_burned as u128;
+        let new_total_fees_burned = state
+            .total_fees_burned
+            .checked_add(u128::from(actually_burned))
+            .ok_or_else(|| LedgerError::InconsistentRecord("burned fees overflow".into()))?;
 
         // Create UTXO from minting reward (coinbase)
         let coinbase_utxo_id = UtxoId::new(new_hash, 0);
