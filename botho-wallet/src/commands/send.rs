@@ -103,6 +103,27 @@ async fn run_classical(
 
     println!("Connected to {} nodes", rpc.connected_count());
 
+    #[cfg(not(feature = "pq"))]
+    {
+        // Protocol 6 introduced mandatory hybrid outputs. Legacy builds may
+        // spend only when the node explicitly reports a classical-era protocol.
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Protocol {
+            protocol_version: Option<String>,
+        }
+        let chain: Protocol = rpc.call("getChainInfo", serde_json::json!({})).await?;
+        let major = chain
+            .protocol_version
+            .as_deref()
+            .and_then(|version| version.split('.').next())
+            .and_then(|value| value.parse::<u32>().ok());
+        anyhow::ensure!(
+            matches!(major, Some(1..=5)),
+            "Sending on this chain requires the pq wallet build"
+        );
+    }
+
     // Sync wallet
     println!("Syncing wallet...");
     let (mut utxos, height) = wallet_balance_snapshot(&mut rpc, &keys).await?;
