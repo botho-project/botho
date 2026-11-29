@@ -20,6 +20,10 @@ the hash. Confirm receipt with the recipient before making another payment.
 If the fee changes while the approval prompt is open and the approved amount
 falls below the current wallet fee, `send` stops so you can review a new quote.
 
+A build without the `pq` feature can export a recovery phrase and display
+its classical key fingerprint. Protocol 6 and later require the default
+build for payments.
+
 Older CLI versions recorded mainnet in every wallet file. To use such a wallet
 on testnet, recover the same phrase into a separate wallet directory with
 `botho-wallet --wallet /path/to/testnet/wallet.dat init --recover --testnet`.
