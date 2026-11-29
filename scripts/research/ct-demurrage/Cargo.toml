@@ -10,6 +10,7 @@ description = "Inactive exact-integer CT demurrage constraint research"
 path = "src/research_tests.rs"
 
 [features]
+coinbase-rehearsal = ["dep:botho", "dep:bth-transaction-types"]
 standalone-wallet = ["dep:botho-wallet", "dep:bth-address-codec"]
 
 [[test]]
@@ -49,5 +50,7 @@ heed = { version = "0.22", features = ["posix-sem"] }
 tempfile = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+botho = { path = "../../../botho", features = ["ct1-audit"], optional = true }
+bth-transaction-types = { path = "../../../transaction/types", optional = true }
 botho-wallet = { path = "../../../botho-wallet", optional = true }
 bth-address-codec = { path = "../../../address-codec", optional = true }

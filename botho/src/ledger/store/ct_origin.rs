@@ -1,9 +1,12 @@
 //! Detached CT validation against a single read transaction on a protocol 10
 //! store.
-use super::*;
+use super::{validation::ValidationReads, *};
 use crate::ledger::lottery_v2::{stored_records, DerivationReads, StoredContext};
 use anyhow::{anyhow, ensure, Context, Result};
-use bth_ct1_archive::{funding_height, verify_at_ledger, LedgerAnchor, ORIGIN_EPOCH_BLOCKS};
+use bth_ct1_archive::{
+    coinbase_references, funding_height, verify_at_ledger, verify_coinbase_transfer,
+    CoinbaseRecord, LedgerAnchor, VerifiedTransfer, ORIGIN_EPOCH_BLOCKS,
+};
 use heed::{EnvFlags, RoTxn};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -35,6 +38,21 @@ fn block_at(blocks: Blocks, txn: &RoTxn<'_>, height: u64) -> Result<Block> {
         "block height disagrees with its database key"
     );
     Ok(block)
+}
+
+fn authenticate_body(
+    txn: &RoTxn<'_>,
+    contexts: Database<Bytes, Bytes>,
+    block: &Block,
+) -> Result<()> {
+    stored_records(block, |id| {
+        let raw = contexts
+            .get(txn, &id.to_bytes())
+            .map_err(|err| LedgerError::Database(err.to_string()))?
+            .ok_or_else(|| LedgerError::InconsistentRecord("missing payout context".into()))?;
+        StoredContext::decode(raw)
+    })?;
+    Ok(())
 }
 
 fn epoch_total(
@@ -71,13 +89,7 @@ fn epoch_total(
             block.hash() == expected,
             "broken domestic issuance history at {h}"
         );
-        stored_records(&block, |id| {
-            let raw = contexts
-                .get(txn, &id.to_bytes())
-                .map_err(|err| LedgerError::Database(err.to_string()))?
-                .ok_or_else(|| LedgerError::InconsistentRecord("missing payout context".into()))?;
-            StoredContext::decode(raw)
-        })?;
+        authenticate_body(txn, contexts, &block)?;
         total = total
             .checked_add(u128::from(block.minting_tx.reward))
             .context("domestic issuance overflow")?;
@@ -146,7 +158,68 @@ impl Ledger {
         let created = funding_height(funding, funding_root).map_err(|s| anyhow!(s))?;
         let epoch = created / ORIGIN_EPOCH_BLOCKS;
         let txn = self.env.read_txn()?;
+        let anchor = self.ct_anchor(&txn, expected_tip, epoch)?;
+        let checked =
+            verify_at_ledger(anchor, funding, funding_root, tx).map_err(|s| anyhow!(s))?;
+        self.finish_transfer(&txn, anchor, tx, checked)
+    }
+
+    /// Verify a proposed confidential transfer funded by accepted mining
+    /// rewards. Ring references, gross issuance and spent key images share
+    /// one LMDB read transaction.
+    pub fn verify_coinbase_funded_transfer(
+        &self,
+        expected_tip: [u8; 32],
+        tx: &[u8],
+    ) -> Result<DomesticTransfer> {
+        let ids = coinbase_references(tx).map_err(|s| anyhow!(s))?;
+        let txn = self.env.read_txn()?;
         let view = self.production_view(&txn);
+        ensure!(
+            view.tip_hash()? == expected_tip,
+            "accepted parent differs from checkpoint"
+        );
+        let mut records = Vec::with_capacity(ids.len());
+        for hash in ids {
+            let id = UtxoId::new(hash, 0);
+            let (utxo, context) = view.output_context(&id)?;
+            ensure!(
+                matches!(context, StoredContext::Direct { height, base_index: 0 } if height == utxo.created_at),
+                "coinbase requires direct derivation at its creation height"
+            );
+            let block = block_at(self.blocks_db, &txn, utxo.created_at)?;
+            ensure!(
+                utxo.created_at > 0
+                    && block.hash() == hash
+                    && block.minting_tx.block_height == utxo.created_at,
+                "outpoint is not the canonical coinbase at its recorded height"
+            );
+            authenticate_body(&txn, self.contexts_db, &block)?;
+            ensure!(
+                utxo.output == block.minting_tx.to_tx_output(),
+                "coinbase output differs from accepted mint"
+            );
+            records.push(CoinbaseRecord {
+                block: hash,
+                height: utxo.created_at,
+                amount: utxo.output.amount,
+                target_key: utxo.output.target_key,
+                public_key: utxo.output.public_key,
+            });
+        }
+        let epoch = records.first().context("empty coinbase ring")?.height / ORIGIN_EPOCH_BLOCKS;
+        let anchor = self.ct_anchor(&txn, expected_tip, epoch)?;
+        let verified = verify_coinbase_transfer(anchor, &records, tx).map_err(|s| anyhow!(s))?;
+        self.finish_transfer(&txn, anchor, tx, verified)
+    }
+
+    fn ct_anchor(
+        &self,
+        txn: &RoTxn<'_>,
+        expected_tip: [u8; 32],
+        epoch: u64,
+    ) -> Result<LedgerAnchor> {
+        let view = self.production_view(txn);
         let supply = view.supply_snapshot()?;
         ensure!(
             supply.tip_hash == expected_tip,
@@ -154,13 +227,13 @@ impl Ledger {
         );
         let genesis = view.genesis_hash()?;
         let height = supply.height;
-        let parent = block_at(self.blocks_db, &txn, height)?;
+        let parent = block_at(self.blocks_db, txn, height)?;
         ensure!(
             parent.hash() == expected_tip,
             "tip block differs from checkpoint"
         );
         let issued = epoch_total(
-            &txn,
+            txn,
             self.blocks_db,
             supply.total_mined,
             self.contexts_db,
@@ -168,37 +241,54 @@ impl Ledger {
             epoch,
         )?;
         let network = self.network();
-        let anchor = LedgerAnchor {
+        Ok(LedgerAnchor {
             network: u32::from_le_bytes(network.magic_bytes()),
             genesis,
             height,
             tip: expected_tip,
             epoch,
             gross_issuance: issued,
-        };
-        let checked =
-            verify_at_ledger(anchor, funding, funding_root, tx).map_err(|s| anyhow!(s))?;
-        for image in &checked.key_images {
+        })
+    }
+
+    fn finish_transfer(
+        &self,
+        txn: &RoTxn<'_>,
+        anchor: LedgerAnchor,
+        tx: &[u8],
+        verified: VerifiedTransfer,
+    ) -> Result<DomesticTransfer> {
+        let view = self.production_view(txn);
+        for image in &verified.key_images {
             ensure!(
-                self.key_images_db.get(&txn, image)?.is_none(),
+                view.is_key_image_spent(image)?.is_none(),
                 "key image already spent at accepted parent"
             );
         }
+        for target in &verified.output_keys {
+            ensure!(
+                view.get_utxo_by_target_key(target)?.is_none(),
+                "output target already exists in ledger"
+            );
+        }
         let mut origin = vec![0];
-        origin.extend(genesis);
-        origin.extend(epoch.to_le_bytes());
+        origin.extend(anchor.genesis);
+        origin.extend(anchor.epoch.to_le_bytes());
         Ok(DomesticTransfer {
-            parent_height: height,
-            parent_hash: hex::encode(expected_tip),
-            genesis: hex::encode(genesis),
+            parent_height: anchor.height,
+            parent_hash: hex::encode(anchor.tip),
+            genesis: hex::encode(anchor.genesis),
             origin: hex::encode(origin),
-            funding_sha256: hex::encode(funding_root),
+            funding_sha256: hex::encode(verified.funding_digest),
             transaction_sha256: hex::encode(Sha256::digest(tx)),
-            gross_issuance_picocredits: issued.to_string(),
-            inclusion_height: height.checked_add(1).context("inclusion height overflow")?,
-            fee_picocredits: checked.fee.to_string(),
-            inputs: checked.key_images.len(),
-            outputs: checked.outputs,
+            gross_issuance_picocredits: anchor.gross_issuance.to_string(),
+            inclusion_height: anchor
+                .height
+                .checked_add(1)
+                .context("inclusion height overflow")?,
+            fee_picocredits: verified.fee.to_string(),
+            inputs: verified.key_images.len(),
+            outputs: verified.outputs,
         })
     }
 }

@@ -131,3 +131,30 @@ The CLI opens LMDB read-only and calls the node library’s `Ledger::verify_deta
 The detached funding format begins with ASCII `Botho detached CT1 domestic funding v1`, a zero byte and the common creation height as a little-endian u64. It contains 35 canonical confidential outputs. Each carries a full-weight domestic tag for the ledger genesis and the epoch of that height. The funding checkpoint supplies their provenance. Protocol 10 stores no confidential output set.
 
 The detached policy uses the four protocol network magic bytes, the actual genesis and accepted parent hash. Each input statement also binds the exact funding digest and gross epoch issuance. A successful result verifies one proposed transfer with 20-member rings and 95% domestic payment outputs. Production CT admission, on-chain confidential funding and general multi-origin transfers require additional implementation.
+
+## Spending accepted mining rewards in a confidential transfer rehearsal
+
+With the same opt-in verifier, pass `--coinbase` to resolve the transaction's
+ring outpoints from the selected validator ledger.
+
+```sh
+botho-ct1-verify --network mainnet --ledger /path/to/private-rehearsal/ledger \
+  --parent "$accepted_block_hash" --coinbase --transaction transfer.bin
+```
+
+Every member must be output zero of an accepted mining block with a direct
+derivation context. The verifier recomputes that block's V2 body root and
+matches the stored output to the mint. The commitment uses the miner's actual
+payout with zero blinding. Gross domestic issuance sets the fee factor.
+Each record retains its own creation height. The proof binds the oldest member
+in each ring and the digest of all distinct referenced rewards. The verifier
+checks input key images and new target keys in the same ledger read transaction.
+Historical verification requires the referenced mining blocks and their payout
+contexts. A snapshot that pruned a required block can use an archival ledger.
+
+This local research policy supports up to sixteen inputs from one domestic
+epoch and a 95% domestic weight on payment outputs. The standalone rehearsal
+uses published test-vector wallets to sign against an isolated validator
+database. It opens every resulting encrypted output and checks that payouts
+equal received value plus fees. Consensus activation and ongoing storage of
+confidential outputs require separate changes.

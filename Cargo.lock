@@ -2485,6 +2485,7 @@ dependencies = [
 name = "bth-ct-demurrage-reference"
 version = "0.0.0"
 dependencies = [
+ "botho",
  "botho-wallet",
  "bth-account-keys",
  "bth-address-codec",
@@ -2493,6 +2494,7 @@ dependencies = [
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
  "bth-ct-opening-reference",
+ "bth-transaction-types",
  "bth-util-from-random",
  "bulletproofs-og",
  "curve25519-dalek 4.1.3",

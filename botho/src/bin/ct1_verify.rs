@@ -18,7 +18,7 @@ enum Chain {
 
 #[derive(Parser)]
 #[command(
-    about = "Verify one detached confidential transfer against a local ledger and an independent funding checkpoint"
+    about = "Verify one detached confidential transfer against accepted mining rewards or a detached funding checkpoint"
 )]
 struct Args {
     #[arg(long, value_enum)]
@@ -27,10 +27,13 @@ struct Args {
     ledger: PathBuf,
     #[arg(long, value_parser = hash)]
     parent: [u8; 32],
-    #[arg(long)]
-    funding: PathBuf,
-    #[arg(long, value_parser = hash)]
-    funding_sha256: [u8; 32],
+    #[arg(long, required_unless_present = "coinbase")]
+    funding: Option<PathBuf>,
+    #[arg(long, value_parser = hash, required_unless_present = "coinbase")]
+    funding_sha256: Option<[u8; 32]>,
+    /// Resolve every ring member from its accepted mining reward.
+    #[arg(long, conflicts_with_all = ["funding", "funding_sha256"])]
+    coinbase: bool,
     #[arg(long)]
     transaction: PathBuf,
 }
@@ -60,12 +63,17 @@ fn main() -> Result<()> {
         Chain::Testnet => Network::Testnet,
     };
     let ledger = Ledger::open_read_only_for_network(&args.ledger, network)?;
-    let result = ledger.verify_detached_domestic_transfer(
-        args.parent,
-        &bounded(&args.funding, 256 * 1024)?,
-        args.funding_sha256,
-        &bounded(&args.transaction, 102400)?,
-    )?;
+    let transaction = bounded(&args.transaction, 102400)?;
+    let result = if args.coinbase {
+        ledger.verify_coinbase_funded_transfer(args.parent, &transaction)?
+    } else {
+        ledger.verify_detached_domestic_transfer(
+            args.parent,
+            &bounded(&args.funding.context("missing funding file")?, 256 * 1024)?,
+            args.funding_sha256.context("missing funding checksum")?,
+            &transaction,
+        )?
+    };
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())
 }

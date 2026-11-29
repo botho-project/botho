@@ -14,7 +14,13 @@ pub(super) struct Body {
     pub inputs: Vec<Input>,
     pub outputs: Vec<Output>,
 }
-pub(super) fn policy(parent: &Parent) -> [u8; 32] {
+fn coinbase_policy() -> [u8; 32] {
+    hash(&[b"Botho CT1 protocol 10 coinbase boundary v1: zero blind; split-rate-10; radix bits=2; base=250000000000; output weight=950000"])
+}
+pub(super) fn policy<O: RingOutput>(parent: &Parent<O>) -> [u8; 32] {
+    if O::PUBLIC_COINBASE {
+        return coinbase_policy();
+    }
     if parent.terms.funding_root.is_some() {
         return hash(&[b"Botho detached CT1 domestic epoch v1: split-rate-10; radix bits=2; base=250000000000; output weight=950000"]);
     }
@@ -22,7 +28,7 @@ pub(super) fn policy(parent: &Parent) -> [u8; 32] {
     // identifier.
     hash(&[b"Botho research wallet transfer v3: split-rate-10 exit ratios; radix bits=2; base=250000000000; issuance=11000; domestic output weight=950000"])
 }
-fn prefix(parent: &Parent) -> Vec<u8> {
+fn prefix(parent: &Parent<impl RingOutput>) -> Vec<u8> {
     let mut b = b"BCT1".to_vec();
     b.extend(parent.terms.network.to_le_bytes());
     b.extend(parent.terms.genesis);
@@ -34,7 +40,7 @@ fn prefix(parent: &Parent) -> Vec<u8> {
     b
 }
 impl Body {
-    pub fn encode(&self, p: &Parent) -> Vec<u8> {
+    pub fn encode(&self, p: &Parent<impl RingOutput>) -> Vec<u8> {
         let mut b = prefix(p);
         b.extend(self.fee.to_le_bytes());
         b.push(self.inputs.len() as u8);
@@ -78,7 +84,12 @@ fn image(raw: &mut &[u8]) -> Result<KeyImage, String> {
     KeyImage::try_from(v).map_err(|_| "invalid image".into())
 }
 #[cfg(test)]
-pub(super) fn pack(body: &Body, p: &Parent, charges: &[[u8; 32]], e: &Envelope) -> Vec<u8> {
+pub(super) fn pack(
+    body: &Body,
+    p: &Parent<impl RingOutput>,
+    charges: &[[u8; 32]],
+    e: &Envelope,
+) -> Vec<u8> {
     let mut b = body.encode(p);
     let mut section = vec![charges.len() as u8];
     for c in charges {
@@ -101,7 +112,57 @@ pub(super) fn pack(body: &Body, p: &Parent, charges: &[[u8; 32]], e: &Envelope) 
     assert!(b.len() <= MAX_TX);
     b
 }
-pub(super) fn unpack(raw: &[u8], p: &Parent) -> Result<(Body, Vec<[u8; 32]>, Envelope), String> {
+fn read_inputs(rest: &mut &[u8], ni: u8) -> Result<Vec<Input>, String> {
+    let mut inputs = Vec::new();
+    let mut images = BTreeSet::new();
+    for _ in 0..ni {
+        let mut refs = Vec::new();
+        for _ in 0..RING_SIZE {
+            refs.push((word(rest)?, u32::from_le_bytes(word(rest)?)));
+        }
+        let ki = *image(rest)?.as_bytes();
+        if ki == [0; 32] || !images.insert(ki) {
+            return Err("identity or repeated input image".into());
+        }
+        inputs.push(Input {
+            refs,
+            image: ki,
+            pseudo: word(rest)?,
+        });
+    }
+    Ok(inputs)
+}
+
+/// Read only bounded candidate references before consulting the accepted
+/// ledger. Full proof verification checks the entire prefix, body and
+/// signatures.
+pub(super) fn input_references(raw: &[u8]) -> Result<Vec<Outpoint>, String> {
+    if raw.len() > MAX_TX {
+        return Err("transaction size".into());
+    }
+    let mut rest = raw.strip_prefix(b"BCT1").ok_or("transaction format")?;
+    read(&mut rest, 4 + 32)?; // network and genesis
+    if word::<32>(&mut rest)? != coinbase_policy() {
+        return Err("expected coinbase funding policy".into());
+    }
+    read(&mut rest, 32 + 4 * 8)?; // parent, inclusion, expiry, reserved and fee
+    let [ni, no] = word(&mut rest)?;
+    if !(1..=16).contains(&ni) || !(1..=16).contains(&no) {
+        return Err("input/output count".into());
+    }
+    let mut unique = BTreeSet::new();
+    for input in read_inputs(&mut rest, ni)? {
+        if input.refs.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("ring outpoints must be distinct and ordered".into());
+        }
+        unique.extend(input.refs);
+    }
+    Ok(unique.into_iter().collect())
+}
+pub(super) fn unpack(
+    raw: &[u8],
+    p: &Parent<impl RingOutput>,
+) -> Result<(Body, Vec<[u8; 32]>, Envelope), String> {
     if raw.len() > MAX_TX {
         return Err("transaction size".into());
     }
@@ -113,23 +174,7 @@ pub(super) fn unpack(raw: &[u8], p: &Parent) -> Result<(Body, Vec<[u8; 32]>, Env
     if !(1..=16).contains(&ni) || !(1..=16).contains(&no) {
         return Err("input/output count".into());
     }
-    let mut inputs = Vec::new();
-    let mut images = BTreeSet::new();
-    for _ in 0..ni {
-        let mut refs = Vec::new();
-        for _ in 0..RING_SIZE {
-            refs.push((word(&mut rest)?, u32::from_le_bytes(word(&mut rest)?)));
-        }
-        let ki = *image(&mut rest)?.as_bytes();
-        if ki == [0; 32] || !images.insert(ki) {
-            return Err("identity or repeated input image".into());
-        }
-        inputs.push(Input {
-            refs,
-            image: ki,
-            pseudo: word(&mut rest)?,
-        });
-    }
+    let inputs = read_inputs(&mut rest, ni)?;
     let mut outputs = Vec::new();
     let mut keys = BTreeSet::new();
     for i in 0..no {

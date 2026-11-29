@@ -62,11 +62,15 @@ impl VerifiedArchive {
     }
 }
 
-pub use super::parent::{funding_height, LedgerAnchor, ORIGIN_EPOCH_BLOCKS};
+pub use super::{
+    coinbase::{coinbase_references, verify_coinbase_transfer, CoinbaseRecord},
+    parent::{funding_height, LedgerAnchor, ORIGIN_EPOCH_BLOCKS},
+};
 
-/// Results from verification against an independently trusted confidential
-/// funding set.
+/// Public results of verifying a transfer against its funding records.
 pub struct VerifiedTransfer {
+    pub funding_digest: [u8; 32],
+    pub output_keys: Vec<[u8; 32]>,
     pub fee: u64,
     pub key_images: Vec<[u8; 32]>,
     pub outputs: usize,
@@ -82,8 +86,22 @@ pub fn verify_at_ledger(
     tx: &[u8],
 ) -> Result<VerifiedTransfer, String> {
     let parent = Parent::at_ledger(funding, root, anchor)?;
-    let (body, _) = super::checked_body(&parent, tx)?;
+    verified_transfer(&parent, root, tx)
+}
+
+pub(super) fn verified_transfer(
+    parent: &Parent<impl super::RingOutput>,
+    root: [u8; 32],
+    tx: &[u8],
+) -> Result<VerifiedTransfer, String> {
+    let (body, _) = super::checked_body(parent, tx)?;
     Ok(VerifiedTransfer {
+        funding_digest: root,
+        output_keys: body
+            .outputs
+            .iter()
+            .map(|o| *o.ring_member().target_key.as_bytes())
+            .collect(),
         fee: body.fee,
         key_images: body.inputs.iter().map(|i| i.image).collect(),
         outputs: body.outputs.len(),

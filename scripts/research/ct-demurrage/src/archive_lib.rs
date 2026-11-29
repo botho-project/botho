@@ -6,6 +6,6 @@
 include!("lib.rs");
 #[cfg(not(test))]
 pub use proof_experiment::combined::ownership::wallet_transfer::archive::{
-    funding_height, verify_at_ledger, ArchiveOutput, LedgerAnchor, VerifiedArchive,
-    VerifiedTransfer, ORIGIN_EPOCH_BLOCKS,
+    coinbase_references, funding_height, verify_at_ledger, verify_coinbase_transfer, ArchiveOutput,
+    CoinbaseRecord, LedgerAnchor, VerifiedArchive, VerifiedTransfer, ORIGIN_EPOCH_BLOCKS,
 };

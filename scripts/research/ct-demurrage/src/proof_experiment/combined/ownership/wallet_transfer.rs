@@ -16,6 +16,13 @@ pub(crate) mod archive;
 mod block;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod chain;
+mod coinbase;
+#[cfg(all(
+    test,
+    feature = "coinbase-rehearsal",
+    any(target_os = "linux", target_os = "macos")
+))]
+mod coinbase_rehearsal;
 mod parent;
 mod wire;
 use parent::*;
@@ -44,7 +51,10 @@ fn blind() -> Scalar {
 fn commitment_of(o: &Output) -> [u8; 32] {
     *AsRef::<[u8; 32]>::as_ref(&o.ring_member().commitment)
 }
-fn ring_terms(parent: &Parent, records: &[&Record]) -> Result<(u64, u64), String> {
+fn ring_terms<O: RingOutput>(
+    parent: &Parent<O>,
+    records: &[&Record<O>],
+) -> Result<(u64, u64), String> {
     let mut weight = 0;
     let mut oldest = 0;
     for record in records {
@@ -69,7 +79,11 @@ fn payment_tag() -> Tag {
 
 // The receiver of the transaction reconstructs the arithmetic and rings using
 // public bytes alone.
-fn statement(parent: &Parent, body: &Body, charges: &[[u8; 32]]) -> Result<Public, String> {
+fn statement(
+    parent: &Parent<impl RingOutput>,
+    body: &Body,
+    charges: &[[u8; 32]],
+) -> Result<Public, String> {
     if body.inputs.len() != charges.len() {
         return Err("charge count".into());
     }
@@ -180,11 +194,11 @@ fn prepare_for(
 }
 
 #[cfg(test)]
-fn prepare_payment(
-    parent: &Parent,
+fn prepare_payment<O: RingOutput>(
+    parent: &Parent<O>,
     count: usize,
     recipient: &PublicAddress,
-    recover: impl Fn(&Context<'_>, &Output) -> Result<Option<(Opening, RistrettoPrivate)>, String>,
+    recover: impl Fn(&Context<'_>, &O) -> Result<Option<(Opening, RistrettoPrivate)>, String>,
 ) -> Result<Prepared, String> {
     if !(1..=16).contains(&count) {
         return Err("input count".into());
@@ -344,7 +358,7 @@ fn signed_for(parent: &Parent, count: usize, from: u8, to: u8) -> Result<Vec<u8>
 }
 
 #[cfg(test)]
-fn sign_payment(parent: &Parent, prepared: Prepared) -> Result<Vec<u8>, String> {
+fn sign_payment(parent: &Parent<impl RingOutput>, prepared: Prepared) -> Result<Vec<u8>, String> {
     let proof = prove(&prepared.public, &prepared.secret, bp())?;
     Ok(wire::pack(
         &prepared.body,
@@ -359,7 +373,7 @@ fn validate(snapshot: &[u8], tx: &[u8], height: u64) -> Result<(), String> {
     checked_body(&parent, tx)?;
     Ok(())
 }
-fn checked_body(parent: &Parent, tx: &[u8]) -> Result<(Body, Metrics), String> {
+fn checked_body(parent: &Parent<impl RingOutput>, tx: &[u8]) -> Result<(Body, Metrics), String> {
     let (body, charges, envelope) = wire::unpack(tx, parent)?;
     if body.inputs.iter().any(|i| parent.spent.contains(&i.image)) {
         return Err("input key image already spent".into());

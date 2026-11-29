@@ -97,15 +97,31 @@ impl Wallet {
 }
 
 pub(super) type Outpoint = ([u8; 32], u32);
-pub(super) struct Record {
-    pub output: Output,
+pub(super) trait RingOutput {
+    const PUBLIC_COINBASE: bool;
+    fn ring_member(&self) -> ReducedTxOut;
+    fn tags(&self) -> &[Tag];
+}
+
+impl RingOutput for Output {
+    const PUBLIC_COINBASE: bool = false;
+    fn ring_member(&self) -> ReducedTxOut {
+        self.ring_member()
+    }
+    fn tags(&self) -> &[Tag] {
+        self.tags()
+    }
+}
+
+pub(super) struct Record<O = Output> {
+    pub output: O,
     pub created: u64,
 }
-pub(super) struct Parent {
+pub(super) struct Parent<O = Output> {
     pub terms: Terms,
     pub id: [u8; 32],
     pub height: u64,
-    pub coins: BTreeMap<Outpoint, Record>,
+    pub coins: BTreeMap<Outpoint, Record<O>>,
     pub targets: BTreeSet<[u8; 32]>,
     pub spent: BTreeSet<[u8; 32]>,
 }
@@ -232,8 +248,10 @@ impl Parent {
             spent: BTreeSet::new(),
         })
     }
+}
 
-    pub fn resolve(&self, refs: &[Outpoint]) -> Result<Vec<&Record>, String> {
+impl<O> Parent<O> {
+    pub fn resolve(&self, refs: &[Outpoint]) -> Result<Vec<&Record<O>>, String> {
         if refs.len() != RING_SIZE || refs.windows(2).any(|w| w[0] >= w[1]) {
             return Err("ring outpoints must be distinct and ordered".into());
         }
@@ -248,7 +266,7 @@ impl Parent {
             .collect()
     }
 
-    pub fn mature(&self, record: &Record) -> bool {
+    pub fn mature(&self, record: &Record<O>) -> bool {
         // Keep the fixture's existing ten-block waiting period for each output.
         self.height
             .checked_sub(record.created)
