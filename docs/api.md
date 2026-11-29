@@ -795,3 +795,28 @@ cors_origins = ["http://localhost", "http://127.0.0.1", "https://botho.io"]
 ```
 
 Use `"*"` to allow all origins (not recommended for production).
+
+### Confidential wallet funding context
+
+An explicitly configured CT1 committee node serves `wallet_getFundingContext` on
+its local wallet RPC. Pass the `parent` hash from that endpoint’s
+`node_getStatus` and an `outpoints` array of objects with a hexadecimal
+32-byte `id` and a numeric `index`. Supply the entire public funding ring,
+including its decoys. The supported range is 20 to 320 distinct outpoints.
+
+One ledger read returns the network magic, genesis hash, parent hash and
+height, origin epoch, gross epoch issuance and funding records in request
+order. Amounts and gross issuance are decimal strings in picocredits. Mining
+reward records include the public and target keys and the optional KEM
+ciphertext. Settled payment records include the canonical encoded output.
+The node verifies the records' provenance, maturity and common origin epoch.
+A stale parent, unknown outpoint or invalid ring returns an RPC error.
+After a parent change the wallet must fetch a fresh context, recompute the fee
+and construct a proof for the new inclusion height.
+
+`wallet_submitAtParent` accepts `parent` and `tx_hex`. A successful intake
+returns `status: accepted` and `txHash`. A previously confirmed copy receives
+the same hash even after the chain advances. If the node has advanced and has
+no confirmed copy, it returns `status: parentChanged`. Wallets can use this
+explicit response to reprice the transaction and request fresh approval.
+Transport failures leave the submission outcome unknown.

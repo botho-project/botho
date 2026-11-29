@@ -1,14 +1,16 @@
 //! Inactive wallet/proof integration on a content-addressed funding snapshot.
 use super::*;
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 use bth_account_keys::PublicAddress;
 use bth_cluster_tax::{BLOCKS_PER_YEAR_5S as YEAR, SETTLEMENT_HORIZON_BLOCKS as HORIZON};
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 use bth_crypto_ring_signature::KeyImage;
 #[cfg(test)]
-use bth_ct_opening_reference::{open, recover_spend, seal, Opening};
+use bth_ct_opening_reference::{open, recover_spend};
+#[cfg(any(test, feature = "wallet-prover"))]
+use bth_ct_opening_reference::{seal, Opening};
 use bth_ct_opening_reference::{Context, Output, Tag};
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 use bth_util_from_random::OsRng;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::OnceLock};
@@ -24,6 +26,8 @@ mod coinbase;
 ))]
 mod coinbase_rehearsal;
 mod parent;
+#[cfg(any(test, feature = "wallet-prover"))]
+mod payer;
 mod settled;
 #[cfg(all(
     test,
@@ -35,7 +39,7 @@ mod settlement_rehearsal;
 mod wire;
 use parent::*;
 use wire::Body;
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 use wire::Input;
 
 const UNIT: u64 = 250_000_000_000;
@@ -52,7 +56,7 @@ fn bp() -> &'static BulletproofGens {
     static BP: OnceLock<BulletproofGens> = OnceLock::new();
     BP.get_or_init(|| BulletproofGens::new(32768, 1))
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 fn blind() -> Scalar {
     Scalar::from_canonical_bytes(random_scalar(&mut OsRng).to_bytes()).unwrap()
 }
@@ -158,13 +162,13 @@ fn statement(
     Ok(Public { arithmetic, rings })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 struct Coin {
     id: Outpoint,
     opening: Opening,
     key: RistrettoPrivate,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 struct Prepared {
     body: Body,
     public: Public,
@@ -236,6 +240,43 @@ fn prepare_payment<O: RingOutput>(
     // exercise rings composed entirely of descendants. Ties keep outpoint order.
     decoys.sort_by_key(|id| std::cmp::Reverse(parent.coins[id].created));
     decoys.truncate(RING_SIZE - 1);
+    let rings = coins
+        .iter()
+        .map(|coin| {
+            let mut ring = decoys.clone();
+            ring.push(coin.id);
+            ring.sort_unstable();
+            ring
+        })
+        .collect();
+    prepare_rings(parent, coins, rings, |sum, charge| {
+        let fee =
+            u64::try_from(u128::from(UNIT) * count as u128 + charge).map_err(|_| "fee overflow")?;
+        let available = sum.checked_sub(fee.into()).ok_or("insufficient funds")?;
+        let outputs = (0..count)
+            .map(|i| {
+                let value = u64::try_from(
+                    available / count as u128 + u128::from((i as u128) < available % count as u128),
+                )
+                .map_err(|_| "output amount")?;
+                Ok((recipient, value, Some([0x72; 66])))
+            })
+            .collect::<Result<_, String>>()?;
+        Ok((fee, outputs))
+    })
+}
+
+#[cfg(any(test, feature = "wallet-prover"))]
+type Destinations<'a> = Vec<(&'a PublicAddress, u64, Option<[u8; 66]>)>;
+
+#[cfg(any(test, feature = "wallet-prover"))]
+fn prepare_rings<'a, O: RingOutput>(
+    parent: &Parent<O>,
+    coins: Vec<Coin>,
+    rings: Vec<Vec<Outpoint>>,
+    allocate: impl FnOnce(u128, u128) -> Result<(u64, Destinations<'a>), String>,
+) -> Result<Prepared, String> {
+    let count = coins.len();
     let fo = parent.terms.factor(950_000);
     let schedule = ChargeSchedule::Protocol10 {
         height: parent.height,
@@ -243,33 +284,24 @@ fn prepare_payment<O: RingOutput>(
     let mut candidates = Vec::new();
     let mut sum = 0u128;
     let mut total_charge = 0u128;
-    for coin in &coins {
+    for (coin, refs) in coins.iter().zip(rings) {
         let v = coin.opening.amount;
-        let mut refs = decoys.clone();
-        refs.push(coin.id);
-        refs.sort_unstable();
         let (fi, age) = ring_terms(parent, &parent.resolve(&refs)?)?;
         let c = Candidate::construct(v, fi, fo, age, schedule, YEAR, HORIZON);
         sum += u128::from(v);
         total_charge += u128::from(c.result("settled"));
         candidates.push((refs, c));
     }
-    let fee = u64::try_from(u128::from(UNIT) * count as u128 + bucket(total_charge, BITS))
-        .map_err(|_| "fee overflow")?;
-    let available = sum.checked_sub(fee.into()).ok_or("insufficient funds")?;
+    let (fee, destinations) = allocate(sum, bucket(total_charge, BITS))?;
     let mut outputs = Vec::new();
     let mut output_witnesses = Vec::new();
     let mut remaining_blind = Scalar::ZERO;
-    for i in 0..count {
-        let value = u64::try_from(
-            available / count as u128 + u128::from((i as u128) < available % count as u128),
-        )
-        .map_err(|_| "output amount")?;
+    for (i, (recipient, value, memo)) in destinations.into_iter().enumerate() {
         let (out, w) = seal(
             &parent.terms.context(i),
             recipient,
             value,
-            Some([0x72; 66]),
+            memo,
             &[parent.terms.tag(950_000)],
         )
         .map_err(|_| "seal output")?;
@@ -365,7 +397,7 @@ fn signed_for(parent: &Parent, count: usize, from: u8, to: u8) -> Result<Vec<u8>
     sign_payment(parent, prepared)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 fn sign_payment(parent: &Parent<impl RingOutput>, prepared: Prepared) -> Result<Vec<u8>, String> {
     let proof = prove(&prepared.public, &prepared.secret, bp())?;
     Ok(wire::pack(

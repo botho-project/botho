@@ -27,10 +27,10 @@ struct Statement {
 }
 #[derive(Clone)]
 struct OutputWitness {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "wallet-prover"))]
     value: u64,
     bits_value: BigUint,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "wallet-prover"))]
     blind: Scalar,
 }
 #[derive(Clone)]
@@ -342,7 +342,7 @@ fn prove_control(
     prove_control_with_transcript(s, w, bp, c, s.transcript(c))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 fn prove_control_with_transcript(
     s: &Statement,
     w: &CombinedWitness,

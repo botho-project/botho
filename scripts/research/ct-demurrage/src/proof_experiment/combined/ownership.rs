@@ -3,15 +3,17 @@ use super::*;
 #[cfg(test)]
 mod resources;
 pub(crate) mod wallet_transfer;
+#[cfg(test)]
+use bth_crypto_keys::CompressedRistrettoPublic;
+#[cfg(any(test, feature = "wallet-prover"))]
+use bth_crypto_keys::RistrettoPrivate;
 use bth_crypto_keys::RistrettoPublic;
-#[cfg(test)]
-use bth_crypto_keys::{CompressedRistrettoPublic, RistrettoPrivate};
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 use bth_crypto_ring_signature::compat::random_scalar;
 use bth_crypto_ring_signature::{Clsag, ReducedTxOut};
 #[cfg(test)]
 use bth_util_from_random::FromRandom;
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 use rand::{rngs::StdRng, SeedableRng};
 
 const RING_SIZE: usize = 20;
@@ -25,7 +27,7 @@ struct Public {
     arithmetic: Statement,
     rings: Vec<Vec<ReducedTxOut>>,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 struct Secret {
     arithmetic: CombinedWitness,
     keys: Vec<RistrettoPrivate>,
@@ -182,7 +184,7 @@ fn message(statement: &[u8; 32], proof: &[u8; 32], index: usize) -> [u8; 32] {
     t.append_u64(b"input-index", index as u64);
     digest(t)
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 fn project_scalar(s: Scalar) -> curve25519_dalek::Scalar {
     Option::from(curve25519_dalek::Scalar::from_canonical_bytes(s.to_bytes())).unwrap()
 }
@@ -190,12 +192,13 @@ fn pseudo(public: &Public, i: usize) -> CompressedCommitment {
     // The exact arithmetic P_i is the only source of the pseudo-output bytes.
     CompressedCommitment::try_from(&public.arithmetic.inputs[i].amount_commitment).unwrap()
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 fn sign_proof(public: &Public, secret: &Secret, proof: &[u8]) -> Result<Vec<Clsag>, String> {
     public.check_shape()?;
     let statement = public.statement_digest()?;
     let hash = proof_digest(proof);
-    let mut rng = StdRng::try_from_rng(&mut bth_util_from_random::OsRng).unwrap();
+    let mut rng = StdRng::try_from_rng(&mut bth_util_from_random::OsRng)
+        .map_err(|e| format!("wallet randomness unavailable: {e}"))?;
     public
         .rings
         .iter()
@@ -237,11 +240,11 @@ fn verify_ownership(public: &Public, e: &Envelope) -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 fn prove(public: &Public, secret: &Secret, bp: &BulletproofGens) -> Result<Envelope, String> {
     prove_measured(public, secret, bp).map(|(envelope, _)| envelope)
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 fn prove_measured(
     public: &Public,
     secret: &Secret,

@@ -29,6 +29,11 @@ mod pool;
 mod wire;
 pub use wire::CandidateBlock;
 use wire::{append_blob, blob, uint};
+pub(crate) struct WalletFundingRecord {
+    pub record: SettledRecord,
+    pub reward_kem_ciphertext: Option<Vec<u8>>,
+}
+
 pub struct ConfidentialLedger {
     inner: Ledger,
 }
@@ -56,12 +61,7 @@ pub(super) fn combined_root(native: Hash, ct: Hash) -> Hash {
     h.update(ct);
     h.finalize().into()
 }
-fn transaction_id(tx: &[u8]) -> Hash {
-    let mut h = Sha256::new();
-    h.update(b"Botho settled CT1 transaction v1\0");
-    h.update(tx);
-    h.finalize().into()
-}
+use bth_ct1_archive::transaction_id;
 pub(super) fn stored_commitment(
     txn: &RoTxn<'_>,
     meta: Database<Bytes, Bytes>,
@@ -332,9 +332,65 @@ impl ConfidentialLedger {
         let network = u32::from_le_bytes(l.network().magic_bytes());
         let refs = settled_references(raw, network, p.genesis, p.block.hash(), p.block.height())
             .map_err(|s| anyhow!(s))?;
+        let (anchor, records) = self.funding_records(txn, p, &refs, positions)?;
+        verify_settled_transfer(anchor, &records, raw).map_err(|s| anyhow!(s))
+    }
+
+    /// Resolve the wallet's public ring at exactly the requested accepted tip.
+    pub(crate) fn funding_context(
+        &self,
+        parent: Hash,
+        refs: &[(Hash, u32)],
+    ) -> Result<(LedgerAnchor, Vec<WalletFundingRecord>)> {
+        ensure!(
+            (bth_ct1_archive::MIN_FUNDING_RECORDS..=bth_ct1_archive::MAX_FUNDING_RECORDS)
+                .contains(&refs.len()),
+            "invalid funding ring set size"
+        );
+        ensure!(
+            refs.iter().collect::<BTreeSet<_>>().len() == refs.len(),
+            "duplicate funding outpoint"
+        );
+        let txn = self.inner.env.read_txn()?;
+        let p = self.inner.ct_parent(&txn, parent)?;
+        let (anchor, records) = self.funding_records(&txn, &p, refs, &mut BTreeMap::new())?;
+        bth_ct1_archive::check_funding_records(anchor, &records).map_err(|s| anyhow!(s))?;
+        let view = self.inner.production_view(&txn);
+        let records = records
+            .into_iter()
+            .map(|record| {
+                let reward_kem_ciphertext = match &record {
+                    SettledRecord::Reward(r) => {
+                        // reward_in already authenticated this exact output against its mint
+                        // in the same read transaction. The wallet also needs its ML-KEM envelope.
+                        view.output_context(&UtxoId::new(r.block, 0))?
+                            .0
+                            .output
+                            .kem_ciphertext
+                    }
+                    SettledRecord::Payment { .. } => None,
+                };
+                Ok(WalletFundingRecord {
+                    record,
+                    reward_kem_ciphertext,
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok((anchor, records))
+    }
+
+    fn funding_records(
+        &self,
+        txn: &RoTxn<'_>,
+        p: &AcceptedParent,
+        refs: &[(Hash, u32)],
+        positions: &mut BTreeMap<u64, Vec<usize>>,
+    ) -> Result<(LedgerAnchor, Vec<SettledRecord>)> {
+        let l = &self.inner;
+        let network = u32::from_le_bytes(l.network().magic_bytes());
         let mut records = Vec::with_capacity(refs.len());
         let mut epoch = None;
-        for (id, index) in refs {
+        for &(id, index) in refs {
             let (record, origin) = if let Some(o) = self.output_in(txn, id, index, positions)? {
                 let e =
                     payment_epoch(network, p.genesis, index, &o.bytes).map_err(|s| anyhow!(s))?;
@@ -363,7 +419,7 @@ impl ConfidentialLedger {
             records.push(record);
         }
         let anchor = l.ct_anchor(txn, p, epoch.context("no referenced records")?)?;
-        verify_settled_transfer(anchor, &records, raw).map_err(|s| anyhow!(s))
+        Ok((anchor, records))
     }
     fn batch(&self, txn: &RoTxn<'_>, block: &Block, txs: &[Vec<u8>]) -> Result<Batch> {
         let images = block

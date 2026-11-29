@@ -6,8 +6,14 @@
 include!("lib.rs");
 #[cfg(not(test))]
 pub use proof_experiment::combined::ownership::wallet_transfer::archive::{
-    coinbase_references, funding_height, is_settled_transfer, payment_epoch, settled_references,
-    verify_at_ledger, verify_coinbase_transfer, verify_settled_transfer, ArchiveOutput,
-    CoinbaseRecord, LedgerAnchor, SettledRecord, VerifiedArchive, VerifiedTransfer,
+    check_funding_records, coinbase_references, funding_height, is_settled_transfer, payment_epoch,
+    settled_references, transaction_id, verify_at_ledger, verify_coinbase_transfer,
+    verify_settled_transfer, ArchiveOutput, CoinbaseRecord, LedgerAnchor, SettledRecord,
+    VerifiedArchive, VerifiedTransfer, MAX_FUNDING_RECORDS, MIN_FUNDING_RECORDS,
     ORIGIN_EPOCH_BLOCKS,
+};
+
+#[cfg(all(not(test), feature = "wallet-prover"))]
+pub use proof_experiment::combined::ownership::wallet_transfer::archive::{
+    sign_wallet_payment, WalletInput, WalletPayment,
 };

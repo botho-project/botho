@@ -78,12 +78,27 @@ pub fn settled_references(
     )
 }
 
+/// Supported number of distinct public outpoints in a domestic proof.
+pub const MIN_FUNDING_RECORDS: usize = RING_SIZE;
+pub const MAX_FUNDING_RECORDS: usize = RING_SIZE * MAX_COUNT;
+
+/// Check the same origin tags, curve points, maturity and uniqueness used by
+/// the verifier before a wallet spends time preparing a proof.
+pub fn check_funding_records(
+    anchor: LedgerAnchor,
+    records: &[SettledRecord],
+) -> Result<(), String> {
+    from_records(anchor, records).map(|_| ())
+}
+
 pub(super) fn from_records(
     anchor: LedgerAnchor,
     records: &[SettledRecord],
 ) -> Result<Parent<SettledOutput>, String> {
     use std::collections::BTreeMap;
-    if !(RING_SIZE..=16 * RING_SIZE).contains(&records.len()) || anchor.gross_issuance == 0 {
+    if !(MIN_FUNDING_RECORDS..=MAX_FUNDING_RECORDS).contains(&records.len())
+        || anchor.gross_issuance == 0
+    {
         return Err("invalid settled ring set or issuance".into());
     }
     let height = anchor

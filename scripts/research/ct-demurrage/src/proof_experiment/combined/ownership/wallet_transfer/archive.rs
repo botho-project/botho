@@ -115,5 +115,14 @@ pub(super) fn verified_transfer(
 }
 
 pub use super::settled::{
-    is_settled_transfer, payment_epoch, settled_references, verify_settled_transfer, SettledRecord,
+    check_funding_records, is_settled_transfer, payment_epoch, settled_references,
+    verify_settled_transfer, SettledRecord, MAX_FUNDING_RECORDS, MIN_FUNDING_RECORDS,
 };
+
+#[cfg(any(test, feature = "wallet-prover"))]
+pub use super::payer::{sign_wallet_payment, WalletInput, WalletPayment};
+
+/// Content identifier used for submitted and settled CT1 transactions.
+pub fn transaction_id(wire: &[u8]) -> [u8; 32] {
+    super::hash(&[b"Botho settled CT1 transaction v1\0", wire])
+}

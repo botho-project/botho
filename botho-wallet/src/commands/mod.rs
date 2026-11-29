@@ -6,6 +6,8 @@ pub mod address;
 pub mod balance;
 #[cfg(feature = "ct1-archive")]
 pub mod ct1_history;
+#[cfg(feature = "ct1-wallet")]
+pub mod ct1_send;
 pub mod export;
 pub mod history;
 pub mod init;

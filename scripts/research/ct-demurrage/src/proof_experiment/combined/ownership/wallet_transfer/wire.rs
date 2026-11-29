@@ -104,7 +104,7 @@ fn image(raw: &mut &[u8]) -> Result<KeyImage, String> {
     }
     KeyImage::try_from(v).map_err(|_| "invalid image".into())
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 pub(super) fn pack(
     body: &Body,
     p: &Parent<impl RingOutput>,

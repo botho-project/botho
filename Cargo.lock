@@ -2537,15 +2537,18 @@ dependencies = [
 name = "bth-ct1-archive"
 version = "0.0.0"
 dependencies = [
+ "bth-account-keys",
  "bth-cluster-tax",
  "bth-crypto-keys",
  "bth-crypto-ring-signature",
  "bth-ct-opening-reference",
+ "bth-util-from-random",
  "bulletproofs-og",
  "curve25519-dalek 4.1.3",
  "curve25519-dalek 5.1.0",
  "merlin",
  "num-bigint 0.5.1",
+ "rand 0.10.3",
  "sha2 0.10.9",
 ]
 

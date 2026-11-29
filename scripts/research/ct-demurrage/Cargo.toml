@@ -10,6 +10,7 @@ description = "Inactive exact-integer CT demurrage constraint research"
 path = "src/research_tests.rs"
 
 [features]
+wallet-prover = []
 coinbase-rehearsal = ["dep:botho", "dep:bth-transaction-types"]
 standalone-wallet = ["dep:botho-wallet", "dep:bth-address-codec"]
 

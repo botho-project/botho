@@ -106,6 +106,27 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
             );
             Ok(json!({"txHash":hex::encode(l.submit_transfer(hex::decode(s)?)?)}))
         }
+        "wallet_submitAtParent" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Submit {
+                parent: String,
+                tx_hex: String,
+            }
+            let args: Submit = serde_json::from_value(request.params)?;
+            ensure!(
+                args.tx_hex.len() <= 2 * ConfidentialLedger::MAX_TRANSFER_BYTES,
+                "oversized confidential transfer"
+            );
+            let mut parent = [0; 32];
+            hex::decode_to_slice(&args.parent, &mut parent)?;
+            Ok(
+                match l.submit_for_parent(parent, hex::decode(args.tx_hex)?)? {
+                    Some(id) => json!({"status":"accepted","txHash":hex::encode(id)}),
+                    None => json!({"status":"parentChanged"}),
+                },
+            )
+        }
         "tx_getStatus" => {
             let mut id = [0; 32];
             hex::decode_to_slice(
@@ -118,6 +139,7 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
             )?;
             l.transfer_status(id)
         }
+        "wallet_getFundingContext" => funding_context(request.params, l),
         "node_getStatus" => {
             let state = l.state()?;
             Ok(
@@ -126,4 +148,63 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
         }
         _ => bail!("unknown confidential wallet RPC method"),
     }
+}
+
+/// The wallet requests its entire public ring together. Private openings and
+/// key images stay in the wallet. Large integer amounts use decimal strings.
+fn funding_context(params: Value, ledger: &ConfidentialLedger) -> Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Outpoint {
+        id: String,
+        index: u32,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Query {
+        parent: String,
+        outpoints: Vec<Outpoint>,
+    }
+    fn hash(s: &str) -> Result<[u8; 32]> {
+        let mut value = [0; 32];
+        hex::decode_to_slice(s, &mut value)?;
+        Ok(value)
+    }
+    let q: Query = serde_json::from_value(params)?;
+    ensure!(
+        (bth_ct1_archive::MIN_FUNDING_RECORDS..=bth_ct1_archive::MAX_FUNDING_RECORDS)
+            .contains(&q.outpoints.len()),
+        "invalid funding ring set size"
+    );
+    let refs = q
+        .outpoints
+        .iter()
+        .map(|o| Ok((hash(&o.id)?, o.index)))
+        .collect::<Result<Vec<_>>>()?;
+    let (anchor, records) = ledger.funding_context(hash(&q.parent)?, &refs)?;
+    let records: Vec<_> = records
+        .into_iter()
+        .map(|row| match row.record {
+            bth_ct1_archive::SettledRecord::Reward(r) => json!({
+                "kind":"reward", "id":hex::encode(r.block), "index":0, "createdAt":r.height,
+                "amount":r.amount.to_string(), "publicKey":hex::encode(r.public_key),
+                "targetKey":hex::encode(r.target_key),
+            "kemCiphertext":row.reward_kem_ciphertext.map(hex::encode),
+            }),
+            bth_ct1_archive::SettledRecord::Payment {
+                txid,
+                index,
+                created,
+                bytes,
+            } => json!({
+                "kind":"payment", "id":hex::encode(txid), "index":index, "createdAt":created,
+                "output":hex::encode(bytes),
+            }),
+        })
+        .collect();
+    Ok(json!({
+        "networkMagic":anchor.network, "genesis":hex::encode(anchor.genesis),
+        "parent":hex::encode(anchor.tip), "height":anchor.height, "originEpoch":anchor.epoch,
+        "grossIssuance":anchor.gross_issuance.to_string(), "records":records,
+    }))
 }

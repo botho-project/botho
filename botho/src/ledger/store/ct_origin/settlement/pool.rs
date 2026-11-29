@@ -116,6 +116,31 @@ impl ConfidentialLedger {
     pub fn submit_transfer(&self, raw: Vec<u8>) -> Result<Hash> {
         self.admit_wire(raw, None)
     }
+    /// Submit only the confidential proof just reviewed by a local wallet.
+    /// A stale-parent response authorizes the wallet to prepare a new review.
+    /// An already confirmed copy receives its original receipt across tip
+    /// changes.
+    pub(crate) fn submit_for_parent(&self, parent: Hash, raw: Vec<u8>) -> Result<Option<Hash>> {
+        ensure!(
+            raw.starts_with(b"BCT1") && raw.len() <= MAX_TX,
+            "invalid confidential transfer"
+        );
+        let id = transaction_id(&raw);
+        match self.admit_wire(raw.clone(), Some((parent, id, false))) {
+            Ok(id) => Ok(Some(id)),
+            Err(error) => {
+                let txn = self.inner.env.read_txn()?;
+                if self.confirmed_wire(&txn, &id, false, &raw)? {
+                    return Ok(Some(id));
+                }
+                if self.inner.chain_state_in(&txn)?.tip_hash != parent {
+                    return Ok(None);
+                }
+                Err(error)
+            }
+        }
+    }
+
     pub(crate) fn admit_wire(
         &self,
         raw: Vec<u8>,

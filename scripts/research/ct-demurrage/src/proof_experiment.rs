@@ -268,9 +268,9 @@ struct Witness {
     values: Vec<BigUint>,
     amount: u64,
     charge: u64,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "wallet-prover"))]
     amount_blind: Scalar,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "wallet-prover"))]
     charge_blind: Scalar,
 }
 #[derive(Clone, Copy)]
@@ -289,7 +289,7 @@ impl Bindings {
     };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "wallet-prover"))]
 fn project_commit(value: u64, blind: Scalar, token: u64) -> [u8; 32] {
     let v5 = Option::<curve25519_dalek::Scalar>::from(
         curve25519_dalek::Scalar::from_canonical_bytes(blind.to_bytes()),

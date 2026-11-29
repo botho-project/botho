@@ -70,3 +70,26 @@ from `export-scanner --historical-pq`. Each has its own checkpoint.
 A client-facing binary crate. It talks to a `botho` node's RPC interface rather
 than embedding node logic, and reuses the workspace's transaction and crypto
 crates for constructing spends.
+
+### Pay from a confidential committee wallet
+
+Build the standalone CLI with `--features ct1-wallet` for an explicitly
+configured CT1 committee. The regular encrypted wallet supplies the private
+keys. The local funding file specifies each selected outpoint and the twenty
+distinct public ring members for that input. Each array element has a
+`spend` object and a `ring` array. Each outpoint has a hexadecimal 32-byte
+`id` and a numeric `index`. Keep the file private. The wallet sends only
+the sorted union of public ring members to obtain their canonical ledger
+records. It recovers the openings, prices the payment and signs locally.
+
+```sh
+botho-wallet --wallet payer.wallet ct1-send "$recipient" 1.250000000001 \
+  --rpc 127.0.0.1:17110 --rings funding.json
+```
+
+The CLI checks the network genesis, prepares the recipient and change outputs,
+then displays the parent, exact amount, fee and change. A parent change during
+review discards the old approval. The wallet requires a fresh confirmation
+before submitting the new proof. A transport error during submission reports
+the locally computed transaction ID. Check that ID with the committee's
+`tx_getStatus` before initiating another payment.
