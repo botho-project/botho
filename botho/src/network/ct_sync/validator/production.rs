@@ -31,7 +31,7 @@ pub async fn run_live(ledger: ConfidentialLedger, n: Network, options: LiveOptio
     println!("{}", serde_json::json!({"wallet_rpc":addr.to_string()}));
     tokio::select! {
         r=serve_validator(&ledger,n,&options.committee,&options.key,options.listen,None,Some(mining))=>r,
-        r=rpc::serve(listener,Arc::clone(&ledger))=>r,
+        r=rpc::serve(listener,Arc::clone(&ledger),false)=>r,
     }
 }
 pub(super) struct MiningOptions {

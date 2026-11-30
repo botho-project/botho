@@ -34,6 +34,11 @@ enum Command {
     Apply {
         file: PathBuf,
     },
+    /// Serve certified receipt evidence to local wallets without a signing key.
+    ServeReceipts {
+        #[arg(long)]
+        listen: std::net::SocketAddr,
+    },
     /// Serve the accepted candidate chain from the ledger.
     Serve {
         #[arg(long, default_value = "/ip4/127.0.0.1/tcp/0")]
@@ -164,6 +169,7 @@ async fn main() -> Result<()> {
             );
         }
         Command::SnapshotRestore { .. } => unreachable!(),
+        Command::ServeReceipts { listen } => validator::serve_receipts(l, listen).await?,
         Command::Serve { listen, key_file } => {
             let path = key_file.unwrap_or_else(|| a.ledger.join("ct1-peer.key"));
             botho::network::ct_sync::serve(&l, n, &path, listen).await?;

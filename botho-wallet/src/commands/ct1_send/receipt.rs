@@ -18,6 +18,8 @@ pub(super) struct Receipt {
     pub(super) committee: String,
     pub(super) parent: String,
     pub(super) parent_height: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) proof_required: bool,
     pub(super) decision: Decision,
 }
 
@@ -189,6 +191,7 @@ mod tests {
             committee: hex::encode([7; 32]),
             parent: hex::encode([9; 32]),
             parent_height: 10,
+            proof_required: false,
             decision: Decision::Unresolved,
         }
     }

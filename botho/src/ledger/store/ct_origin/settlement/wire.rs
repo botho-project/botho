@@ -45,6 +45,15 @@ pub(super) fn receipt_offsets(stored: &[u8]) -> Result<Vec<usize>> {
     Ok(offsets)
 }
 
+pub(super) fn batch_contains(stored: &[u8], id: Hash) -> Result<bool> {
+    for offset in receipt_offsets(stored)? {
+        if transaction_id(blob(&mut &stored[offset..], MAX_TX)?) == id {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl CandidateBlock {
     pub const MAX_WIRE_BYTES: usize = MAX_BLOCK;
 

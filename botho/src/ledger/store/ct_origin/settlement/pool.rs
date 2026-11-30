@@ -353,14 +353,7 @@ impl ConfidentialLedger {
             .meta_db
             .get(&txn, &batch_key(height))?
             .context("missing certified transfer batch")?;
-        let mut included = false;
-        for offset in wire::receipt_offsets(body)? {
-            let raw = blob(&mut &body[offset..], MAX_TX)?;
-            if transaction_id(raw) == id {
-                included = true;
-                break;
-            }
-        }
+        let included = wire::batch_contains(body, id)?;
         ensure!(
             self.confirmation(&txn, &id)? == included.then_some(height),
             "transaction index disagrees with certified batch"

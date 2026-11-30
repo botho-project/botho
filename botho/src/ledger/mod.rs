@@ -11,7 +11,10 @@ mod snapshot;
 mod store;
 pub use store::backup;
 #[cfg(feature = "ct1")]
-pub use store::ct_origin::{CandidateBlock, ConfidentialLedger, DomesticTransfer, SettledPayment};
+pub use store::ct_origin::{
+    CandidateBlock, ConfidentialLedger, DecisionProof, DomesticTransfer, SettledPayment,
+    VerifiedDecisionBlock, WalletCommittee, DECISION_PAGE_BYTES,
+};
 // TEST/DRT ONLY (#1706, #1707): the V2 drawing over an in-memory
 // DerivationReads double, for the Lean differential tests in formal-drt/.
 // Gated like the ledger fixture API; never in a node build.

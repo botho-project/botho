@@ -6,6 +6,7 @@ use crate::{
     transaction::{format_amount, parse_amount},
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
+use botho::ledger::WalletCommittee;
 use bth_ct1_archive::{LedgerAnchor, SettledRecord, WalletPayment};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -38,6 +39,9 @@ pub struct Args {
     /// endpoint
     #[arg(long, value_name = "PEM")]
     rpc_ca: Option<PathBuf>,
+    /// Verify the final decision against this locally selected committee file.
+    #[arg(long, value_name = "FILE")]
+    committee: Option<PathBuf>,
     /// Override automatic local discovery with an explicit funding ring file
     #[arg(long)]
     rings: Option<PathBuf>,
@@ -219,6 +223,11 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     journal.ensure_resolved()?;
     let (wallet, phrase, _) = decrypt_wallet_with_rate_limiting(path)?;
     let network = wallet.address_network()?;
+    let trust = args
+        .committee
+        .as_deref()
+        .map(|file| WalletCommittee::load(file, funding::chain_network(network)))
+        .transpose()?;
     let recipient = super::send::parse_address(&args.address, network)?;
     let keys = WalletKeys::from_mnemonic(&phrase)?;
     let plan = match explicit {
@@ -244,6 +253,12 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             }
         };
         let committee = decode(&context.committee)?;
+        if let Some(trust) = &trust {
+            ensure!(
+                trust.digest() == committee,
+                "funding context differs from pinned committee"
+            );
+        }
         ensure!(
             *selected_committee.get_or_insert(committee) == committee,
             "funding committee changed during payment review"
@@ -292,6 +307,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             committee: hex::encode(committee),
             parent: hex::encode(parent),
             parent_height: anchor.height,
+            proof_required: trust.is_some(),
             decision: Decision::Unresolved,
         };
         journal.begin(&receipt)?;
@@ -309,7 +325,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
                 println!("Validator accepted {expected}. Waiting for its block.");
             }
         }
-        receipt.decision = wait_for_inclusion(&node, &receipt).await
+        receipt.decision = wait_for_inclusion(&node, &receipt, trust.as_ref()).await
             .with_context(|| format!("Inclusion is unresolved for {expected}. Run ct1-status with the trusted committee RPC"))?;
         journal.save(&receipt)?;
         if matches!(receipt.decision, Decision::Confirmed { .. }) {
@@ -321,7 +337,24 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     bail!("The payment could not settle within eight reviews. Check the reported transaction IDs.")
 }
 
-async fn inclusion(node: &Node, receipt: &Receipt) -> Result<Decision> {
+async fn inclusion(
+    node: &Node,
+    receipt: &Receipt,
+    trust: Option<&WalletCommittee>,
+) -> Result<Decision> {
+    if let Some(trust) = trust {
+        return tokio::time::timeout(
+            Duration::from_secs(180),
+            verified_inclusion(node, receipt, trust),
+        )
+        .await
+        .context("timed out fetching the certified payment batch")?;
+    }
+    ensure!(
+        !receipt.proof_required,
+        "supply the pinned --committee file to verify this payment"
+    );
+
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Inclusion {
@@ -359,10 +392,55 @@ async fn inclusion(node: &Node, receipt: &Receipt) -> Result<Decision> {
     }
 }
 
-async fn wait_for_inclusion(node: &Node, receipt: &Receipt) -> Result<Decision> {
+async fn verified_inclusion(
+    node: &Node,
+    receipt: &Receipt,
+    trust: &WalletCommittee,
+) -> Result<Decision> {
+    use botho::ledger::{DecisionProof, DECISION_PAGE_BYTES};
+    ensure!(
+        trust.digest() == decode(&receipt.committee)?,
+        "receipt differs from pinned committee"
+    );
+    let params = json!({"committee":receipt.committee, "parent":receipt.parent, "parentHeight":receipt.parent_height});
+    let proof: DecisionProof = node.call("wallet_getDecisionProof", params).await?;
+    let DecisionProof::Finalized(proof) = proof else {
+        return Ok(Decision::Unresolved);
+    };
+    let verified = trust.verify(proof, decode(&receipt.parent)?, receipt.parent_height)?;
+    let height = verified.height();
+    let mut batch = Vec::with_capacity(verified.batch_bytes());
+    while batch.len() < verified.batch_bytes() {
+        let offset = batch.len();
+        let len = DECISION_PAGE_BYTES.min(verified.batch_bytes() - offset);
+        let page: String = node
+            .call(
+                "wallet_getDecisionPage",
+                json!({"committee":receipt.committee, "height":height, "offset":offset}),
+            )
+            .await?;
+        ensure!(page.len() == 2 * len, "incomplete decision page");
+        batch.resize(offset + len, 0);
+        hex::decode_to_slice(page, &mut batch[offset..])?;
+    }
+    let included = verified.contains(&batch, decode(&receipt.tx_hash)?)?;
+    let block = hex::encode(verified.hash());
+    println!("Verified committee signatures and certified payment batch at height {height}.");
+    Ok(if included {
+        Decision::Confirmed { height, block }
+    } else {
+        Decision::Expired { height, block }
+    })
+}
+
+async fn wait_for_inclusion(
+    node: &Node,
+    receipt: &Receipt,
+    trust: Option<&WalletCommittee>,
+) -> Result<Decision> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
     loop {
-        let decision = inclusion(node, receipt).await?;
+        let decision = inclusion(node, receipt, trust).await?;
         if decision != Decision::Unresolved {
             return Ok(decision);
         }
@@ -384,6 +462,9 @@ pub struct StatusArgs {
     /// status.
     #[arg(long)]
     rpc: Option<String>,
+    /// Verify the decision against this locally selected committee file.
+    #[arg(long, requires = "rpc", value_name = "FILE")]
+    committee: Option<PathBuf>,
     /// Use this PEM CA bundle to authenticate an HTTPS endpoint.
     #[arg(long, requires = "rpc", value_name = "PEM")]
     rpc_ca: Option<PathBuf>,
@@ -394,7 +475,16 @@ pub async fn status(path: &Path, args: StatusArgs) -> Result<()> {
     let mut receipt = journal.find(args.tx.as_deref())?;
     if let Some(endpoint) = args.rpc {
         let node = Node::connect(&endpoint, args.rpc_ca.as_deref())?;
-        let decision = inclusion(&node, &receipt).await?;
+        let trust = args
+            .committee
+            .as_deref()
+            .map(|file| WalletCommittee::for_receipt(file, decode(&receipt.committee)?))
+            .transpose()?;
+        if trust.is_some() && !receipt.proof_required && receipt.decision == Decision::Unresolved {
+            receipt.proof_required = true;
+            journal.save(&receipt)?;
+        }
+        let decision = inclusion(&node, &receipt, trust.as_ref()).await?;
         if receipt.decision == Decision::Unresolved {
             if decision != Decision::Unresolved {
                 receipt.decision = decision;

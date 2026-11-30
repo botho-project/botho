@@ -18,6 +18,7 @@ mod journal;
 mod production;
 mod rpc;
 pub use production::{run_live, LiveOptions};
+pub use rpc::serve_receipts;
 mod round;
 mod service;
 use journal::Journal;

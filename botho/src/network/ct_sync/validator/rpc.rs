@@ -13,7 +13,24 @@ use serde_json::{json, Value};
 use std::{convert::Infallible, sync::Arc};
 use tokio::{net::TcpListener, sync::Semaphore};
 
-pub(super) async fn serve(listener: TcpListener, ledger: Arc<ConfidentialLedger>) -> Result<()> {
+pub async fn serve_receipts(
+    ledger: ConfidentialLedger,
+    listen: std::net::SocketAddr,
+) -> Result<()> {
+    ensure!(listen.ip().is_loopback(), "receipt RPC requires loopback");
+    let listener = TcpListener::bind(listen).await?;
+    println!(
+        "{}",
+        json!({"wallet_rpc":listener.local_addr()?.to_string()})
+    );
+    serve(listener, Arc::new(ledger), true).await
+}
+
+pub(super) async fn serve(
+    listener: TcpListener,
+    ledger: Arc<ConfidentialLedger>,
+    receipts_only: bool,
+) -> Result<()> {
     let connections = Arc::new(Semaphore::new(16));
     let workers = Arc::new(Semaphore::new(2));
     loop {
@@ -23,8 +40,14 @@ pub(super) async fn serve(listener: TcpListener, ledger: Arc<ConfidentialLedger>
         let workers = Arc::clone(&workers);
         tokio::spawn(async move {
             let _permit = permit;
-            let service =
-                service_fn(move |req| handle(req, Arc::clone(&ledger), Arc::clone(&workers)));
+            let service = service_fn(move |req| {
+                handle(
+                    req,
+                    Arc::clone(&ledger),
+                    Arc::clone(&workers),
+                    receipts_only,
+                )
+            });
             let connection = http1::Builder::new()
                 .keep_alive(false)
                 .serve_connection(TokioIo::new(stream), service);
@@ -36,6 +59,7 @@ async fn handle(
     req: Request<Incoming>,
     ledger: Arc<ConfidentialLedger>,
     workers: Arc<Semaphore>,
+    receipts_only: bool,
 ) -> std::result::Result<Response<Full<Bytes>>, Infallible> {
     let error = |message| JsonRpcResponse::error(Value::Null, -32600, message);
     // The endpoint accepts local wallet clients. Check Host as well as the
@@ -70,7 +94,7 @@ async fn handle(
                     let id = r.id.clone();
                     tokio::task::spawn_blocking(move || {
                         let _permit = permit;
-                        match dispatch(r, &ledger) {
+                        match dispatch(r, &ledger, receipts_only) {
                             Ok(result) => JsonRpcResponse::success(id.clone(), result),
                             Err(e) => JsonRpcResponse::error(id, -32000, &e.to_string()),
                         }
@@ -92,7 +116,16 @@ async fn handle(
         )))
         .expect("static response headers"))
 }
-fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
+fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger, receipts_only: bool) -> Result<Value> {
+    if receipts_only {
+        ensure!(
+            matches!(
+                request.method.as_str(),
+                "wallet_getDecisionProof" | "wallet_getDecisionPage"
+            ),
+            "receipt archive only serves decision proofs"
+        );
+    }
     match request.method.as_str() {
         "tx_submit" | "sendRawTransaction" => {
             let s = request
@@ -128,6 +161,34 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
                     None => json!({"status":"parentChanged"}),
                 },
             )
+        }
+        "wallet_getDecisionProof" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Query {
+                committee: String,
+                parent: String,
+                parent_height: u64,
+            }
+            let q: Query = serde_json::from_value(request.params)?;
+            check_committee(l, Some(&q.committee))?;
+            let mut parent = [0; 32];
+            hex::decode_to_slice(q.parent, &mut parent)?;
+            Ok(serde_json::to_value(
+                l.wallet_decision_proof(parent, q.parent_height)?,
+            )?)
+        }
+        "wallet_getDecisionPage" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Page {
+                committee: String,
+                height: u64,
+                offset: usize,
+            }
+            let q: Page = serde_json::from_value(request.params)?;
+            check_committee(l, Some(&q.committee))?;
+            Ok(Value::String(l.wallet_decision_page(q.height, q.offset)?))
         }
         "wallet_getInclusion" => {
             #[derive(Deserialize)]

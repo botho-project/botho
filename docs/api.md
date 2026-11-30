@@ -844,3 +844,16 @@ committed block body and transaction index and returns `confirmed` or
 `expired` with the parent, height and block hash. A missing certificate or
 inconsistent index returns an error. After expiry, a wallet can construct a
 fresh payment for review.
+
+A wallet can independently verify this decision through two public reads.
+`wallet_getDecisionProof` accepts `committee`, `parent`, and `parentHeight`.
+Its `pending` status leaves the payment unresolved. A `finalized` result
+supplies the child header, hex-encoded quorum certificate, native body root
+and confidential batch length in bytes. `wallet_getDecisionPage` takes
+`committee`, `height` and a byte `offset` aligned to 32 KiB. It returns
+the hex-encoded bytes at that offset, up to 32 KiB. Clients authenticate
+the complete batch using the signed header before deciding inclusion or
+expiry. Both reads omit the wallet's transaction ID.
+
+An archive operator can serve these two methods from a certified ledger
+with `botho-ct1-ledger --network mainnet --ledger PATH serve-receipts --listen 127.0.0.1:17110`.

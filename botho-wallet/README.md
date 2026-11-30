@@ -91,6 +91,18 @@ botho-wallet --wallet payer.wallet ct1-send "$recipient" 1.250000000001 \
   --rpc 127.0.0.1:17110
 ```
 
+To verify settlement locally, obtain the committee file independently and pass
+`--committee committee.json` to `ct1-send`. The wallet checks that the funding
+context names that committee before signing. For a terminal decision it verifies
+the quorum signatures on the child of the reviewed parent, downloads the complete
+confidential batch and checks its commitment before looking up the payment.
+Funding discovery still relies on the configured validator. After an interruption,
+use the same committee file with a validator or receipt archive.
+
+```sh
+botho-wallet --wallet payer.wallet ct1-status --rpc 127.0.0.1:17110 --committee committee.json
+```
+
 For a remote validator, pass the HTTPS URL of an operator you trust to
 serve the complete ledger and report its certified blocks accurately.
 The wallet checks the server name and certificate chain. By default it

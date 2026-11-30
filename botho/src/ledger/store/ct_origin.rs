@@ -12,7 +12,10 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 mod settlement;
-pub use settlement::{CandidateBlock, ConfidentialLedger, SettledPayment};
+pub use settlement::{
+    CandidateBlock, ConfidentialLedger, DecisionProof, SettledPayment, VerifiedDecisionBlock,
+    WalletCommittee, DECISION_PAGE_BYTES,
+};
 #[derive(Serialize)]
 pub struct DomesticTransfer {
     pub parent_height: u64,
@@ -53,7 +56,8 @@ fn authenticate_body(
     contexts: Database<Bytes, Bytes>,
     meta: Database<Bytes, Bytes>,
     block: &Block,
-) -> Result<()> {
+) -> Result<Option<[u8; 32]>> {
+    let mut native_root = None;
     let extension = settlement::stored_commitment(txn, meta, block)?;
     stored_records_with_root(
         block,
@@ -64,9 +68,12 @@ fn authenticate_body(
                 .ok_or_else(|| LedgerError::InconsistentRecord("missing payout context".into()))?;
             StoredContext::decode(raw)
         },
-        |root| extension.map_or(root, |ct| settlement::combined_root(root, ct)),
+        |root| {
+            native_root = Some(root);
+            extension.map_or(root, |ct| settlement::combined_root(root, ct))
+        },
     )?;
-    Ok(())
+    Ok(native_root)
 }
 
 fn epoch_total(

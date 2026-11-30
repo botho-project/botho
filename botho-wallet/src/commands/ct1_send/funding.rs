@@ -248,9 +248,12 @@ pub(super) fn scan_indices(extra: &[u64]) -> Vec<u64> {
 }
 
 pub(super) fn network_magic(network: bth_address_codec::Network) -> u32 {
-    let chain = match network {
+    u32::from_le_bytes(chain_network(network).magic_bytes())
+}
+
+pub(super) fn chain_network(network: bth_address_codec::Network) -> bth_transaction_types::Network {
+    match network {
         bth_address_codec::Network::Mainnet => bth_transaction_types::Network::Mainnet,
         bth_address_codec::Network::Testnet => bth_transaction_types::Network::Testnet,
-    };
-    u32::from_le_bytes(chain.magic_bytes())
+    }
 }
