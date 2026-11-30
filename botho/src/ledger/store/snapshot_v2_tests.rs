@@ -765,11 +765,24 @@ fn recent_activity_matches_committed_bodies_and_respects_snapshot_base() {
     let expected: Vec<_> = (1..=3)
         .map(|height| {
             let block = src.get_block(height).unwrap();
-            (block.header.timestamp, block.transactions.len())
+            (
+                height,
+                block.hash(),
+                block.header.timestamp,
+                block.transactions.len(),
+            )
         })
         .collect();
-    assert_eq!(src.recent_block_activity(512).unwrap(), expected);
-    assert_eq!(src.recent_block_activity(2).unwrap(), expected[1..]);
+    let activity = |store: &Ledger, limit| {
+        store
+            .recent_block_activity(limit)
+            .unwrap()
+            .into_iter()
+            .map(|(header, count)| (header.height, header.hash(), header.timestamp, count))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(activity(&src, 512), expected);
+    assert_eq!(activity(&src, 2), expected[1..]);
     assert!(src.recent_block_activity(0).unwrap().is_empty());
 
     let restored_dir = TempDir::new().unwrap();
@@ -778,7 +791,7 @@ fn recent_activity_matches_committed_bodies_and_respects_snapshot_base() {
     restored
         .load_from_snapshot(&src.create_snapshot().unwrap(), None)
         .unwrap();
-    assert_eq!(restored.recent_block_activity(512).unwrap(), expected[2..]);
+    assert_eq!(activity(&restored, 512), expected[2..]);
 }
 
 /// Re-commit `snapshot` with edited chain state / contents (a consistent

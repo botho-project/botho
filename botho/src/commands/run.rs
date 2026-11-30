@@ -67,15 +67,24 @@ fn record_committed_activity(
     node: &Node,
     consensus: &mut ConsensusService,
     config: &ConsensusConfig,
-    timestamp: u64,
+    header: &crate::block::BlockHeader,
     transfers: usize,
 ) {
-    consensus.record_block(timestamp, transfers);
-    node.update_dynamic_fee_after_block(
-        transfers,
-        config.max_txs_per_slot,
-        config.is_at_min_block_time(consensus.current_slot_duration()),
-    );
+    consensus.record_block(header.timestamp, transfers);
+    let duration = consensus.current_slot_duration();
+    let context = crate::mempool::FeeRateContext {
+        height: header.height,
+        block_hash: header.hash(),
+        slot_seconds: duration.as_secs(),
+    };
+    if let Ok(mut pool) = node.shared_mempool().write() {
+        pool.record_committed_fee(
+            context,
+            transfers,
+            config.max_txs_per_slot,
+            config.is_at_min_block_time(duration),
+        );
+    }
 }
 
 /// Timeout for initial peer discovery (seconds)
@@ -1252,14 +1261,8 @@ async fn run_async_with_shutdown(
         .map_err(|_| anyhow::anyhow!("Ledger lock poisoned"))?
         .recent_block_activity(512)
         .context("restore recent block activity")?;
-    for (timestamp, transfers) in activity {
-        record_committed_activity(
-            &node,
-            &mut consensus,
-            &consensus_config,
-            timestamp,
-            transfers,
-        );
+    for (header, transfers) in activity {
+        record_committed_activity(&node, &mut consensus, &consensus_config, &header, transfers);
     }
     *scp_slot_status
         .write()
@@ -2209,7 +2212,7 @@ async fn run_async_with_shutdown(
                         node.after_block_commit(block, *difficulty);
                         count_won_block(&minter_health, block);
                         let transfers = block.transactions.len();
-                        record_committed_activity(&node, &mut consensus, &consensus_config, block.header.timestamp, transfers);
+                        record_committed_activity(&node, &mut consensus, &consensus_config, &block.header, transfers);
                         if let ApplyOrigin::Gossip { received_at } = &origin {
                             metrics_updater.observe_block_processing(received_at.elapsed().as_secs_f64());
                             metrics_updater.inc_blocks_processed();

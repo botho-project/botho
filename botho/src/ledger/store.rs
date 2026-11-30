@@ -1061,13 +1061,13 @@ impl Ledger {
         bincode::deserialize(bytes).map_err(|e| LedgerError::Serialization(e.to_string()))
     }
 
-    /// Recent committed (timestamp, transfer count) samples, oldest first.
+    /// Recent committed headers and transfer counts, oldest first.
     /// Genesis never enters the live activity window. A snapshot supplies its
     /// base block and later blocks, even when earlier bodies are unavailable.
     pub(crate) fn recent_block_activity(
         &self,
         limit: usize,
-    ) -> Result<Vec<(u64, usize)>, LedgerError> {
+    ) -> Result<Vec<(crate::block::BlockHeader, usize)>, LedgerError> {
         let txn = self
             .env
             .read_txn()
@@ -1099,7 +1099,7 @@ impl Ledger {
                 )));
             }
             let count = count as usize;
-            samples.push((header.timestamp, count));
+            samples.push((header, count));
         }
         samples.reverse();
         Ok(samples)
