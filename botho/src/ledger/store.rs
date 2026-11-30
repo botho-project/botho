@@ -975,6 +975,16 @@ impl Ledger {
         self.chain_state_in(&rtxn)
     }
 
+    /// Identity of the most recent LMDB commit. Callers combining existing
+    /// short reads can check this before and after to detect any intervening
+    /// write, including one which leaves the tip hash unchanged.
+    pub(crate) fn read_revision(&self) -> Result<usize, LedgerError> {
+        self.env
+            .read_txn()
+            .map(|txn| txn.id())
+            .map_err(|e| LedgerError::Database(format!("Failed to read ledger revision: {e}")))
+    }
+
     /// [`Ledger::get_chain_state`] inside an existing read transaction, so a
     /// caller (the V2 snapshot export, #1646) can read the chain state and the
     /// tables it describes from one consistent LMDB snapshot.
@@ -3159,6 +3169,18 @@ mod tests {
             bth_transaction_types::ClusterId(cluster_id),
             TAG_WEIGHT_SCALE,
         )])
+    }
+
+    #[test]
+    fn ledger_revision_tracks_fee_data_even_when_tip_stays_put() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Ledger::open(dir.path()).unwrap();
+        let tip = ledger.get_chain_state().unwrap();
+        let before = ledger.read_revision().unwrap();
+        ledger.set_cluster_wealth_for_test(1, 1000).unwrap();
+        assert_ne!(ledger.read_revision().unwrap(), before);
+        let after = ledger.get_chain_state().unwrap();
+        assert_eq!((after.height, after.tip_hash), (tip.height, tip.tip_hash));
     }
 
     /// Cold-start (issue #583): a fresh-genesis chain has no age-eligible
