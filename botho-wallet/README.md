@@ -19,6 +19,9 @@ responding node's queue. An unknown result means that node has no record of
 the hash. Confirm receipt with the recipient before making another payment.
 If the fee changes while the approval prompt is open and the approved amount
 falls below the current wallet fee, `send` stops so you can review a new quote.
+Use `--max-fee <BTH>` to set the most you will pay for this transaction. The
+wallet checks the signed fee before submission, including with `--yes`. A fee
+exactly at the limit is allowed.
 
 A build without the `pq` feature can export a recovery phrase and display
 its classical key fingerprint. Protocol 6 and later require the default
@@ -120,7 +123,9 @@ when binding the proof to the current parent. Automatic discovery requires
 complete block history on the selected validator.
 
 The CLI checks the network genesis, prepares the recipient and change outputs,
-then displays the parent, exact amount, fee and change. A parent change during
+then displays the parent, exact amount, fee and change. An optional
+`--max-fee <BTH>` applies to the initial payment and every repriced attempt.
+An over-limit attempt stops before approval or submission. A parent change during
 review discards the old approval. The wallet requires a fresh confirmation
 before submitting the new proof. After acceptance it waits for the certified
 block. If that block excludes the proof, the wallet requests a new approval.

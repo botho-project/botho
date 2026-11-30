@@ -29,6 +29,8 @@ pub struct Args {
     address: String,
     /// Exact amount in BTH
     amount: String,
+    #[command(flatten)]
+    fee_limit: super::send::FeeLimit,
     /// Trusted CT1 validator: a loopback socket address or an HTTPS endpoint
     #[arg(long)]
     rpc: String,
@@ -261,6 +263,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             println!("The chain advanced during signing. Repricing the payment.");
             continue;
         }
+        args.fee_limit.check(fee)?;
         println!("Parent: {} ({})", hex::encode(parent), anchor.height);
         println!("Recipient: {}", args.address);
         println!("Amount: {}", format_amount(amount));

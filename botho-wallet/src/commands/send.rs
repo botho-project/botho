@@ -20,6 +20,28 @@ use super::{
     decrypt_wallet_with_rate_limiting, print_error, print_success, print_warning, prompt_confirm,
 };
 
+/// Optional sender-selected ceiling on the signed network fee.
+#[derive(clap::Args)]
+pub struct FeeLimit {
+    /// Maximum fee for this payment in BTH, inclusive
+    #[arg(long, value_name = "BTH", value_parser = parse_amount)]
+    max_fee: Option<u64>,
+}
+
+impl FeeLimit {
+    pub(super) fn check(&self, actual_fee: u64) -> Result<()> {
+        if let Some(max_fee) = self.max_fee {
+            anyhow::ensure!(
+                actual_fee <= max_fee,
+                "Payment fee {} exceeds --max-fee {}",
+                format_amount(actual_fee),
+                format_amount(max_fee)
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Run the send command
 pub async fn run(
     wallet_path: &Path,
@@ -27,6 +49,7 @@ pub async fn run(
     amount: impl ToString,
     skip_confirm: bool,
     quantum_private: bool,
+    fee_limit: FeeLimit,
 ) -> Result<()> {
     // Handle deprecated quantum-private flag (per ADR-0001)
     if quantum_private {
@@ -41,7 +64,7 @@ pub async fn run(
 
     // Standard transaction flow with CLSAG ring signatures
     let picocredits = parse_amount(&amount.to_string())?;
-    run_classical(wallet_path, address, picocredits, skip_confirm).await
+    run_classical(wallet_path, address, picocredits, skip_confirm, fee_limit).await
 }
 
 /// Run a classical (non-PQ) transaction
@@ -50,6 +73,7 @@ async fn run_classical(
     address: &str,
     amount_picocredits: u64,
     skip_confirm: bool,
+    fee_limit: FeeLimit,
 ) -> Result<()> {
     // Check wallet exists
     if !EncryptedWallet::exists(wallet_path) {
@@ -195,6 +219,7 @@ async fn run_classical(
         .build_priced_transfer(&mut rpc, &recipient, amount_picocredits, fee)
         .await?;
     let actual_fee = transfer_result.transaction.fee;
+    fee_limit.check(actual_fee)?;
     let spent: u64 = transfer_result
         .selected_inputs
         .iter()
@@ -418,5 +443,35 @@ mod address_tests {
             )
             .is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod fee_limit_tests {
+    use super::FeeLimit;
+    use crate::{Cli, Commands};
+    use clap::Parser;
+
+    fn from_cli(args: &[&str]) -> Result<FeeLimit, clap::Error> {
+        let cli = Cli::try_parse_from(
+            ["botho-wallet", "send", "recipient", "1", "--yes"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )?;
+        let Commands::Send { fee_limit, .. } = cli.command else {
+            unreachable!()
+        };
+        Ok(fee_limit)
+    }
+
+    #[test]
+    fn exact_fee_limit_applies_at_picocredit_precision() {
+        let limit = from_cli(&["--max-fee", "0.568719476736"]).unwrap();
+        assert!(limit.check(568_719_476_736).is_ok());
+        assert!(limit.check(568_719_476_737).is_err());
+        assert!(from_cli(&["--max-fee", "0"]).unwrap().check(1).is_err());
+        assert!(from_cli(&[]).unwrap().check(u64::MAX).is_ok());
+        assert!(from_cli(&["--max-fee", "0.0000000000001"]).is_err());
+        assert!(from_cli(&["--max-fee", "18446744.073709551616"]).is_err());
     }
 }

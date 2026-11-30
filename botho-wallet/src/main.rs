@@ -72,6 +72,9 @@ enum Commands {
         /// Amount to send in BTH
         amount: String,
 
+        #[command(flatten)]
+        fee_limit: commands::send::FeeLimit,
+
         /// Skip confirmation prompt
         #[arg(long)]
         yes: bool,
@@ -177,7 +180,18 @@ async fn main() -> Result<()> {
             amount,
             yes,
             quantum_private,
-        } => commands::send::run(&wallet_path, &address, amount, yes, quantum_private).await,
+            fee_limit,
+        } => {
+            commands::send::run(
+                &wallet_path,
+                &address,
+                amount,
+                yes,
+                quantum_private,
+                fee_limit,
+            )
+            .await
+        }
         Commands::Status { tx_hash } => commands::status::run(&wallet_path, &tx_hash).await,
         Commands::Sync { full } => commands::sync::run(&wallet_path, full).await,
         Commands::History { limit } => commands::history::run(&wallet_path, limit).await,
