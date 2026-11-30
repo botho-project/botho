@@ -1,4 +1,3 @@
-pub mod backup;
 // Inactive durable infrastructure and local validation; all open constructors
 // remain test-only. No network or ordinary Ledger rule selection.
 #[allow(dead_code)]
@@ -10,6 +9,7 @@ mod experimental;
 mod lottery_v2;
 mod snapshot;
 mod store;
+pub use store::backup;
 // TEST/DRT ONLY (#1706, #1707): the V2 drawing over an in-memory
 // DerivationReads double, for the Lean differential tests in formal-drt/.
 // Gated like the ledger fixture API; never in a node build.

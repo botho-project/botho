@@ -207,7 +207,7 @@ Select the archive's key and version ID from `Archives`. A later delete marker c
 
 ### Test backup integrity
 
-On a separate host, configure the same bucket, prefix and network. The following command downloads the most recent ledger archive, checks its stored SHA-256 when present, extracts the data file and uses Botho to read the schema, tables, genesis and tip. Verification works without the original seed directory. Each new backup runs the same verification after upload.
+On a separate host, configure the same bucket, prefix and network. The following command downloads the most recent ledger archive, checks its stored SHA-256 when present, extracts the data file and uses Botho to read the schema, tables, genesis, tip and the same monetary and emission-controller state required by node startup. Verification works without the original seed directory. A live backup verifies the copied LMDB transaction before publishing its local data file, then repeats the check on the download. To verify application history, reopen the restored node and compare the expected payment receipts and supply against the independent checkpoint.
 
 ```bash
 sudo bash -c 'set -a; . /etc/botho/backup.env; exec /opt/botho/infra/backup/backup-ledger.sh --verify-only'

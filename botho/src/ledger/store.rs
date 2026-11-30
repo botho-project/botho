@@ -49,6 +49,7 @@ mod v2_activation_tests;
 #[path = "store/v2_tests.rs"]
 mod v2_tests;
 
+pub mod backup;
 pub(super) mod snapshot_v2;
 pub(super) mod v2;
 pub(super) mod validation;

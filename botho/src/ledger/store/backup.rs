@@ -1,6 +1,9 @@
 //! Physical backups of an existing node ledger, using the node's LMDB build.
-use super::store::v2::{classify, StoreSchema, CONTEXTS_TABLE, V1_TABLES};
-use crate::block::Block;
+use super::{
+    v2::{classify, StoreSchema, CONTEXTS_TABLE, V1_TABLES},
+    Ledger,
+};
+use crate::{block::Block, ledger::lottery_v2::DerivationReads};
 use anyhow::{ensure, Context, Result};
 use bth_transaction_types::constants::Network;
 use heed::{types::Bytes, CompactionOption, Database, Env, EnvFlags, EnvOpenOptions};
@@ -30,39 +33,41 @@ fn check(env: &Env, path: &Path, network: Network) -> Result<(u64, [u8; 32])> {
         "uninitialized ledger"
     );
     let table = |name: &str| -> Result<Database<Bytes, Bytes>> {
-        env.open_database(&txn, Some(name))?
-            .with_context(|| format!("missing ledger table {name}"))
+        let db: Database<Bytes, Bytes> = env
+            .open_database(&txn, Some(name))?
+            .with_context(|| format!("missing ledger table {name}"))?;
+        db.stat(&txn)?;
+        Ok(db)
     };
-    for name in V1_TABLES.iter().copied().chain([CONTEXTS_TABLE]) {
-        table(name)?.stat(&txn)?;
-    }
-    let meta = table("meta")?;
-    let blocks = table("blocks")?;
-    let height = u64::from_le_bytes(
-        meta.get(&txn, b"height")?
-            .context("missing height")?
-            .try_into()?,
-    );
-    let tip_hash: [u8; 32] = meta
-        .get(&txn, b"tip_hash")?
-        .context("missing tip hash")?
-        .try_into()?;
-    let block_at = |key: u64| -> Result<Block> {
-        let bytes = blocks
-            .get(&txn, &key.to_le_bytes())?
-            .with_context(|| format!("missing block {key}"))?;
-        Ok(bincode::deserialize(bytes)?)
+    // Open only existing databases. The normal node constructor can initialize
+    // a new store, which would change the evidence being inspected.
+    let ledger = Ledger {
+        env: env.clone(),
+        network,
+        blocks_db: table("blocks")?.remap_types(),
+        meta_db: table("meta")?,
+        utxo_db: table("utxos")?,
+        address_index_db: table("address_index")?,
+        key_images_db: table("key_images")?,
+        tx_index_db: table("tx_index")?,
+        cluster_wealth_db: table("cluster_wealth")?,
+        bridge_import_clusters_db: table("bridge_import_clusters")?,
+        contexts_db: table(CONTEXTS_TABLE)?,
+        map_full: Default::default(),
     };
+    let genesis = ledger.production_view(&txn).genesis_hash()?;
     ensure!(
-        block_at(0)?.hash() == Block::genesis_for_network(network).hash(),
+        genesis == Block::genesis_for_network(network).hash(),
         "wrong network genesis"
     );
-    let tip = block_at(height)?;
+    // Use the same monetary, emission controller and tip checks as node
+    // recovery, all at the revision whose genesis was verified above.
+    let state = ledger.chain_state_in(&txn)?;
     ensure!(
-        tip.header.height == height && tip.hash() == tip_hash,
-        "tip disagrees with ledger metadata"
+        state.height != 0 || state.tip_hash == genesis,
+        "genesis tip disagrees with ledger metadata"
     );
-    Ok((height, tip_hash))
+    Ok((state.height, state.tip_hash))
 }
 
 /// Read the committed chain identity without initializing or repairing any
@@ -80,9 +85,16 @@ pub fn copy(source: &Path, output: &Path, network: Network) -> Result<()> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    let staging = tempfile::tempdir_in(parent)?;
+    let mut file = tempfile::Builder::new()
+        .prefix("data.mdb")
+        .rand_bytes(0)
+        .tempfile_in(staging.path())?;
     env.copy_to_file(file.as_file_mut(), CompactionOption::Enabled)?;
     file.as_file().sync_all()?;
+    // The live writer can advance between our source check and LMDB's
+    // copy transaction. Verify the actual captured revision before publication.
+    verify(staging.path(), network)?;
     file.persist_noclobber(output)
         .with_context(|| format!("publish {}", output.display()))?;
     Ok(())

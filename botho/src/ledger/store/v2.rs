@@ -84,7 +84,8 @@ pub(in crate::ledger) fn pre_protocol_8_refusal(path: &Path) -> LedgerError {
 }
 
 /// Classify existing tables in a single transaction. Node startup calls this
-/// under the writer lock before creating tables. Recovery uses a read transaction.
+/// under the writer lock before creating tables. Recovery uses a read
+/// transaction.
 pub(in crate::ledger) fn classify(
     env: &Env,
     txn: &RoTxn<'_>,
