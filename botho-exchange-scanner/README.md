@@ -11,8 +11,9 @@ TOML. A hybrid scanner also checks the network encoded in its account address.
 Older hybrid configurations use that address when the network setting is absent.
 A classical scanner defaults to mainnet. For local testnet nodes, also set
 `rpc_endpoints = ["http://127.0.0.1:17101"]`. Each batch checks the node's
-network name and block-zero hash before requesting outputs. The scanner tries
-the configured endpoints in order and records the genesis hash in its checkpoint.
+network name and block-zero hash before requesting outputs. The scanner records the genesis hash in its checkpoint. It tries endpoints in
+configuration order until one has enough confirmations for the next block. When
+every verified endpoint is still confirming that block, the scanner waits.
 
 Each checkpoint records the account, inclusive customer subaddress range and receipt
 stream before the first delivery. Use a separate state file for each network and

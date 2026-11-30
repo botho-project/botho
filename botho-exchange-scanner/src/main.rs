@@ -257,7 +257,15 @@ async fn scan_batch(
     network: Network,
     from_height: &mut Option<u64>,
 ) -> Result<u64> {
-    let (endpoint, tip) = verified_endpoint(client, &config.rpc_endpoints, network).await?;
+    let next_height = from_height.unwrap_or_else(|| sync_state.next_scan_height());
+    let (endpoint, tip) = verified_endpoint(
+        client,
+        &config.rpc_endpoints,
+        network,
+        next_height,
+        config.min_confirmations,
+    )
+    .await?;
     if sync_state.genesis_hash.is_none() || sync_state.scan_scope.is_none() {
         // Persist identity before the first webhook can be delivered, even if
         // the process exits before checkpointing that delivery.
@@ -291,18 +299,31 @@ async fn verified_endpoint<'a>(
     client: &reqwest::Client,
     endpoints: &'a [String],
     network: Network,
+    next_height: u64,
+    min_confirmations: u64,
 ) -> Result<(&'a str, u64)> {
+    let mut idle = None;
     let mut last_error = anyhow::anyhow!("No scanner RPC endpoints configured");
     for endpoint in endpoints {
         match verified_chain_height(client, endpoint, network).await {
-            Ok(height) => return Ok((endpoint, height)),
+            Ok(height) => {
+                if botho_exchange_scanner::sync::confirmed_tip(height, min_confirmations)
+                    .is_some_and(|confirmed| confirmed >= next_height)
+                {
+                    return Ok((endpoint, height));
+                }
+                // If every verified endpoint is waiting for confirmations, the
+                // batch is idle. Preserve the operator's configured order.
+                idle.get_or_insert((endpoint.as_str(), height));
+            }
             Err(error) => {
                 tracing::warn!("Skipping scanner RPC endpoint: {error}");
                 last_error = error;
             }
         }
     }
-    Err(last_error).context("No scanner RPC endpoint passed chain verification")
+    idle.ok_or(last_error)
+        .context("No scanner RPC endpoint passed chain verification")
 }
 
 async fn verified_chain_height(
@@ -477,6 +498,59 @@ mod tests {
         (format!("http://{address}/rpc"), task)
     }
 
+    async fn mainnet_tip(height: u64) -> (String, tokio::task::JoinHandle<()>) {
+        let network = Network::Mainnet;
+        endpoint(vec![
+            (
+                "node_getStatus",
+                json!({"network": network.chain_id(), "chainHeight": height}),
+            ),
+            (
+                "getBlockByHeight",
+                json!({"height": 0, "hash": network.genesis_hash()}),
+            ),
+        ])
+        .await
+    }
+
+    #[tokio::test]
+    async fn scanner_prefers_first_node_with_a_confirmed_next_block() {
+        let (behind, first) = mainnet_tip(440).await;
+        let (ready, second) = mainnet_tip(441).await;
+        let endpoints = [behind, ready];
+        let (url, tip) = verified_endpoint(
+            &reqwest::Client::new(),
+            &endpoints,
+            Network::Mainnet,
+            440,
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!((url, tip), (endpoints[1].as_str(), 441));
+        first.await.unwrap();
+        second.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scanner_waits_when_all_verified_nodes_are_still_confirming() {
+        let (preferred, first) = mainnet_tip(439).await;
+        let (other, second) = mainnet_tip(440).await;
+        let endpoints = [preferred, other];
+        let (url, tip) = verified_endpoint(
+            &reqwest::Client::new(),
+            &endpoints,
+            Network::Mainnet,
+            440,
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!((url, tip), (endpoints[0].as_str(), 439));
+        first.await.unwrap();
+        second.await.unwrap();
+    }
+
     #[tokio::test]
     async fn scanner_skips_wrong_genesis_before_selecting_a_tip() {
         let network = Network::Mainnet;
@@ -499,9 +573,10 @@ mod tests {
         .await;
         let endpoints = [bad, good];
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            let (url, height) = verified_endpoint(&reqwest::Client::new(), &endpoints, network)
-                .await
-                .unwrap();
+            let (url, height) =
+                verified_endpoint(&reqwest::Client::new(), &endpoints, network, 10, 2)
+                    .await
+                    .unwrap();
             assert_eq!((url, height), (endpoints[1].as_str(), 12));
             bad_requests.await.unwrap();
             good_requests.await.unwrap();
