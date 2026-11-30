@@ -547,9 +547,21 @@ impl ConfidentialLedger {
         anchor: Hash,
         checkpoint: Option<(&Hash, Option<Hash>, &[u8])>,
     ) -> Result<()> {
+        let mut w = self.inner.env.write_txn()?;
+        self.enroll_in(&mut w, committee, height, anchor, checkpoint)?;
+        w.commit()?;
+        Ok(())
+    }
+    fn enroll_in(
+        &self,
+        w: &mut heed::RwTxn<'_>,
+        committee: Hash,
+        height: u64,
+        anchor: Hash,
+        checkpoint: Option<(&Hash, Option<Hash>, &[u8])>,
+    ) -> Result<()> {
         let l = &self.inner;
-        let mut w = l.env.write_txn()?;
-        let schema = l.meta_db.get(&w, v2::SCHEMA_KEY)?;
+        let schema = l.meta_db.get(w, v2::SCHEMA_KEY)?;
         // The old schema stored the only record of the last vote beside the
         // key. Without that record an unfinished ballot cannot be excluded.
         ensure!(
@@ -558,22 +570,21 @@ impl ConfidentialLedger {
         );
         if schema == Some(CERTIFIED_SCHEMA) || schema == Some(OLD_CERTIFIED_SCHEMA) {
             ensure!(
-                l.meta_db.get(&w, COMMITTEE)? == Some(committee.as_slice()),
+                l.meta_db.get(w, COMMITTEE)? == Some(committee.as_slice()),
                 "different validator committee"
             );
         } else {
-            let state = l.chain_state_in(&w)?;
+            let state = l.chain_state_in(w)?;
             ensure!(
                 state.height == height && state.tip_hash == anchor,
                 "committee starting checkpoint differs from local tip"
             );
-            l.meta_db.put(&mut w, COMMITTEE, &committee)?;
+            l.meta_db.put(w, COMMITTEE, &committee)?;
         }
-        l.meta_db.put(&mut w, v2::SCHEMA_KEY, CERTIFIED_SCHEMA)?;
+        l.meta_db.put(w, v2::SCHEMA_KEY, CERTIFIED_SCHEMA)?;
         if let Some((key, expected, raw)) = checkpoint {
-            self.put_checkpoint(&mut w, key, expected, raw)?;
+            self.put_checkpoint(w, key, expected, raw)?;
         }
-        w.commit()?;
         Ok(())
     }
     /// Persist a proposal only after the full writer accepts it in an aborted
@@ -674,7 +685,7 @@ impl ConfidentialLedger {
         meta.put(txn, &key, bytes)?;
         Ok(())
     }
-    /// The static committee is bound to this ledger when its signer opens it.
+    /// Read the static committee bound to this ledger at enrollment.
     pub(crate) fn wallet_committee(&self) -> Result<Hash> {
         let ledger = &self.inner;
         let read = ledger.env.read_txn()?;
@@ -696,8 +707,21 @@ impl ConfidentialLedger {
         candidate: &CandidateBlock,
         cert: &crate::consensus::ct::VerifiedCertificate,
     ) -> Result<Hash> {
+        self.apply_certified_from(candidate, cert, None)
+    }
+    /// Bind a replica at its trusted starting checkpoint in the same write as
+    /// its first certified block. A rejected body leaves the checkpoint intact.
+    pub(crate) fn apply_certified_from(
+        &self,
+        candidate: &CandidateBlock,
+        cert: &crate::consensus::ct::VerifiedCertificate,
+        anchor: Option<(u64, Hash)>,
+    ) -> Result<Hash> {
         let l = &self.inner;
         let mut w = l.env.write_txn()?;
+        if let Some((height, hash)) = anchor {
+            self.enroll_in(&mut w, cert.committee(), height, hash, None)?;
+        }
         ensure!(
             l.meta_db.get(&w, v2::SCHEMA_KEY)? == Some(CERTIFIED_SCHEMA)
                 && l.meta_db.get(&w, COMMITTEE)? == Some(cert.committee().as_slice()),

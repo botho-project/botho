@@ -2,7 +2,8 @@
 //! pin their destination hash and validate the chain through the native writer.
 use super::{load_or_create_keypair, SyncRateLimiter};
 use crate::{
-    block::BlockHeader,
+    block::{Block, BlockHeader},
+    consensus::ct::{Committee, VerifiedCertificate},
     ledger::{CandidateBlock, ConfidentialLedger},
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -81,6 +82,15 @@ fn archive_reply(ledger: &ConfidentialLedger, request: Request) -> Result<Vec<u8
             bail!("validator protocol required")
         }
         Request::Block { height, hash } => ledger.candidate_block(height, hash)?.encode(),
+        Request::Certificate { height, hash } => {
+            ensure!(
+                ledger.block(height)?.hash() == hash,
+                "archive checkpoint differs"
+            );
+            ledger
+                .certificate(height)?
+                .context("no quorum certificate at height")
+        }
         Request::Headers {
             height,
             hash,
@@ -299,12 +309,30 @@ fn verified_headers(
     Ok(result)
 }
 
+fn stored_certificate(
+    ledger: &ConfidentialLedger,
+    committee: &Committee,
+    block: &Block,
+) -> Result<VerifiedCertificate> {
+    let raw = ledger
+        .certificate(block.height())?
+        .context("no quorum certificate at height")?;
+    let cert = committee.verify_certificate(&raw, block.height(), block.header.prev_block_hash)?;
+    ensure!(
+        cert.block() == block.hash(),
+        "certified block differs from ledger"
+    );
+    Ok(cert)
+}
+
 #[derive(Serialize)]
 pub struct CatchUp {
     pub from: u64,
     pub height: u64,
     pub tip: String,
     pub applied: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub committee: Option<String>,
 }
 
 /// Authenticate the target ancestry before writing. Keep only 32 bytes per
@@ -316,17 +344,57 @@ pub async fn catch_up(
     height: u64,
     tip: Hash,
 ) -> Result<CatchUp> {
+    catch_up_with_committee(ledger, network, addresses, height, tip, None).await
+}
+
+/// Require a quorum certificate for each block when a committee file is
+/// supplied.
+pub async fn catch_up_with_committee(
+    ledger: &ConfidentialLedger,
+    network: Network,
+    addresses: Vec<Multiaddr>,
+    height: u64,
+    tip: Hash,
+    committee_file: Option<&Path>,
+) -> Result<CatchUp> {
+    let committee = committee_file
+        .map(|p| Committee::load(p, network))
+        .transpose()?;
+    let committee_id = committee.as_ref().map(|c| hex::encode(c.digest));
     let state = ledger.state()?;
+    if let Some(c) = &committee {
+        ensure!(
+            height >= c.anchor_height
+                && state.height >= c.anchor_height
+                && ledger.block(c.anchor_height)?.hash() == c.anchor,
+            "committee anchor differs from requested history"
+        );
+        if state.height > c.anchor_height {
+            ensure!(
+                ledger.wallet_committee()? == c.digest,
+                "different validator committee"
+            );
+            stored_certificate(ledger, c, &ledger.block(state.height)?)?;
+        }
+    }
     if height <= state.height {
         ensure!(
             ledger.block(height)?.hash() == tip,
             "checkpoint differs from local history"
         );
+        if let Some(c) = &committee {
+            if state.height == c.anchor_height {
+                ledger.enroll(c.digest, c.anchor_height, c.anchor, None)?;
+            } else if height > c.anchor_height && height != state.height {
+                stored_certificate(ledger, c, &ledger.block(height)?)?;
+            }
+        }
         return Ok(CatchUp {
             from: state.height,
             height,
             tip: hex::encode(tip),
             applied: 0,
+            committee: committee_id,
         });
     }
     let span = height - state.height;
@@ -362,11 +430,29 @@ pub async fn catch_up(
         "target checkpoint does not descend from local tip"
     );
     let mut applied = 0;
+    let mut parent = state.tip_hash;
     for step in 0..span {
         let h = state.height + step + 1;
         hashes.seek(SeekFrom::Start((span - 1 - step) * 32))?;
         let mut hash = [0; 32];
         hashes.read_exact(&mut hash)?;
+        let certificate = if let Some(c) = &committee {
+            Some((
+                c,
+                peers
+                    .verified(Request::Certificate { height: h, hash }, |raw| {
+                        let cert = c.verify_certificate(raw, h, parent)?;
+                        ensure!(
+                            cert.block() == hash,
+                            "certificate differs from pinned header"
+                        );
+                        Ok(cert)
+                    })
+                    .await?,
+            ))
+        } else {
+            None
+        };
         let committed = peers
             .verified(Request::Block { height: h, hash }, |raw| {
                 let block = CandidateBlock::decode(raw)?;
@@ -374,14 +460,27 @@ pub async fn catch_up(
                     block.native.height() == h && block.native.hash() == hash,
                     "archive body differs from pinned header"
                 );
-                match ledger.apply(&block) {
+                let result = match &certificate {
+                    Some((c, cert)) => {
+                        let anchor = (step == 0).then_some((c.anchor_height, c.anchor));
+                        ledger.apply_certified_from(&block, cert, anchor)
+                    }
+                    None => ledger.apply(&block),
+                };
+                match result {
                     Ok(_) => Ok(true),
-                    Err(_) if ledger.candidate_block(h, hash).is_ok() => Ok(false),
+                    Err(_) if ledger.candidate_block(h, hash).is_ok() => {
+                        if let Some(c) = &committee {
+                            stored_certificate(ledger, c, &block.native)?;
+                        }
+                        Ok(false)
+                    }
                     Err(error) => Err(error),
                 }
             })
             .await?;
         applied += u64::from(committed);
+        parent = hash;
     }
     ensure!(
         ledger.block(height)?.hash() == tip,
@@ -392,6 +491,7 @@ pub async fn catch_up(
         height,
         tip: hex::encode(tip),
         applied,
+        committee: committee_id,
     })
 }
 

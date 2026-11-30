@@ -63,7 +63,7 @@ fn reply(l: &ConfidentialLedger, r: &Round, request: Request) -> Result<Vec<u8>>
             };
             Ok(bincode::serialize(&bulletin)?)
         }
-        Request::Headers { .. } => bail!("archive protocol required"),
+        Request::Headers { .. } | Request::Certificate { .. } => bail!("archive protocol required"),
     }
 }
 struct Pending {
@@ -105,16 +105,9 @@ pub fn certificate(
 ) -> Result<serde_json::Value> {
     let c = Committee::load(config, n)?;
     let block = l.block(height)?;
-    let bytes = l
-        .certificate(height)?
-        .context("no quorum certificate at height")?;
-    let cert = c.verify_certificate(&bytes, height, block.header.prev_block_hash)?;
-    ensure!(
-        cert.block() == block.hash(),
-        "certified block differs from ledger"
-    );
+    let cert = stored_certificate(l, &c, &block)?;
     Ok(
-        serde_json::json!({"height":height,"block":hex::encode(cert.block()),"parent":hex::encode(cert.parent()),"committee":hex::encode(c.digest),"signers":cert.signers(),"certificate":hex::encode(bytes)}),
+        serde_json::json!({"height":height,"block":hex::encode(cert.block()),"parent":hex::encode(cert.parent()),"committee":hex::encode(c.digest),"signers":cert.signers(),"certificate":hex::encode(cert.bytes())}),
     )
 }
 /// Run a validator and recover its latest durable local SCP state.

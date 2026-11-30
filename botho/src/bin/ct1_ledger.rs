@@ -43,6 +43,10 @@ enum Command {
     },
     /// Catch up from explicit archive peers to a trusted height and block hash.
     Sync {
+        /// Verify and retain a quorum certificate for every block using this
+        /// committee.
+        #[arg(long)]
+        committee: Option<PathBuf>,
         #[arg(long, required = true)]
         peer: Vec<Multiaddr>,
         #[arg(long)]
@@ -121,8 +125,21 @@ async fn main() -> Result<()> {
             let path = key_file.unwrap_or_else(|| a.ledger.join("ct1-peer.key"));
             botho::network::ct_sync::serve(&l, n, &path, listen).await?;
         }
-        Command::Sync { peer, height, tip } => {
-            let result = botho::network::ct_sync::catch_up(&l, n, peer, height, tip).await?;
+        Command::Sync {
+            peer,
+            height,
+            tip,
+            committee,
+        } => {
+            let result = botho::network::ct_sync::catch_up_with_committee(
+                &l,
+                n,
+                peer,
+                height,
+                tip,
+                committee.as_deref(),
+            )
+            .await?;
             println!("{}", serde_json::to_string(&result)?);
         }
         Command::Apply { file } => {

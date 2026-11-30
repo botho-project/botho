@@ -15,6 +15,7 @@ pub(super) enum Request {
     Transfer { parent: Hash, id: Hash },
     NativePool { parent: Hash },
     NativeTransfer { parent: Hash, id: Hash },
+    Certificate { height: u64, hash: Hash },
 }
 #[derive(Debug)]
 pub(super) enum Reply {
