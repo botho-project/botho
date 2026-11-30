@@ -96,14 +96,11 @@ impl Plan {
                     && r.ring.binary_search(&r.spend).is_ok(),
                 "invalid funding ring"
             );
-            public.extend(r.ring.iter().cloned());
+            ensure!(
+                r.ring.iter().all(|member| public.insert(member.clone())),
+                "funding rings must use distinct members across inputs"
+            );
         }
-        ensure!(
-            rings
-                .iter()
-                .all(|r| r.ring.iter().all(|o| *o == r.spend || !real.contains(o))),
-            "another selected input appears as a decoy"
-        );
         Ok(Self {
             rings,
             public: public.into_iter().collect(),

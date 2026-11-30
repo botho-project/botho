@@ -170,9 +170,66 @@ struct Choice<'a> {
     window: &'a [Member],
 }
 
+/// Assign nineteen different decoys per input. If windows overlap, move an
+/// earlier reservation when doing so makes room for another ring.
+fn disjoint_decoys<'a>(choices: &[Choice<'a>], rng: &mut impl Rng) -> Option<Vec<Vec<&'a Member>>> {
+    let needed = bth_ct1_archive::MIN_FUNDING_RECORDS - 1;
+    let reals: BTreeSet<_> = choices.iter().map(|c| c.real.id).collect();
+    let mut pools = Vec::new();
+    for c in choices {
+        let mut pool: Vec<_> = c.window.iter().filter(|m| !reals.contains(&m.id)).collect();
+        if pool.len() < needed {
+            return None;
+        }
+        // Once this ring alone can supply every slot, retaining further
+        // candidates cannot affect feasibility. Sample the retained set uniformly.
+        let limit = pool.len().min(choices.len() * needed);
+        let (sample, _) = pool.partial_shuffle(rng, limit);
+        pools.push(sample.to_vec());
+    }
+    fn reserve<'a>(
+        ring: usize,
+        pools: &[Vec<&'a Member>],
+        owners: &mut BTreeMap<Id, (usize, &'a Member)>,
+        visited: &mut [bool],
+    ) -> bool {
+        if visited[ring] {
+            return false;
+        }
+        visited[ring] = true;
+        // Prefer a free member. Search for a reassignment only when necessary.
+        for &m in &pools[ring] {
+            if let std::collections::btree_map::Entry::Vacant(slot) = owners.entry(m.id) {
+                slot.insert((ring, m));
+                return true;
+            }
+        }
+        for &m in &pools[ring] {
+            let prior = owners[&m.id].0;
+            if reserve(prior, pools, owners, visited) {
+                owners.insert(m.id, (ring, m));
+                return true;
+            }
+        }
+        false
+    }
+    let mut owners = BTreeMap::new();
+    for ring in 0..choices.len() {
+        for _ in 0..needed {
+            if !reserve(ring, &pools, &mut owners, &mut vec![false; choices.len()]) {
+                return None;
+            }
+        }
+    }
+    let mut rings = vec![Vec::with_capacity(needed); choices.len()];
+    for (ring, member) in owners.into_values() {
+        rings[ring].push(member);
+    }
+    Some(rings)
+}
+
 impl History {
     fn choose(self, mut anchor: LedgerAnchor, amount: u64, rng: &mut impl Rng) -> Result<Plan> {
-        let count = bth_ct1_archive::MIN_FUNDING_RECORDS;
         let mut groups: BTreeMap<u64, Vec<(usize, u64)>> = BTreeMap::new();
         for (_, (epoch, index, value)) in self.owned {
             groups.entry(epoch).or_default().push((index, value));
@@ -203,29 +260,15 @@ impl History {
                     value,
                     window: &pool.members[first..end],
                 });
-                let reals: BTreeSet<_> = picked.iter().map(|s| s.real.id).collect();
-                if picked.iter().any(|s| {
-                    s.window
-                        .iter()
-                        .filter(|m| !reals.contains(&m.id))
-                        .take(count - 1)
-                        .count()
-                        < count - 1
-                }) {
+                let Some(decoys) = disjoint_decoys(&picked, rng) else {
                     picked.pop();
                     continue;
-                }
+                };
                 let sum = picked.iter().map(|s| u128::from(s.value)).sum();
                 if sum >= u128::from(amount) {
                     let mut rings = Vec::new();
                     let mut charges = 0u128;
-                    for choice in &picked {
-                        let mut options: Vec<_> = choice
-                            .window
-                            .iter()
-                            .filter(|m| !reals.contains(&m.id))
-                            .collect();
-                        let (selected, _) = options.partial_shuffle(rng, count - 1);
+                    for (choice, selected) in picked.iter().zip(decoys) {
                         let oldest = selected
                             .iter()
                             .fold(choice.real.height, |v, m| v.min(m.height));
@@ -296,16 +339,65 @@ mod tests {
     }
 
     #[test]
-    fn two_inputs_share_nineteen_decoys_without_exposing_each_other() {
+    fn two_inputs_require_forty_distinct_ring_members() {
         for seed in 0..32 {
-            let plan = choose(21, &[(0, 50 * BTH), (1, 50 * BTH)], 220, 75 * BTH, seed).unwrap();
+            assert!(choose(39, &[(0, 50 * BTH), (1, 50 * BTH)], 220, 75 * BTH, seed).is_err());
+            let plan = choose(40, &[(0, 50 * BTH), (1, 50 * BTH)], 220, 75 * BTH, seed).unwrap();
             assert_eq!(plan.rings.len(), 2);
-            assert_eq!(plan.public.len(), 21);
+            assert_eq!(plan.public.len(), 40);
             for (i, r) in plan.rings.iter().enumerate() {
                 assert_eq!(r.ring.len(), 20);
                 assert!(!r.ring.contains(&plan.rings[1 - i].spend));
             }
         }
+    }
+
+    #[test]
+    fn overlapping_windows_with_just_enough_members_can_reassign_decoys() {
+        let members: Vec<_> = (0..42)
+            .map(|i| Member {
+                id: ([i; 32], 0),
+                height: i.into(),
+                weight: 950_000,
+            })
+            .collect();
+        let choices = [
+            Choice {
+                real: &members[39],
+                value: 1,
+                window: &members[..40],
+            },
+            Choice {
+                real: &members[0],
+                value: 1,
+                window: &members[..20],
+            },
+        ];
+        for seed in 0..64 {
+            let decoys = disjoint_decoys(&choices, &mut StdRng::seed_from_u64(seed)).unwrap();
+            assert!(decoys.iter().all(|r| r.len() == 19));
+            assert_eq!(
+                decoys
+                    .iter()
+                    .flatten()
+                    .map(|m| m.id)
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                38
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_rings_reject_a_shared_decoy() {
+        let selection = |start: u8| Selection {
+            spend: outpoint(([start; 32], 0)),
+            ring: (start..start + 20)
+                .map(|v| outpoint(([v; 32], 0)))
+                .collect(),
+        };
+        assert!(Plan::new(vec![selection(0), selection(19)]).is_err());
+        assert!(Plan::new(vec![selection(0), selection(20)]).is_ok());
     }
 
     #[test]

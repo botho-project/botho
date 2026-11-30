@@ -79,7 +79,8 @@ keys. The wallet scans public blocks from genesis to a pinned tip through its
 local committee validator. It recovers owned rewards and confidential outputs,
 applies public spend markers, and selects mature inputs from one domestic
 origin epoch. Each input needs nineteen distinct decoys in the CLI's randomly
-placed age window. The wallet prices candidate sets locally and reuses the
+placed age window. The wallet reserves every real input and decoy for just
+one ring in that payment. The wallet prices candidate sets locally and reuses the
 selected rings through approval and expiry retries.
 
 ```sh
@@ -90,7 +91,7 @@ botho-wallet --wallet payer.wallet ct1-send "$recipient" 1.250000000001 \
 An operator can supply explicit rings with `--rings funding.json`. Each array
 element has a `spend` object and a `ring` array containing twenty outpoints.
 Each outpoint has a hexadecimal 32-byte `id` and a numeric `index`. Keep
-that file private. The wallet requests the sorted union of the chosen rings
+that file private. The CLI checks that these rings are disjoint as well. The wallet requests the sorted union of the chosen rings
 when binding the proof to the current parent. Automatic discovery requires
 complete local block history.
 
