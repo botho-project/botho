@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 import math
+import re
 
 from runtime import Gate
 
@@ -31,6 +32,14 @@ def signed_fee_evidence(info, requested):
     }
 
 
+def valid_pricing_context(context):
+    return (isinstance(context, dict)
+            and type(context.get("height")) is int and context["height"] > 0
+            and isinstance(context.get("blockHash"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", context["blockHash"]) is not None
+            and type(context.get("slotSeconds")) is int and context["slotSeconds"] > 0)
+
+
 def quote_evidence(quote, status, host, at):
     for key in ("baseRate", "baseMin", "baseMax"):
         if type(quote.get(key)) is not int or quote[key] <= 0:
@@ -43,54 +52,76 @@ def quote_evidence(quote, status, host, at):
         or not 0 <= quote["congestion"] <= 1
     ):
         raise Gate("missing fee activation/fullness evidence")
-    return {
-        **quote,
-        "at": at,
-        "host": host,
-        "height": status["chainHeight"],
-        "slot_seconds": status.get("effectiveSlotDurationSecs"),
-    }
+    if "pricingContext" in quote:
+        context = quote["pricingContext"]
+        if context is not None and not valid_pricing_context(context):
+            raise Gate("invalid committed fee pricing context")
+        height = context["height"] if context is not None else None
+        slot = context["slotSeconds"] if context is not None else None
+    else:
+        # Old nodes supplied timing only through the independently polled status.
+        height = status["chainHeight"]
+        slot = status.get("effectiveSlotDurationSecs")
+    return {**quote, "at": at, "host": host, "height": height, "slot_seconds": slot}
 
 
 def quote_coverage(quotes):
-    # Archived samples may arrive out of timestamp order. Match recovery on
-    # the same host at both a strictly later time and a strictly greater height.
+    # Keep historical status-based samples separate from committed-context samples.
+    # Group by the floor as well, so a change to the policy minimum cannot pass
+    # as recovery to the original baseline.
     timelines = {}
-    active_hosts = set()
-    count = 0
+    activation_hosts = set()
+    committed_activation = set()
+    committed_recovery = set()
+    committed_samples = count = 0
     for quote in quotes:
         count += 1
-        active = (quote.get("adjustmentActive") is True
-                  and quote.get("slot_seconds") == 3
-                  and quote.get("congestion", 0) > 0.75
-                  and quote.get("baseRate", 0) > quote.get("baseMin", 0))
-        at_floor = (quote.get("congestion", 1) <= 0.75
-                    and quote.get("baseRate") == quote.get("baseMin"))
-        host = quote.get("host")
+        bound = "pricingContext" in quote
+        height, slot = quote.get("height"), quote.get("slot_seconds")
+        if bound:
+            context = quote["pricingContext"]
+            if (not valid_pricing_context(context) or height != context["height"]
+                    or slot != context["slotSeconds"]):
+                continue
+        host, at = quote.get("host"), quote.get("at")
+        rate, floor, load = quote.get("baseRate"), quote.get("baseMin"), quote.get("congestion")
+        if (not isinstance(host, str) or not host or type(at) not in (int, float)
+                or not math.isfinite(at) or type(height) is not int or height < 0
+                or type(rate) is not int or type(floor) is not int or not 0 < floor <= rate
+                or type(load) not in (int, float) or not 0 <= load <= 1
+                or type(quote.get("adjustmentActive")) is not bool):
+            continue
+        if bound:
+            committed_samples += 1
+        active = quote["adjustmentActive"] and slot == 3 and load > 0.75 and rate > floor
+        at_floor = not quote["adjustmentActive"] and load <= 0.75 and rate == floor
         if active:
-            active_hosts.add(host)
+            activation_hosts.add(host)
+            if bound:
+                committed_activation.add(host)
         if active or at_floor:
-            at, height = quote.get("at"), quote.get("height")
-            if (host and type(at) in (int, float) and math.isfinite(at)
-                    and type(height) is int and height >= 0):
-                timelines.setdefault(host, []).append((at, active, height))
+            timelines.setdefault((host, bound, floor), []).append((at, active, height))
 
     recovered = False
-    for host in active_hosts:
+    for (host, bound, _), timeline in timelines.items():
         lowest = None
-        # Floor samples (False) sort before activations at the same time.
-        for _, active, height in sorted(timelines.get(host, ())):
+        # Floor samples sort first at the same timestamp, which precludes
+        # recovery from an activation at that same time.
+        for _, active, height in sorted(timeline):
             if active:
                 lowest = height if lowest is None else min(lowest, height)
             elif lowest is not None and height > lowest:
                 recovered = True
+                if bound:
+                    committed_recovery.add(host)
                 break
-        if recovered:
-            break
     return {
-        "dynamic_activation": "observed" if active_hosts else "not_exercised",
+        "dynamic_activation": "observed" if activation_hosts else "not_exercised",
         "quote_recovery": "observed" if recovered else "not_exercised",
         "quote_samples": count,
+        "committed_quote_samples": committed_samples,
+        "committed_activation_hosts": sorted(committed_activation),
+        "committed_recovery_hosts": sorted(committed_recovery),
     }
 
 
