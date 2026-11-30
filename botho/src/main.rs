@@ -222,6 +222,7 @@ fn main() -> Result<()> {
     let uses_config = !matches!(
         &cli.command,
         Commands::Init { .. }
+            | Commands::Ledger { .. }
             | Commands::Snapshot {
                 action: SnapshotAction::Info { .. }
             }
