@@ -1940,6 +1940,7 @@ async fn handle_get_fee_rate(id: Value, state: &RpcState) -> JsonRpcResponse {
                 "height": context.height,
                 "blockHash": hex::encode(context.block_hash),
                 "slotSeconds": context.slot_seconds,
+                "historyBlocks": context.history_blocks,
             })),
         }),
     )

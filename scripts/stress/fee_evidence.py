@@ -32,12 +32,19 @@ def signed_fee_evidence(info, requested):
     }
 
 
+# The node replays at most 512 committed transfer counts when opening a ledger.
+FEE_HISTORY_BLOCKS = 512
+
+
 def valid_pricing_context(context):
     return (isinstance(context, dict)
             and type(context.get("height")) is int and context["height"] > 0
             and isinstance(context.get("blockHash"), str)
             and re.fullmatch(r"[0-9a-f]{64}", context["blockHash"]) is not None
-            and type(context.get("slotSeconds")) is int and context["slotSeconds"] > 0)
+            and type(context.get("slotSeconds")) is int and context["slotSeconds"] > 0
+            and ("historyBlocks" not in context
+                 or (type(context["historyBlocks"]) is int
+                     and 0 < context["historyBlocks"] <= min(context["height"], FEE_HISTORY_BLOCKS))))
 
 
 def quote_evidence(quote, status, host, at):
@@ -73,7 +80,7 @@ def quote_coverage(quotes):
     activation_hosts = set()
     committed_activation = set()
     committed_recovery = set()
-    committed_samples = count = 0
+    committed_samples = partial_history_samples = count = 0
     for quote in quotes:
         count += 1
         bound = "pricingContext" in quote
@@ -92,6 +99,10 @@ def quote_coverage(quotes):
                 or type(quote.get("adjustmentActive")) is not bool):
             continue
         if bound:
+            if ("historyBlocks" in context
+                    and context["historyBlocks"] < min(height, FEE_HISTORY_BLOCKS)):
+                partial_history_samples += 1
+                continue
             committed_samples += 1
         active = quote["adjustmentActive"] and slot == 3 and load > 0.75 and rate > floor
         at_floor = not quote["adjustmentActive"] and load <= 0.75 and rate == floor
@@ -120,6 +131,7 @@ def quote_coverage(quotes):
         "quote_recovery": "observed" if recovered else "not_exercised",
         "quote_samples": count,
         "committed_quote_samples": committed_samples,
+        "partial_history_samples": partial_history_samples,
         "committed_activation_hosts": sorted(committed_activation),
         "committed_recovery_hosts": sorted(committed_recovery),
     }
