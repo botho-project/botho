@@ -494,12 +494,17 @@ pub struct MempoolFeeMetrics {
     pub max_fee_shortfall: u64,
 }
 
+/// Maximum suffix replayed when a relay opens its ledger.
+pub(crate) const FEE_HISTORY_BLOCKS: usize = 512;
+
 /// Last committed activity sample incorporated into the current relay rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FeeRateContext {
     pub height: u64,
     pub block_hash: [u8; 32],
     pub slot_seconds: u64,
+    /// Consecutive committed blocks available in the replay window.
+    pub history_blocks: usize,
 }
 
 /// Transaction mempool
@@ -665,13 +670,28 @@ impl Mempool {
 
     pub(crate) fn record_committed_fee(
         &mut self,
-        context: FeeRateContext,
+        header: &crate::block::BlockHeader,
+        slot_seconds: u64,
         tx_count: usize,
         max_tx_count: usize,
         at_min_block_time: bool,
     ) {
+        let history_blocks = self
+            .fee_rate_context
+            .filter(|previous| {
+                previous.height.checked_add(1) == Some(header.height)
+                    && previous.block_hash == header.prev_block_hash
+            })
+            .map_or(1, |previous| {
+                (previous.history_blocks + 1).min(FEE_HISTORY_BLOCKS)
+            });
         self.update_dynamic_fee(tx_count, max_tx_count, at_min_block_time);
-        self.fee_rate_context = Some(context);
+        self.fee_rate_context = Some(FeeRateContext {
+            height: header.height,
+            block_hash: header.hash(),
+            slot_seconds,
+            history_blocks,
+        });
     }
 
     pub(crate) fn fee_rate_context(&self) -> Option<FeeRateContext> {
@@ -1706,13 +1726,21 @@ mod tests {
     fn fee_context_tracks_the_committed_sample_only() {
         let mut pool = Mempool::new();
         assert_eq!(pool.fee_rate_context(), None);
-        let context = FeeRateContext {
-            height: 42,
-            block_hash: [7; 32],
-            slot_seconds: 3,
-        };
-        pool.record_committed_fee(context, 99, 100, true);
-        assert_eq!(pool.fee_rate_context(), Some(context));
+        let mut header = crate::block::BlockHeader::genesis();
+        header.height = 42;
+        for n in 1..=FEE_HISTORY_BLOCKS + 1 {
+            pool.record_committed_fee(&header, 3, 99, 100, true);
+            let context = pool.fee_rate_context().unwrap();
+            assert_eq!(context.block_hash, header.hash());
+            assert_eq!(context.height, header.height);
+            assert_eq!(context.slot_seconds, 3);
+            assert_eq!(context.history_blocks, n.min(FEE_HISTORY_BLOCKS));
+            header.prev_block_hash = header.hash();
+            header.height += 1;
+        }
+        header.prev_block_hash = [7; 32];
+        pool.record_committed_fee(&header, 3, 99, 100, true);
+        assert_eq!(pool.fee_rate_context().unwrap().history_blocks, 1);
         pool.update_dynamic_fee(0, 100, false);
         assert_eq!(pool.fee_rate_context(), None);
     }

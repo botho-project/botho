@@ -288,6 +288,12 @@ class FeeCoverageTests(unittest.TestCase):
         self.assertEqual((low["height"], low["slot_seconds"]), (741, 40))
         observed = quote_coverage([low, high])
         self.assertEqual(observed["committed_recovery_hosts"], ["n1"])
+        warming = {**cold, "pricingContext": {**cold["pricingContext"], "historyBlocks": 5}}
+        samples = [quote_evidence(hot, stale, "n1", 10), quote_evidence(warming, stale, "n1", 11)]
+        partial = quote_coverage(samples)
+        self.assertEqual(partial["partial_history_samples"], 1)
+        self.assertEqual(partial["quote_recovery"], "not_exercised")
+        self.assertEqual(partial["committed_recovery_hosts"], [])
         self.assertEqual(observed["committed_quote_samples"], 2)
         legacy = dict(low)
         del legacy["pricingContext"]

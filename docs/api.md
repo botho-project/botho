@@ -403,6 +403,19 @@ Submit a signed transaction to the network.
 
 ---
 
+### `fee_getRate`
+
+Returns the relay’s current base rate, fee bounds and smoothed block fullness.
+After the relay processes its first committed block, `pricingContext` contains
+the block height, block hash, effective slot duration in seconds and
+`historyBlocks`. All four fields come from the same rate update. Before the
+first block, `pricingContext` is null.
+
+`historyBlocks` counts consecutive block samples, up to 512. A relay restored
+from a UTXO snapshot starts with the retained block bodies. When this count is
+below `min(height, 512)`, its current quote can differ from that of an archival
+relay at the same tip.
+
 ### `estimateFee` / `tx_estimateFee`
 
 Estimate the transaction fee.

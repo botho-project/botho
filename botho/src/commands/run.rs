@@ -72,14 +72,10 @@ fn record_committed_activity(
 ) {
     consensus.record_block(header.timestamp, transfers);
     let duration = consensus.current_slot_duration();
-    let context = crate::mempool::FeeRateContext {
-        height: header.height,
-        block_hash: header.hash(),
-        slot_seconds: duration.as_secs(),
-    };
     if let Ok(mut pool) = node.shared_mempool().write() {
         pool.record_committed_fee(
-            context,
+            header,
+            duration.as_secs(),
             transfers,
             config.max_txs_per_slot,
             config.is_at_min_block_time(duration),
@@ -1259,7 +1255,7 @@ async fn run_async_with_shutdown(
     let activity = ledger
         .read()
         .map_err(|_| anyhow::anyhow!("Ledger lock poisoned"))?
-        .recent_block_activity(512)
+        .recent_block_activity(crate::mempool::FEE_HISTORY_BLOCKS)
         .context("restore recent block activity")?;
     for (header, transfers) in activity {
         record_committed_activity(&node, &mut consensus, &consensus_config, &header, transfers);
