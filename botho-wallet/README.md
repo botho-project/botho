@@ -124,6 +124,21 @@ then displays the parent, exact amount, fee and change. A parent change during
 review discards the old approval. The wallet requires a fresh confirmation
 before submitting the new proof. After acceptance it waits for the certified
 block. If that block excludes the proof, the wallet requests a new approval.
-A transport error during submission reports
-the locally computed transaction ID. Check that ID with the committee's
-`tx_getStatus` before initiating another payment.
+Before submission the wallet saves the transaction ID, committee identifier and
+reviewed parent in a private directory alongside the wallet file. An interrupted
+payment remains unresolved until its committee certifies the reviewed block.
+Use the same wallet path to read the saved receipt or query a trusted
+validator from that committee.
+
+```sh
+botho-wallet --wallet payer.wallet ct1-status
+botho-wallet --wallet payer.wallet ct1-status --rpc https://validator.example/ct1 --rpc-ca validator-ca.pem
+```
+
+The status command can run with the wallet locked. Its only network request
+reads the inclusion decision. A confirmed or expired decision is saved locally.
+An unresolved receipt blocks further confidential sends from that wallet file.
+Use `--tx <transaction-id>` to read an older saved receipt. Keep the adjacent
+`payer.wallet.ct1` directory with wallet backups and when moving the wallet
+file. A recovery phrase alone cannot reconstruct an interrupted submission's
+committee and reviewed parent. Older CLI releases did not create this journal.

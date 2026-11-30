@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) fn publish(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {
+pub(crate) fn publish(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {
     // Create parent directory if needed
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

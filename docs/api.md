@@ -832,6 +832,11 @@ no confirmed copy, it returns `status: parentChanged`. Wallets can use this
 explicit response to reprice the transaction and request fresh approval.
 Transport failures leave the submission outcome unknown.
 
+The funding context also reports the static committee identifier. New standalone
+wallets include that identifier as `committee` in `wallet_submitAtParent` and
+`wallet_getInclusion`. The validator checks the identifier against its bound
+ledger before admission or lookup. Older callers may omit this field.
+
 After acceptance, `wallet_getInclusion` takes `txHash`, `parent` and
 `parentHeight` for the signed proof. It returns `undecided` while that
 parent is the accepted tip. Once its child is certified, the node checks the

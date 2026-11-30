@@ -674,6 +674,18 @@ impl ConfidentialLedger {
         meta.put(txn, &key, bytes)?;
         Ok(())
     }
+    /// The static committee is bound to this ledger when its signer opens it.
+    pub(crate) fn wallet_committee(&self) -> Result<Hash> {
+        let ledger = &self.inner;
+        let read = ledger.env.read_txn()?;
+        ledger
+            .meta_db
+            .get(&read, COMMITTEE)?
+            .context("ledger has no confidential committee")?
+            .try_into()
+            .context("invalid confidential committee identifier")
+    }
+
     pub fn certificate(&self, height: u64) -> Result<Option<Vec<u8>>> {
         let l = &self.inner;
         let r = l.env.read_txn()?;

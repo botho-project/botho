@@ -112,8 +112,10 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
             struct Submit {
                 parent: String,
                 tx_hex: String,
+                committee: Option<String>,
             }
             let args: Submit = serde_json::from_value(request.params)?;
+            check_committee(l, args.committee.as_deref())?;
             ensure!(
                 args.tx_hex.len() <= 2 * ConfidentialLedger::MAX_TRANSFER_BYTES,
                 "oversized confidential transfer"
@@ -134,8 +136,10 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
                 tx_hash: String,
                 parent: String,
                 parent_height: u64,
+                committee: Option<String>,
             }
             let q: Inclusion = serde_json::from_value(request.params)?;
+            check_committee(l, q.committee.as_deref())?;
             let mut id = [0; 32];
             let mut parent = [0; 32];
             hex::decode_to_slice(q.tx_hash, &mut id)?;
@@ -174,6 +178,18 @@ fn dispatch(request: JsonRpcRequest, l: &ConfidentialLedger) -> Result<Value> {
         }
         _ => bail!("unknown confidential wallet RPC method"),
     }
+}
+
+fn check_committee(ledger: &ConfidentialLedger, expected: Option<&str>) -> Result<()> {
+    if let Some(expected) = expected {
+        let mut id = [0; 32];
+        hex::decode_to_slice(expected, &mut id)?;
+        ensure!(
+            ledger.wallet_committee()? == id,
+            "different confidential validator committee"
+        );
+    }
+    Ok(())
 }
 
 /// The wallet requests its entire public ring together. Private openings and
@@ -229,7 +245,7 @@ fn funding_context(params: Value, ledger: &ConfidentialLedger) -> Result<Value> 
         })
         .collect();
     Ok(json!({
-        "networkMagic":anchor.network, "genesis":hex::encode(anchor.genesis),
+        "networkMagic":anchor.network, "genesis":hex::encode(anchor.genesis), "committee":hex::encode(ledger.wallet_committee()?),
         "parent":hex::encode(anchor.tip), "height":anchor.height, "originEpoch":anchor.epoch,
         "grossIssuance":anchor.gross_issuance.to_string(), "records":records,
     }))

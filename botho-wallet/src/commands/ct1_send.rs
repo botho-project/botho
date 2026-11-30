@@ -20,6 +20,8 @@ use std::{
 
 mod discovery;
 mod funding;
+mod receipt;
+use receipt::{Decision, Journal, Receipt};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -211,6 +213,8 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     let amount = parse_amount(&args.amount)?;
     ensure!(amount > 0, "amount must be positive");
     let explicit = args.rings.as_deref().map(Plan::load).transpose()?;
+    let journal = Journal::open(path, true)?;
+    journal.ensure_resolved()?;
     let (wallet, phrase, _) = decrypt_wallet_with_rate_limiting(path)?;
     let network = wallet.address_network()?;
     let recipient = super::send::parse_address(&args.address, network)?;
@@ -219,6 +223,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
         Some(plan) => plan,
         None => discovery::discover(&node, network, &keys, &args.subaddress, amount).await?,
     };
+    let mut selected_committee = None;
     for _ in 0..8 {
         let parent = node.tip().await?;
         let context: funding::Context = match node
@@ -236,6 +241,11 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
                 return Err(e);
             }
         };
+        let committee = decode(&context.committee)?;
+        ensure!(
+            *selected_committee.get_or_insert(committee) == committee,
+            "funding committee changed during payment review"
+        );
         let (anchor, records, inputs) =
             context.recover(parent, network, &plan, &keys, &args.subaddress)?;
         let WalletPayment { wire, fee, change } = bth_ct1_archive::sign_wallet_payment(
@@ -274,22 +284,32 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             },
             ParentChanged,
         }
-        let result: Outcome = node.call("wallet_submitAtParent", json!({"parent":hex::encode(parent),"tx_hex":hex::encode(wire)})).await
-            .with_context(|| format!("Submission of {expected} did not return an acceptance receipt. Check tx_getStatus before retrying"))?;
+        let mut receipt = Receipt {
+            tx_hash: expected.clone(),
+            committee: hex::encode(committee),
+            parent: hex::encode(parent),
+            parent_height: anchor.height,
+            decision: Decision::Unresolved,
+        };
+        journal.begin(&receipt)?;
+        let result: Outcome = node.call("wallet_submitAtParent", json!({"parent":receipt.parent,"committee":receipt.committee,"tx_hex":hex::encode(wire)})).await
+            .with_context(|| format!("Submission of {expected} did not return an acceptance receipt. Run ct1-status with the trusted committee RPC"))?;
         match result {
             Outcome::ParentChanged => {
-                println!("The validator advanced before acceptance. Review the new payment before submitting.");
-                continue;
+                println!("The validator advanced before acceptance. Checking the reviewed block.")
             }
-            Outcome::Accepted { hash } => ensure!(
-                hash == expected,
-                "node returned a different transaction ID; check {expected} before retrying"
-            ),
+            Outcome::Accepted { hash } => {
+                ensure!(
+                    hash == expected,
+                    "node returned a different transaction ID. Run ct1-status for {expected}"
+                );
+                println!("Validator accepted {expected}. Waiting for its block.");
+            }
         }
-        println!("Validator accepted {expected}. Waiting for its block.");
-        let decision = wait_for_inclusion(&node, &expected, parent, anchor.height).await
-            .with_context(|| format!("Acceptance was acknowledged for {expected}. Check wallet_getInclusion before retrying"))?;
-        if decision {
+        receipt.decision = wait_for_inclusion(&node, &receipt).await
+            .with_context(|| format!("Inclusion is unresolved for {expected}. Run ct1-status with the trusted committee RPC"))?;
+        journal.save(&receipt)?;
+        if matches!(receipt.decision, Decision::Confirmed { .. }) {
             println!("Transaction confirmed: {expected}");
             return Ok(());
         }
@@ -298,7 +318,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     bail!("The payment could not settle within eight reviews. Check the reported transaction IDs.")
 }
 
-async fn wait_for_inclusion(node: &Node, id: &str, parent: [u8; 32], height: u64) -> Result<bool> {
+async fn inclusion(node: &Node, receipt: &Receipt) -> Result<Decision> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Inclusion {
@@ -308,36 +328,84 @@ async fn wait_for_inclusion(node: &Node, id: &str, parent: [u8; 32], height: u64
         parent: Option<String>,
         block: Option<String>,
     }
-    let parent = hex::encode(parent);
-    let params = json!({"txHash":id,"parent":parent,"parentHeight":height});
+    let params = json!({"txHash":receipt.tx_hash,"parent":receipt.parent,"parentHeight":receipt.parent_height,"committee":receipt.committee});
+    let reply: Inclusion = node.call("wallet_getInclusion", params).await?;
+    ensure!(
+        reply.tx_hash == receipt.tx_hash,
+        "wrong transaction in inclusion response"
+    );
+    match reply.status.as_str() {
+        "undecided" => Ok(Decision::Unresolved),
+        "confirmed" | "expired" => {
+            let height = receipt
+                .parent_height
+                .checked_add(1)
+                .context("inclusion height overflow")?;
+            ensure!(
+                reply.height == Some(height) && reply.parent.as_ref() == Some(&receipt.parent),
+                "inclusion decision differs from reviewed slot"
+            );
+            let block = hex::encode(decode(&reply.block.context("missing certified block")?)?);
+            if reply.status == "confirmed" {
+                Ok(Decision::Confirmed { height, block })
+            } else {
+                Ok(Decision::Expired { height, block })
+            }
+        }
+        _ => bail!("unknown inclusion decision"),
+    }
+}
+
+async fn wait_for_inclusion(node: &Node, receipt: &Receipt) -> Result<Decision> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
     loop {
-        let reply: Inclusion = node.call("wallet_getInclusion", params.clone()).await?;
+        let decision = inclusion(node, receipt).await?;
+        if decision != Decision::Unresolved {
+            return Ok(decision);
+        }
         ensure!(
-            reply.tx_hash == id,
-            "wrong transaction in inclusion response"
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for certified inclusion"
         );
-        match reply.status.as_str() {
-            "confirmed" | "expired" => {
-                ensure!(
-                    reply.height
-                        == Some(height.checked_add(1).context("inclusion height overflow")?)
-                        && reply.parent.as_ref() == Some(&parent),
-                    "inclusion decision differs from reviewed slot"
-                );
-                decode(&reply.block.context("missing certified block")?)?;
-                return Ok(reply.status == "confirmed");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+#[derive(clap::Args)]
+pub struct StatusArgs {
+    /// Read a specific saved transaction. Defaults to the most recent approved
+    /// attempt.
+    #[arg(long)]
+    tx: Option<String>,
+    /// Query a trusted validator of the original committee. Omit for the saved
+    /// status.
+    #[arg(long)]
+    rpc: Option<String>,
+    /// Use this PEM CA bundle to authenticate an HTTPS endpoint.
+    #[arg(long, requires = "rpc", value_name = "PEM")]
+    rpc_ca: Option<PathBuf>,
+}
+
+pub async fn status(path: &Path, args: StatusArgs) -> Result<()> {
+    let journal = Journal::open(path, false)?;
+    let mut receipt = journal.find(args.tx.as_deref())?;
+    if let Some(endpoint) = args.rpc {
+        let node = Node::connect(&endpoint, args.rpc_ca.as_deref())?;
+        let decision = inclusion(&node, &receipt).await?;
+        if receipt.decision == Decision::Unresolved {
+            if decision != Decision::Unresolved {
+                receipt.decision = decision;
+                journal.save(&receipt)?;
             }
-            "undecided" => {
-                ensure!(
-                    tokio::time::Instant::now() < deadline,
-                    "timed out waiting for certified inclusion"
-                );
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-            _ => bail!("unknown inclusion decision"),
+        } else {
+            ensure!(
+                decision == receipt.decision,
+                "validator disagrees with the saved decision"
+            );
         }
     }
+    receipt.show();
+    Ok(())
 }
 
 #[cfg(test)]

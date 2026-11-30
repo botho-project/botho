@@ -107,10 +107,13 @@ enum Commands {
     #[cfg(feature = "ct1-archive")]
     Ct1History(commands::ct1_history::ArchiveArgs),
 
-    /// Pay a fixed BTH amount on an explicitly selected local confidential
-    /// committee
+    /// Pay a fixed BTH amount on an explicitly selected confidential committee
     #[cfg(feature = "ct1-wallet")]
     Ct1Send(commands::ct1_send::Args),
+
+    /// Recover the decision for a previously approved confidential payment
+    #[cfg(feature = "ct1-wallet")]
+    Ct1Status(commands::ct1_send::StatusArgs),
 
     /// Write a private, read-only deposit scanner configuration to a new file.
     #[cfg(feature = "pq")]
@@ -182,6 +185,8 @@ async fn main() -> Result<()> {
         Commands::Ct1History(args) => commands::ct1_history::run(&wallet_path, args),
         #[cfg(feature = "ct1-wallet")]
         Commands::Ct1Send(args) => commands::ct1_send::run(&wallet_path, args).await,
+        #[cfg(feature = "ct1-wallet")]
+        Commands::Ct1Status(args) => commands::ct1_send::status(&wallet_path, args).await,
         #[cfg(feature = "pq")]
         Commands::ExportScanner {
             output,

@@ -8,6 +8,7 @@ use bth_ct_opening_reference::{recover_spend, Opening, Output};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Context {
+    pub(super) committee: String,
     network_magic: u32,
     genesis: String,
     parent: String,
