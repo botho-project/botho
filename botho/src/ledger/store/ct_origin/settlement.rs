@@ -26,6 +26,7 @@ const MAX_BLOCK: usize = 20 * 1024 * 1024;
 const MAX_NATIVE_BLOCK: usize = 16 * 1024 * 1024; // Native ledger decoder limit.
 const MAX_TX: usize = 102400;
 mod pool;
+mod snapshot;
 mod wallet_scan;
 mod wire;
 pub use wire::CandidateBlock;

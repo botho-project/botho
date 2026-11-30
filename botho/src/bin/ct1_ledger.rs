@@ -54,6 +54,24 @@ enum Command {
         #[arg(long, value_parser=hash)]
         tip: [u8; 32],
     },
+    /// Export a versioned public snapshot of a certified confidential replica.
+    SnapshotCreate {
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long)]
+        committee: PathBuf,
+    },
+    /// Restore a certified snapshot into a new or empty replica directory.
+    SnapshotRestore {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        committee: PathBuf,
+        #[arg(long, value_parser=hash)]
+        tip: [u8; 32],
+        #[arg(long, value_parser=hash)]
+        state_root: [u8; 32],
+    },
     /// Read or create the Ed25519 peer identity at this path.
     ValidatorId {
         #[arg(long)]
@@ -104,6 +122,24 @@ async fn main() -> Result<()> {
         println!("{}", validator::identity(key_file)?);
         return Ok(());
     }
+    if let Command::SnapshotRestore {
+        input,
+        committee,
+        tip,
+        state_root,
+    } = &a.command
+    {
+        let result = ConfidentialLedger::restore_snapshot(
+            &a.ledger,
+            n,
+            input,
+            committee,
+            *tip,
+            *state_root,
+        )?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
     let l = match &a.command {
         Command::Fork { source, parent } => {
             ConfidentialLedger::fork(source, &a.ledger, n, *parent)?
@@ -121,6 +157,13 @@ async fn main() -> Result<()> {
         Command::Certificate { committee, height } => {
             println!("{}", validator::certificate(&l, n, &committee, height)?)
         }
+        Command::SnapshotCreate { output, committee } => {
+            println!(
+                "{}",
+                serde_json::to_string(&l.export_snapshot(&output, &committee)?)?
+            );
+        }
+        Command::SnapshotRestore { .. } => unreachable!(),
         Command::Serve { listen, key_file } => {
             let path = key_file.unwrap_or_else(|| a.ledger.join("ct1-peer.key"));
             botho::network::ct_sync::serve(&l, n, &path, listen).await?;
