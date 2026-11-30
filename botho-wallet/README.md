@@ -76,7 +76,7 @@ crates for constructing spends.
 Build the standalone CLI with `--features ct1-wallet` for an explicitly
 configured CT1 committee. The regular encrypted wallet supplies the private
 keys. The wallet scans public blocks from genesis to a pinned tip through its
-local committee validator. It recovers owned rewards and confidential outputs,
+configured committee validator. It recovers owned rewards and confidential outputs,
 applies public spend markers, and selects mature inputs from one domestic
 origin epoch. Each input needs nineteen distinct decoys in the CLI's randomly
 placed age window. The wallet reserves every real input and decoy for just
@@ -88,12 +88,36 @@ botho-wallet --wallet payer.wallet ct1-send "$recipient" 1.250000000001 \
   --rpc 127.0.0.1:17110
 ```
 
+For a remote validator, pass the HTTPS URL of an operator you trust to
+serve the complete ledger and report its certified blocks accurately.
+The wallet checks the server name and certificate chain. By default it
+uses the bundled public roots. For a private CA, obtain its PEM file
+from the operator through a trusted channel and pass it with the URL.
+
+```sh
+botho-wallet --wallet payer.wallet ct1-send "$recipient" 1.250000000001 \
+  --rpc https://validator.example/ct1 --rpc-ca validator-ca.pem
+```
+
+The CA file supplies the entire trust store for that endpoint. The wallet
+contacts the specified URL directly and stops on redirects. The operator
+can see the client's network address, the public funding rings and the
+signed payment. Keys and output openings stay in the wallet. The CLI relies
+on the operator for inclusion and expiry decisions.
+
+The validator keeps its committee RPC on loopback. For an nginx deployment,
+bind the validator with `--ct-rpc 127.0.0.1:17110` and include the
+[wallet location](../infra/seed/ct1-wallet-location.conf) inside its HTTPS
+server block. The location accepts wallet POSTs at `/ct1` and forwards
+them to the committee listener. Use a certificate covering the configured
+hostname.
+
 An operator can supply explicit rings with `--rings funding.json`. Each array
 element has a `spend` object and a `ring` array containing twenty outpoints.
 Each outpoint has a hexadecimal 32-byte `id` and a numeric `index`. Keep
 that file private. The CLI checks that these rings are disjoint as well. The wallet requests the sorted union of the chosen rings
 when binding the proof to the current parent. Automatic discovery requires
-complete local block history.
+complete block history on the selected validator.
 
 The CLI checks the network genesis, prepares the recipient and change outputs,
 then displays the parent, exact amount, fee and change. A parent change during

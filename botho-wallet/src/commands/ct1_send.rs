@@ -1,5 +1,5 @@
-//! Prepare and approve a parent-bound confidential payment using a local
-//! committee node.
+//! Prepare and approve a parent-bound confidential payment using a trusted
+//! committee validator.
 use super::{decrypt_wallet_with_rate_limiting, prompt_confirm};
 use crate::{
     keys::WalletKeys,
@@ -27,9 +27,13 @@ pub struct Args {
     address: String,
     /// Exact amount in BTH
     amount: String,
-    /// Socket address of the locally configured CT1 validator
+    /// Trusted CT1 validator: a loopback socket address or an HTTPS endpoint
     #[arg(long)]
-    rpc: SocketAddr,
+    rpc: String,
+    /// Use only these PEM certificate authorities to authenticate the HTTPS
+    /// endpoint
+    #[arg(long, value_name = "PEM")]
+    rpc_ca: Option<PathBuf>,
     /// Override automatic local discovery with an explicit funding ring file
     #[arg(long)]
     rings: Option<PathBuf>,
@@ -110,17 +114,66 @@ impl Plan {
 
 struct Node {
     http: reqwest::Client,
-    url: String,
+    url: reqwest::Url,
 }
 impl Node {
+    fn connect(endpoint: &str, ca: Option<&Path>) -> Result<Self> {
+        let mut builder = reqwest::Client::builder()
+            .use_rustls_tls()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30));
+        let url = if let Ok(addr) = endpoint.parse::<SocketAddr>() {
+            ensure!(addr.ip().is_loopback(), "remote wallet RPC requires HTTPS");
+            ensure!(ca.is_none(), "--rpc-ca requires an HTTPS endpoint");
+            reqwest::Url::parse(&format!("http://{addr}/"))?
+        } else {
+            let url = reqwest::Url::parse(endpoint)
+                .context("expected a loopback socket address or HTTPS URL")?;
+            ensure!(
+                url.scheme() == "https" && url.host().is_some(),
+                "remote wallet RPC requires HTTPS"
+            );
+            ensure!(
+                url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none(),
+                "wallet RPC URL must omit user information, query and fragment"
+            );
+            builder = builder.https_only(true);
+            if let Some(path) = ca {
+                let pem = std::fs::read(path)
+                    .with_context(|| format!("reading RPC CA file {}", path.display()))?;
+                let roots =
+                    reqwest::Certificate::from_pem_bundle(&pem).context("invalid RPC CA bundle")?;
+                ensure!(!roots.is_empty(), "RPC CA bundle contains no certificates");
+                builder = builder.tls_built_in_root_certs(false);
+                for root in roots {
+                    builder = builder.add_root_certificate(root);
+                }
+            }
+            url
+        };
+        Ok(Self {
+            http: builder.build()?,
+            url,
+        })
+    }
+
     async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
         let mut resp = self
             .http
-            .post(&self.url)
+            .post(self.url.clone())
             .json(&json!({"jsonrpc":"2.0","method":method,"params":params,"id":1}))
             .send()
             .await?
             .error_for_status()?;
+        ensure!(
+            resp.status().is_success(),
+            "wallet RPC returned HTTP {}",
+            resp.status()
+        );
         let mut raw = Vec::new();
         while let Some(chunk) = resp.chunk().await? {
             ensure!(
@@ -154,10 +207,7 @@ impl Node {
 }
 
 pub async fn run(path: &Path, args: Args) -> Result<()> {
-    ensure!(
-        args.rpc.ip().is_loopback(),
-        "CT1 wallet requires a local committee RPC"
-    );
+    let node = Node::connect(&args.rpc, args.rpc_ca.as_deref())?;
     let amount = parse_amount(&args.amount)?;
     ensure!(amount > 0, "amount must be positive");
     let explicit = args.rings.as_deref().map(Plan::load).transpose()?;
@@ -165,14 +215,6 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     let network = wallet.address_network()?;
     let recipient = super::send::parse_address(&args.address, network)?;
     let keys = WalletKeys::from_mnemonic(&phrase)?;
-    let node = Node {
-        url: format!("http://{}/", args.rpc),
-        http: reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .build()?,
-    };
     let plan = match explicit {
         Some(plan) => plan,
         None => discovery::discover(&node, network, &keys, &args.subaddress, amount).await?,
@@ -295,5 +337,46 @@ async fn wait_for_inclusion(node: &Node, id: &str, parent: [u8; 32], height: u64
             }
             _ => bail!("unknown inclusion decision"),
         }
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    #[test]
+    fn loopback_sockets_and_https_urls_keep_their_address_and_path() {
+        for (input, want) in [
+            ("127.0.0.1:17110", "http://127.0.0.1:17110/"),
+            ("[::1]:17110", "http://[::1]:17110/"),
+            (
+                "https://validator.example:8443/ct1",
+                "https://validator.example:8443/ct1",
+            ),
+        ] {
+            assert_eq!(Node::connect(input, None).unwrap().url.as_str(), want);
+        }
+    }
+
+    #[test]
+    fn reject_cleartext_remote_and_ambiguous_endpoint_credentials() {
+        for endpoint in [
+            "192.0.2.1:17110",
+            "http://validator.example/ct1",
+            "ftp://validator.example/ct1",
+            "https://user@validator.example/ct1",
+            "https://user:pass@validator.example/ct1",
+            "https://validator.example/ct1?token=test",
+            "https://validator.example/ct1#section",
+        ] {
+            assert!(Node::connect(endpoint, None).is_err(), "{endpoint}");
+        }
+        assert!(Node::connect("127.0.0.1:17110", Some(Path::new("ca.pem"))).is_err());
+    }
+
+    #[test]
+    fn explicit_empty_root_store_stops_before_connecting() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert!(Node::connect("https://validator.example/ct1", Some(file.path())).is_err());
     }
 }
