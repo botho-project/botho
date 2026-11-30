@@ -1,0 +1,63 @@
+//! Read-only verification of the first-epoch CT1 rehearsal archive format.
+use super::{block::Delta, context, Context, Output, Parent, HEIGHT};
+
+/// An ordinary output authenticated by the funding anchor or a verified block.
+pub struct ArchiveOutput<'a> {
+    pub txid: [u8; 32],
+    pub index: u32,
+    pub height: u64,
+    pub context: Context<'static>,
+    pub output: &'a Output,
+}
+
+/// State reconstructed from the funding checkpoint through the last verified
+/// block.
+pub struct VerifiedArchive {
+    parent: Parent,
+}
+
+impl VerifiedArchive {
+    pub const MAX_BLOCK_BYTES: usize = super::block::MAX_BLOCK;
+
+    /// The externally supplied funding root identifies the trusted initial
+    /// issuance.
+    pub fn open(snapshot: &[u8], funding_root: [u8; 32]) -> Result<Self, String> {
+        let parent = Parent::from_snapshot(snapshot, HEIGHT)?;
+        if parent.id != funding_root {
+            return Err("CT1 funding root mismatch".into());
+        }
+        Ok(Self { parent })
+    }
+
+    /// Verify economic proofs, ownership, spend uniqueness and parent linkage
+    /// before applying.
+    pub fn append(&mut self, bytes: &[u8]) -> Result<(), String> {
+        Delta::verify(&self.parent, bytes)?.apply(&mut self.parent);
+        Ok(())
+    }
+
+    pub fn next_height(&self) -> u64 {
+        self.parent.height
+    }
+
+    pub fn tip(&self) -> [u8; 32] {
+        self.parent.id
+    }
+
+    pub fn is_spent(&self, image: &[u8; 32]) -> bool {
+        self.parent.spent.contains(image)
+    }
+
+    pub fn outputs(&self) -> impl Iterator<Item = ArchiveOutput<'_>> {
+        self.parent
+            .coins
+            .iter()
+            .map(|(&(txid, index), record)| ArchiveOutput {
+                txid,
+                index,
+                height: record.created,
+                context: context(index as usize),
+                output: &record.output,
+            })
+    }
+}

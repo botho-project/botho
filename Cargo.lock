@@ -1981,6 +1981,8 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct-opening-reference",
+ "bth-ct1-archive",
  "bth-transaction-clsag",
  "bth-transaction-types",
  "bth-util-from-random",
@@ -2482,18 +2484,66 @@ dependencies = [
 name = "bth-ct-demurrage-reference"
 version = "0.0.0"
 dependencies = [
+ "botho-wallet",
+ "bth-account-keys",
+ "bth-address-codec",
  "bth-cluster-tax",
  "bth-crypto-keys",
+ "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct-opening-reference",
  "bth-util-from-random",
  "bulletproofs-og",
  "curve25519-dalek 4.1.3",
  "curve25519-dalek 5.1.0",
+ "heed",
  "merlin",
  "num-bigint 0.5.1",
  "rand 0.10.3",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
+ "sha2 0.10.9",
+ "tempfile",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "bth-ct-opening-reference"
+version = "0.0.0"
+dependencies = [
+ "bth-account-keys",
+ "bth-address-codec",
+ "bth-bridge-core",
+ "bth-core",
+ "bth-crypto-keys",
+ "bth-crypto-pq",
+ "bth-crypto-ring-signature",
+ "bth-util-from-random",
+ "chacha20poly1305",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
+ "hkdf 0.12.4",
+ "sha2 0.10.9",
+ "tiny-bip39",
+ "wasm-bindgen",
+ "zeroize",
+]
+
+[[package]]
+name = "bth-ct1-archive"
+version = "0.0.0"
+dependencies = [
+ "bth-cluster-tax",
+ "bth-crypto-keys",
+ "bth-crypto-ring-signature",
+ "bth-ct-opening-reference",
+ "bulletproofs-og",
+ "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
+ "merlin",
+ "num-bigint 0.5.1",
+ "sha2 0.10.9",
 ]
 
 [[package]]

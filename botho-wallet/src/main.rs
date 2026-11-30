@@ -102,6 +102,11 @@ enum Commands {
         limit: usize,
     },
 
+    /// Verify a first-epoch CT1 rehearsal archive and show this test wallet's
+    /// receipts
+    #[cfg(feature = "ct1-archive")]
+    Ct1History(commands::ct1_history::ArchiveArgs),
+
     /// Write a private, read-only deposit scanner configuration to a new file.
     #[cfg(feature = "pq")]
     ExportScanner {
@@ -168,6 +173,8 @@ async fn main() -> Result<()> {
         Commands::Status { tx_hash } => commands::status::run(&wallet_path, &tx_hash).await,
         Commands::Sync { full } => commands::sync::run(&wallet_path, full).await,
         Commands::History { limit } => commands::history::run(&wallet_path, limit).await,
+        #[cfg(feature = "ct1-archive")]
+        Commands::Ct1History(args) => commands::ct1_history::run(&wallet_path, args),
         #[cfg(feature = "pq")]
         Commands::ExportScanner {
             output,

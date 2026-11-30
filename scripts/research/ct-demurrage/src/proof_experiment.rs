@@ -1,16 +1,43 @@
 //! Actual randomized proof experiment. All of this module is test-only.
-mod combined;
+pub(crate) mod combined;
 use super::*;
 use bth_crypto_ring_signature::{generators, CompressedCommitment};
 use bulletproofs_og::{r1cs::R1CSProof, BulletproofGens};
 use curve25519_dalek_v4::ristretto::CompressedRistretto;
+#[cfg(test)]
 use rand_chacha_fixture::ChaCha20Rng;
+#[cfg(test)]
 use rand_core_fixture::SeedableRng;
+#[cfg(test)]
 use std::time::Instant;
 
+#[cfg(test)]
 const DOMAIN: &[u8] = b"botho/inactive/ct-demurrage-r1cs";
 // Fixed research relation, independent of production protocol activation.
 const EXACT_RELATION: &[u8] = b"botho/inactive/demurrage-exact-9-v1";
+
+const SPLIT_RATE_RELATION: &[u8] = b"botho/inactive/demurrage-split-rate-10-v1";
+
+impl ChargeSchedule {
+    fn relation(self) -> &'static [u8] {
+        match self {
+            Self::Uniform(_) => EXACT_RELATION,
+            Self::Protocol10 { .. } => SPLIT_RATE_RELATION,
+        }
+    }
+
+    fn append(self, transcript: &mut Transcript) {
+        match self {
+            Self::Uniform(rate) => transcript.append_u64(b"rate", u64::from(rate)),
+            Self::Protocol10 { height } => {
+                let (holding, exit) = self.rates();
+                transcript.append_u64(b"schedule-height", height);
+                transcript.append_u64(b"holding-rate-bps", u64::from(holding));
+                transcript.append_u64(b"exit-rate-bps", u64::from(exit));
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 struct PublicStatement {
@@ -21,19 +48,32 @@ struct PublicStatement {
     input_factor: u64,
     output_factor: u64,
     elapsed: u64,
-    rate: u32,
+    schedule: ChargeSchedule,
     year: u64,
     horizon: u64,
     amount_commitment: [u8; 32],
     charge_commitment: [u8; 32],
 }
 impl PublicStatement {
+    fn check_schedule(&self) -> Result<(), String> {
+        if let ChargeSchedule::Protocol10 { .. } = self.schedule {
+            if self.year != bth_cluster_tax::BLOCKS_PER_YEAR_5S
+                || self.horizon != bth_cluster_tax::SETTLEMENT_HORIZON_BLOCKS
+            {
+                return Err("protocol-10 year or settlement horizon".into());
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
     fn transcript(&self, bindings: Bindings) -> Transcript {
         let mut t = Transcript::new(DOMAIN);
-        t.append_message(b"arithmetic-relation", EXACT_RELATION);
+        t.append_message(b"arithmetic-relation", self.schedule.relation());
         self.append_statement(&mut t, bindings);
         t
     }
+    #[cfg(test)]
     fn append_statement(&self, t: &mut Transcript, bindings: Bindings) {
         // UNSAFE OMIT mode exists exclusively as a negative-test control.
         if bindings.statement {
@@ -44,7 +84,7 @@ impl PublicStatement {
             t.append_u64(b"input-factor", self.input_factor);
             t.append_u64(b"output-factor", self.output_factor);
             t.append_u64(b"elapsed", self.elapsed);
-            t.append_u64(b"rate", self.rate as u64);
+            self.schedule.append(t);
             t.append_u64(b"year", self.year);
             t.append_u64(b"horizon", self.horizon);
             t.append_message(b"amount-commitment", &self.amount_commitment);
@@ -138,9 +178,10 @@ impl CircuitLayout {
     fn new(s: &PublicStatement) -> Self {
         let mut c = Self::default();
         c.amount = c.wire("value", 64);
-        let accrued = c.exact_charge("accrued", s.input_factor, s.rate, s.elapsed, s.year);
-        let ci = c.exact_charge("capital.in", s.input_factor, s.rate, s.horizon, s.year);
-        let co = c.exact_charge("capital.out", s.output_factor, s.rate, s.horizon, s.year);
+        let (holding, exit) = s.schedule.rates();
+        let accrued = c.exact_charge("accrued", s.input_factor, holding, s.elapsed, s.year);
+        let ci = c.exact_charge("capital.in", s.input_factor, exit, s.horizon, s.year);
+        let co = c.exact_charge("capital.out", s.output_factor, exit, s.horizon, s.year);
         let d = c.wire("difference", 64);
         let j = c.wire("reverse_difference", 64);
         c.eq(
@@ -175,15 +216,15 @@ impl CircuitLayout {
         cs: &mut CS,
         value: LinearCombination,
         charge: LinearCombination,
-        witness: Option<&Witness>,
+        values: Option<&[BigUint]>,
         bindings: Bindings,
     ) {
         let mut vars = Vec::new();
         for (i, (_, bits)) in self.wires.iter().enumerate() {
             let mut lc = LinearCombination::default();
             for bit in 0..*bits {
-                let assignment = witness.map(|w| {
-                    let b = Scalar::from(u64::from(w.values[i].bit(bit as u64)));
+                let assignment = values.map(|values| {
+                    let b = Scalar::from(u64::from(values[i].bit(bit as u64)));
                     (b, Scalar::ONE - b)
                 });
                 let (a, b, o) = cs.allocate_multiplier(assignment).unwrap();
@@ -207,6 +248,7 @@ impl CircuitLayout {
             cs.constrain(o - p.output.lc(&vars));
         }
     }
+    #[cfg(test)]
     fn assert_reference_parity(&self, c: &Candidate) {
         assert_eq!(
             self.wires,
@@ -226,23 +268,28 @@ struct Witness {
     values: Vec<BigUint>,
     amount: u64,
     charge: u64,
+    #[cfg(test)]
     amount_blind: Scalar,
+    #[cfg(test)]
     charge_blind: Scalar,
 }
 #[derive(Clone, Copy)]
 struct Bindings {
+    #[cfg(test)]
     statement: bool,
     amount: bool,
     charge: bool,
 }
 impl Bindings {
     const COMPLETE: Self = Self {
+        #[cfg(test)]
         statement: true,
         amount: true,
         charge: true,
     };
 }
 
+#[cfg(test)]
 fn project_commit(value: u64, blind: Scalar, token: u64) -> [u8; 32] {
     let v5 = Option::<curve25519_dalek::Scalar>::from(
         curve25519_dalek::Scalar::from_canonical_bytes(blind.to_bytes()),
@@ -250,16 +297,19 @@ fn project_commit(value: u64, blind: Scalar, token: u64) -> [u8; 32] {
     .unwrap();
     *CompressedCommitment::new(value, v5, &generators(token)).as_ref()
 }
+#[cfg(test)]
 fn fixture(
     value: u64,
     fi: u64,
     fo: u64,
     e: u64,
-    rate: u32,
+    schedule: impl Into<ChargeSchedule>,
     year: u64,
     horizon: u64,
 ) -> (PublicStatement, Witness) {
-    let c = Candidate::construct(value, fi, fo, e, rate, year, horizon);
+    let schedule = schedule.into();
+    let (holding, exit) = schedule.rates();
+    let c = Candidate::construct(value, fi, fo, e, schedule, year, horizon);
     c.check(value).unwrap();
     // Reproducible OPENINGS for tests only. Upstream proof randomness is untouched.
     let mut rng = ChaCha20Rng::from_seed([0x85; 32]);
@@ -268,8 +318,8 @@ fn fixture(
     let charge = c.result("settled");
     assert_eq!(
         charge,
-        bth_cluster_tax::demurrage_charge(value, fi, e, rate, year).max(
-            bth_cluster_tax::capitalized_reset_charge(value, fi, fo, horizon, rate, year)
+        bth_cluster_tax::demurrage_charge(value, fi, e, holding, year).max(
+            bth_cluster_tax::capitalized_reset_charge(value, fi, fo, horizon, exit, year)
         )
     );
     let s = PublicStatement {
@@ -280,7 +330,7 @@ fn fixture(
         input_factor: fi,
         output_factor: fo,
         elapsed: e,
-        rate,
+        schedule,
         year,
         horizon,
         amount_commitment: project_commit(value, amount_blind, 0),
@@ -299,12 +349,14 @@ fn fixture(
 
 /// Intentionally does NOT call the integer checker: invalid-witness tests must
 /// exercise cryptographic rejection, not get stopped by the reference oracle.
+#[cfg(test)]
 fn prove_control(
     s: &PublicStatement,
     w: &Witness,
     bp: &BulletproofGens,
     bindings: Bindings,
 ) -> Result<(Vec<u8>, Metrics), String> {
+    s.check_schedule()?;
     let layout = CircuitLayout::new(s);
     if w.values.len() != layout.wires.len()
         || w.values
@@ -322,7 +374,7 @@ fn prove_control(
     if cv.to_bytes() != s.amount_commitment || cz.to_bytes() != s.charge_commitment {
         return Err("opening does not match project commitment".into());
     }
-    layout.allocate(&mut p, v.into(), z.into(), Some(w), bindings);
+    layout.allocate(&mut p, v.into(), z.into(), Some(&w.values), bindings);
     let metrics = p.metrics();
     p.prove(bp)
         .map(|p| (p.to_bytes(), metrics))
@@ -330,6 +382,7 @@ fn prove_control(
 }
 /// Public-only verification: no reference Candidate, values, openings, or
 /// selectors.
+#[cfg(test)]
 fn verify_control(
     s: &PublicStatement,
     bytes: &[u8],
@@ -338,6 +391,7 @@ fn verify_control(
 ) -> Result<Metrics, String> {
     verify_control_with_transcript(s, bytes, bp, bindings, s.transcript(bindings))
 }
+#[cfg(test)]
 fn verify_control_with_transcript(
     s: &PublicStatement,
     bytes: &[u8],
@@ -345,6 +399,7 @@ fn verify_control_with_transcript(
     bindings: Bindings,
     mut t: Transcript,
 ) -> Result<Metrics, String> {
+    s.check_schedule()?;
     let proof = R1CSProof::from_bytes(bytes).map_err(|e| e.to_string())?;
     let mut v = Verifier::new(&mut t);
     let cv = v.commit(CompressedRistretto(s.amount_commitment));
@@ -355,6 +410,7 @@ fn verify_control_with_transcript(
     Ok(metrics)
 }
 
+#[cfg(test)]
 fn prove(
     s: &PublicStatement,
     w: &Witness,
@@ -362,6 +418,7 @@ fn prove(
 ) -> Result<(Vec<u8>, Metrics), String> {
     prove_control(s, w, bp, Bindings::COMPLETE)
 }
+#[cfg(test)]
 fn verify(s: &PublicStatement, bytes: &[u8], bp: &BulletproofGens) -> Result<Metrics, String> {
     verify_control(s, bytes, bp, Bindings::COMPLETE)
 }
@@ -507,7 +564,7 @@ fn public_binding_replay_controls() {
         ("input-factor", |s| s.input_factor -= 1),
         ("output-factor", |s| s.output_factor -= 1),
         ("elapsed", |s| s.elapsed += 1),
-        ("rate", |s| s.rate += 1),
+        ("rate", |s| s.schedule = ChargeSchedule::Uniform(201)),
         ("horizon", |s| s.horizon += 1),
     ];
     for (name, mutate) in changes {
@@ -598,6 +655,7 @@ fn external_commitment_equality_controls() {
     }
 }
 
+#[cfg(test)]
 fn change(w: &mut Witness, layout: &CircuitLayout, name: &str, up: bool) {
     let i = layout.wires.iter().position(|(n, _)| n == name).unwrap();
     if up {
@@ -698,4 +756,35 @@ fn project_generator_and_encoding_parity() {
         );
         assert_ne!(s.gens().B.compress(), PedersenGens::default().B.compress());
     }
+}
+
+#[test]
+fn protocol10_single_input_proof_binds_schedule_and_preserves_uniform_relation() {
+    use bth_cluster_tax::{BLOCKS_PER_YEAR_5S as YEAR, SETTLEMENT_HORIZON_BLOCKS as HORIZON};
+    let height = bth_cluster_tax::monetary::mainnet_policy_mirror().halving_interval;
+    let (old, old_witness) = fixture(M, 6000, 1000, 1, 200, YEAR, HORIZON);
+    let (new, new_witness) = fixture(
+        M,
+        6000,
+        1000,
+        1,
+        ChargeSchedule::Protocol10 { height },
+        YEAR,
+        HORIZON,
+    );
+    assert_eq!(old.amount_commitment, new.amount_commitment);
+    assert_eq!(old.charge_commitment, new.charge_commitment);
+    let bp = BulletproofGens::new(2048, 1);
+    let (old_proof, _) = prove(&old, &old_witness, &bp).unwrap();
+    let (new_proof, _) = prove(&new, &new_witness, &bp).unwrap();
+    verify(&old, &old_proof, &bp).unwrap();
+    verify(&new, &new_proof, &bp).unwrap();
+    assert!(verify(&old, &new_proof, &bp).is_err());
+    assert!(verify(&new, &old_proof, &bp).is_err());
+    let mut different = new.clone();
+    different.horizon -= 1;
+    assert!(different.check_schedule().is_err());
+    different = new;
+    different.year -= 1;
+    assert!(different.check_schedule().is_err());
 }

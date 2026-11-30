@@ -8,6 +8,7 @@ rust-version = { workspace = true }
 
 [features]
 default = ["pq"]
+ct1-archive = ["pq", "dep:bth-ct1-archive", "dep:bth-ct-opening-reference"]
 pq = ["bth-account-keys/pq", "bth-crypto-ring-signature/pq", "botho/pq", "dep:bth-crypto-pq"]
 # TEST ONLY: lets the stress adapter's ledger-seeded unit test reach botho's
 # hidden fixture API (`Ledger::seed_fixture_snapshot_unvalidated`). Never
@@ -19,6 +20,8 @@ name = "botho-wallet"
 path = "src/main.rs"
 
 [dependencies]
+bth-ct1-archive = { path = "../scripts/research/ct-demurrage/archive", optional = true }
+bth-ct-opening-reference = { path = "../scripts/research/ct-opening", optional = true }
 # Crypto
 bth-account-keys = { path = "../account-keys" }
 bth-address-codec = { path = "../address-codec" }

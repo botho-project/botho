@@ -4,6 +4,8 @@
 
 pub mod address;
 pub mod balance;
+#[cfg(feature = "ct1-archive")]
+pub mod ct1_history;
 pub mod export;
 pub mod history;
 pub mod init;
@@ -79,6 +81,13 @@ pub fn print_warning(message: &str) {
 pub fn decrypt_wallet_with_rate_limiting(
     wallet_path: &Path,
 ) -> Result<(EncryptedWallet, Zeroizing<String>, String)> {
+    decrypt_with_prompt(wallet_path, || prompt_password("Enter wallet password: "))
+}
+
+fn decrypt_with_prompt(
+    wallet_path: &Path,
+    prompt: impl FnOnce() -> Result<String>,
+) -> Result<(EncryptedWallet, Zeroizing<String>, String)> {
     // Load rate limiter state
     let mut rate_limiter = DecryptionRateLimiter::load_for_wallet(wallet_path);
 
@@ -104,7 +113,7 @@ pub fn decrypt_wallet_with_rate_limiting(
     let wallet = EncryptedWallet::load(wallet_path)?;
 
     // Prompt for password
-    let password = prompt_password("Enter wallet password: ")?;
+    let password = prompt()?;
 
     // Attempt decryption with rate limiting
     match wallet.decrypt_with_rate_limit(&password, &mut rate_limiter) {
