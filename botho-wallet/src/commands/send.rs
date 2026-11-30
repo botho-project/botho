@@ -449,19 +449,17 @@ mod address_tests {
 #[cfg(test)]
 mod fee_limit_tests {
     use super::FeeLimit;
-    use crate::{Cli, Commands};
     use clap::Parser;
 
+    #[derive(Parser)]
+    struct FeeOptions {
+        #[command(flatten)]
+        fee_limit: FeeLimit,
+    }
+
     fn from_cli(args: &[&str]) -> Result<FeeLimit, clap::Error> {
-        let cli = Cli::try_parse_from(
-            ["botho-wallet", "send", "recipient", "1", "--yes"]
-                .into_iter()
-                .chain(args.iter().copied()),
-        )?;
-        let Commands::Send { fee_limit, .. } = cli.command else {
-            unreachable!()
-        };
-        Ok(fee_limit)
+        FeeOptions::try_parse_from(["fee-test"].into_iter().chain(args.iter().copied()))
+            .map(|options| options.fee_limit)
     }
 
     #[test]
