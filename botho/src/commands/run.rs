@@ -998,8 +998,8 @@ async fn run_async_with_shutdown(
     .with_operator_audit_log(operator_audit_log);
 
     // Initialize wallet for RPC (balance checking, faucet, etc.)
-    if let Some(mnemonic) = config.mnemonic() {
-        match Wallet::from_mnemonic(mnemonic) {
+    if let Some(wallet_config) = config.wallet.as_ref() {
+        match Wallet::from_config(wallet_config) {
             Ok(wallet) => {
                 // Initialize faucet if enabled in config (testnet only)
                 if config.faucet.enabled {

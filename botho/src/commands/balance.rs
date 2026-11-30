@@ -47,7 +47,7 @@ pub fn run(config_path: &Path) -> Result<()> {
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("No wallet configured. Run 'botho init' first."))?;
 
-    let wallet = Wallet::from_mnemonic(&wallet_config.mnemonic)?;
+    let wallet = Wallet::from_config(wallet_config)?;
 
     // Open ledger
     let ledger_path = ledger_db_path_from_config(config_path);

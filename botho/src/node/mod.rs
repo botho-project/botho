@@ -91,8 +91,8 @@ impl Node {
     /// Create a new node from config
     pub fn new(config: Config, config_path: &Path) -> Result<Self> {
         // Wallet is optional - only create if mnemonic is configured
-        let wallet = if let Some(mnemonic) = config.mnemonic() {
-            Some(Wallet::from_mnemonic(mnemonic)?)
+        let wallet = if let Some(wallet_config) = config.wallet.as_ref() {
+            Some(Wallet::from_config(wallet_config)?)
         } else {
             info!("Running in relay mode (no wallet configured)");
             None
