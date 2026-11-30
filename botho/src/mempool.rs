@@ -924,8 +924,8 @@ impl Mempool {
 
         // Get the current dynamic fee base (adjusts based on congestion).
         //
-        // RELAY-ONLY policy: `DynamicFeeBase` carries a node-local f64 EMA (reset
-        // on restart) and a wall-clock `at_min_block_time` flag, so its output is
+        // RELAY-ONLY policy: `DynamicFeeBase` carries a node-local f64 EMA
+        // and a locally configured `at_min_block_time` flag, so its output is
         // NOT deterministic across nodes. It must NEVER enter consensus — see the
         // type docs on `bth_cluster_tax::DynamicFeeBase` and the consensus floor
         // `Ledger::consensus_fee_floor` (which deliberately pins the base to the

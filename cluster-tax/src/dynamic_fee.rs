@@ -8,10 +8,10 @@
 //! validation) decision:
 //!
 //! - `ema_fullness` is an `f64` (non-associative floating-point arithmetic can
-//!   differ across compilers/architectures) that is **reset on node restart**
-//!   (see the field docs), so two honest nodes routinely disagree on it.
-//! - `compute_base`/`update` take an `at_min_block_time` flag derived from
-//!   wall-clock block timing, which is also node-local.
+//!   differ across compilers/architectures) whose inputs depend on available
+//!   block history and local configuration.
+//! - `compute_base`/`update` take an `at_min_block_time` flag derived from the
+//!   locally configured slot timing policy.
 //!
 //! A node with a HOT congestion EMA and a node with a COLD EMA therefore
 //! compute different fee bases for the same transaction. If that value gated
@@ -76,7 +76,7 @@ use std::collections::VecDeque;
 /// Only activates when block timing is at minimum (maximum capacity).
 /// Uses exponential response to strongly discourage excess demand.
 ///
-/// **RELAY-ONLY**: its `f64` `ema_fullness` (reset on restart) and wall-clock
+/// **RELAY-ONLY**: its `f64` `ema_fullness` and locally configured
 /// `at_min_block_time` input are node-local, so this value must never enter
 /// consensus. See the module-level docs for why congestion pricing stays out of
 /// the consensus fee floor.
@@ -107,7 +107,7 @@ pub struct DynamicFeeBase {
     pub alpha: f64,
 
     /// Current EMA of block fullness (runtime state).
-    /// Persisted across blocks, reset on node restart.
+    /// Updated on commit. A restarting node warms it from retained blocks.
     #[cfg_attr(feature = "serde", serde(default))]
     ema_fullness: f64,
 

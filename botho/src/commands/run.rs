@@ -62,6 +62,22 @@ use crate::{
     wallet::Wallet,
 };
 
+/// Apply the same ordered activity sample at startup and after a live commit.
+fn record_committed_activity(
+    node: &Node,
+    consensus: &mut ConsensusService,
+    config: &ConsensusConfig,
+    timestamp: u64,
+    transfers: usize,
+) {
+    consensus.record_block(timestamp, transfers);
+    node.update_dynamic_fee_after_block(
+        transfers,
+        config.max_txs_per_slot,
+        config.is_at_min_block_time(consensus.current_slot_duration()),
+    );
+}
+
 /// Timeout for initial peer discovery (seconds)
 const DISCOVERY_TIMEOUT_SECS: u64 = 30;
 
@@ -1032,16 +1048,6 @@ async fn run_async_with_shutdown(
 
     let rpc_state = Arc::new(rpc_state);
 
-    // Spawn RPC server task
-    let rpc_state_clone = rpc_state.clone();
-    let rpc_task = tokio::spawn(async move {
-        if let Err(e) = start_rpc_server(rpc_addr, rpc_state_clone).await {
-            error!("RPC server error: {}", e);
-        }
-    });
-
-    info!("RPC server listening on {}", rpc_addr);
-
     // Initialize and start Prometheus metrics server
     let metrics_updater = MetricsUpdater::new();
     // The binary starts one node. Unit tests exercise several isolated node
@@ -1236,6 +1242,38 @@ async fn run_async_with_shutdown(
     // `ConsensusService::set_initial_sync_complete`).
     let mut initial_sync_complete = min_peers_to_wait == 0;
     consensus.set_initial_sync_complete(initial_sync_complete);
+
+    // Reconstruct pricing and timing before the first RPC read or admission.
+    // With the relay EMA's default alpha of 1/8, the weight of an omitted
+    // prefix after 512 samples is (7/8)^512 < 3e-30. A recent snapshot
+    // warms from its available suffix. Neither value feeds block validation.
+    let activity = ledger
+        .read()
+        .map_err(|_| anyhow::anyhow!("Ledger lock poisoned"))?
+        .recent_block_activity(512)
+        .context("restore recent block activity")?;
+    for (timestamp, transfers) in activity {
+        record_committed_activity(
+            &node,
+            &mut consensus,
+            &consensus_config,
+            timestamp,
+            transfers,
+        );
+    }
+    *scp_slot_status
+        .write()
+        .map_err(|_| anyhow::anyhow!("SCP status lock poisoned"))? = Some(consensus.slot_status());
+
+    // Spawn RPC server task
+    let rpc_state_clone = rpc_state.clone();
+    let rpc_task = tokio::spawn(async move {
+        if let Err(e) = start_rpc_server(rpc_addr, rpc_state_clone).await {
+            error!("RPC server error: {}", e);
+        }
+    });
+
+    info!("RPC server listening on {}", rpc_addr);
 
     // Track minting state - can change as peers connect/disconnect
     let mut minting_enabled = false;
@@ -2168,12 +2206,7 @@ async fn run_async_with_shutdown(
                         node.after_block_commit(block, *difficulty);
                         count_won_block(&minter_health, block);
                         let transfers = block.transactions.len();
-                        consensus.record_block(block.header.timestamp, transfers);
-                        node.update_dynamic_fee_after_block(
-                            transfers,
-                            consensus_config.max_txs_per_slot,
-                            consensus_config.is_at_min_block_time(consensus.current_slot_duration()),
-                        );
+                        record_committed_activity(&node, &mut consensus, &consensus_config, block.header.timestamp, transfers);
                         if let ApplyOrigin::Gossip { received_at } = &origin {
                             metrics_updater.observe_block_processing(received_at.elapsed().as_secs_f64());
                             metrics_updater.inc_blocks_processed();
