@@ -6,11 +6,12 @@ umask 077
 usage() {
     cat <<'HELP'
 Usage: backup-ledger.sh [--dry-run]
-       backup-ledger.sh (--verify-only | --restore-to FILE) [--key KEY [--version-id ID]] [--dry-run]
+       backup-ledger.sh (--verify-only | --restore-to FILE) [--key KEY [--version-id ID]] [--verify-hash HASH] [--dry-run]
   --verify-only      Download and verify an archive. Defaults to the latest visible ledger backup.
   --restore-to FILE  Write the verified data.mdb to a new file in an existing directory.
   --key KEY          Select an exact object key in the configured bucket.
   --version-id ID    Retrieve this version of the selected key.
+  --verify-hash HASH Require this checkpoint tip before publishing the restored data file.
   --dry-run          Print the operation without contacting AWS or opening a ledger.
 Set BOTHO_BACKUP_BUCKET. Optional settings are documented in backup.env.example.
 HELP
@@ -21,11 +22,12 @@ verify_only=false
 key=''
 version_id=''
 restore_to=''
+verify_hash=''
 while (( $# )); do
     case "$1" in
         --dry-run) dry_run=true ;;
         --verify-only) verify_only=true ;;
-        --key|--key=*|--version-id|--version-id=*|--restore-to|--restore-to=*)
+        --key|--key=*|--version-id|--version-id=*|--restore-to|--restore-to=*|--verify-hash|--verify-hash=*)
             option=${1%%=*}
             if [[ "$1" == *=* ]]; then
                 value=${1#*=}
@@ -38,6 +40,7 @@ while (( $# )); do
             case "$option" in
                 --key) key=$value ;;
                 --version-id) version_id=$value ;;
+                --verify-hash) verify_hash=$value ;;
                 --restore-to) restore_to=$value; verify_only=true ;;
             esac ;;
         --help) usage; exit 0 ;;
@@ -51,6 +54,11 @@ if [[ -n "$version_id" && -z "$key" ]]; then
 fi
 if [[ -n "$key" ]] && ! "$verify_only"; then
     echo "--key requires --verify-only or --restore-to" >&2
+    exit 2
+fi
+
+if [[ -n "$verify_hash" ]] && { ! "$verify_only" || [[ ! "$verify_hash" =~ ^[0-9A-Fa-f]{64}$ ]]; }; then
+    echo "--verify-hash requires --verify-only or --restore-to and a 64-digit hexadecimal block hash" >&2
     exit 2
 fi
 
@@ -71,6 +79,7 @@ if "$dry_run"; then
         else
             echo "Would download and verify the latest $network ledger in s3://$bucket/$prefix/"
         fi
+        if [[ -n "$verify_hash" ]]; then echo "Would require checkpoint tip $verify_hash"; fi
         if [[ -n "$restore_to" ]]; then echo "Would write the verified ledger to $restore_to"; fi
     else
         echo "Would back up $ledger to s3://$bucket/$prefix/ and verify the downloaded $network ledger"
@@ -167,7 +176,9 @@ if [[ -n "$stored" && "$stored" != None && "$actual" != "$stored" ]]; then
 fi
 zstd -qt "$stage/download.tar.zst"
 tar -I zstd -xOf "$stage/download.tar.zst" ledger/data.mdb > "$stage/restored/data.mdb"
-"$botho" "--$network" ledger verify --source "$stage/restored"
+verify_args=()
+if [[ -n "$verify_hash" ]]; then verify_args=(--verify-hash "$verify_hash"); fi
+"$botho" "--$network" ledger verify --source "$stage/restored" "${verify_args[@]}"
 if [[ -n "$restore_to" ]]; then
     python3 - "$stage/restored/data.mdb" "$restore_to" <<'PYTHON'
 import os

@@ -50,6 +50,16 @@ fn live_backup_round_trips_without_overwriting_or_initializing() {
         format!("height=0 tip_hash={}", hex::encode(tip))
     );
 
+    for (expected, accept) in [
+        (hex::encode_upper(tip), true),
+        ("00".repeat(32), false),
+        ("f".into(), false),
+    ] {
+        let mut pinned = verify.to_vec();
+        pinned.extend(["--verify-hash", &expected]);
+        assert_eq!(run(&pinned).status.success(), accept);
+    }
+
     let original = std::fs::read(&target).unwrap();
     assert!(!run(&backup).status.success());
     assert_eq!(std::fs::read(&target).unwrap(), original);

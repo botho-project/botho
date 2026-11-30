@@ -1,6 +1,7 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bth_transaction_types::constants::Network;
 use clap::{Parser, Subcommand};
+use hex::FromHex;
 
 use botho::{commands, config, telemetry};
 
@@ -166,10 +167,14 @@ enum LedgerAction {
         #[arg(long)]
         output: std::path::PathBuf,
     },
-    /// Check the stored schema, tables, genesis and tip on the selected network
+    /// Check the stored schema, chain state and tip on the selected network
     Verify {
         #[arg(long)]
         source: std::path::PathBuf,
+        /// Expected tip block hash from an independent checkpoint (64 hex
+        /// digits)
+        #[arg(long)]
+        verify_hash: Option<String>,
     },
 }
 
@@ -309,8 +314,22 @@ fn main() -> Result<()> {
             LedgerAction::Backup { source, output } => {
                 botho::ledger::backup::copy(&source, &output, network)
             }
-            LedgerAction::Verify { source } => {
+            LedgerAction::Verify {
+                source,
+                verify_hash,
+            } => {
+                let expected = verify_hash
+                    .as_deref()
+                    .map(<[u8; 32]>::from_hex)
+                    .transpose()
+                    .context("Expected block hash must be 64 hex digits")?;
                 let (height, tip_hash) = botho::ledger::backup::verify(&source, network)?;
+                if let Some(expected) = expected {
+                    anyhow::ensure!(
+                        tip_hash == expected,
+                        "Ledger tip differs from the trusted checkpoint"
+                    );
+                }
                 println!("height={height} tip_hash={}", hex::encode(tip_hash));
                 Ok(())
             }

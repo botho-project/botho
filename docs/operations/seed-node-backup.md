@@ -155,13 +155,15 @@ set +a
 : "${BOTHO_BIN:=botho}" "${BOTHO_NETWORK:=testnet}"
 key='ledger-backups/ledger_YYYYMMDD_HHMMSS_SUFFIX.tar.zst'
 version_id=''  # Set to the recorded S3 version ID for point-in-time recovery.
+# Set this from a trusted independent record of the intended backup tip.
+: "${BOTHO_RESTORE_TIP_HASH:?Set the expected 64-digit checkpoint block hash}"
 version_args=()
 if [[ -n "$version_id" ]]; then version_args=(--version-id "$version_id"); fi
 parent=$(dirname -- "$BOTHO_LEDGER_PATH")
 stage=$(mktemp -d -- "$parent/.seed-restore.XXXXXXXX")
 mkdir "$stage/ledger"
 /opt/botho/infra/backup/backup-ledger.sh --restore-to "$stage/ledger/data.mdb" \
-    --key "$key" "${version_args[@]}"
+    --key "$key" "${version_args[@]}" --verify-hash "$BOTHO_RESTORE_TIP_HASH"
 ```
 
 Compare the printed height and tip hash with a trusted checkpoint at the same height. Set `unit` to the installed seed unit. The packaged unit is `botho-seed.service`. Some deployments install it as `botho.service`.

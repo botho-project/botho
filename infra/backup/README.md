@@ -64,7 +64,7 @@ journalctl -u botho-backup -n 50
 
 See [docs/seed-node-backup.md](../../docs/operations/seed-node-backup.md) for full restore documentation.
 
-Use `--restore-to PATH --key KEY --version-id ID` to write a verified `data.mdb` in an existing staging directory. The destination must be a new file. The version ID is printed in the backup log for versioned objects.
+Use `--restore-to PATH --key KEY --version-id ID` to write a verified `data.mdb` in an existing staging directory. The destination must be a new file. The version ID is printed in the backup log for versioned objects. Add `--verify-hash HASH` with the tip from a trusted checkpoint to verify the selected history before publishing the staged ledger.
 
 The archive contains the committed `ledger/data.mdb`. Botho recreates its lock file on the restore host. The recovery runbook verifies the selected archive in a staging directory before taking the seed offline.
 
