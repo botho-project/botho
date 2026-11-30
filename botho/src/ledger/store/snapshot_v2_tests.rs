@@ -702,6 +702,29 @@ fn restored_ledger_reports_blocks_below_its_snapshot_base() {
     );
 }
 
+#[test]
+fn recent_activity_matches_committed_bodies_and_respects_snapshot_base() {
+    let dir = TempDir::new().unwrap();
+    let src = source_chain(dir.path()).ledger;
+    let expected: Vec<_> = (1..=3)
+        .map(|height| {
+            let block = src.get_block(height).unwrap();
+            (block.header.timestamp, block.transactions.len())
+        })
+        .collect();
+    assert_eq!(src.recent_block_activity(512).unwrap(), expected);
+    assert_eq!(src.recent_block_activity(2).unwrap(), expected[1..]);
+    assert!(src.recent_block_activity(0).unwrap().is_empty());
+
+    let restored_dir = TempDir::new().unwrap();
+    let restored = Ledger::open(restored_dir.path()).unwrap();
+    assert!(restored.recent_block_activity(512).unwrap().is_empty());
+    restored
+        .load_from_snapshot(&src.create_snapshot().unwrap(), None)
+        .unwrap();
+    assert_eq!(restored.recent_block_activity(512).unwrap(), expected[2..]);
+}
+
 /// Re-commit `snapshot` with edited chain state / contents (a consistent
 /// forgery: only the semantic load checks can catch it).
 fn recommit(
