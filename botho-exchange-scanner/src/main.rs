@@ -15,7 +15,7 @@ use botho_exchange_scanner::{
     config::ScannerConfig,
     output::{create_handler, OutputHandler},
     scanner::{ExchangeScanner, RpcOutput, ScannerKeys},
-    sync::SyncState,
+    sync::{ScanScope, SyncState},
 };
 
 #[derive(Parser)]
@@ -46,6 +46,10 @@ enum Commands {
         /// Run once and exit (don't poll)
         #[arg(long)]
         once: bool,
+
+        /// Bind an older checkpoint to its original account and customer range
+        #[arg(long)]
+        adopt_legacy_scope: bool,
 
         /// Report only V2 lottery payouts with a separate checkpoint
         #[arg(long)]
@@ -105,7 +109,17 @@ async fn main() -> Result<()> {
             from_height,
             once,
             lottery_payouts_only,
-        } => run_scanner(&config, from_height, once, lottery_payouts_only).await,
+            adopt_legacy_scope,
+        } => {
+            run_scanner(
+                &config,
+                from_height,
+                once,
+                lottery_payouts_only,
+                adopt_legacy_scope,
+            )
+            .await
+        }
         Commands::DeriveAddress { index } => derive_address(&config, index),
         Commands::DeriveAddressBatch { start, count } => {
             derive_address_batch(&config, start, count)
@@ -148,6 +162,7 @@ async fn run_scanner(
     mut from_height: Option<u64>,
     once: bool,
     payouts_only: bool,
+    adopt_legacy_scope: bool,
 ) -> Result<()> {
     tracing::info!("Starting exchange scanner");
 
@@ -168,15 +183,12 @@ async fn run_scanner(
     sync_state.check_network(network, config.network.is_some())?;
 
     let account = config.hybrid.as_ref().map(|h| h.account_address.as_str());
-    if (sync_state.scanned_any
-        || sync_state.last_scanned_height > 0
-        || sync_state.hybrid_account.is_some()
-        || sync_state.lottery_payouts_only)
-        && (sync_state.hybrid_account.as_deref() != account
-            || sync_state.lottery_payouts_only != payouts_only)
-    {
-        anyhow::bail!("checkpoint belongs to another scan configuration; replay into a fresh state_file and reconcile deposits by transaction hash and output index");
-    }
+    sync_state.check_scope(
+        &ScanScope::from_scanner(&scanner),
+        account,
+        payouts_only,
+        adopt_legacy_scope,
+    )?;
     sync_state.lottery_payouts_only = payouts_only;
     sync_state.hybrid_account = account.map(str::to_owned);
 
@@ -246,11 +258,12 @@ async fn scan_batch(
     from_height: &mut Option<u64>,
 ) -> Result<u64> {
     let (endpoint, tip) = verified_endpoint(client, &config.rpc_endpoints, network).await?;
-    if sync_state.genesis_hash.is_none() {
+    if sync_state.genesis_hash.is_none() || sync_state.scan_scope.is_none() {
         // Persist identity before the first webhook can be delivered, even if
         // the process exits before checkpointing that delivery.
         let mut bound = sync_state.clone();
         bound.genesis_hash = Some(network.genesis_hash().to_owned());
+        bound.scan_scope = Some(ScanScope::from_scanner(scanner));
         bound.save(&config.checkpoint_path(sync_state.lottery_payouts_only))?;
         *sync_state = bound;
     }

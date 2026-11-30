@@ -7,6 +7,29 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::{io::Write, path::Path};
 
+/// Customer addresses covered by a checkpoint. Hybrid accounts already have
+/// their full address recorded in `SyncState::hybrid_account`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScanScope {
+    subaddress_min: u64,
+    subaddress_max: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    classical_address: Option<String>,
+}
+
+impl ScanScope {
+    pub fn from_scanner(scanner: &crate::scanner::ExchangeScanner) -> Self {
+        let (subaddress_min, subaddress_max) = scanner.subaddress_range();
+        let classical_address = (!scanner.can_scan_hybrid())
+            .then(|| scanner.view_account_key().default_subaddress().to_string());
+        Self {
+            subaddress_min,
+            subaddress_max,
+            classical_address,
+        }
+    }
+}
+
 /// Persistent sync state for the scanner.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SyncState {
@@ -31,6 +54,10 @@ pub struct SyncState {
     /// history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hybrid_account: Option<String>,
+
+    /// Address range and classical account identity, recorded before delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan_scope: Option<ScanScope>,
 
     /// Which receipt stream produced the checkpoint. Older files track
     /// deposits.
@@ -86,17 +113,44 @@ impl SyncState {
                 network.chain_id()
             );
         } else {
-            let has_progress = self.scanned_any
-                || self.last_scanned_height != 0
-                || self.last_sync_timestamp != 0
-                || self.total_deposits != 0
-                || self.total_outputs_scanned != 0
-                || self.total_amount != 0;
             anyhow::ensure!(
-                !has_progress || explicitly_selected,
+                !self.has_progress() || explicitly_selected,
                 "Legacy checkpoint has no chain identity. Set network in the configuration to its original chain before resuming"
             );
         }
+        Ok(())
+    }
+
+    fn has_progress(&self) -> bool {
+        self.scanned_any
+            || self.last_scanned_height != 0
+            || self.last_sync_timestamp != 0
+            || self.total_deposits != 0
+            || self.total_outputs_scanned != 0
+            || self.total_amount != 0
+    }
+
+    /// Verify existing coverage before applying a start-height override.
+    pub fn check_scope(
+        &self,
+        scope: &ScanScope,
+        hybrid_account: Option<&str>,
+        payouts_only: bool,
+        adopt_legacy_scope: bool,
+    ) -> anyhow::Result<()> {
+        let bound = self.has_progress()
+            || self.scan_scope.is_some()
+            || self.hybrid_account.is_some()
+            || self.lottery_payouts_only;
+        if bound
+            && (self.hybrid_account.as_deref() != hybrid_account
+                || self.lottery_payouts_only != payouts_only
+                || self.scan_scope.as_ref().is_some_and(|saved| saved != scope))
+        {
+            anyhow::bail!("checkpoint belongs to another scan configuration (account, subaddress range or receipt stream). Use a fresh state_file to replay the intended range and reconcile deposits by transaction hash and output index");
+        }
+        anyhow::ensure!(self.scan_scope.is_some() || !self.has_progress() || adopt_legacy_scope,
+            "legacy checkpoint has no recorded scan scope. Resume with the original account and subaddress range using --adopt-legacy-scope, or replay into a fresh state_file");
         Ok(())
     }
 
@@ -281,6 +335,48 @@ mod tests {
         state.set_start_height(0);
         assert!(state.check_network(Mainnet, true).is_err());
         state.check_network(Testnet, true).unwrap();
+    }
+
+    #[test]
+    fn checkpoint_binds_the_classical_account_and_both_range_limits() {
+        use bth_crypto_keys::{RistrettoPrivate, RistrettoPublic};
+        use bth_util_from_random::FromRandom;
+        use rand_core::SeedableRng;
+
+        let mut rng = rand::rngs::StdRng::seed_from_u64(340);
+        let view = RistrettoPrivate::from_random(&mut rng);
+        let spend = RistrettoPublic::from(&RistrettoPrivate::from_random(&mut rng));
+        let scope = |view, spend, min, max| {
+            ScanScope::from_scanner(
+                &crate::scanner::ExchangeScanner::new(view, spend, min, max).unwrap(),
+            )
+        };
+        let original = scope(view, spend, 1, 3);
+        let mut state = SyncState {
+            scan_scope: Some(original.clone()),
+            ..Default::default()
+        };
+        state.check_scope(&original, None, false, false).unwrap();
+        let other_key = RistrettoPrivate::from_random(&mut rng);
+        for changed in [
+            scope(other_key, spend, 1, 3),
+            scope(view, RistrettoPublic::from(&other_key), 1, 3),
+            scope(view, spend, 0, 3),
+            scope(view, spend, 1, 4),
+            scope(view, spend, 2, 3),
+        ] {
+            assert!(state.check_scope(&changed, None, false, true).is_err());
+        }
+        assert!(state.check_scope(&original, None, true, true).is_err());
+        state.update_after_batch(0, 0, 0, 0).unwrap();
+        let mut old = serde_json::to_value(&state).unwrap();
+        old.as_object_mut().unwrap().remove("scan_scope");
+        let old: SyncState = serde_json::from_value(old).unwrap();
+        assert!(old.check_scope(&original, None, false, false).is_err());
+        old.check_scope(&original, None, false, true).unwrap();
+        SyncState::default()
+            .check_scope(&original, None, false, false)
+            .unwrap();
     }
 
     #[test]

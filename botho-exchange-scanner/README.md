@@ -14,11 +14,19 @@ A classical scanner defaults to mainnet. For local testnet nodes, also set
 network name and block-zero hash before requesting outputs. The scanner tries
 the configured endpoints in order and records the genesis hash in its checkpoint.
 
-To resume a checkpoint from an older version, confirm which chain produced it
-and set that network explicitly in the configuration. The next verified connection
-binds the checkpoint to that chain while keeping its height and counters.
-Use a separate state file for each network. A failed single-pass scan exits
-with a nonzero status.
+Each checkpoint records the account, inclusive customer subaddress range and receipt
+stream before the first delivery. Use a separate state file for each network and
+scan scope. To cover newly issued addresses, run a second scanner with a fresh
+`state_file` and the additional range, starting at or before the first possible
+payment. You can also replay the full range into a fresh checkpoint and reconcile
+previous credits by transaction hash and output index.
+
+Older checkpoints omit the customer range, and some also omit the network. To
+retain their height and totals, restore the original scanner configuration, set
+its `network` explicitly if the checkpoint lacks a genesis hash, and run
+`scan --once --adopt-legacy-scope`. Subsequent runs use the saved scope. If the
+original account or range is unknown, use a fresh checkpoint and reconcile the
+history. A failed single-pass scan exits with a nonzero status.
 
 ### Key modules (`src/`)
 
