@@ -565,6 +565,17 @@ impl TxOutput {
         hasher.finalize().into()
     }
 
+    /// Recover the candidate recipient's public subaddress spend key for a
+    /// classical output.
+    pub fn classical_recipient_spend_public(
+        &self,
+        view: &RistrettoPrivate,
+    ) -> Option<RistrettoPublic> {
+        let public = RistrettoPublic::try_from(&self.public_key[..]).ok()?;
+        let target = RistrettoPublic::try_from(&self.target_key[..]).ok()?;
+        Some(recover_public_subaddress_spend_key(view, &target, &public))
+    }
+
     /// Check if this stealth output belongs to an account.
     ///
     /// Uses the view private key to compute the expected spend public key
@@ -573,19 +584,8 @@ impl TxOutput {
     /// Returns `Some(subaddress_index)` if the output belongs to this account,
     /// or `None` if it doesn't.
     pub fn belongs_to(&self, account: &AccountKey) -> Option<u64> {
-        let view_private = account.view_private_key();
-        let public_key = match RistrettoPublic::try_from(&self.public_key[..]) {
-            Ok(pk) => pk,
-            Err(_) => return None,
-        };
-        let target_key = match RistrettoPublic::try_from(&self.target_key[..]) {
-            Ok(tk) => tk,
-            Err(_) => return None,
-        };
-
-        // Recover what the spend public key would be if this output belongs to us
         let recovered_spend_key =
-            recover_public_subaddress_spend_key(view_private, &target_key, &public_key);
+            self.classical_recipient_spend_public(account.view_private_key())?;
 
         // Check against default subaddress (index 0)
         let default_subaddr = account.default_subaddress();
@@ -772,6 +772,44 @@ impl TxOutput {
         Some(*secret.as_bytes())
     }
 
+    /// Decapsulate once and recover the candidate recipient's public subaddress
+    /// spend key.
+    pub fn hybrid_recipient_spend_public(
+        &self,
+        view_private: &RistrettoPrivate,
+        kem_keypair: &MlKem768KeyPair,
+        output_index: u32,
+    ) -> Option<RistrettoPublic> {
+        let [public] = self.hybrid_recipient_spend_public_for_views(
+            [view_private],
+            kem_keypair,
+            output_index,
+        )?;
+        Some(public)
+    }
+
+    /// Scan multiple classical view keys backed by one account-wide ML-KEM
+    /// keypair.
+    pub fn hybrid_recipient_spend_public_for_views<const N: usize>(
+        &self,
+        views: [&RistrettoPrivate; N],
+        kem_keypair: &MlKem768KeyPair,
+        output_index: u32,
+    ) -> Option<[RistrettoPublic; N]> {
+        let kem_secret = self.hybrid_kem_secret(kem_keypair)?;
+        let public_key = RistrettoPublic::try_from(&self.public_key[..]).ok()?;
+        let target_key = RistrettoPublic::try_from(&self.target_key[..]).ok()?;
+        Some(views.map(|view| {
+            recover_public_subaddress_spend_key_hybrid(
+                view,
+                &target_key,
+                &public_key,
+                &kem_secret,
+                output_index,
+            )
+        }))
+    }
+
     /// Detect whether this hybrid output belongs to `account`.
     ///
     /// Recovers the ML-KEM secret `K` by decapsulating the output's ciphertext
@@ -787,18 +825,11 @@ impl TxOutput {
         kem_keypair: &MlKem768KeyPair,
         output_index: u32,
     ) -> Option<u64> {
-        let kem_secret = self.hybrid_kem_secret(kem_keypair)?;
-        let view_private = account.view_private_key();
-        let public_key = RistrettoPublic::try_from(&self.public_key[..]).ok()?;
-        let target_key = RistrettoPublic::try_from(&self.target_key[..]).ok()?;
-
-        let recovered_spend_key = recover_public_subaddress_spend_key_hybrid(
-            view_private,
-            &target_key,
-            &public_key,
-            &kem_secret,
+        let recovered_spend_key = self.hybrid_recipient_spend_public(
+            account.view_private_key(),
+            kem_keypair,
             output_index,
-        );
+        )?;
         let recovered_bytes = recovered_spend_key.to_bytes();
 
         for index in HYBRID_SCAN_SUBADDRESSES {

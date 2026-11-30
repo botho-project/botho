@@ -40,6 +40,31 @@ on testnet, recover the same phrase into a separate wallet directory with
   untrusted nodes.
 - `commands` — CLI subcommands (`main.rs` is the entry point).
 
+### Recovering customer deposits
+
+After mnemonic recovery, `balance`, `sync`, and `send` scan customer subaddresses
+0 through 10,000 inclusive, along with the reserved change address. If you
+assign a different range in the exchange scanner, save the same bounds beside
+the wallet. For a wallet named `wallet.dat`, the file is
+`wallet.dat.subaddresses.json` and its contents look like this:
+
+```json
+{"subaddress_min": 10001, "subaddress_max": 20000}
+```
+
+Keep a copy of custom bounds with the wallet backup. The default address and
+reserved change address are always included. `export-scanner` includes custom
+bounds in its configuration.
+
+The standalone wallet also scans these indices for deposits sent to addresses
+created by earlier versions of the Rust `pq_public_address()` and
+`QuantumSafeAccountKey::from_mnemonic()` helpers. Restore the original wallet
+phrase and use `sync` to recover them. New addresses from the Rust helpers and
+the CLI use the same key derivation. To monitor payments to both families,
+run the regular exchange scanner and a second one using the configuration
+from `export-scanner --historical-pq`. Each has its own checkpoint.
+[Exchange scanner instructions](../botho-exchange-scanner/README.md#scan-hybrid-deposits)
+
 ### Workspace fit
 
 A client-facing binary crate. It talks to a `botho` node's RPC interface rather

@@ -102,6 +102,16 @@ enum Commands {
         limit: usize,
     },
 
+    /// Write a private, read-only deposit scanner configuration to a new file.
+    #[cfg(feature = "pq")]
+    ExportScanner {
+        #[arg(long)]
+        output: std::path::PathBuf,
+        /// Monitor addresses issued by the historical Rust PQ helpers.
+        #[arg(long)]
+        historical_pq: bool,
+    },
+
     /// Export wallet backup
     Export {
         /// Output file path
@@ -158,6 +168,11 @@ async fn main() -> Result<()> {
         Commands::Status { tx_hash } => commands::status::run(&wallet_path, &tx_hash).await,
         Commands::Sync { full } => commands::sync::run(&wallet_path, full).await,
         Commands::History { limit } => commands::history::run(&wallet_path, limit).await,
+        #[cfg(feature = "pq")]
+        Commands::ExportScanner {
+            output,
+            historical_pq,
+        } => commands::export::scanner(&wallet_path, &output, historical_pq),
         Commands::Export { output } => commands::export::run(&wallet_path, output).await,
         Commands::Nodes { discover } => commands::nodes::run(&wallet_path, discover).await,
     }

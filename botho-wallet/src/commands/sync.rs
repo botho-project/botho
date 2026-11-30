@@ -9,7 +9,7 @@ use crate::{
     keys::WalletKeys,
     rpc_pool::RpcPool,
     storage::EncryptedWallet,
-    transaction::{apply_pending_change_tags, format_balance, wallet_balance_snapshot},
+    transaction::{apply_pending_change_tags, format_balance, wallet_balance_snapshot_in_range},
 };
 
 use super::{decrypt_wallet_with_rate_limiting, print_error, print_success};
@@ -45,7 +45,12 @@ pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
     } else {
         println!("Checking wallet outputs and their spend status...");
     }
-    let (mut utxos, height) = wallet_balance_snapshot(&mut rpc, &keys).await?;
+    let (mut utxos, height) = wallet_balance_snapshot_in_range(
+        &mut rpc,
+        &keys,
+        crate::storage::customer_subaddresses(wallet_path)?,
+    )
+    .await?;
 
     // Apply pending change tags to discovered UTXOs (issue #249)
     // This propagates cluster attribution from inputs to change outputs.

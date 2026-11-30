@@ -4,8 +4,6 @@
 //! All signing happens locally - private keys never leave the wallet.
 
 use anyhow::{anyhow, Result};
-#[cfg(feature = "pq")]
-use bth_account_keys::QuantumSafeAccountKey;
 use bth_account_keys::{AccountKey, PublicAddress};
 use bth_crypto_keys::RistrettoPrivate;
 #[cfg(test)]
@@ -181,25 +179,60 @@ impl OwnedUtxo {
 
 /// Recover the one-time private key of a directly derived output (unified
 /// hybrid path, issue #970).
-fn recover_base_key(
+pub(crate) fn recover_base_key(
     output: &TxOutput,
     keys: &WalletKeys,
     subaddress_index: u64,
     crypto_index: u32,
 ) -> Option<RistrettoPrivate> {
-    #[cfg(feature = "pq")]
-    {
-        output.recover_spend_key_for(
-            keys.account_key(),
-            keys.pq_account_key().pq_kem_keypair(),
+    scan_accounts(keys).into_iter().find_map(|account| {
+        #[cfg(feature = "pq")]
+        let private = output.recover_spend_key_for(
+            account,
+            keys.kem_keypair(),
             subaddress_index,
             crypto_index,
-        )
-    }
-    #[cfg(not(feature = "pq"))]
-    {
-        let _ = crypto_index;
-        output.recover_spend_key(keys.account_key(), subaddress_index)
+        )?;
+        #[cfg(not(feature = "pq"))]
+        let private = {
+            let _ = crypto_index;
+            if output.kem_ciphertext.is_some() {
+                return None;
+            }
+            output.recover_spend_key(account, subaddress_index)?
+        };
+        // A well-formed output also yields a scalar under an unrelated account.
+        (bth_crypto_keys::RistrettoPublic::from(&private).to_bytes() == output.target_key)
+            .then_some(private)
+    })
+}
+
+#[cfg(feature = "pq")]
+const SCAN_ACCOUNT_COUNT: usize = 2;
+#[cfg(not(feature = "pq"))]
+const SCAN_ACCOUNT_COUNT: usize = 1;
+
+pub(crate) fn scan_accounts(keys: &WalletKeys) -> [&AccountKey; SCAN_ACCOUNT_COUNT] {
+    [
+        keys.account_key(),
+        #[cfg(feature = "pq")]
+        keys.legacy_pq_classical(),
+    ]
+}
+
+struct ScanAccount<'a> {
+    account: &'a AccountKey,
+    spend_public_keys: std::collections::HashMap<[u8; 32], u64>,
+}
+
+impl ScanAccount<'_> {
+    fn add_indices(&mut self, indices: impl IntoIterator<Item = u64>) {
+        let view = bth_account_keys::ViewAccountKey::from(self.account);
+        self.spend_public_keys.extend(
+            indices
+                .into_iter()
+                .map(|index| (view.subaddress_spend_public(index).to_bytes(), index)),
+        );
     }
 }
 
@@ -758,19 +791,50 @@ impl TransactionBuilder {
 /// path. This single scanner replaces the retired `PqWalletScanner` (issue
 /// #970).
 pub struct WalletScanner<'a> {
-    account_key: &'a AccountKey,
+    accounts: [ScanAccount<'a>; SCAN_ACCOUNT_COUNT],
     #[cfg(feature = "pq")]
-    pq_account_key: QuantumSafeAccountKey,
+    kem_keypair: &'a bth_crypto_pq::MlKem768KeyPair,
 }
 
 impl<'a> WalletScanner<'a> {
-    /// Create a new scanner for the given wallet keys
+    /// Scan default and change outputs, including addresses from the original
+    /// PQ helper.
     pub fn new(keys: &'a WalletKeys) -> Self {
+        let accounts = scan_accounts(keys).map(|account| {
+            let mut entry = ScanAccount {
+                account,
+                spend_public_keys: Default::default(),
+            };
+            entry.add_indices([
+                bth_account_keys::DEFAULT_SUBADDRESS_INDEX,
+                bth_account_keys::CHANGE_SUBADDRESS_INDEX,
+            ]);
+            entry
+        });
         Self {
-            account_key: keys.account_key(),
+            accounts,
             #[cfg(feature = "pq")]
-            pq_account_key: keys.pq_account_key(),
+            kem_keypair: keys.kem_keypair(),
         }
+    }
+
+    /// Additionally scan a custody account's inclusive range of issued customer
+    /// addresses.
+    pub fn with_customer_subaddresses(
+        mut self,
+        range: std::ops::RangeInclusive<u64>,
+    ) -> Result<Self> {
+        let count = range
+            .end()
+            .checked_sub(*range.start())
+            .and_then(|n| n.checked_add(1))
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| anyhow!("invalid customer subaddress range"))?;
+        for entry in &mut self.accounts {
+            entry.spend_public_keys.try_reserve(count)?;
+            entry.add_indices(range.clone());
+        }
+        Ok(self)
     }
 
     /// Scan block outputs for UTXOs belonging to this wallet on the single
@@ -803,10 +867,14 @@ impl<'a> WalletScanner<'a> {
 
                 // Decode the unified ML-KEM ciphertext (hex) when present. Its
                 // presence marks a hybrid output; `None` is classical/legacy.
-                let kem_ciphertext: Option<Vec<u8>> = output
+                let Ok(kem_ciphertext) = output
                     .kem_ciphertext
-                    .as_ref()
-                    .and_then(|s| hex::decode(s).ok());
+                    .as_deref()
+                    .map(hex::decode)
+                    .transpose()
+                else {
+                    continue;
+                };
 
                 // A V2 lottery payout `P = P_base + T·G` is checked against its
                 // base target `P − T·G` at the base index `j`. Recovery later
@@ -858,9 +926,9 @@ impl<'a> WalletScanner<'a> {
     ///
     /// When `kem_ciphertext` is present (hybrid, the 6.0.0 case) this runs the
     /// #957 hybrid detector — ML-KEM decapsulation combined with the classical
-    /// DH stealth check via [`TxOutput::belongs_to_account`]. A `None`
-    /// ciphertext falls through to the classical view-key check on the same
-    /// path. Returns `Some(subaddress_index)` on a match.
+    /// DH stealth check followed by a lookup in the wallet’s spend-key table. A
+    /// `None` ciphertext falls through to the classical view-key check on
+    /// the same path. Returns `Some(subaddress_index)` on a match.
     fn check_ownership(
         &self,
         target_key: &[u8; 32],
@@ -879,19 +947,37 @@ impl<'a> WalletScanner<'a> {
             kem_ciphertext: kem_ciphertext.map(|c| c.to_vec()),
         };
 
-        #[cfg(feature = "pq")]
-        {
-            output.belongs_to_account(
-                self.account_key,
-                self.pq_account_key.pq_kem_keypair(),
-                output_index,
-            )
+        if kem_ciphertext.is_some() {
+            #[cfg(feature = "pq")]
+            {
+                let views = self
+                    .accounts
+                    .each_ref()
+                    .map(|entry| entry.account.view_private_key());
+                let candidates = output.hybrid_recipient_spend_public_for_views(
+                    views,
+                    self.kem_keypair,
+                    output_index,
+                )?;
+                return self
+                    .accounts
+                    .iter()
+                    .zip(candidates)
+                    .find_map(|(entry, candidate)| {
+                        entry.spend_public_keys.get(&candidate.to_bytes()).copied()
+                    });
+            }
+            #[cfg(not(feature = "pq"))]
+            {
+                let _ = output_index;
+                return None;
+            }
         }
-        #[cfg(not(feature = "pq"))]
-        {
-            let _ = output_index;
-            output.belongs_to(self.account_key)
-        }
+        self.accounts.iter().find_map(|entry| {
+            let candidate =
+                output.classical_recipient_spend_public(entry.account.view_private_key())?;
+            entry.spend_public_keys.get(&candidate.to_bytes()).copied()
+        })
     }
 
     /// Classical-only ownership check retained for the reference unit tests.
@@ -901,7 +987,7 @@ impl<'a> WalletScanner<'a> {
         target_key: &[u8; 32],
         public_key: &[u8; 32],
     ) -> Option<u64> {
-        let view_private = self.account_key.view_private_key();
+        let view_private = self.accounts[0].account.view_private_key();
 
         // Parse keys
         let public_key_point = bth_crypto_keys::RistrettoPublic::try_from(&public_key[..]).ok()?;
@@ -912,7 +998,7 @@ impl<'a> WalletScanner<'a> {
             recover_public_subaddress_spend_key(view_private, &target_key_point, &public_key_point);
 
         // Check against default subaddress (index 0)
-        let default_subaddr = self.account_key.default_subaddress();
+        let default_subaddr = self.accounts[0].account.default_subaddress();
         let default_spend = default_subaddr.spend_public_key();
         if recovered_spend_key.to_bytes() == default_spend.to_bytes() {
             return Some(0);
@@ -921,7 +1007,7 @@ impl<'a> WalletScanner<'a> {
         // Check against the change subaddress, reporting its real subaddress
         // index (u64::MAX - 1), which is what `recover_spend_key` expects
         // (#1674).
-        let change_subaddr = self.account_key.change_subaddress();
+        let change_subaddr = self.accounts[0].account.change_subaddress();
         let change_spend = change_subaddr.spend_public_key();
         if recovered_spend_key.to_bytes() == change_spend.to_bytes() {
             return Some(bth_account_keys::CHANGE_SUBADDRESS_INDEX);
@@ -985,6 +1071,21 @@ pub async fn wallet_balance_snapshot(
     rpc: &mut RpcPool,
     keys: &WalletKeys,
 ) -> Result<(Vec<OwnedUtxo>, u64)> {
+    wallet_balance_snapshot_in_range(
+        rpc,
+        keys,
+        0..=bth_account_keys::DEFAULT_CUSTOMER_SUBADDRESS_MAX,
+    )
+    .await
+}
+
+/// Rebuild the unspent inventory over the configured customer range plus
+/// default and change.
+pub async fn wallet_balance_snapshot_in_range(
+    rpc: &mut RpcPool,
+    keys: &WalletKeys,
+    range: std::ops::RangeInclusive<u64>,
+) -> Result<(Vec<OwnedUtxo>, u64)> {
     use bth_crypto_ring_signature::KeyImage;
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -1003,7 +1104,7 @@ pub async fn wallet_balance_snapshot(
     }
 
     let tip = rpc.get_chain_info().await?;
-    let scanner = WalletScanner::new(keys);
+    let scanner = WalletScanner::new(keys).with_customer_subaddresses(range)?;
     let mut owned = BTreeMap::new();
     let mut public_spends = true;
     let mut height = 0u64;
@@ -1097,7 +1198,8 @@ pub async fn sync_wallet(
         return Ok((vec![], current_height));
     }
 
-    let scanner = WalletScanner::new(keys);
+    let scanner = WalletScanner::new(keys)
+        .with_customer_subaddresses(0..=bth_account_keys::DEFAULT_CUSTOMER_SUBADDRESS_MAX)?;
     let mut all_utxos = Vec::new();
 
     // Scan in batches of 100 blocks
@@ -1171,6 +1273,69 @@ mod tests {
     use super::*;
     use bth_crypto_keys::RistrettoPublic;
     use bth_crypto_ring_signature::Scalar;
+
+    #[test]
+    fn owner_recovers_only_assigned_addresses_plus_default_and_change() {
+        use bth_account_keys::CHANGE_SUBADDRESS_INDEX;
+
+        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
+        let foreign = WalletKeys::from_mnemonic(RECIPIENT_MNEMONIC).unwrap();
+        let assigned = 1_000_007;
+        let scanner = WalletScanner::new(&keys)
+            .with_customer_subaddresses(assigned..=assigned)
+            .unwrap();
+        for (index, expected) in [
+            (0, Some(0)),
+            (CHANGE_SUBADDRESS_INDEX, Some(CHANGE_SUBADDRESS_INDEX)),
+            (assigned, Some(assigned)),
+            (7, None),
+        ] {
+            for account in scan_accounts(&keys) {
+                let recipient = account.subaddress(index);
+                let classical = TxOutput::new(20_000_000_000, &recipient);
+                let check = |output: &TxOutput| {
+                    let found = scanner.check_ownership(
+                        &output.target_key,
+                        &output.public_key,
+                        output.kem_ciphertext.as_deref(),
+                        3,
+                    );
+                    assert_eq!(found, expected);
+                    if let Some(owned) = found {
+                        assert!(recover_base_key(output, &foreign, owned, 3).is_none());
+                        assert!(recover_base_key(output, &keys, owned.wrapping_add(1), 3).is_none());
+                        let spend = recover_base_key(output, &keys, owned, 3).unwrap();
+                        assert_eq!(RistrettoPublic::from(&spend).to_bytes(), output.target_key);
+                    }
+                };
+                check(&classical);
+                #[cfg(feature = "pq")]
+                {
+                    let hybrid = TxOutput::new_hybrid(
+                        20_000_000_000,
+                        &recipient,
+                        keys.kem_keypair().public_key(),
+                        3,
+                        None,
+                        ClusterTagVector::empty(),
+                    );
+                    check(&hybrid);
+                    assert!(scanner
+                        .check_ownership(
+                            &hybrid.target_key,
+                            &hybrid.public_key,
+                            hybrid.kem_ciphertext.as_deref(),
+                            4
+                        )
+                        .is_none());
+                }
+            }
+        }
+        let other = TxOutput::new(20_000_000_000, &foreign.account_key().subaddress(assigned));
+        assert!(scanner
+            .check_ownership(&other.target_key, &other.public_key, None, 0)
+            .is_none());
+    }
 
     #[test]
     fn test_format_amount() {

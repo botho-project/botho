@@ -13,31 +13,51 @@ pub(super) fn publish(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> 
         fs::create_dir_all(parent)?;
     }
 
-    let destination = wallet_save_path(path)?;
+    write_private(&wallet_save_path(path)?, overwrite, |file| {
+        file.write_all(bytes)?;
+        Ok(())
+    })
+}
+
+/// Create a private export without following or replacing an existing
+/// destination.
+#[cfg(feature = "pq")]
+pub(crate) fn write_private_new(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> Result<()>,
+) -> Result<()> {
+    write_private(path, false, write)
+}
+
+fn write_private(
+    destination: &Path,
+    overwrite: bool,
+    write: impl FnOnce(&mut fs::File) -> Result<()>,
+) -> Result<()> {
     let directory = destination
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let (file, staged) = create_wallet_file(directory)?.into_parts();
+    let (file, staged) = create_private_file(directory)?.into_parts();
     {
         // Close the exclusive Windows handle before either rename or error cleanup.
         let mut writer = file;
         #[cfg(windows)]
         set_private_wallet_acl(&writer)?;
-        writer.write_all(bytes)?;
+        write(&mut writer)?;
         writer.sync_all()?;
     }
     let result = if overwrite {
-        staged.persist(&destination)
+        staged.persist(destination)
     } else {
-        staged.persist_noclobber(&destination)
+        staged.persist_noclobber(destination)
     };
     // Drop the temporary path on failure even if the caller retains the error.
     result.map_err(|err| err.error)?;
     #[cfg(unix)]
     fs::File::open(directory)
         .and_then(|parent| parent.sync_all())
-        .map_err(|err| anyhow!("Wallet replaced, but the directory sync failed: {err}"))?;
+        .map_err(|err| anyhow!("File published, but the directory sync failed: {err}"))?;
 
     Ok(())
 }
@@ -66,7 +86,7 @@ fn wallet_save_path(path: &Path) -> Result<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn create_wallet_file(directory: &Path) -> Result<tempfile::NamedTempFile> {
+fn create_private_file(directory: &Path) -> Result<tempfile::NamedTempFile> {
     // NamedTempFile creates files with owner-only permissions on Unix.
     #[cfg(not(unix))]
     tracing::warn!("Unable to set restrictive file permissions on this platform");
@@ -74,7 +94,7 @@ fn create_wallet_file(directory: &Path) -> Result<tempfile::NamedTempFile> {
 }
 
 #[cfg(windows)]
-fn create_wallet_file(directory: &Path) -> Result<tempfile::NamedTempFile> {
+fn create_private_file(directory: &Path) -> Result<tempfile::NamedTempFile> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::{
         Foundation::{GENERIC_READ, GENERIC_WRITE},
@@ -183,6 +203,31 @@ fn set_private_wallet_acl(file: &fs::File) -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(test, unix, feature = "pq"))]
+mod export_tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn private_export_preserves_existing_files_and_dangling_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("watch.toml");
+        let write = |file: &mut fs::File| -> Result<()> {
+            file.write_all(b"private")?;
+            Ok(())
+        };
+        write_private_new(&path, write).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        assert!(write_private_new(&path, |_| Ok(())).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"private");
+        let link = dir.path().join("link");
+        let target = dir.path().join("missing");
+        symlink(&target, &link).unwrap();
+        assert!(write_private_new(&link, write).is_err());
+        assert!(!target.exists());
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -206,6 +251,23 @@ mod tests {
         publish(&path, b"second", true).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"second");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_owner_only(&path);
+    }
+
+    #[cfg(feature = "pq")]
+    #[test]
+    fn new_scanner_exports_have_a_protected_owner_only_acl() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("watch.toml");
+        write_private_new(&path, |file| {
+            file.write_all(b"private")?;
+            Ok(())
+        })
+        .unwrap();
+        assert_owner_only(&path);
+    }
+
+    fn assert_owner_only(path: &Path) {
         // Read the published DACL through the Windows ACL provider.
         let status = std::process::Command::new("powershell.exe")
             .args([
@@ -221,7 +283,7 @@ if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IsInherit
     $rules[0].AccessControlType -ne 'Allow' -or $rules[0].IdentityReference -ne $user) { exit 1 }
 "#,
             ])
-            .env("BOTHO_ACL_TEST_FILE", &path)
+            .env("BOTHO_ACL_TEST_FILE", path)
             .status()
             .unwrap();
         assert!(status.success());

@@ -19,6 +19,9 @@ use crate::{discovery::NodeDiscovery, fee_estimation::PendingChangeTags};
 
 mod wallet_file;
 
+#[cfg(feature = "pq")]
+pub(crate) use wallet_file::write_private_new;
+
 /// Current wallet file format version
 const WALLET_VERSION: u32 = 1;
 
@@ -210,6 +213,36 @@ impl DecryptionRateLimiter {
     pub fn save_for_wallet(&self, wallet_path: &Path) -> Result<()> {
         self.save(&Self::default_path(wallet_path))
     }
+}
+
+/// Inclusive customer address range assigned to this wallet by its operator.
+/// A mnemonic-only restore uses the exchange scanner's default allocation.
+pub fn customer_subaddresses(wallet_path: &Path) -> Result<std::ops::RangeInclusive<u64>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Allocation {
+        subaddress_min: u64,
+        subaddress_max: u64,
+    }
+    let mut name = wallet_path.as_os_str().to_owned();
+    name.push(".subaddresses.json");
+    let bytes = match fs::read(Path::new(&name)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(0..=bth_account_keys::DEFAULT_CUSTOMER_SUBADDRESS_MAX);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let range: Allocation = serde_json::from_slice(&bytes)?;
+    anyhow::ensure!(
+        range
+            .subaddress_max
+            .checked_sub(range.subaddress_min)
+            .and_then(|n| n.checked_add(1))
+            .is_some(),
+        "invalid customer subaddress range"
+    );
+    Ok(range.subaddress_min..=range.subaddress_max)
 }
 
 /// Encrypted wallet file structure
@@ -622,6 +655,31 @@ mod tests {
 
     const TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
     const TEST_PASSWORD: &str = "test-password-123";
+
+    #[test]
+    fn customer_range_survives_a_cold_restore() {
+        let directory = TempDir::new().unwrap();
+        let wallet = directory.path().join("owner.dat");
+        let allocation = directory.path().join("owner.dat.subaddresses.json");
+        assert_eq!(customer_subaddresses(&wallet).unwrap(), 0..=10_000);
+        fs::write(
+            &allocation,
+            br#"{"subaddress_min":1000007,"subaddress_max":1000007}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            customer_subaddresses(&wallet).unwrap(),
+            1_000_007..=1_000_007
+        );
+        for invalid in [
+            r#"{"subaddress_min":7,"subaddress_max":6}"#,
+            "{}",
+            r#"{"subaddress_min":0,"subaddress_max":18446744073709551615}"#,
+        ] {
+            fs::write(&allocation, invalid).unwrap();
+            assert!(customer_subaddresses(&wallet).is_err());
+        }
+    }
 
     #[test]
     fn test_encrypt_decrypt() {

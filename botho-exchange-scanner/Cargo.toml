@@ -15,12 +15,15 @@ path = "src/main.rs"
 
 [dependencies]
 # Core crypto
-bth-address-codec = { path = "../address-codec" }
 bth-account-keys = { path = "../account-keys" }
+bth-address-codec = { path = "../address-codec" }
+zeroize = { workspace = true }
 bth-crypto-keys = { path = "../crypto/keys" }
 bth-crypto-ring-signature = { path = "../crypto/ring-signature" }
 # ML-KEM-768 decapsulation for hybrid deposit detection (issue #970).
 bth-crypto-pq = { path = "../crypto/pq" }
+
+bth-transaction-clsag = { path = "../transaction/clsag", features = ["pq"] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -48,10 +51,9 @@ anyhow = "1"
 bth-util-utc.workspace = true
 async-trait = "0.1"
 
-[dev-dependencies]
 tempfile = "3"
+
+[dev-dependencies]
 rand = { workspace = true, features = ["std", "thread_rng"] }
 rand_core = { workspace = true }
 bth-util-from-random = { path = "../util/from-random" }
-# Build real hybrid outputs (send path) to assert the scanner detects them.
-bth-transaction-clsag = { path = "../transaction/clsag", features = ["pq"] }

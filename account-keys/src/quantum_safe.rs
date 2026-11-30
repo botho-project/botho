@@ -47,6 +47,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use bip39::{Language, Mnemonic, Seed};
+use bth_core::slip10::Slip10KeyGenerator;
 use bth_crypto_pq::{
     derive_pq_keys_from_seed, MlDsa65KeyPair, MlKem768KeyPair, PqKeyMaterial, BIP39_SEED_SIZE,
 };
@@ -110,9 +111,8 @@ impl QuantumSafeAccountKey {
     /// passphrase
     ///
     /// This derives both classical (Ristretto) and post-quantum (ML-KEM,
-    /// ML-DSA) keypairs from the same mnemonic. The passphrase provides an
-    /// additional layer of security - different passphrases produce
-    /// completely different keys.
+    /// ML-DSA) keypairs from the same mnemonic. The optional passphrase applies
+    /// to the PQ keypairs. The classical wallet uses SLIP-0010 account zero.
     ///
     /// The PQ keys are derived from the full BIP39 seed (512 bits) which
     /// includes PBKDF2-HMAC-SHA512 key stretching with 2048 iterations.
@@ -134,24 +134,28 @@ impl QuantumSafeAccountKey {
         let mnemonic = Mnemonic::from_phrase(mnemonic_phrase, Language::English)
             .expect("invalid mnemonic phrase");
 
-        // Derive the BIP39 seed with full PBKDF2 key stretching (2048 iterations)
+        Self::from_bip39(mnemonic, passphrase)
+    }
+
+    /// Derive the wallet's SLIP-0010 account and its account-wide PQ keys.
+    pub fn from_bip39(mnemonic: Mnemonic, passphrase: &str) -> Self {
         let seed = Seed::new(&mnemonic, passphrase);
         let seed_bytes: &[u8; BIP39_SEED_SIZE] = seed
             .as_bytes()
             .try_into()
             .expect("BIP39 seed is always 64 bytes");
-
-        // Derive classical keys using existing infrastructure
-        let classical = Self::derive_classical_from_mnemonic(mnemonic_phrase);
-
-        // Derive PQ keys from the BIP39 seed (with proper key stretching)
         let pq_keys = derive_pq_keys_from_seed(seed_bytes);
-
-        Self {
-            classical,
-            pq_kem_keypair: pq_keys.kem_keypair,
-            pq_sig_keypair: pq_keys.sig_keypair,
-        }
+        // Classical SLIP-0010 addresses always use the empty BIP39 passphrase.
+        let slip10_key = if passphrase.is_empty() {
+            (&seed).derive_slip10_key(0)
+        } else {
+            mnemonic.derive_slip10_key(0)
+        };
+        let classical = AccountKey::from(slip10_key).with_pq_public_keys(
+            pq_keys.kem_keypair.public_key().as_bytes().to_vec(),
+            pq_keys.sig_keypair.public_key().as_bytes().to_vec(),
+        );
+        Self::from_parts(classical, pq_keys)
     }
 
     /// Create from existing classical AccountKey and PQ key material
@@ -217,24 +221,22 @@ impl QuantumSafeAccountKey {
             .with_pq_keys(self.kem_public_bytes(), self.dsa_public_bytes())
     }
 
-    /// Derive classical AccountKey from mnemonic
-    ///
-    /// This uses HKDF to derive keys from the mnemonic bytes, similar to
-    /// the RootIdentity approach. For proper BIP39 compliance, use
-    /// `from_parts` with an AccountKey derived through the bip39 feature.
-    fn derive_classical_from_mnemonic(mnemonic: &str) -> AccountKey {
+    /// Reconstruct the historical PQ helper's classical keys for existing
+    /// deposits. The original helper hashed the supplied mnemonic string
+    /// verbatim.
+    pub fn legacy_classical_from_mnemonic(mnemonic: &str) -> AccountKey {
         use hkdf::Hkdf;
         use sha2::Sha256;
 
         // Hash the mnemonic to get 32 bytes of entropy
         let hk = Hkdf::<Sha256>::new(Some(b"botho-classical-v1"), mnemonic.as_bytes());
 
-        let mut entropy = [0u8; 32];
-        hk.expand(b"root-entropy", &mut entropy)
+        let mut entropy = zeroize::Zeroizing::new([0u8; 32]);
+        hk.expand(b"root-entropy", &mut *entropy)
             .expect("32 bytes is valid for HKDF-SHA256");
 
         // Use RootIdentity to derive the AccountKey
-        let root_id = crate::RootIdentity::from(&entropy);
+        let root_id = crate::RootIdentity::from(&*entropy);
         AccountKey::from(&root_id)
     }
 }
@@ -375,6 +377,18 @@ mod tests {
             TEST_MNEMONIC,
             "my secret passphrase",
         );
+
+        let reference = AccountKey::from(
+            Mnemonic::from_phrase(TEST_MNEMONIC, Language::English)
+                .unwrap()
+                .derive_slip10_key(0),
+        )
+        .default_subaddress();
+        for account in [&account_no_pass, &account_with_pass] {
+            let address = account.default_subaddress();
+            assert_eq!(address.view_public_key(), reference.view_public_key());
+            assert_eq!(address.spend_public_key(), reference.spend_public_key());
+        }
 
         // PQ keys should be completely different with a passphrase
         assert_ne!(

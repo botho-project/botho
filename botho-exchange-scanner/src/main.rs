@@ -2,6 +2,8 @@
 //!
 //! A deposit detection tool for cryptocurrency exchanges.
 
+mod rows;
+
 use anyhow::{Context, Result};
 use bth_address_codec::Network;
 use clap::{Parser, Subcommand};
@@ -12,8 +14,7 @@ use botho_exchange_scanner::{
     batch::scan_confirmed_batch,
     config::ScannerConfig,
     output::{create_handler, OutputHandler},
-    scanner::{ExchangeScanner, RpcOutput},
-    subaddress::derive_subaddress_from_hex,
+    scanner::{ExchangeScanner, RpcOutput, ScannerKeys},
     sync::SyncState,
 };
 
@@ -45,6 +46,10 @@ enum Commands {
         /// Run once and exit (don't poll)
         #[arg(long)]
         once: bool,
+
+        /// Report only V2 lottery payouts with a separate checkpoint
+        #[arg(long)]
+        lottery_payouts_only: bool,
     },
 
     /// Derive a subaddress for a customer
@@ -66,7 +71,11 @@ enum Commands {
     },
 
     /// Show current sync status
-    Status,
+    Status {
+        /// Show the payout checkpoint
+        #[arg(long)]
+        lottery_payouts_only: bool,
+    },
 
     /// Validate configuration file
     ValidateConfig,
@@ -92,13 +101,20 @@ async fn main() -> Result<()> {
     };
 
     match cli.command {
-        Commands::Scan { from_height, once } => run_scanner(&config, from_height, once).await,
+        Commands::Scan {
+            from_height,
+            once,
+            lottery_payouts_only,
+        } => run_scanner(&config, from_height, once, lottery_payouts_only).await,
         Commands::DeriveAddress { index } => derive_address(&config, index),
         Commands::DeriveAddressBatch { start, count } => {
             derive_address_batch(&config, start, count)
         }
-        Commands::Status => show_status(&config),
+        Commands::Status {
+            lottery_payouts_only,
+        } => show_status(&config, lottery_payouts_only),
         Commands::ValidateConfig => {
+            ScannerKeys::from_config(&config)?;
             println!("Configuration is valid.");
             println!("  Network: {}", config.expected_network()?.chain_id());
             println!("  RPC endpoints: {:?}", config.rpc_endpoints);
@@ -131,6 +147,7 @@ async fn run_scanner(
     config: &ScannerConfig,
     mut from_height: Option<u64>,
     once: bool,
+    payouts_only: bool,
 ) -> Result<()> {
     tracing::info!("Starting exchange scanner");
 
@@ -144,10 +161,24 @@ async fn run_scanner(
     );
 
     // Load or create sync state
-    let _state_lock = SyncState::lock(&config.state_file)?;
-    let mut sync_state = SyncState::load(&config.state_file)?;
+    let checkpoint = config.checkpoint_path(payouts_only);
+    let _state_lock = SyncState::lock(&checkpoint)?;
+    let mut sync_state = SyncState::load(&checkpoint)?;
 
     sync_state.check_network(network, config.network.is_some())?;
+
+    let account = config.hybrid.as_ref().map(|h| h.account_address.as_str());
+    if (sync_state.scanned_any
+        || sync_state.last_scanned_height > 0
+        || sync_state.hybrid_account.is_some()
+        || sync_state.lottery_payouts_only)
+        && (sync_state.hybrid_account.as_deref() != account
+            || sync_state.lottery_payouts_only != payouts_only)
+    {
+        anyhow::bail!("checkpoint belongs to another scan configuration; replay into a fresh state_file and reconcile deposits by transaction hash and output index");
+    }
+    sync_state.lottery_payouts_only = payouts_only;
+    sync_state.hybrid_account = account.map(str::to_owned);
 
     // Create output handler
     let handler = create_handler(
@@ -185,7 +216,7 @@ async fn run_scanner(
                 }
 
                 // Save state after each batch
-                sync_state.save(&config.state_file)?;
+                sync_state.save(&checkpoint)?;
             }
             Err(e) if once => return Err(e),
             Err(e) => {
@@ -220,7 +251,7 @@ async fn scan_batch(
         // the process exits before checkpointing that delivery.
         let mut bound = sync_state.clone();
         bound.genesis_hash = Some(network.genesis_hash().to_owned());
-        bound.save(&config.state_file)?;
+        bound.save(&config.checkpoint_path(sync_state.lottery_payouts_only))?;
         *sync_state = bound;
     }
     if let Some(height) = from_height.take() {
@@ -230,6 +261,7 @@ async fn scan_batch(
 
     // Scans only blocks that already have `min_confirmations` (#1779), at
     // most `effective_batch_size` of them (#1656), and checkpoints there.
+    let payouts_only = sync_state.lottery_payouts_only;
     scan_confirmed_batch(
         scanner,
         handler,
@@ -237,7 +269,7 @@ async fn scan_batch(
         tip,
         config.min_confirmations,
         config.effective_batch_size(),
-        |start, end| get_outputs(client, endpoint, start, end),
+        |start, end| get_outputs(client, endpoint, start, end, payouts_only),
     )
     .await
 }
@@ -324,6 +356,7 @@ async fn get_outputs(
     endpoint: &str,
     start_height: u64,
     end_height: u64,
+    payouts_only: bool,
 ) -> Result<Vec<RpcOutput>> {
     let result = rpc_result(
         client,
@@ -340,94 +373,11 @@ async fn get_outputs(
         .or_else(|| result.get("blocks").and_then(|b| b.as_array()))
         .ok_or_else(|| anyhow::anyhow!("No blocks in response"))?;
 
-    // Every requested block must be served, or the checkpoint (advanced to
-    // `end_height` by the caller) would skip the missing ones' deposits.
-    let last = blocks
-        .last()
-        .and_then(|b| b.get("height"))
-        .and_then(|h| h.as_u64());
-    if last != Some(end_height) {
-        anyhow::bail!(
-            "chain_getOutputs [{start_height}, {end_height}] ended at {last:?}; \
-             refusing to advance past unserved blocks"
-        );
-    }
-
-    let mut outputs = Vec::new();
-
-    for block in blocks {
-        let block_height = block.get("height").and_then(|h| h.as_u64()).unwrap_or(0);
-
-        let block_outputs = block
-            .get("outputs")
-            .and_then(|o| o.as_array())
-            .map(|arr| arr.as_slice())
-            .unwrap_or(&[]);
-
-        for output in block_outputs {
-            let tx_hash = output
-                .get("txHash")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            let output_index = output
-                .get("outputIndex")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32;
-
-            let target_key = output
-                .get("targetKey")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            let public_key = output
-                .get("publicKey")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            let amount = output
-                .get("amountCommitment")
-                .and_then(|v| v.as_str())
-                .and_then(parse_amount_le)
-                .unwrap_or(0);
-
-            // Unified ML-KEM ciphertext (issue #970): present marks a hybrid
-            // output. Without it the scanner would silently miss hybrid funds.
-            let kem_ciphertext = output
-                .get("kemCiphertext")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-
-            outputs.push(RpcOutput {
-                tx_hash,
-                output_index,
-                target_key,
-                public_key,
-                amount,
-                block_height,
-                kem_ciphertext,
-            });
-        }
-    }
-
-    Ok(outputs)
-}
-
-fn parse_amount_le(hex_str: &str) -> Option<u64> {
-    let bytes = hex::decode(hex_str).ok()?;
-    if bytes.len() >= 8 {
-        Some(u64::from_le_bytes(bytes[..8].try_into().ok()?))
-    } else {
-        None
-    }
+    rows::decode_page(blocks, start_height, end_height, payouts_only)
 }
 
 fn derive_address(config: &ScannerConfig, index: u64) -> Result<()> {
-    let derived =
-        derive_subaddress_from_hex(&config.view_private_key, &config.spend_public_key, index)?;
+    let derived = ScannerKeys::from_config(config)?.address(index)?;
 
     println!("Subaddress {}:", index);
     println!("  Address: {}", derived.address_string);
@@ -444,10 +394,12 @@ fn derive_address_batch(config: &ScannerConfig, start: u64, count: u64) -> Resul
     );
     println!();
 
+    let keys = ScannerKeys::from_config(config)?;
     for i in 0..count {
-        let index = start + i;
-        let derived =
-            derive_subaddress_from_hex(&config.view_private_key, &config.spend_public_key, index)?;
+        let index = start
+            .checked_add(i)
+            .ok_or_else(|| anyhow::anyhow!("subaddress index overflow"))?;
+        let derived = keys.address(index)?;
 
         println!("{}: {}", index, derived.address_string);
     }
@@ -455,8 +407,8 @@ fn derive_address_batch(config: &ScannerConfig, start: u64, count: u64) -> Resul
     Ok(())
 }
 
-fn show_status(config: &ScannerConfig) -> Result<()> {
-    let state = SyncState::load(&config.state_file)?;
+fn show_status(config: &ScannerConfig, payouts_only: bool) -> Result<()> {
+    let state = SyncState::load(&config.checkpoint_path(payouts_only))?;
     println!("{}", state.summary());
     Ok(())
 }

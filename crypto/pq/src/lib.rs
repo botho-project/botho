@@ -51,7 +51,8 @@ mod sig;
 #[allow(deprecated)]
 pub use derive::derive_pq_keys;
 pub use derive::{
-    derive_onetime_sig_keypair, derive_pq_keys_from_seed, PqKeyMaterial, BIP39_SEED_SIZE,
+    derive_onetime_sig_keypair, derive_pq_keys_from_seed, derive_scan_kem_seed, PqKeyMaterial,
+    BIP39_SEED_SIZE,
 };
 pub use error::PqError;
 pub use kem::{

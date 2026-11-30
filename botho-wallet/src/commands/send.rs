@@ -11,8 +11,8 @@ use crate::{
     storage::EncryptedWallet,
     transaction::{
         apply_pending_change_tags, format_amount, format_balance, parse_amount, to_tx_hex,
-        wallet_balance_snapshot, OwnedUtxo, TransactionBuilder, DUST_THRESHOLD, MIN_TX_FEE,
-        PICOCREDITS_PER_CAD,
+        wallet_balance_snapshot_in_range, OwnedUtxo, TransactionBuilder, DUST_THRESHOLD,
+        MIN_TX_FEE, PICOCREDITS_PER_CAD,
     },
 };
 
@@ -127,7 +127,12 @@ async fn run_classical(
 
     // Sync wallet
     println!("Syncing wallet...");
-    let (mut utxos, height) = wallet_balance_snapshot(&mut rpc, &keys).await?;
+    let (mut utxos, height) = wallet_balance_snapshot_in_range(
+        &mut rpc,
+        &keys,
+        crate::storage::customer_subaddresses(wallet_path)?,
+    )
+    .await?;
 
     // Apply pending change tags to discovered UTXOs (issue #249)
     // This ensures accurate fee estimation for change outputs from previous txs.
@@ -298,7 +303,7 @@ async fn run_classical(
 /// Decode the recipient's full keys and verify the chain before contacting any
 /// node.
 #[cfg(feature = "pq")]
-fn parse_address(
+pub(super) fn parse_address(
     address: &str,
     expected: bth_address_codec::Network,
 ) -> Result<bth_account_keys::PublicAddress> {
