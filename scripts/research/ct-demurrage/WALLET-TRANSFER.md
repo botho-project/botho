@@ -116,6 +116,41 @@ This format uses the first-epoch research rules on network 90. Consensus
 activation, public-network finality and legacy-balance migration have separate
 acceptance requirements.
 
+### Read the same archive in a browser
+
+From the web workspace, build the opt-in signer and run its receipt fixture.
+
+```sh
+pnpm --filter @botho/wasm-signer run build:wasm:ct1-history
+pnpm --filter @botho/wasm-signer run test:ct1-history
+```
+
+The caller supplies the selected testnet wallet, its issued subaddress indices
+and two trusted checkpoint hashes. Obtain those hashes independently of the
+archive files. Pass blocks in height order through the selected tip. The
+reader verifies the funding snapshot and each appended block locally. It
+returns receipts only after reaching the pinned tip.
+
+```ts
+import { loadSigner } from '@botho/wasm-signer'
+
+const signer = await loadSigner()
+if (!signer.openCt1History) throw new Error('Build the signer with ct1-history')
+const reader = signer.openCt1History('testnet', fundingBytes, fundingRoot, trustedTip)
+try {
+  for await (const block of blockFiles) reader.append(block)
+  const history = reader.history(testWalletMnemonic, BigUint64Array.of(7n))
+  displayReceipts(history)
+} finally {
+  reader.free()
+}
+```
+
+The first-epoch archive reader uses the same account recovery, spend lookup and
+decimal-string receipt format as the native command. Use it with a trusted
+local application and a test wallet.
+
+
 ## Checking a detached transfer at a validator checkpoint
 
 Build the offline verifier with `cargo build --locked --release -p botho --features ct1-audit --bin botho-ct1-verify`. Supply the accepted tip of a local protocol 10 ledger and the SHA-256 digest from an independently trusted confidential funding checkpoint.

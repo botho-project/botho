@@ -2540,15 +2540,18 @@ dependencies = [
  "bth-account-keys",
  "bth-cluster-tax",
  "bth-crypto-keys",
+ "bth-crypto-pq",
  "bth-crypto-ring-signature",
  "bth-ct-opening-reference",
  "bth-util-from-random",
  "bulletproofs-og",
  "curve25519-dalek 4.1.3",
  "curve25519-dalek 5.1.0",
+ "hex",
  "merlin",
  "num-bigint 0.5.1",
  "rand 0.10.3",
+ "serde",
  "sha2 0.10.9",
 ]
 
@@ -2823,6 +2826,7 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct1-archive",
  "bth-transaction-clsag",
  "bth-transaction-types",
  "bth-util-from-random",
@@ -2835,7 +2839,9 @@ dependencies = [
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
+ "tiny-bip39",
  "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]

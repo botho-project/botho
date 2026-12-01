@@ -12,9 +12,13 @@ test = false
 doctest = false
 
 [features]
+wallet-scan = ["dep:bth-account-keys", "dep:bth-crypto-pq", "dep:hex", "dep:serde"]
 wallet-prover = ["dep:bth-account-keys", "dep:bth-util-from-random", "dep:rand"]
 
 [dependencies]
+bth-crypto-pq = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
 bth-account-keys = { workspace = true, optional = true }
 bth-util-from-random = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }

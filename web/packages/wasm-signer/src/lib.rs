@@ -33,6 +33,9 @@
 
 pub mod core;
 
+#[cfg(all(target_arch = "wasm32", feature = "ct1-history"))]
+mod ct1_history;
+
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use crate::core::{

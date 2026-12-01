@@ -1,13 +1,9 @@
 //! Offline, checkpoint-pinned history for the opt-in CT1 rehearsal format.
 use super::decrypt_with_prompt;
 use crate::{keys::WalletKeys, storage::EncryptedWallet, transaction::scan_accounts};
-use anyhow::{anyhow, ensure, Context, Result};
-use bth_account_keys::{ViewAccountKey, CHANGE_SUBADDRESS_INDEX, DEFAULT_SUBADDRESS_INDEX};
-use bth_crypto_ring_signature::KeyImage;
-use bth_ct1_archive::{ArchiveOutput, VerifiedArchive};
-use bth_ct_opening_reference::{recover_spend, ViewScanner};
+use anyhow::{ensure, Context, Result};
+use bth_ct1_archive::VerifiedArchive;
 use clap::Args;
-use serde::Serialize;
 use std::{
     fs::File,
     io::Read,
@@ -67,16 +63,6 @@ fn verified_archive(args: &ArchiveArgs) -> Result<VerifiedArchive> {
     Ok(archive)
 }
 
-#[derive(Serialize)]
-struct Receipt {
-    height: u64,
-    txid: String,
-    output_index: u32,
-    subaddress: String,
-    amount_picocredits: String,
-    spent: bool,
-}
-
 pub fn run(wallet_path: &Path, args: ArchiveArgs) -> Result<()> {
     ensure!(
         EncryptedWallet::load(wallet_path)?.address_network()?
@@ -93,64 +79,9 @@ pub fn run(wallet_path: &Path, args: ArchiveArgs) -> Result<()> {
     );
     let keys = WalletKeys::from_mnemonic(&mnemonic)?;
     let accounts = scan_accounts(&keys);
-    let views = accounts.map(ViewAccountKey::from);
-    let mut indices = args.subaddress;
-    indices.extend([DEFAULT_SUBADDRESS_INDEX, CHANGE_SUBADDRESS_INDEX]);
-    indices.sort_unstable();
-    indices.dedup();
-    let scanners = views
-        .each_ref()
-        .map(|v| ViewScanner::new(v, keys.kem_keypair(), &indices));
-    let mut receipts = Vec::new();
-    let mut balance = 0u128;
-    for ArchiveOutput {
-        txid,
-        index,
-        height,
-        context,
-        output,
-    } in archive.outputs()
-    {
-        for (account, scanner) in accounts.iter().zip(&scanners) {
-            let Some((subaddress, opening)) = scanner
-                .scan(&context, output)
-                .map_err(|e| anyhow!("CT1 scan: {e:?}"))?
-            else {
-                continue;
-            };
-            let (confirmed, key) = recover_spend(
-                &context,
-                output,
-                account.view_private_key(),
-                &account.subaddress_spend_private(subaddress),
-                keys.kem_keypair(),
-            )
-            .map_err(|e| anyhow!("CT1 spend-key recovery: {e:?}"))?;
-            ensure!(opening == confirmed, "CT1 view and spend openings disagree");
-            let spent = archive.is_spent(KeyImage::from(&key).as_bytes());
-            if !spent {
-                balance += u128::from(opening.amount);
-            }
-            receipts.push(Receipt {
-                height,
-                txid: hex::encode(txid),
-                output_index: index,
-                subaddress: subaddress.to_string(),
-                amount_picocredits: opening.amount.to_string(),
-                spent,
-            });
-            break;
-        }
-    }
-    receipts.sort_by(|a, b| {
-        (a.height, &a.txid, a.output_index).cmp(&(b.height, &b.txid, b.output_index))
-    });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&serde_json::json!({
-            "height":archive.next_height()-1, "tip":hex::encode(archive.tip()),
-            "unspent_picocredits":balance.to_string(), "receipts":receipts,
-        }))?
-    );
+    let history = archive
+        .wallet_history(&accounts, keys.kem_keypair(), &args.subaddress)
+        .map_err(anyhow::Error::msg)?;
+    println!("{}", serde_json::to_string_pretty(&history)?);
     Ok(())
 }

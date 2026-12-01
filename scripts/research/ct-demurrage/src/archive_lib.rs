@@ -17,3 +17,8 @@ pub use proof_experiment::combined::ownership::wallet_transfer::archive::{
 pub use proof_experiment::combined::ownership::wallet_transfer::archive::{
     sign_wallet_payment, wallet_input_charge, wallet_quote, WalletInput, WalletPayment,
 };
+
+#[cfg(all(not(test), feature = "wallet-scan"))]
+mod wallet_history;
+#[cfg(all(not(test), feature = "wallet-scan"))]
+pub use wallet_history::WalletHistory;
