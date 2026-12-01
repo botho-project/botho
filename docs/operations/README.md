@@ -19,7 +19,8 @@ This section covers running, maintaining, and operating Botho nodes.
 |----------|-------------|
 | [Monitoring](monitoring.md) | Metrics, alerting, and dashboards |
 | [Overnight Payments — 2026-09-21](testnet-overnight-2026-09-21.md) | Bounded six-hour payment schedule and fleet stability evidence |
-| [Three-Day Testnet Stress Program](testnet-stress-program.md) | Bounded workload, recovery checks, budgets and acceptance gates |
+| [72-hour x-series testnet campaign](testnet-stress-controller.md#degrade-phase-plan-x-series) | Isolated five-validator campaign, rehearsal, workload and recovery criteria. [Qualification tracker](https://github.com/botho-project/botho/issues/1576) |
+| [September 22 three-day stress design](testnet-stress-program.md) | Original protocol-6 schedule, budgets and acceptance gates |
 | [Memory Budget](memory-budget.md) | Memory tuning and optimization |
 | [Performance](phase2_performance.md) | Performance benchmarks and tuning |
 
