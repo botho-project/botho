@@ -134,7 +134,16 @@ Annual rate r is the public `MonetaryPolicy::demurrage_rate_bps(h)` (u32), bound
 in the statement by the accepted policy configuration; callers cannot substitute
 it. Heights, policy version and parent state are bound as described below.
 
-For `D(v,f,t,r,y)` (the production `demurrage_charge` contract):
+The steps below define the staged arithmetic of the September CT1 candidate.
+Protocol 9 introduced a single floor of the full rational in
+`demurrage_charge`. Protocol 10 retains that arithmetic and derives the ring
+factor by evaluating the curve on value-weighted input wealth. A confidential
+successor still needs a mixed-input rule. The worked examples compare three
+proposals and the public protocol 10 baseline on identical inputs.
+[Mixed-input charge comparison](../research/ct-mixed-input-fees.md) ·
+[Decision tracker](https://github.com/botho-project/botho/issues/2052)
+
+For the candidate's `D(v,f,t,r,y)`:
 
 1. v,t,y are u64; r is u32. If r=0 or t=0 or y=0, return0.
 2. `p=clamp(f,1000,6000)-1000`; `T=floor(t*S/y)`.
