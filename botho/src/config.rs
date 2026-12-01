@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
 use bth_transaction_types::constants::Network;
+use futures::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -539,37 +540,46 @@ impl NetworkConfig {
     /// Like [`Self::bootstrap_peers_async`], but also reports where the list
     /// came from so the node can log it honestly (#1578).
     pub async fn resolve_bootstrap_peers_async(&self, network: Network) -> ResolvedBootstrapPeers {
-        // If explicit bootstrap peers are configured, use them
-        if !self.bootstrap_peers.is_empty() {
-            return ResolvedBootstrapPeers {
-                peers: self.bootstrap_peers.clone(),
-                source: BootstrapSource::Configured,
-            };
+        self.bootstrap_peer_updates(network)
+            .next()
+            .await
+            .expect("bootstrap discovery always yields an initial result")
+    }
+
+    /// Yield the initial bootstrap list. For DNS discovery, keep yielding fresh
+    /// directory results after expiry, including recovery from a failed lookup.
+    pub(crate) fn bootstrap_peer_updates(
+        &self,
+        network: Network,
+    ) -> stream::BoxStream<'static, ResolvedBootstrapPeers> {
+        use crate::network::{DnsSeedDiscovery, DnsSeedSource};
+
+        if !self.bootstrap_peers.is_empty() || !self.dns_seeds.enabled {
+            return stream::iter([self.resolve_bootstrap_peers(network)]).boxed();
         }
 
-        // If DNS discovery is enabled, try it. Its own DNS-failure fallback
-        // honours `fallback_seeds` too.
-        if self.dns_seeds.enabled {
-            use crate::network::{DnsSeedDiscovery, DnsSeedSource};
+        let discovery = match &self.dns_seeds.domain {
+            Some(domain) => DnsSeedDiscovery::with_domain(network, domain.clone()),
+            None => DnsSeedDiscovery::new(network),
+        }
+        .with_fallback(self.fallback_seeds);
 
-            let discovery = if let Some(ref domain) = self.dns_seeds.domain {
-                DnsSeedDiscovery::with_domain(network, domain.clone())
-            } else {
-                DnsSeedDiscovery::new(network)
+        stream::unfold((discovery, None), |(discovery, deadline)| async move {
+            if let Some(at) = deadline {
+                tokio::time::sleep_until(at).await;
             }
-            .with_fallback(self.fallback_seeds);
-
-            let (peers, source) = discovery.discover_seeds_with_source().await;
+            let ((peers, source), refresh_at) = discovery.discover_with_refresh_time().await;
             let source = match source {
                 DnsSeedSource::Dns => BootstrapSource::Dns,
                 DnsSeedSource::FallbackSeeds => BootstrapSource::FallbackSeeds,
                 DnsSeedSource::None => BootstrapSource::None,
             };
-            return ResolvedBootstrapPeers { peers, source };
-        }
-
-        // Fall back to hardcoded seeds (unless disabled)
-        self.fallback_or_none(network)
+            Some((
+                ResolvedBootstrapPeers { peers, source },
+                (discovery, Some(refresh_at.into())),
+            ))
+        })
+        .boxed()
     }
 
     fn fallback_or_none(&self, network: Network) -> ResolvedBootstrapPeers {
@@ -1436,6 +1446,23 @@ mod tests {
 
     fn network_from_toml(toml_str: &str) -> NetworkConfig {
         toml::from_str(toml_str).expect("parse [network]")
+    }
+
+    #[tokio::test]
+    async fn bootstrap_refresh_ends_for_configured_or_dns_disabled_nodes() {
+        for settings in [
+            "bootstrap_peers = [\"/ip4/127.0.0.1/tcp/17100\"]",
+            "fallback_seeds = false\n[dns_seeds]\nenabled = false",
+            "[dns_seeds]\nenabled = false",
+        ] {
+            let config = network_from_toml(settings);
+            let mut updates = config.bootstrap_peer_updates(Network::Testnet);
+            assert_eq!(
+                updates.next().await,
+                Some(config.resolve_bootstrap_peers(Network::Testnet))
+            );
+            assert!(updates.next().await.is_none());
+        }
     }
 
     #[test]

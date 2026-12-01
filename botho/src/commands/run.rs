@@ -6,7 +6,7 @@ use bth_consensus_scp::QuorumSet;
 use bth_crypto_keys::Ed25519Public;
 use bth_gossip::{GossipConfig, PeerRateLimitConfig};
 use bth_transaction_types::constants::Network;
-use futures::StreamExt;
+use futures::{stream::FusedStream, StreamExt};
 use std::{
     net::SocketAddr,
     path::Path,
@@ -272,7 +272,7 @@ fn should_resume_from_balance_pause(balance: u64, low_threshold: u64, mempool_le
 /// Decide whether the reconnect tick should re-dial the configured bootstrap
 /// peers.
 ///
-/// Bootstrap entries are bare multiaddrs with no peer IDs, so they cannot be
+/// Configured and fallback entries can omit peer IDs, so they cannot always be
 /// matched one-to-one against the connected peer table. Instead, "connected to
 /// fewer peers than there are configured bootstrap peers" is treated as
 /// under-connected and the whole bootstrap list is re-dialed: libp2p treats a
@@ -693,22 +693,14 @@ async fn run_async_with_shutdown(
     // from (#1578). With `fallback_seeds = false` and DNS disabled this is
     // empty, so neither the initial dial nor the reconnect tick below ever
     // dials a hardcoded seed.
-    let resolved_bootstrap = config
-        .network
-        .resolve_bootstrap_peers_async(network_type)
-        .await;
-    resolved_bootstrap.log();
-    let bootstrap_source = resolved_bootstrap.source;
-    let bootstrap_peers = resolved_bootstrap.peers;
-
-    // Keep a copy of the bootstrap multiaddrs so the main loop can re-dial them
-    // whenever the node is under-connected. The initial dial happens during the
-    // pre-loop discovery window; if a connection is lost or never made (e.g. a
-    // transient drop right after startup, or a target that was mid-restart
-    // during a rolling deploy) there is otherwise no path back to full
-    // connectivity for a node whose only peers are bootstrap nodes (issues
-    // #409, #690).
-    let reconnect_bootstrap_peers = bootstrap_peers.clone();
+    let mut bootstrap_updates = config.network.bootstrap_peer_updates(network_type).fuse();
+    let mut bootstrap = bootstrap_updates
+        .next()
+        .await
+        .expect("bootstrap discovery always yields an initial result");
+    bootstrap.log();
+    let bootstrap_source = bootstrap.source;
+    let bootstrap_peers = bootstrap.peers.clone();
 
     // Start network discovery.
     //
@@ -2707,21 +2699,29 @@ async fn run_async_with_shutdown(
                 }
             }
 
-            // Reconnect tick: while under-connected, re-dial the configured
-            // bootstrap peers. The initial dial happens before the main loop;
-            // dials that fail there (e.g. targets mid-restart during a rolling
-            // deploy) must be retried or the node is stranded with no way back
-            // to the network (issue #409) or stuck in a partial mesh that
-            // wedges SCP (issue #690). See `should_redial_bootstrap_peers` for
-            // why the whole list is re-dialed rather than only unconnected
-            // entries.
+            // Keep the in-flight DNS lookup in the stream across select iterations.
+            // Swarm events and consensus continue while the resolver is waiting.
+            Some(update) = bootstrap_updates.next(), if !bootstrap_updates.is_terminated() => {
+                if bootstrap != update {
+                    update.log();
+                    bootstrap = update;
+                }
+            }
+
             _ = reconnect_interval.tick() => {
-                if should_redial_bootstrap_peers(
-                    discovery.peer_count(),
-                    reconnect_bootstrap_peers.len(),
-                ) {
-                    for peer_addr in &reconnect_bootstrap_peers {
+                let from_dns = bootstrap.source == crate::config::BootstrapSource::Dns;
+                if from_dns || should_redial_bootstrap_peers(discovery.peer_count(), bootstrap.peers.len()) {
+                    for peer_addr in &bootstrap.peers {
                         if let Ok(addr) = peer_addr.parse::<libp2p::Multiaddr>() {
+                            // TXT records pin a peer ID. A healthy connection to an
+                            // old seed must not suppress dialing its replacement.
+                            if from_dns {
+                                if let Some(libp2p::multiaddr::Protocol::P2p(id)) = addr.iter().last() {
+                                    if swarm.is_connected(&id) {
+                                        continue;
+                                    }
+                                }
+                            }
                             debug!("Reconnect: re-dialing bootstrap peer {}", addr);
                             if let Err(e) = swarm.dial(addr) {
                                 debug!("Reconnect dial failed: {}", e);

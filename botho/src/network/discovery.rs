@@ -965,6 +965,16 @@ impl NetworkDiscovery {
         let ping_config = ping::Config::new()
             .with_interval(self.ping_interval)
             .with_timeout(self.ping_timeout);
+        // Keep IP-only and isolated nodes operational even if the host has no
+        // resolver configuration. An empty server list still permits IP dials.
+        let (dns_config, dns_options) = hickory_resolver::system_conf::read_system_conf()
+            .unwrap_or_else(|err| {
+                warn!(%err, "Cannot read system DNS configuration for peer hostnames");
+                (
+                    hickory_resolver::config::ResolverConfig::from_name_servers(Vec::new()),
+                    Default::default(),
+                )
+            });
         let mut swarm = libp2p::SwarmBuilder::with_existing_identity(self.keypair.clone())
             .with_tokio()
             .with_tcp(
@@ -972,6 +982,7 @@ impl NetworkDiscovery {
                 noise::Config::new,
                 yamux::Config::default,
             )?
+            .with_dns_config(dns_config, dns_options)
             .with_behaviour(|key| {
                 // Configure gossipsub (message size limits, publish queue
                 // duration; see `gossipsub_config`).
@@ -2917,6 +2928,48 @@ mod tests {
 
         assert_eq!(discovery.peer_count(), 0);
         assert!(discovery.peer_table().is_empty());
+    }
+
+    #[tokio::test]
+    async fn hostname_bootstrap_connects_to_the_configured_peer() {
+        use futures::StreamExt;
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut seed = NetworkDiscovery::new(0, Vec::new())
+                .with_listen_address(Ipv4Addr::LOCALHOST.into());
+            let mut listener = seed.start().await.unwrap();
+            let port = loop {
+                if let SwarmEvent::NewListenAddr { address, .. } = listener.select_next_some().await
+                {
+                    if let Some(Protocol::Tcp(port)) = address.iter().last() {
+                        break port;
+                    }
+                }
+            };
+
+            let peer = *listener.local_peer_id();
+            let address = format!("/dns4/localhost/tcp/{port}/p2p/{peer}");
+            let mut joining = NetworkDiscovery::new(0, vec![address])
+                .with_listen_address(Ipv4Addr::LOCALHOST.into());
+            let mut dialer = joining.start().await.unwrap();
+            loop {
+                tokio::select! {
+                    _ = listener.select_next_some() => {}
+                    event = dialer.select_next_some() => match event {
+                        SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                            assert_eq!(peer_id, peer);
+                            break;
+                        }
+                        SwarmEvent::OutgoingConnectionError { error, .. } => {
+                            panic!("hostname bootstrap failed: {error}")
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        })
+        .await
+        .expect("hostname bootstrap timed out");
     }
 
     #[test]
