@@ -1,0 +1,8 @@
+[bindings.kotlin]
+android = true
+
+# Throwable.message belongs to the Kotlin exception. Keep the Rust error
+# detail in a separate field for the generated message getter.
+[bindings.kotlin.rename]
+"MobileWalletError.NetworkError.message" = "detail"
+"MobileWalletError.InternalError.message" = "detail"
