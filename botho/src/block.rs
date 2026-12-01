@@ -2059,6 +2059,14 @@ mod tests {
 
         // They produce different hashes
         assert_ne!(testnet_genesis.hash(), mainnet_genesis.hash());
+        assert_eq!(
+            hex::encode(testnet_genesis.hash()),
+            bth_address_codec::Network::Testnet.genesis_hash()
+        );
+        assert_eq!(
+            hex::encode(mainnet_genesis.hash()),
+            bth_address_codec::Network::Mainnet.genesis_hash()
+        );
 
         // Network detection works
         assert_eq!(testnet_genesis.genesis_network(), Some(Network::Testnet));

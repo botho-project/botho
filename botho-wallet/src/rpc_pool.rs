@@ -7,6 +7,7 @@
 
 use crate::discovery::NodeDiscovery;
 use anyhow::{anyhow, Result};
+use bth_address_codec::Network;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -66,6 +67,7 @@ impl RpcClient {
     fn new(addr: SocketAddr) -> Self {
         let client = reqwest::Client::builder()
             .timeout(RPC_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("Failed to create HTTP client");
 
@@ -95,6 +97,26 @@ impl RpcClient {
             client,
             base_url: url.to_string(),
         })
+    }
+
+    async fn check_network(&self, expected: Option<Network>) -> Result<(NodeStatus, u32)> {
+        let (status, latency) = self.call::<NodeStatus>("node_getStatus", json!({})).await?;
+        if let Some(network) = expected {
+            anyhow::ensure!(
+                status.network == network.chain_id(),
+                "RPC node reported a different network"
+            );
+            let (block, _) = self
+                .call::<Value>("getBlockByHeight", json!({"height": 0}))
+                .await?;
+            anyhow::ensure!(
+                block["height"].as_u64() == Some(0)
+                    && block["hash"].as_str() == Some(network.genesis_hash()),
+                "RPC block zero differs from the expected {} genesis",
+                network.chain_id()
+            );
+        }
+        Ok((status, latency))
     }
 
     async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<(T, u32)> {
@@ -134,11 +156,20 @@ impl RpcClient {
     }
 }
 
+struct PinnedEndpoint {
+    client: RpcClient,
+    network: Network,
+    verified: bool,
+}
+
 /// Pool of RPC connections with failover
 pub struct RpcPool {
     /// Explicit endpoint mode never discovers, fails over, or repopulates
     /// clients.
-    pinned: Option<(RpcClient, String)>,
+    pinned: Option<PinnedEndpoint>,
+    /// Restrict discovered clients (including replacement connections) to this
+    /// chain.
+    network: Option<Network>,
     /// Node discovery for finding new nodes
     discovery: NodeDiscovery,
 
@@ -157,6 +188,7 @@ impl RpcPool {
     pub fn new(discovery: NodeDiscovery) -> Self {
         Self {
             pinned: None,
+            network: None,
             discovery,
             clients: HashMap::new(),
             primary_addr: None,
@@ -164,33 +196,70 @@ impl RpcPool {
         }
     }
 
-    /// Connect only to the selected endpoint and require its reported network.
-    /// This checks trusted-node metadata, not authenticated chain headers.
-    /// Existing discovery-based CLI pools retain their previous behavior.
+    /// Discover nodes whose network name and block zero match the wallet.
+    pub fn for_network(discovery: NodeDiscovery, network: Network) -> Self {
+        Self {
+            network: Some(network),
+            ..Self::new(discovery)
+        }
+    }
+
+    async fn connect_discovered(&mut self, addr: SocketAddr) {
+        let client = RpcClient::new(addr);
+        match client.check_network(self.network).await {
+            Ok((status, latency)) => {
+                debug!(
+                    "Connected to {} (v{}, height {})",
+                    addr, status.version, status.chain_height
+                );
+                self.discovery
+                    .record_success(addr, latency, status.chain_height);
+                self.clients.insert(addr, client);
+                self.primary_addr.get_or_insert(addr);
+                return;
+            }
+            Err(e) => debug!("Failed to connect to {}: {}", addr, e),
+        }
+
+        self.discovery.record_failure(addr);
+        self.clients.remove(&addr);
+        if self.primary_addr == Some(addr) {
+            self.primary_addr = None;
+        }
+    }
+
+    /// Connect to the selected endpoint and check its network name and block
+    /// zero.
     pub async fn connect_endpoint(endpoint: &str, expected_network: &str) -> Result<Self> {
-        anyhow::ensure!(
-            matches!(expected_network, "botho-mainnet" | "botho-testnet"),
-            "Unrecognized wallet network"
-        );
+        let network = Network::from_chain_id(expected_network)
+            .ok_or_else(|| anyhow!("Unrecognized wallet network"))?;
         let mut pool = Self::new(NodeDiscovery::new());
-        pool.pinned = Some((RpcClient::pinned(endpoint)?, expected_network.to_owned()));
+        pool.pinned = Some(PinnedEndpoint {
+            client: RpcClient::pinned(endpoint)?,
+            network,
+            verified: false,
+        });
         pool.connect().await?;
         Ok(pool)
     }
 
     /// Initialize connections to nodes
     pub async fn connect(&mut self) -> Result<()> {
-        if let Some((client, network)) = &self.pinned {
-            let (status, _) = client
-                .call::<NodeStatus>("node_getStatus", json!({}))
+        if let Some(endpoint) = &mut self.pinned {
+            endpoint.verified = false;
+            endpoint
+                .client
+                .check_network(Some(endpoint.network))
                 .await?;
-            anyhow::ensure!(
-                status.network == *network,
-                "RPC node reported a different network"
-            );
+            endpoint.verified = true;
             return Ok(());
         }
-        let nodes = self.discovery.discover().await;
+        self.clients.clear();
+        self.primary_addr = None;
+        let nodes = match self.network {
+            Some(network) => self.discovery.discover_for_network(network).await,
+            None => self.discovery.discover().await,
+        };
 
         if nodes.is_empty() {
             return Err(anyhow!("No nodes available"));
@@ -198,31 +267,16 @@ impl RpcPool {
 
         // Connect to the best nodes
         for addr in nodes.into_iter().take(MAX_CONNECTIONS) {
-            let client = RpcClient::new(addr);
-
-            // Verify the node is responsive
-            match client.call::<NodeStatus>("node_getStatus", json!({})).await {
-                Ok((status, latency)) => {
-                    debug!(
-                        "Connected to {} (v{}, height {})",
-                        addr, status.version, status.chain_height
-                    );
-                    self.discovery
-                        .record_success(addr, latency, status.chain_height);
-                    self.clients.insert(addr, client);
-
-                    if self.primary_addr.is_none() {
-                        self.primary_addr = Some(addr);
-                    }
-                }
-                Err(e) => {
-                    debug!("Failed to connect to {}: {}", addr, e);
-                    self.discovery.record_failure(addr);
-                }
-            }
+            self.connect_discovered(addr).await;
         }
 
         if self.clients.is_empty() {
+            if let Some(network) = self.network {
+                return Err(anyhow!(
+                    "No reachable nodes matched the network and genesis for {}",
+                    network.chain_id()
+                ));
+            }
             return Err(anyhow!("Failed to connect to any nodes"));
         }
 
@@ -231,8 +285,16 @@ impl RpcPool {
 
     /// Execute an RPC call with automatic failover
     pub async fn call<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
-        if let Some((client, _)) = &self.pinned {
-            return client.call(method, params).await.map(|(result, _)| result);
+        if let Some(endpoint) = &self.pinned {
+            anyhow::ensure!(
+                endpoint.verified,
+                "Pinned endpoint requires successful network verification"
+            );
+            return endpoint
+                .client
+                .call(method, params)
+                .await
+                .map(|(result, _)| result);
         }
         // Try primary node first
         if let Some(primary) = self.primary_addr {
@@ -376,6 +438,74 @@ impl RpcPool {
         Ok(blocks)
     }
 
+    /// Older nodes only expose a per-wallet image lookup. Never send the
+    /// wallet's image set to a dynamically discovered remote peer or
+    /// through failover.
+    pub(crate) async fn wallet_spend_status(
+        &self,
+        images: &[String],
+        tip: &ChainInfo,
+    ) -> Result<Vec<bool>> {
+        let local;
+        let client = if let Some(endpoint) = &self.pinned {
+            anyhow::ensure!(
+                endpoint.verified,
+                "Pinned endpoint requires successful network verification"
+            );
+            &endpoint.client
+        } else {
+            let addr = self
+                .clients
+                .keys()
+                .find(|addr| addr.ip().is_loopback())
+                .ok_or_else(|| {
+                    anyhow!("Wallet spend data unavailable. Use an upgraded node or a local node.")
+                })?;
+            // A redirect from a loopback endpoint must not forward the query to another
+            // host.
+            local = RpcClient::pinned(&format!("http://{addr}"))?;
+            &local
+        };
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Status {
+            key_image: String,
+            spent: bool,
+            pending: bool,
+            error: Option<String>,
+        }
+        let verify_anchor = || async {
+            let (block, _) = client
+                .call::<Value>("getBlockByHeight", json!({"height":tip.height}))
+                .await?;
+            anyhow::ensure!(
+                block["hash"].as_str() == Some(tip.tip_hash.as_str()),
+                "Wallet scan tip changed"
+            );
+            Ok::<_, anyhow::Error>(())
+        };
+        verify_anchor().await?;
+        let mut spent = Vec::with_capacity(images.len());
+        for chunk in images.chunks(128) {
+            let (rows, _) = client
+                .call::<Vec<Status>>("chain_areKeyImagesSpent", json!({"keyImages":chunk}))
+                .await?;
+            anyhow::ensure!(
+                rows.len() == chunk.len(),
+                "Incomplete wallet spend response"
+            );
+            for (row, image) in rows.into_iter().zip(chunk) {
+                anyhow::ensure!(
+                    row.error.is_none() && row.key_image == *image,
+                    "Invalid wallet spend response"
+                );
+                spent.push(row.spent || row.pending);
+            }
+        }
+        verify_anchor().await?;
+        Ok(spent)
+    }
+
     /// Submit a signed transaction
     pub async fn submit_transaction(&mut self, tx_hex: &str) -> Result<String> {
         let result: SubmitTxResult = self.call("tx_submit", json!({ "tx_hex": tx_hex })).await?;
@@ -390,14 +520,23 @@ impl RpcPool {
         Ok(result.recommended_fee)
     }
 
-    /// Quote a signed draft (bincode hex, as for `tx_submit`) with RPC
-    /// `estimateFee` (#2001): the fee the node's consensus and relay floors
-    /// require of it. See [`crate::fee_estimation::DraftFeeQuote`].
+    /// Price an encoded transaction using a copy with the spend authorizations
+    /// removed.
     pub async fn quote_draft_fee(
         &mut self,
         tx_hex: &str,
     ) -> Result<crate::fee_estimation::DraftFeeQuote> {
-        self.call("estimateFee", json!({ "tx_hex": tx_hex })).await
+        self.quote_transfer_fee(bincode::deserialize(&hex::decode(tx_hex)?)?)
+            .await
+    }
+
+    pub(crate) async fn quote_transfer_fee(
+        &mut self,
+        draft: bth_transaction_clsag::Transaction,
+    ) -> Result<crate::fee_estimation::DraftFeeQuote> {
+        let pricing_hex = crate::transaction::fee_quote_hex(draft)?;
+        self.call("estimateFee", json!({ "tx_hex": pricing_hex }))
+            .await
     }
 
     /// Get current network fee rate.
@@ -464,8 +603,8 @@ impl RpcPool {
 
     /// Get number of connected clients
     pub fn connected_count(&self) -> usize {
-        if self.pinned.is_some() {
-            1
+        if let Some(endpoint) = &self.pinned {
+            usize::from(endpoint.verified)
         } else {
             self.clients.len()
         }
@@ -505,18 +644,7 @@ impl RpcPool {
                     continue;
                 }
 
-                let client = RpcClient::new(addr);
-                if let Ok((status, latency)) =
-                    client.call::<NodeStatus>("node_getStatus", json!({})).await
-                {
-                    self.discovery
-                        .record_success(addr, latency, status.chain_height);
-                    self.clients.insert(addr, client);
-
-                    if self.primary_addr.is_none() {
-                        self.primary_addr = Some(addr);
-                    }
-                }
+                self.connect_discovered(addr).await;
             }
         }
 
@@ -569,32 +697,10 @@ pub struct LedgerOutpoint {
     pub output_index: u32,
 }
 
-/// Resolve only the supported coinbase/ordinary index contracts. Old nodes
-/// already mark coinbases explicitly; a bare MAX is not proof of coinbase.
-///
-/// This is the context-free contract. A V2 lottery row's derivation index is
-/// its `lotteryContext.baseIndex`, not its outpoint index; resolve those rows
-/// through [`TxOutput::derivation`], which applies this function only to rows
-/// without a lottery context.
-pub(crate) fn crypto_output_index(
-    index: u32,
-    coinbase: bool,
-    explicit: Option<u32>,
-) -> Option<u32> {
-    if coinbase {
-        if index != u32::MAX || explicit.is_some_and(|value| value != 0) {
-            return None;
-        }
-        Some(0)
-    } else if index == u32::MAX || explicit.is_some_and(|value| value != index) {
-        None
-    } else {
-        Some(index)
-    }
-}
+use bth_transaction_clsag::lottery_v2::crypto_output_index;
 
 /// The only lottery-context wire version a wallet accepts (#1286 / #1641).
-pub const LOTTERY_CONTEXT_VERSION: u8 = 2;
+pub const LOTTERY_CONTEXT_VERSION: u8 = bth_transaction_clsag::lottery_v2::CONTEXT_VERSION;
 
 /// Where to resume a paged `chain_getOutputs` scan of `[.., end]` after a page
 /// requested from `requested` whose last block is `last` (#1656).
@@ -638,57 +744,9 @@ pub fn next_outputs_page(requested: u64, end: u64, last: Option<u64>) -> Result<
 ///
 /// It cannot make the wallet sign for someone else's output or leak a key.
 /// Point the wallet at a node you run when payout discovery must be complete.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LotteryContext {
-    /// Context wire version. Only [`LOTTERY_CONTEXT_VERSION`] is accepted.
-    pub version: u8,
-    /// Original derivation index `j` of the lineage's first output.
-    pub base_index: u32,
-    /// Cumulative tweak scalar `T`: 64 lowercase hex characters, a canonical
-    /// nonzero Ristretto scalar.
-    pub tweak: String,
-    /// Award ordinal within the paying block.
-    pub ordinal: u32,
-    /// Height of the paying block.
-    pub height: u64,
-}
+pub use bth_transaction_clsag::lottery_v2::LotteryContext;
 
-impl LotteryContext {
-    /// The crypto context, if this row is a well-formed V2 payout context.
-    ///
-    /// Rejects other versions, non-lowercase or wrong-length hex, a
-    /// noncanonical scalar and the zero tweak (a payout always carries a
-    /// nonzero cumulative tweak). Syntax only: see the type-level trust note.
-    pub fn derivation(&self) -> Option<bth_transaction_clsag::lottery_v2::Context> {
-        use bth_transaction_clsag::lottery_v2;
-        if self.version != LOTTERY_CONTEXT_VERSION
-            || self.tweak.len() != 64
-            || !self
-                .tweak
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return None;
-        }
-        let tweak: [u8; 32] = hex::decode(&self.tweak).ok()?.try_into().ok()?;
-        // The shared semantic rule (version, zero and non-canonical tweak,
-        // #1667); the lowercase-hex syntax above is this wallet's own.
-        lottery_v2::payout_context(self.version, self.base_index, tweak).ok()
-    }
-}
-
-/// How one RPC row's one-time key was derived.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum OutputDerivation {
-    /// Ordinary or coinbase output, or a legacy (context-less) lottery
-    /// receipt, derived directly at `index`.
-    Direct { index: u32 },
-    /// V2 lottery payout: derived at `context.base_index` with `context.tweak`.
-    LotteryV2 {
-        context: bth_transaction_clsag::lottery_v2::Context,
-    },
-}
+pub(crate) use bth_transaction_clsag::lottery_v2::OutputDerivation;
 
 /// Resolve a row's derivation from its additive metadata.
 ///
@@ -952,41 +1010,129 @@ mod tests {
         assert!(client.addr.is_none());
     }
 
-    // One disposable loopback response, never a live node or transaction
-    // submission.
-    async fn fixture_endpoint(response: String) -> (String, tokio::task::JoinHandle<String>) {
+    async fn fixture_endpoint(
+        responses: Vec<String>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let task = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut bytes = vec![0; 8192];
-            let count = stream.read(&mut bytes).await.unwrap();
-            let request = String::from_utf8_lossy(&bytes[..count]).into_owned();
-            stream.write_all(response.as_bytes()).await.unwrap();
-            request
+            let mut requests = Vec::new();
+            for response in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = vec![0; 8192];
+                let count = stream.read(&mut bytes).await.unwrap();
+                requests.push(String::from_utf8_lossy(&bytes[..count]).into_owned());
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
         });
         (format!("http://{addr}/explicit/rpc"), task)
     }
 
+    fn rpc_response(result: Value) -> String {
+        let body = json!({"jsonrpc":"2.0", "id":1, "result":result}).to_string();
+        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    }
+
     fn status_response(network: &str) -> String {
-        let body = json!({"jsonrpc":"2.0", "id":1, "result": {
+        rpc_response(json!({
             "version":"fixture", "network":network, "uptimeSeconds":0,
             "syncStatus":"synced", "chainHeight":0, "tipHash":"00",
             "peerCount":0,"mempoolSize":0,"mintingActive":false
-        }})
-        .to_string();
-        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())
+        }))
+    }
+
+    fn testnet_responses() -> Vec<String> {
+        vec![
+            status_response("botho-testnet"),
+            rpc_response(json!({"height": 0, "hash": Network::Testnet.genesis_hash()})),
+        ]
+    }
+
+    #[tokio::test]
+    async fn discovered_and_replacement_clients_must_report_the_wallet_network() {
+        let (wrong_url, wrong_request) =
+            fixture_endpoint(vec![status_response("botho-mainnet")]).await;
+        let (right_url, right_request) = fixture_endpoint(testnet_responses()).await;
+        let addr = |url: &str| -> SocketAddr {
+            url.strip_prefix("http://")
+                .unwrap()
+                .split('/')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let wrong = addr(&wrong_url);
+        let right = addr(&right_url);
+        let mut pool =
+            RpcPool::for_network(NodeDiscovery::new(), bth_address_codec::Network::Testnet);
+        pool.connect_discovered(wrong).await;
+        assert!(wrong_request.await.unwrap()[0].contains("node_getStatus"));
+        assert!(pool.clients.is_empty());
+        // Maintenance can also learn a node after the first connection.
+        pool.discovery.add_peers(&[right]);
+        pool.maintain_connections().await.unwrap();
+        assert!(right_request.await.unwrap()[1].contains("getBlockByHeight"));
+        assert_eq!(pool.connected_count(), 1);
+        assert_eq!(pool.primary_addr, Some(right));
+        assert!(!pool.clients.contains_key(&wrong));
+    }
+
+    #[tokio::test]
+    async fn pinned_wallet_requires_its_own_block_zero() {
+        for block in [
+            json!({"height":0, "hash":Network::Testnet.genesis_hash()}),
+            json!({"height":1, "hash":Network::Mainnet.genesis_hash()}),
+            json!({}),
+        ] {
+            let (url, server) =
+                fixture_endpoint(vec![status_response("botho-mainnet"), rpc_response(block)]).await;
+            let err = RpcPool::connect_endpoint(&url, "botho-mainnet")
+                .await
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("genesis"));
+            assert!(server.await.unwrap()[1].contains("getBlockByHeight"));
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_recheck_revokes_the_pinned_endpoint_until_it_recovers() {
+        let mut responses = testnet_responses();
+        responses.extend([
+            status_response("botho-testnet"),
+            rpc_response(json!({"height": 0, "hash": Network::Mainnet.genesis_hash()})),
+        ]);
+        responses.extend(testnet_responses());
+        let (url, server) = fixture_endpoint(responses).await;
+        let mut pool = RpcPool::connect_endpoint(&url, "botho-testnet")
+            .await
+            .unwrap();
+        assert!(pool.maintain_connections().await.is_err());
+        assert_eq!(pool.connected_count(), 0);
+        assert!(pool
+            .get_node_status()
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("requires successful network verification"));
+        pool.connect().await.unwrap();
+        assert_eq!(pool.connected_count(), 1);
+        assert_eq!(server.await.unwrap().len(), 6);
     }
 
     #[tokio::test]
     async fn pinned_endpoint_matches_network_and_never_fails_over() {
-        let (url, server) = fixture_endpoint(status_response("botho-testnet")).await;
+        let (url, server) = fixture_endpoint(testnet_responses()).await;
         let mut pool = RpcPool::connect_endpoint(&url, "botho-testnet")
             .await
             .unwrap();
         let request = server.await.unwrap();
-        assert!(request.starts_with("POST /explicit/rpc HTTP/1.1"));
+        assert!(request
+            .iter()
+            .all(|r| r.starts_with("POST /explicit/rpc HTTP/1.1")));
         assert_eq!(pool.connected_count(), 1);
         assert!(pool.clients.is_empty());
         assert!(pool.get_node_status().await.is_err()); // fixture listener is gone
@@ -999,19 +1145,10 @@ mod tests {
             .is_err());
     }
 
-    /// A loopback node that caps `chain_getOutputs` at `cap` blocks and has
-    /// blocks `0..=tip`, one output each (`txHash` = the height). Serves
-    /// `node_getStatus` too, so `connect_endpoint` works. Counts the
-    /// `chain_getOutputs` calls it answered.
-    async fn capped_outputs_node(
-        tip: u64,
-        cap: u64,
-    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    async fn rpc_fixture(reply: impl Fn(&Value) -> Value + Send + 'static) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counter = calls.clone();
         tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
@@ -1041,38 +1178,136 @@ mod tests {
                 };
                 let Some(body) = body else { continue };
                 let request: Value = serde_json::from_str(&body).unwrap();
-                let result = match request["method"].as_str().unwrap() {
-                    "node_getStatus" => json!({
-                        "version":"fixture", "network":"botho-testnet", "uptimeSeconds":0,
-                        "syncStatus":"synced", "chainHeight":tip, "tipHash":"00",
-                        "peerCount":0,"mempoolSize":0,"mintingActive":false
-                    }),
-                    "chain_getOutputs" => {
-                        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        let start = request["params"]["start_height"].as_u64().unwrap();
-                        let end = request["params"]["end_height"].as_u64().unwrap();
-                        let end = end.min(start.saturating_add(cap - 1));
-                        let blocks: Vec<Value> = (start..=end)
-                            .take_while(|h| *h <= tip)
-                            .map(|h| {
-                                json!({"height": h, "outputs": [{
-                                    "txHash": format!("{h:064x}"), "outputIndex": 0,
-                                    "targetKey": "aa", "publicKey": "bb",
-                                    "amountCommitment": "0100000000000000", "clusterTags": [],
-                                }]})
-                            })
-                            .collect();
-                        json!(blocks)
-                    }
-                    other => panic!("unexpected method {other}"),
-                };
+                let result = reply(&request);
                 let body =
                     json!({"jsonrpc":"2.0","id":request["id"].clone(),"result":result}).to_string();
                 let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                 stream.write_all(response.as_bytes()).await.unwrap();
             }
         });
-        (format!("http://{addr}/rpc"), calls)
+        format!("http://{addr}/rpc")
+    }
+
+    /// A loopback node that caps `chain_getOutputs` at `cap` blocks and has
+    /// blocks `0..=tip`, one output each (`txHash` = the height). Serves
+    /// `node_getStatus` too, so `connect_endpoint` works. Counts the
+    /// `chain_getOutputs` calls it answered.
+    async fn capped_outputs_node(
+        tip: u64,
+        cap: u64,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let url = rpc_fixture(move |request| match request["method"].as_str().unwrap() {
+            "node_getStatus" => json!({
+                "version":"fixture", "network":"botho-testnet", "uptimeSeconds":0,
+                "syncStatus":"synced", "chainHeight":tip, "tipHash":"00",
+                "peerCount":0,"mempoolSize":0,"mintingActive":false
+            }),
+            "getBlockByHeight" => {
+                assert_eq!(request["params"]["height"], 0);
+                json!({"height":0,"hash":Network::Testnet.genesis_hash()})
+            }
+            "chain_getOutputs" => {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let start = request["params"]["start_height"].as_u64().unwrap();
+                let end = request["params"]["end_height"].as_u64().unwrap();
+                let end = end.min(start.saturating_add(cap - 1));
+                let blocks: Vec<Value> = (start..=end)
+                    .take_while(|h| *h <= tip)
+                    .map(|h| {
+                        json!({"height": h, "outputs": [{
+                            "txHash": format!("{h:064x}"), "outputIndex": 0,
+                            "targetKey": "aa", "publicKey": "bb",
+                            "amountCommitment": "0100000000000000", "clusterTags": [],
+                        }]})
+                    })
+                    .collect();
+                json!(blocks)
+            }
+            other => panic!("unexpected method {other}"),
+        })
+        .await;
+        (url, calls)
+    }
+
+    #[tokio::test]
+    async fn full_balance_scan_removes_confirmed_and_pending_spends_across_pages() {
+        use crate::{
+            keys::WalletKeys,
+            lottery_fixtures::ordinary_row,
+            transaction::{wallet_balance_snapshot, WalletScanner},
+        };
+        use bth_crypto_ring_signature::KeyImage;
+        use bth_transaction_clsag::TxOutput as SignedOutput;
+        let keys = WalletKeys::generate().unwrap();
+        let rows: Vec<_> = (1..=3u8)
+            .map(|n| {
+                ordinary_row(
+                    &SignedOutput::new(n as u64, &keys.public_address()),
+                    [n; 32],
+                    0,
+                )
+            })
+            .collect();
+        let block: BlockOutputs =
+            serde_json::from_value(json!({"height":99,"outputs":rows})).unwrap();
+        let images: Vec<_> = WalletScanner::new(&keys)
+            .scan_outputs(&[block])
+            .iter()
+            .map(|o| hex::encode(KeyImage::from(&o.recover_spend_key(&keys).unwrap()).as_bytes()))
+            .collect();
+        assert_eq!(images.len(), 3);
+        let url=rpc_fixture(move |req| {
+            let params=&req["params"];
+            match req["method"].as_str().unwrap() {
+                "node_getStatus"=>json!({"version":"fixture","network":"botho-testnet","uptimeSeconds":0,
+                    "syncStatus":"synced","chainHeight":100,"tipHash":"tip","peerCount":0,"mempoolSize":1,"mintingActive":false}),
+                "getChainInfo"=>json!({"height":100,"tipHash":"tip","difficulty":1,"totalMined":"0","mempoolSize":1,"mempoolFees":0}),
+                "chain_getOutputs"=>{
+                    assert_eq!(params["includeSpendImages"],true);
+                    let start=params["start_height"].as_u64().unwrap();
+                    let end=params["end_height"].as_u64().unwrap();
+                    assert!((start,end)==(0,99) || (start,end)==(100,100));
+                    json!((start..=end).map(|h|json!({"height":h,
+                        "outputs":if h==99 {rows.clone()}else{vec![]},
+                        "spentKeyImages":if h==100 {vec![images[0].clone()]}else{vec![]}
+                    })).collect::<Vec<_>>())
+                }
+                "getMempoolInfo"=>{assert_eq!(params["includeSpendImages"],true);json!({"pendingKeyImages":[images[1]]})}
+                "getBlockByHeight" if params["height"]==0=>json!({"height":0,"hash":Network::Testnet.genesis_hash()}),
+                "getBlockByHeight"=>{assert_eq!(params["height"],100);json!({"hash":"tip"})}
+                method=>panic!("unexpected snapshot request: {method}"),
+            }
+        }).await;
+        let mut rpc = RpcPool::connect_endpoint(&url, "botho-testnet")
+            .await
+            .unwrap();
+        let (utxos, height) = wallet_balance_snapshot(&mut rpc, &keys).await.unwrap();
+        assert_eq!(height, 100);
+        assert_eq!(utxos.iter().map(|u| u.amount).collect::<Vec<_>>(), vec![3]);
+    }
+
+    #[tokio::test]
+    async fn legacy_wallet_images_require_pinned_or_loopback_client() {
+        let mut pool = RpcPool::new(NodeDiscovery::new());
+        let addr = "192.0.2.1:8545".parse().unwrap();
+        pool.clients.insert(addr, RpcClient::new(addr));
+        let tip = ChainInfo {
+            height: 1,
+            tip_hash: "test-tip".into(),
+            difficulty: 1,
+            total_mined: "0".into(),
+            mempool_size: 0,
+            mempool_fees: 0,
+        };
+        let err = pool
+            .wallet_spend_status(&["00".repeat(32)], &tip)
+            .await
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Use an upgraded node or a local node"));
     }
 
     #[test]
@@ -1126,7 +1361,7 @@ mod tests {
 
     #[tokio::test]
     async fn pinned_endpoint_rejects_other_reported_network() {
-        let (url, server) = fixture_endpoint(status_response("botho-mainnet")).await;
+        let (url, server) = fixture_endpoint(vec![status_response("botho-mainnet")]).await;
         assert!(RpcPool::connect_endpoint(&url, "botho-testnet")
             .await
             .is_err());
@@ -1135,7 +1370,7 @@ mod tests {
 
     #[tokio::test]
     async fn pinned_endpoint_does_not_follow_redirects() {
-        let (url, server) = fixture_endpoint("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/never\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()).await;
+        let (url, server) = fixture_endpoint(vec!["HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/never\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()]).await;
         let error = RpcPool::connect_endpoint(&url, "botho-testnet")
             .await
             .err()

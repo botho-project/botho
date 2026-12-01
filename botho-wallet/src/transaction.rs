@@ -4,8 +4,6 @@
 //! All signing happens locally - private keys never leave the wallet.
 
 use anyhow::{anyhow, Result};
-#[cfg(feature = "pq")]
-use bth_account_keys::QuantumSafeAccountKey;
 use bth_account_keys::{AccountKey, PublicAddress};
 use bth_crypto_keys::RistrettoPrivate;
 #[cfg(test)]
@@ -17,6 +15,7 @@ use bth_transaction_types::{ClusterId, ClusterTagEntry, ClusterTagVector};
 use bth_util_from_random::OsRng;
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::{
     fee_estimation::StoredTags,
@@ -31,8 +30,10 @@ use crate::{
 // directly.
 pub use bth_transaction_clsag::MIN_TX_FEE;
 
-/// Picocredits per CAD
-pub const PICOCREDITS_PER_CAD: u64 = 1_000_000_000_000;
+/// Picocredits per BTH.
+pub const PICOCREDITS_PER_BTH: u64 = 1_000_000_000_000;
+/// Historical name retained for source compatibility.
+pub const PICOCREDITS_PER_CAD: u64 = PICOCREDITS_PER_BTH;
 
 /// Minimum transaction fee (legacy display constant).
 ///
@@ -178,25 +179,60 @@ impl OwnedUtxo {
 
 /// Recover the one-time private key of a directly derived output (unified
 /// hybrid path, issue #970).
-fn recover_base_key(
+pub(crate) fn recover_base_key(
     output: &TxOutput,
     keys: &WalletKeys,
     subaddress_index: u64,
     crypto_index: u32,
 ) -> Option<RistrettoPrivate> {
-    #[cfg(feature = "pq")]
-    {
-        output.recover_spend_key_for(
-            keys.account_key(),
-            keys.pq_account_key().pq_kem_keypair(),
+    scan_accounts(keys).into_iter().find_map(|account| {
+        #[cfg(feature = "pq")]
+        let private = output.recover_spend_key_for(
+            account,
+            keys.kem_keypair(),
             subaddress_index,
             crypto_index,
-        )
-    }
-    #[cfg(not(feature = "pq"))]
-    {
-        let _ = crypto_index;
-        output.recover_spend_key(keys.account_key(), subaddress_index)
+        )?;
+        #[cfg(not(feature = "pq"))]
+        let private = {
+            let _ = crypto_index;
+            if output.kem_ciphertext.is_some() {
+                return None;
+            }
+            output.recover_spend_key(account, subaddress_index)?
+        };
+        // A well-formed output also yields a scalar under an unrelated account.
+        (bth_crypto_keys::RistrettoPublic::from(&private).to_bytes() == output.target_key)
+            .then_some(private)
+    })
+}
+
+#[cfg(feature = "pq")]
+const SCAN_ACCOUNT_COUNT: usize = 2;
+#[cfg(not(feature = "pq"))]
+const SCAN_ACCOUNT_COUNT: usize = 1;
+
+pub(crate) fn scan_accounts(keys: &WalletKeys) -> [&AccountKey; SCAN_ACCOUNT_COUNT] {
+    [
+        keys.account_key(),
+        #[cfg(feature = "pq")]
+        keys.legacy_pq_classical(),
+    ]
+}
+
+struct ScanAccount<'a> {
+    account: &'a AccountKey,
+    spend_public_keys: std::collections::HashMap<[u8; 32], u64>,
+}
+
+impl ScanAccount<'_> {
+    fn add_indices(&mut self, indices: impl IntoIterator<Item = u64>) {
+        let view = bth_account_keys::ViewAccountKey::from(self.account);
+        self.spend_public_keys.extend(
+            indices
+                .into_iter()
+                .map(|index| (view.subaddress_spend_public(index).to_bytes(), index)),
+        );
     }
 }
 
@@ -270,6 +306,11 @@ pub fn to_tx_hex(tx: &Transaction) -> Result<String> {
     Ok(hex::encode(bytes))
 }
 
+/// Encode a pricing copy without revealing spend authorization or key images.
+pub(crate) fn fee_quote_hex(draft: Transaction) -> Result<String> {
+    to_tx_hex(&draft.into_fee_quote())
+}
+
 /// Result of building a transfer transaction.
 ///
 /// Contains the transaction and metadata needed for cluster tag propagation.
@@ -298,13 +339,8 @@ impl TransactionBuilder {
     /// Build, sign and price a transfer against the node's fee floor
     /// (#2001).
     ///
-    /// Signs at `seed_fee` (raised to [`MIN_TX_FEE`]), quotes the signed
-    /// draft with RPC `estimateFee` (`tx_hex`), and re-signs at the quoted
-    /// `resignFee` until the draft's fee settles, as `botho send` does with
-    /// its local ledger. The quote is `Ledger::consensus_fee_floor` (and the
-    /// relay floor), so the result pays the demurrage, the epoch-0 class-exit
-    /// charge (#1685) and the input import floor (#1687) that a local
-    /// estimate cannot see. Every pass draws a fresh ring.
+    /// A fee retry keeps the original ordered rings, recipient and change keys.
+    /// If the fee needs another input, only that input needs a new ring.
     pub async fn build_priced_transfer(
         &self,
         rpc: &mut RpcPool,
@@ -312,17 +348,17 @@ impl TransactionBuilder {
         amount: u64,
         seed_fee: u64,
     ) -> Result<TransferResult> {
-        let mut fee = seed_fee.max(MIN_TX_FEE);
-        for _ in 0..crate::fee_estimation::MAX_FEE_PASSES {
-            let result = self
-                .build_transfer_with_metadata(rpc, recipient, amount, fee)
-                .await?;
-            let quote = rpc
-                .quote_draft_fee(&to_tx_hex(&result.transaction)?)
-                .await?;
-            match crate::fee_estimation::next_fee_pass(result.transaction.fee, &quote) {
-                None => return Ok(result),
-                Some(next) => fee = next,
+        let mut transfer = self
+            .build_transfer_with_metadata(rpc, recipient, amount, seed_fee.max(MIN_TX_FEE))
+            .await?;
+        for pass in 0..crate::fee_estimation::MAX_FEE_PASSES {
+            let quote = rpc.quote_transfer_fee(transfer.transaction.clone()).await?;
+            let Some(next) = crate::fee_estimation::next_fee_pass(transfer.actual_fee, &quote)
+            else {
+                return Ok(transfer);
+            };
+            if pass + 1 < crate::fee_estimation::MAX_FEE_PASSES {
+                transfer = self.reprice_transfer(rpc, transfer, next).await?;
             }
         }
         Err(anyhow!(
@@ -340,9 +376,15 @@ impl TransactionBuilder {
         }
     }
 
-    /// Get total balance from UTXOs
+    /// Total inventory, bounded to the range of this single-transfer API.
     pub fn balance(&self) -> u64 {
-        self.utxos.iter().map(|u| u.amount).sum()
+        u64::try_from(self.total_balance()).unwrap_or(u64::MAX)
+    }
+
+    /// Total inventory for wallet reporting, including amounts above a single
+    /// output.
+    pub fn total_balance(&self) -> u128 {
+        self.utxos.iter().map(|u| u128::from(u.amount)).sum()
     }
 
     /// Build and sign a CLSAG transaction (fetches decoy ring members via RPC).
@@ -409,6 +451,24 @@ impl TransactionBuilder {
         // Exclude our own inputs from every ring's decoy pool.
         let exclude_keys: Vec<[u8; 32]> = selected.iter().map(|u| u.target_key).collect();
 
+        let decoy_rings = self.fetch_decoys(rpc, &selected, &exclude_keys).await?;
+
+        self.build_signed_transaction(
+            recipient,
+            amount,
+            fee,
+            selected,
+            total_selected,
+            decoy_rings,
+        )
+    }
+
+    async fn fetch_decoys(
+        &self,
+        rpc: &mut RpcPool,
+        selected: &[OwnedUtxo],
+        exclude_keys: &[[u8; 32]],
+    ) -> Result<Vec<Vec<RingMember>>> {
         if selected.iter().any(|utxo| {
             self.sync_height.saturating_sub(utxo.created_at)
                 < crate::decoy_selection::MIN_DECOY_AGE_BLOCKS
@@ -422,7 +482,7 @@ impl TransactionBuilder {
         let canonical = canonical_rpc_history(&history);
         let decoys_needed = MIN_RING_SIZE - 1;
         let mut decoy_rings = Vec::with_capacity(selected.len());
-        for utxo in &selected {
+        for utxo in selected {
             if !canonical.iter().flat_map(|b| &b.outputs).any(|out| {
                 out.tx_hash == hex::encode(utxo.tx_hash)
                     && out.output_index == utxo.output_index
@@ -436,20 +496,61 @@ impl TransactionBuilder {
                 &history,
                 self.sync_height,
                 self.sync_height.saturating_sub(utxo.created_at),
-                &exclude_keys,
+                exclude_keys,
                 decoys_needed,
                 &mut OsRng,
             )?);
         }
 
-        self.build_signed_transaction(
-            recipient,
-            amount,
-            fee,
-            selected,
-            total_selected,
-            decoy_rings,
-        )
+        Ok(decoy_rings)
+    }
+
+    async fn reprice_transfer(
+        &self,
+        rpc: &mut RpcPool,
+        previous: TransferResult,
+        fee: u64,
+    ) -> Result<TransferResult> {
+        let mut selected = previous.selected_inputs;
+        let mut rings: Vec<_> = previous
+            .transaction
+            .inputs
+            .0
+            .into_iter()
+            .map(|i| i.ring)
+            .collect();
+        let mut outputs = previous.transaction.outputs;
+        let amount = outputs[0].amount;
+        let needed = amount
+            .checked_add(fee)
+            .ok_or_else(|| anyhow!("Amount overflow"))?;
+        let mut total = selected
+            .iter()
+            .try_fold(0u64, |sum, u| sum.checked_add(u.amount))
+            .ok_or_else(|| anyhow!("Input sum overflow"))?;
+        if total < needed {
+            // A previously quoted decoy cannot become a real input in the same
+            // transfer. Keep the initial rings intact and select from the rest.
+            let used = rings.iter().flatten().map(|m| m.target_key).collect();
+            let (additional, added_value) = self.select_utxos_excluding(needed - total, &used)?;
+            let all_real = selected
+                .iter()
+                .chain(&additional)
+                .map(|u| u.target_key)
+                .collect::<Vec<_>>();
+            let decoys = self.fetch_decoys(rpc, &additional, &all_real).await?;
+            rings.extend(Self::assemble_rings(&additional, decoys)?);
+            total = total
+                .checked_add(added_value)
+                .ok_or_else(|| anyhow!("Input sum overflow"))?;
+            selected.extend(additional);
+            // All outputs must inherit the tags of the expanded input set.
+            let tags = inherited_cluster_tags(&selected);
+            for output in &mut outputs {
+                output.cluster_tags = tags.clone();
+            }
+        }
+        self.finish_transfer(outputs, fee, total - needed, selected, rings)
     }
 
     /// Assemble and CLSAG-sign the transaction from pre-fetched decoy rings.
@@ -469,12 +570,43 @@ impl TransactionBuilder {
         total_selected: u64,
         decoy_rings: Vec<Vec<RingMember>>,
     ) -> Result<TransferResult> {
+        let rings = Self::assemble_rings(&selected, decoy_rings)?;
+        let total_needed = amount
+            .checked_add(fee)
+            .ok_or_else(|| anyhow!("Amount overflow"))?;
+        let change = total_selected
+            .checked_sub(total_needed)
+            .ok_or_else(|| anyhow!("Insufficient funds"))?;
+
+        // All outputs inherit the same merged+decayed cluster-tag vector from
+        // the inputs (matches the node's create_private_transaction).
+        // Recipient output (index 0): a hybrid post-quantum stealth output.
+        // The sender encapsulates a shared secret against the recipient's
+        // published ML-KEM-768 key and attaches the 1,088-byte ciphertext,
+        // folding the secret into the one-time key (issue #958 sub-issue 4,
+        // whitepaper §4.2). Fails loudly if the address is not v2 (post-quantum).
+        let outputs = vec![TxOutput::new_hybrid_to_address(
+            amount,
+            recipient,
+            0,
+            None,
+            inherited_cluster_tags(&selected),
+        )
+        .map_err(|e| anyhow!("recipient address is not post-quantum: {}", e))?];
+
+        self.finish_transfer(outputs, fee, change, selected, rings)
+    }
+
+    fn assemble_rings(
+        selected: &[OwnedUtxo],
+        decoy_rings: Vec<Vec<RingMember>>,
+    ) -> Result<Vec<Vec<RingMember>>> {
         if selected.iter().any(OwnedUtxo::is_legacy_lottery) {
             return Err(anyhow!(
                 "Legacy lottery payouts cannot be spent independently yet"
             ));
         }
-        let mut input_keys = std::collections::HashSet::new();
+        let mut input_keys = HashSet::new();
         if selected
             .iter()
             .any(|utxo| !input_keys.insert(utxo.target_key))
@@ -489,49 +621,50 @@ impl TransactionBuilder {
             ));
         }
 
-        let total_needed = amount
-            .checked_add(fee)
-            .ok_or_else(|| anyhow!("Amount overflow"))?;
-        let change = total_selected
-            .checked_sub(total_needed)
-            .ok_or_else(|| anyhow!("Insufficient funds"))?;
+        selected
+            .iter()
+            .zip(decoy_rings)
+            .map(|(utxo, decoys)| {
+                if decoys.len() < MIN_RING_SIZE - 1 {
+                    return Err(anyhow!(
+                        "insufficient decoys for ring: need {}, have {}",
+                        MIN_RING_SIZE - 1,
+                        decoys.len()
+                    ));
+                }
+                let mut ring: Vec<_> = decoys.into_iter().take(MIN_RING_SIZE - 1).collect();
+                ring.push(RingMember::from_output(&utxo.as_tx_output()));
+                ring.shuffle(&mut OsRng);
+                Ok(ring)
+            })
+            .collect()
+    }
 
-        // All outputs inherit the same merged+decayed cluster-tag vector from
-        // the inputs (matches the node's create_private_transaction).
-        let inherited_tags = inherited_cluster_tags(&selected);
-
-        // Recipient output (index 0): a hybrid post-quantum stealth output.
-        // The sender encapsulates a shared secret against the recipient's
-        // published ML-KEM-768 key and attaches the 1,088-byte ciphertext,
-        // folding the secret into the one-time key (issue #958 sub-issue 4,
-        // whitepaper §4.2). Fails loudly if the address is not v2 (post-quantum).
-        let mut outputs = vec![TxOutput::new_hybrid_to_address(
-            amount,
-            recipient,
-            0,
-            None,
-            inherited_tags.clone(),
-        )
-        .map_err(|e| anyhow!("recipient address is not post-quantum: {}", e))?];
-
-        // Change: if above dust, create a change output back to ourselves;
-        // otherwise absorb the dust into the fee to avoid an unspendable UTXO.
-        // The change output (index 1) is a self-send whose ciphertext is
-        // encapsulated to our OWN published address so we can later scan and
-        // recover it under the hybrid scheme.
+    fn finish_transfer(
+        &self,
+        mut outputs: Vec<TxOutput>,
+        fee: u64,
+        change: u64,
+        selected: Vec<OwnedUtxo>,
+        rings: Vec<Vec<RingMember>>,
+    ) -> Result<TransferResult> {
         let (actual_fee, change_output_public_key) = if change >= DUST_THRESHOLD {
-            let change_output = TxOutput::new_hybrid_to_address(
-                change,
-                &self.keys.public_address(),
-                1,
-                None,
-                inherited_tags.clone(),
-            )
-            .map_err(|e| anyhow!("wallet address is not post-quantum: {}", e))?;
-            let change_key = change_output.public_key;
-            outputs.push(change_output);
-            (fee, Some(change_key))
+            if let Some(existing) = outputs.get_mut(1) {
+                existing.amount = change;
+            } else {
+                let change_output = TxOutput::new_hybrid_to_address(
+                    change,
+                    &self.keys.public_address(),
+                    1,
+                    None,
+                    outputs[0].cluster_tags.clone(),
+                )
+                .map_err(|e| anyhow!("wallet address is not post-quantum: {}", e))?;
+                outputs.push(change_output);
+            }
+            (fee, Some(outputs[1].public_key))
         } else {
+            outputs.truncate(1);
             (fee + change, None)
         };
 
@@ -544,15 +677,7 @@ impl TransactionBuilder {
         let mut rng = OsRng;
         let mut ring_inputs = Vec::with_capacity(selected.len());
 
-        for (utxo, decoys) in selected.iter().zip(decoy_rings.into_iter()) {
-            if decoys.len() < MIN_RING_SIZE - 1 {
-                return Err(anyhow!(
-                    "insufficient decoys for ring: need {}, have {}",
-                    MIN_RING_SIZE - 1,
-                    decoys.len()
-                ));
-            }
-
+        for (utxo, ring) in selected.iter().zip(rings) {
             // Recover the one-time private key for this UTXO on the unified
             // hybrid scan/spend path (issue #970).
             let onetime_private = utxo.recover_spend_key(&self.keys).ok_or_else(|| {
@@ -561,24 +686,6 @@ impl TransactionBuilder {
                     hex::encode(&utxo.tx_hash[0..8])
                 )
             })?;
-
-            // Real ring member: transparent commitment over the spent amount.
-            let real_output = TxOutput {
-                amount: utxo.amount,
-                target_key: utxo.target_key,
-                public_key: utxo.public_key,
-                e_memo: None,
-                cluster_tags: ClusterTagVector::empty(),
-                kem_ciphertext: None,
-            };
-            let real_member = RingMember::from_output(&real_output);
-
-            // Assemble ring = real + decoys, then randomize the real input's
-            // position (CLSAG requires the signer index to be secret).
-            let mut ring: Vec<RingMember> = Vec::with_capacity(MIN_RING_SIZE);
-            ring.push(real_member);
-            ring.extend(decoys.into_iter().take(MIN_RING_SIZE - 1));
-            ring.shuffle(&mut rng);
 
             let real_index = ring
                 .iter()
@@ -618,6 +725,14 @@ impl TransactionBuilder {
 
     /// Select UTXOs using largest-first algorithm
     fn select_utxos(&self, target: u64) -> Result<(Vec<OwnedUtxo>, u64)> {
+        self.select_utxos_excluding(target, &HashSet::new())
+    }
+
+    fn select_utxos_excluding(
+        &self,
+        target: u64,
+        used: &HashSet<[u8; 32]>,
+    ) -> Result<(Vec<OwnedUtxo>, u64)> {
         if self.utxos.is_empty() {
             return Err(anyhow!("No UTXOs available"));
         }
@@ -629,7 +744,7 @@ impl TransactionBuilder {
         let mut sorted: Vec<_> = self
             .utxos
             .iter()
-            .filter(|utxo| !utxo.is_legacy_lottery())
+            .filter(|utxo| !utxo.is_legacy_lottery() && !used.contains(&utxo.target_key))
             .cloned()
             .collect();
         sorted.sort_by_key(|utxo| utxo.created_at);
@@ -644,7 +759,9 @@ impl TransactionBuilder {
             if total >= target {
                 break;
             }
-            total = total.saturating_add(utxo.amount);
+            total = total
+                .checked_add(utxo.amount)
+                .ok_or_else(|| anyhow!("Selected inputs exceed the transfer amount range"))?;
             selected.push(utxo);
         }
 
@@ -674,19 +791,50 @@ impl TransactionBuilder {
 /// path. This single scanner replaces the retired `PqWalletScanner` (issue
 /// #970).
 pub struct WalletScanner<'a> {
-    account_key: &'a AccountKey,
+    accounts: [ScanAccount<'a>; SCAN_ACCOUNT_COUNT],
     #[cfg(feature = "pq")]
-    pq_account_key: QuantumSafeAccountKey,
+    kem_keypair: &'a bth_crypto_pq::MlKem768KeyPair,
 }
 
 impl<'a> WalletScanner<'a> {
-    /// Create a new scanner for the given wallet keys
+    /// Scan default and change outputs, including addresses from the original
+    /// PQ helper.
     pub fn new(keys: &'a WalletKeys) -> Self {
+        let accounts = scan_accounts(keys).map(|account| {
+            let mut entry = ScanAccount {
+                account,
+                spend_public_keys: Default::default(),
+            };
+            entry.add_indices([
+                bth_account_keys::DEFAULT_SUBADDRESS_INDEX,
+                bth_account_keys::CHANGE_SUBADDRESS_INDEX,
+            ]);
+            entry
+        });
         Self {
-            account_key: keys.account_key(),
+            accounts,
             #[cfg(feature = "pq")]
-            pq_account_key: keys.pq_account_key(),
+            kem_keypair: keys.kem_keypair(),
         }
+    }
+
+    /// Additionally scan a custody account's inclusive range of issued customer
+    /// addresses.
+    pub fn with_customer_subaddresses(
+        mut self,
+        range: std::ops::RangeInclusive<u64>,
+    ) -> Result<Self> {
+        let count = range
+            .end()
+            .checked_sub(*range.start())
+            .and_then(|n| n.checked_add(1))
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| anyhow!("invalid customer subaddress range"))?;
+        for entry in &mut self.accounts {
+            entry.spend_public_keys.try_reserve(count)?;
+            entry.add_indices(range.clone());
+        }
+        Ok(self)
     }
 
     /// Scan block outputs for UTXOs belonging to this wallet on the single
@@ -719,10 +867,14 @@ impl<'a> WalletScanner<'a> {
 
                 // Decode the unified ML-KEM ciphertext (hex) when present. Its
                 // presence marks a hybrid output; `None` is classical/legacy.
-                let kem_ciphertext: Option<Vec<u8>> = output
+                let Ok(kem_ciphertext) = output
                     .kem_ciphertext
-                    .as_ref()
-                    .and_then(|s| hex::decode(s).ok());
+                    .as_deref()
+                    .map(hex::decode)
+                    .transpose()
+                else {
+                    continue;
+                };
 
                 // A V2 lottery payout `P = P_base + T·G` is checked against its
                 // base target `P − T·G` at the base index `j`. Recovery later
@@ -774,9 +926,9 @@ impl<'a> WalletScanner<'a> {
     ///
     /// When `kem_ciphertext` is present (hybrid, the 6.0.0 case) this runs the
     /// #957 hybrid detector — ML-KEM decapsulation combined with the classical
-    /// DH stealth check via [`TxOutput::belongs_to_account`]. A `None`
-    /// ciphertext falls through to the classical view-key check on the same
-    /// path. Returns `Some(subaddress_index)` on a match.
+    /// DH stealth check followed by a lookup in the wallet’s spend-key table. A
+    /// `None` ciphertext falls through to the classical view-key check on
+    /// the same path. Returns `Some(subaddress_index)` on a match.
     fn check_ownership(
         &self,
         target_key: &[u8; 32],
@@ -795,19 +947,37 @@ impl<'a> WalletScanner<'a> {
             kem_ciphertext: kem_ciphertext.map(|c| c.to_vec()),
         };
 
-        #[cfg(feature = "pq")]
-        {
-            output.belongs_to_account(
-                self.account_key,
-                self.pq_account_key.pq_kem_keypair(),
-                output_index,
-            )
+        if kem_ciphertext.is_some() {
+            #[cfg(feature = "pq")]
+            {
+                let views = self
+                    .accounts
+                    .each_ref()
+                    .map(|entry| entry.account.view_private_key());
+                let candidates = output.hybrid_recipient_spend_public_for_views(
+                    views,
+                    self.kem_keypair,
+                    output_index,
+                )?;
+                return self
+                    .accounts
+                    .iter()
+                    .zip(candidates)
+                    .find_map(|(entry, candidate)| {
+                        entry.spend_public_keys.get(&candidate.to_bytes()).copied()
+                    });
+            }
+            #[cfg(not(feature = "pq"))]
+            {
+                let _ = output_index;
+                return None;
+            }
         }
-        #[cfg(not(feature = "pq"))]
-        {
-            let _ = output_index;
-            output.belongs_to(self.account_key)
-        }
+        self.accounts.iter().find_map(|entry| {
+            let candidate =
+                output.classical_recipient_spend_public(entry.account.view_private_key())?;
+            entry.spend_public_keys.get(&candidate.to_bytes()).copied()
+        })
     }
 
     /// Classical-only ownership check retained for the reference unit tests.
@@ -817,7 +987,7 @@ impl<'a> WalletScanner<'a> {
         target_key: &[u8; 32],
         public_key: &[u8; 32],
     ) -> Option<u64> {
-        let view_private = self.account_key.view_private_key();
+        let view_private = self.accounts[0].account.view_private_key();
 
         // Parse keys
         let public_key_point = bth_crypto_keys::RistrettoPublic::try_from(&public_key[..]).ok()?;
@@ -828,7 +998,7 @@ impl<'a> WalletScanner<'a> {
             recover_public_subaddress_spend_key(view_private, &target_key_point, &public_key_point);
 
         // Check against default subaddress (index 0)
-        let default_subaddr = self.account_key.default_subaddress();
+        let default_subaddr = self.accounts[0].account.default_subaddress();
         let default_spend = default_subaddr.spend_public_key();
         if recovered_spend_key.to_bytes() == default_spend.to_bytes() {
             return Some(0);
@@ -837,7 +1007,7 @@ impl<'a> WalletScanner<'a> {
         // Check against the change subaddress, reporting its real subaddress
         // index (u64::MAX - 1), which is what `recover_spend_key` expects
         // (#1674).
-        let change_subaddr = self.account_key.change_subaddress();
+        let change_subaddr = self.accounts[0].account.change_subaddress();
         let change_spend = change_subaddr.spend_public_key();
         if recovered_spend_key.to_bytes() == change_spend.to_bytes() {
             return Some(bth_account_keys::CHANGE_SUBADDRESS_INDEX);
@@ -895,6 +1065,125 @@ impl<'a> WalletScanner<'a> {
     }
 }
 
+/// Rebuild the wallet's current inventory. The native wallet file stores a
+/// height but no output inventory, so a height alone cannot resume this scan.
+pub async fn wallet_balance_snapshot(
+    rpc: &mut RpcPool,
+    keys: &WalletKeys,
+) -> Result<(Vec<OwnedUtxo>, u64)> {
+    wallet_balance_snapshot_in_range(
+        rpc,
+        keys,
+        0..=bth_account_keys::DEFAULT_CUSTOMER_SUBADDRESS_MAX,
+    )
+    .await
+}
+
+/// Rebuild the unspent inventory over the configured customer range plus
+/// default and change.
+pub async fn wallet_balance_snapshot_in_range(
+    rpc: &mut RpcPool,
+    keys: &WalletKeys,
+    range: std::ops::RangeInclusive<u64>,
+) -> Result<(Vec<OwnedUtxo>, u64)> {
+    use bth_crypto_ring_signature::KeyImage;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[derive(Deserialize)]
+    struct ScanBlock {
+        #[serde(flatten)]
+        block: BlockOutputs,
+        #[serde(rename = "spentKeyImages")]
+        spent: Option<Vec<String>>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Pending {
+        pending_key_images: Vec<String>,
+    }
+
+    let tip = rpc.get_chain_info().await?;
+    let scanner = WalletScanner::new(keys).with_customer_subaddresses(range)?;
+    let mut owned = BTreeMap::new();
+    let mut public_spends = true;
+    let mut height = 0u64;
+    loop {
+        let end = height.saturating_add(99).min(tip.height);
+        let blocks: Vec<ScanBlock> = rpc
+            .call(
+                "chain_getOutputs",
+                json!({"start_height":height,"end_height":end,"includeSpendImages":true}),
+            )
+            .await?;
+        anyhow::ensure!(
+            !blocks.is_empty(),
+            "Incomplete wallet scan at height {height}"
+        );
+        let mut last = height;
+        for (index, page) in blocks.into_iter().enumerate() {
+            last = page.block.height;
+            anyhow::ensure!(
+                height.checked_add(index as u64) == Some(last) && last <= end,
+                "Non-contiguous wallet scan"
+            );
+            for output in scanner.scan_outputs(std::slice::from_ref(&page.block)) {
+                if output.is_legacy_lottery() {
+                    continue;
+                }
+                let private = output
+                    .recover_spend_key(keys)
+                    .ok_or_else(|| anyhow!("Owned output key recovery failed"))?;
+                let image = *KeyImage::from(&private).as_bytes();
+                anyhow::ensure!(
+                    owned.insert(image, output).is_none(),
+                    "Duplicate wallet output key image"
+                );
+            }
+            if let Some(images) = page.spent {
+                for image in images {
+                    owned.remove(&<[u8; 32] as hex::FromHex>::from_hex(image)?);
+                }
+            } else {
+                public_spends = false;
+            }
+        }
+        if last == tip.height {
+            break;
+        }
+        height = last + 1;
+    }
+    if public_spends {
+        let pending: Pending = rpc
+            .call("getMempoolInfo", json!({"includeSpendImages":true}))
+            .await?;
+        for image in pending.pending_key_images {
+            owned.remove(&<[u8; 32] as hex::FromHex>::from_hex(image)?);
+        }
+    } else if !owned.is_empty() {
+        let images: Vec<_> = owned.keys().copied().collect();
+        let encoded: Vec<_> = images.iter().map(hex::encode).collect();
+        for (image, spent) in images
+            .iter()
+            .zip(rpc.wallet_spend_status(&encoded, &tip).await?)
+        {
+            if spent {
+                owned.remove(image);
+            }
+        }
+    }
+    let anchor: serde_json::Value = rpc
+        .call("getBlockByHeight", json!({"height":tip.height}))
+        .await?;
+    anyhow::ensure!(
+        anchor["hash"].as_str() == Some(tip.tip_hash.as_str()),
+        "Wallet scan tip changed"
+    );
+    let mut outputs: Vec<_> = owned.into_values().collect();
+    outputs.sort_by_key(|u| (u.created_at, u.tx_hash, u.output_index));
+    Ok((outputs, tip.height))
+}
+
 /// Sync wallet UTXOs with the network
 pub async fn sync_wallet(
     rpc: &mut RpcPool,
@@ -909,7 +1198,8 @@ pub async fn sync_wallet(
         return Ok((vec![], current_height));
     }
 
-    let scanner = WalletScanner::new(keys);
+    let scanner = WalletScanner::new(keys)
+        .with_customer_subaddresses(0..=bth_account_keys::DEFAULT_CUSTOMER_SUBADDRESS_MAX)?;
     let mut all_utxos = Vec::new();
 
     // Scan in batches of 100 blocks
@@ -954,27 +1244,28 @@ pub fn apply_pending_change_tags(
     applied_any
 }
 
-/// Format an amount in picocredits as CAD
+/// Format the exact balance, keeping at least six decimal places.
 pub fn format_amount(picocredits: u64) -> String {
-    let cad = picocredits as f64 / PICOCREDITS_PER_CAD as f64;
-    format!("{:.6} CAD", cad)
+    format_balance(u128::from(picocredits))
+}
+
+/// Format an aggregate wallet balance without narrowing it to an output amount.
+pub fn format_balance(picocredits: u128) -> String {
+    let unit = u128::from(PICOCREDITS_PER_BTH);
+    let whole = picocredits / unit;
+    let fraction = format!("{:012}", picocredits % unit);
+    let digits = fraction.trim_end_matches('0').len().max(6);
+    format!("{whole}.{} BTH", &fraction[..digits])
 }
 
 /// Parse a BTH amount string to picocredits
-pub fn parse_amount(cad: &str) -> Result<u64> {
-    let value: f64 = cad
-        .trim()
-        .trim_end_matches(" CAD")
-        .trim_end_matches("CAD")
-        .parse()
-        .map_err(|_| anyhow!("Invalid amount format"))?;
-
-    if value < 0.0 {
-        return Err(anyhow!("Amount cannot be negative"));
-    }
-
-    let picocredits = (value * PICOCREDITS_PER_CAD as f64) as u64;
-    Ok(picocredits)
+pub fn parse_amount(input: &str) -> Result<u64> {
+    let input = input.trim();
+    let number = input
+        .strip_suffix("BTH")
+        .or_else(|| input.strip_suffix("CAD"))
+        .unwrap_or(input);
+    bth_transaction_types::parse_bth_amount(number).map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]
@@ -984,16 +1275,82 @@ mod tests {
     use bth_crypto_ring_signature::Scalar;
 
     #[test]
+    fn owner_recovers_only_assigned_addresses_plus_default_and_change() {
+        use bth_account_keys::CHANGE_SUBADDRESS_INDEX;
+
+        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
+        let foreign = WalletKeys::from_mnemonic(RECIPIENT_MNEMONIC).unwrap();
+        let assigned = 1_000_007;
+        let scanner = WalletScanner::new(&keys)
+            .with_customer_subaddresses(assigned..=assigned)
+            .unwrap();
+        for (index, expected) in [
+            (0, Some(0)),
+            (CHANGE_SUBADDRESS_INDEX, Some(CHANGE_SUBADDRESS_INDEX)),
+            (assigned, Some(assigned)),
+            (7, None),
+        ] {
+            for account in scan_accounts(&keys) {
+                let recipient = account.subaddress(index);
+                let classical = TxOutput::new(20_000_000_000, &recipient);
+                let check = |output: &TxOutput| {
+                    let found = scanner.check_ownership(
+                        &output.target_key,
+                        &output.public_key,
+                        output.kem_ciphertext.as_deref(),
+                        3,
+                    );
+                    assert_eq!(found, expected);
+                    if let Some(owned) = found {
+                        assert!(recover_base_key(output, &foreign, owned, 3).is_none());
+                        assert!(recover_base_key(output, &keys, owned.wrapping_add(1), 3).is_none());
+                        let spend = recover_base_key(output, &keys, owned, 3).unwrap();
+                        assert_eq!(RistrettoPublic::from(&spend).to_bytes(), output.target_key);
+                    }
+                };
+                check(&classical);
+                #[cfg(feature = "pq")]
+                {
+                    let hybrid = TxOutput::new_hybrid(
+                        20_000_000_000,
+                        &recipient,
+                        keys.kem_keypair().public_key(),
+                        3,
+                        None,
+                        ClusterTagVector::empty(),
+                    );
+                    check(&hybrid);
+                    assert!(scanner
+                        .check_ownership(
+                            &hybrid.target_key,
+                            &hybrid.public_key,
+                            hybrid.kem_ciphertext.as_deref(),
+                            4
+                        )
+                        .is_none());
+                }
+            }
+        }
+        let other = TxOutput::new(20_000_000_000, &foreign.account_key().subaddress(assigned));
+        assert!(scanner
+            .check_ownership(&other.target_key, &other.public_key, None, 0)
+            .is_none());
+    }
+
+    #[test]
     fn test_format_amount() {
-        assert_eq!(format_amount(1_000_000_000_000), "1.000000 CAD");
-        assert_eq!(format_amount(500_000_000_000), "0.500000 CAD");
-        assert_eq!(format_amount(1_000_000), "0.000001 CAD");
+        assert_eq!(format_amount(1_000_000_000_000), "1.000000 BTH");
+        assert_eq!(format_amount(500_000_000_000), "0.500000 BTH");
+        assert_eq!(format_amount(1_000_000), "0.000001 BTH");
+        assert_eq!(format_amount(1), "0.000000000001 BTH");
+        assert_eq!(format_amount(u64::MAX), "18446744.073709551615 BTH");
     }
 
     #[test]
     fn test_parse_amount() {
         assert_eq!(parse_amount("1.0").unwrap(), 1_000_000_000_000);
         assert_eq!(parse_amount("0.5").unwrap(), 500_000_000_000);
+        assert_eq!(parse_amount("1.0 BTH").unwrap(), PICOCREDITS_PER_BTH);
         assert_eq!(parse_amount("1.0 CAD").unwrap(), 1_000_000_000_000);
     }
 
@@ -1079,6 +1436,27 @@ mod tests {
             "fixture UTXO must be spendable by the wallet"
         );
         utxo
+    }
+
+    #[test]
+    fn aggregate_balance_and_selected_input_range_are_distinct() {
+        let keys = WalletKeys::generate().unwrap();
+        let outputs = vec![
+            owned_fixture_utxo(&keys, u64::MAX - 1, 1),
+            owned_fixture_utxo(&keys, 2, 2),
+        ];
+        let wallet = TransactionBuilder::new(keys, outputs, 100);
+        assert_eq!(wallet.total_balance(), u128::from(u64::MAX) + 1);
+        assert_eq!(
+            format_balance(wallet.total_balance()),
+            "18446744.073709551616 BTH"
+        );
+        assert_eq!(wallet.balance(), u64::MAX);
+        assert!(wallet
+            .select_inputs(u64::MAX)
+            .unwrap_err()
+            .to_string()
+            .contains("exceed"));
     }
 
     /// Build a ring of `n` random-but-valid decoy members.
@@ -1212,6 +1590,141 @@ mod tests {
         );
         assert_eq!(decoded.fee, tx.fee);
         assert_eq!(decoded.outputs.len(), tx.outputs.len());
+    }
+
+    #[tokio::test]
+    async fn fee_retry_preserves_ordered_rings_and_payment_outputs() {
+        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
+        let receiver = WalletKeys::from_mnemonic(RECIPIENT_MNEMONIC).unwrap();
+        let first = owned_fixture_utxo(&keys, 3_000_000_000_000, 50);
+        let mut second = owned_fixture_utxo(&keys, 2_000_000_000_000, 51);
+        second.tx_hash = [8; 32];
+        let total = first.amount + second.amount;
+        let amount = 1_000_000_000_000;
+        let selected = vec![first, second];
+        let builder = TransactionBuilder::new(keys, selected.clone(), 1_000);
+        let mut transfer = builder
+            .build_signed_transaction(
+                &receiver.public_address(),
+                amount,
+                MIN_TX_FEE,
+                selected,
+                total,
+                vec![
+                    fixture_decoys(MIN_RING_SIZE - 1),
+                    fixture_decoys(MIN_RING_SIZE - 1),
+                ],
+            )
+            .unwrap();
+        let ordered_rings = |tx: &Transaction| {
+            tx.inputs
+                .clsag()
+                .iter()
+                .map(|input| bincode::serialize(&input.ring).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let rings = ordered_rings(&transfer.transaction);
+        let recipient = bincode::serialize(&transfer.transaction.outputs[0]).unwrap();
+        let original_change = transfer.transaction.outputs[1].clone();
+        let mut rpc = RpcPool::new(crate::discovery::NodeDiscovery::new());
+        for fee in [
+            MIN_TX_FEE + DUST_THRESHOLD,
+            MIN_TX_FEE + 2 * DUST_THRESHOLD,
+            total - amount - DUST_THRESHOLD + 1,
+        ] {
+            transfer = builder
+                .reprice_transfer(&mut rpc, transfer, fee)
+                .await
+                .unwrap();
+            assert!(transfer.transaction.verify_ring_signatures().is_ok());
+            assert_eq!(ordered_rings(&transfer.transaction), rings);
+            assert_eq!(
+                bincode::serialize(&transfer.transaction.outputs[0]).unwrap(),
+                recipient
+            );
+            let change = total - amount - fee;
+            if change >= DUST_THRESHOLD {
+                let mut expected = original_change.clone();
+                expected.amount = change;
+                assert_eq!(transfer.transaction.outputs.len(), 2);
+                assert_eq!(
+                    bincode::serialize(&transfer.transaction.outputs[1]).unwrap(),
+                    bincode::serialize(&expected).unwrap()
+                );
+                assert_eq!(transfer.change_output_public_key, Some(expected.public_key));
+                assert_eq!(transfer.actual_fee, fee);
+            } else {
+                assert_eq!(transfer.transaction.outputs.len(), 1);
+                assert_eq!(transfer.change_output_public_key, None);
+                assert_eq!(transfer.actual_fee, fee + change);
+            }
+        }
+    }
+
+    #[test]
+    fn fee_retry_funds_additional_inputs_from_unused_targets() {
+        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
+        let previous_input = owned_fixture_utxo(&keys, 9_000_000_000, 50);
+        let previous_decoy = owned_fixture_utxo(&keys, 8_000_000_000, 51);
+        let available = owned_fixture_utxo(&keys, 2_000_000_000, 52);
+        let spent_or_quoted = HashSet::from([previous_input.target_key, previous_decoy.target_key]);
+        let builder = TransactionBuilder::new(
+            keys,
+            vec![previous_input, previous_decoy, available.clone()],
+            1_000,
+        );
+        let (additional, value) = builder
+            .select_utxos_excluding(1_000_000_000, &spent_or_quoted)
+            .unwrap();
+        assert_eq!(value, available.amount);
+        assert_eq!(additional.len(), 1);
+        assert_eq!(additional[0].target_key, available.target_key);
+        assert!(builder
+            .select_utxos_excluding(available.amount + 1, &spent_or_quoted)
+            .is_err());
+    }
+
+    #[test]
+    fn fee_quote_withholds_authorization_for_every_input() {
+        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
+        let receiver = WalletKeys::from_mnemonic(RECIPIENT_MNEMONIC).unwrap();
+        let first = owned_fixture_utxo(&keys, 3_000_000_000_000, 50);
+        let mut second = owned_fixture_utxo(&keys, 2_000_000_000_000, 51);
+        second.tx_hash = [8; 32];
+        let inputs = vec![first, second];
+        let balance = inputs.iter().map(|input| input.amount).sum();
+        let builder = TransactionBuilder::new(keys, inputs.clone(), 1_000);
+        let original = builder
+            .build_signed_transaction(
+                &receiver.public_address(),
+                1_000_000_000_000,
+                MIN_TX_FEE,
+                inputs,
+                balance,
+                vec![
+                    fixture_decoys(MIN_RING_SIZE - 1),
+                    fixture_decoys(MIN_RING_SIZE - 1),
+                ],
+            )
+            .unwrap()
+            .transaction;
+        let bytes = hex::decode(fee_quote_hex(original.clone()).unwrap()).unwrap();
+        let mut pricing: Transaction = bincode::deserialize(&bytes).unwrap();
+        assert!(pricing.check_consensus_structure().is_ok());
+        assert!(pricing.verify_ring_signatures().is_err());
+        assert_eq!(pricing.estimate_size(), original.estimate_size());
+        assert_eq!(pricing.inputs.len(), 2);
+        for (quote, signed) in pricing.inputs.0.iter_mut().zip(original.inputs.clsag()) {
+            assert_eq!(quote.key_image, [0; 32]);
+            assert_eq!(quote.commitment_key_image, [0; 32]);
+            assert_eq!(quote.clsag_signature, vec![0; signed.clsag_signature.len()]);
+            quote.key_image = signed.key_image;
+            quote.commitment_key_image = signed.commitment_key_image;
+            quote.clsag_signature.clone_from(&signed.clsag_signature);
+        }
+        // Every other field, including ring membership, fee and outputs, is identical.
+        assert_eq!(to_tx_hex(&pricing).unwrap(), to_tx_hex(&original).unwrap());
+        assert!(original.verify_ring_signatures().is_ok());
     }
 
     /// Protocol 10.0.0 (#1687): an honest spend of tagged coins keeps at least

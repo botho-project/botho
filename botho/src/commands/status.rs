@@ -15,7 +15,7 @@ pub fn run(config_path: &Path) -> Result<()> {
     let wallet = config
         .wallet
         .as_ref()
-        .and_then(|w| Wallet::from_mnemonic(&w.mnemonic).ok());
+        .and_then(|w| Wallet::from_config(w).ok());
 
     // Open ledger
     let ledger_path = ledger_db_path_from_config(config_path);
@@ -40,10 +40,7 @@ pub fn run(config_path: &Path) -> Result<()> {
     println!("Chain:");
     println!("  Height: {}", state.height);
     println!("  Tip hash: {}", hex::encode(&state.tip_hash[0..8]));
-    println!(
-        "  Total mined: {:.12} BTH",
-        state.total_mined as f64 / 1_000_000_000_000.0
-    );
+    println!("  Total mined: {}", super::format_bth(state.total_mined));
     println!(
         "  Difficulty: {} (0x{:016x})",
         state.difficulty, state.difficulty

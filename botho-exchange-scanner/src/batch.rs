@@ -71,6 +71,10 @@ where
         );
     }
 
+    anyhow::ensure!(
+        scanner.can_scan_hybrid() || outputs.iter().all(|o| o.kem_ciphertext.is_none()),
+        "hybrid outputs require a delegated ML-KEM scan key; checkpoint retained"
+    );
     let deposits: Vec<DetectedDeposit> = scanner.scan_outputs(&outputs, chain_height);
     // Every block in range is confirmed by construction.
     debug_assert!(deposits
@@ -78,13 +82,15 @@ where
         .all(|d| d.confirmations >= min_confirmations.max(1)));
 
     let deposit_count = deposits.len() as u64;
-    let total_amount: u64 = deposits.iter().map(|d| d.amount).sum();
+    let total_amount = deposits.iter().map(|d| u128::from(d.amount)).sum();
+    let mut next = sync_state.clone();
+    next.update_after_batch(end, deposit_count, total_amount, outputs.len() as u64)?;
 
     if !deposits.is_empty() {
         handler.handle_batch(&deposits).await?;
     }
 
-    sync_state.update_after_batch(end, deposit_count, total_amount, outputs.len() as u64);
+    *sync_state = next;
 
     Ok(deposit_count)
 }
@@ -171,6 +177,7 @@ mod tests {
             amount: 1_000 + tag as u64,
             block_height: height,
             kem_ciphertext: None,
+            derivation: bth_transaction_clsag::lottery_v2::OutputDerivation::Direct { index: 0 },
         }
     }
 
@@ -193,6 +200,79 @@ mod tests {
             |s, e| async move { chain.fetch(s, e) },
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn missing_hybrid_scan_key_preserves_checkpoint_and_delivery() {
+        let (scanner, account) = setup();
+        let mut hybrid = deposit_at(&account, 1, 10, 2);
+        hybrid.kem_ciphertext = Some(hex::encode(
+            [0u8; bth_crypto_pq::ML_KEM_768_CIPHERTEXT_BYTES],
+        ));
+        let chain = Chain {
+            outputs: vec![deposit_at(&account, 1, 9, 1), hybrid],
+        };
+        let handler = Recorder::default();
+        let mut state = SyncState::new();
+        state.set_start_height(9);
+        let before = serde_json::to_value(&state).unwrap();
+        let error = pass(&scanner, &handler, &mut state, &chain, 12, 1, 10)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("ML-KEM"));
+        assert_eq!(serde_json::to_value(state).unwrap(), before);
+        assert!(handler.ids().is_empty());
+    }
+
+    #[tokio::test]
+    async fn wide_deposits_round_trip_without_duplicate_delivery() {
+        let (scanner, account) = setup();
+        let mut first = deposit_at(&account, 1, 1, 1);
+        first.amount = u64::MAX;
+        let mut second = deposit_at(&account, 2, 1, 2);
+        second.amount = 1;
+        let chain = Chain {
+            outputs: vec![first, second],
+        };
+        let handler = Recorder::default();
+        let mut state = SyncState::default();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        assert_eq!(
+            pass(&scanner, &handler, &mut state, &chain, 1, 1, 10)
+                .await
+                .unwrap(),
+            2
+        );
+        state.save(&path).unwrap();
+        let mut resumed = SyncState::load(&path).unwrap();
+        assert_eq!(resumed.total_amount, u128::from(u64::MAX) + 1);
+        assert_eq!(
+            pass(&scanner, &handler, &mut resumed, &chain, 1, 1, 10)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(handler.ids().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn unrepresentable_checkpoint_fails_before_delivery() {
+        let (scanner, account) = setup();
+        let chain = Chain {
+            outputs: vec![deposit_at(&account, 1, 1, 3)],
+        };
+        let handler = Recorder::default();
+        let mut state = SyncState {
+            total_amount: u128::MAX,
+            ..Default::default()
+        };
+        assert!(pass(&scanner, &handler, &mut state, &chain, 1, 1, 10)
+            .await
+            .is_err());
+        assert!(handler.ids().is_empty());
+        assert!(!state.scanned_any);
+        assert_eq!(state.total_amount, u128::MAX);
     }
 
     /// The #1779 regression: a deposit seen with too few confirmations must

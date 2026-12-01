@@ -273,6 +273,46 @@ class FeeCoverageTests(unittest.TestCase):
             summarize_fees([], [hot, cold])["quote_recovery"], "not_exercised"
         )
 
+    def test_committed_pricing_context_overrides_stale_status_and_does_not_mix_sources(self):
+        from fee_evidence import quote_coverage, quote_evidence
+
+        stale = {"chainHeight": 3, "effectiveSlotDurationSecs": 20}
+        hot = {"baseRate": 2, "baseMin": 1, "baseMax": 100, "congestion": 0.9,
+               "adjustmentActive": True, "pricingContext": {
+                   "height": 737, "blockHash": "ab" * 32, "slotSeconds": 3}}
+        cold = {**hot, "baseRate": 1, "congestion": 0.2, "adjustmentActive": False,
+                "pricingContext": {"height": 741, "blockHash": "cd" * 32, "slotSeconds": 40}}
+        high = quote_evidence(hot, stale, "n1", 10)
+        low = quote_evidence(cold, stale, "n1", 11)
+        self.assertEqual((high["height"], high["slot_seconds"]), (737, 3))
+        self.assertEqual((low["height"], low["slot_seconds"]), (741, 40))
+        observed = quote_coverage([low, high])
+        self.assertEqual(observed["committed_recovery_hosts"], ["n1"])
+        self.assertEqual(observed["committed_quote_samples"], 2)
+        legacy = dict(low)
+        del legacy["pricingContext"]
+        for candidate in [legacy, {**low, "height": 999}, {**low, "host": "n2"},
+                          {**low, "baseRate": 2, "baseMin": 2}, {**low, "at": 10}]:
+            self.assertEqual(quote_coverage([high, candidate])["quote_recovery"], "not_exercised")
+        self.assertEqual(quote_coverage([{**high, "at": None}])["dynamic_activation"], "not_exercised")
+        unknown = quote_evidence({**hot, "pricingContext": None}, stale, "n1", 10)
+        self.assertIsNone(unknown["height"])
+        self.assertIsNone(unknown["slot_seconds"])
+        self.assertEqual(quote_coverage([unknown])["committed_quote_samples"], 0)
+
+    def test_malformed_committed_context_does_not_fall_back_to_a_status_poll(self):
+        from fee_evidence import quote_evidence
+        from runtime import Gate
+
+        context = {"height": 5, "blockHash": "42" * 32, "slotSeconds": 3}
+        quote = {"baseRate": 2, "baseMin": 1, "baseMax": 100,
+                 "congestion": 0.9, "adjustmentActive": True}
+        for bad in [False, {**context, "height": True}, {**context, "height": 0},
+                    {**context, "blockHash": "xyz"}, {**context, "slotSeconds": 0}]:
+            with self.subTest(context=bad), self.assertRaises(Gate):
+                quote_evidence({**quote, "pricingContext": bad},
+                               {"chainHeight": 1, "effectiveSlotDurationSecs": 3}, "n1", 10)
+
     def test_quote_without_timing_never_establishes_activation(self):
         from fee_evidence import quote_evidence, summarize_fees
 

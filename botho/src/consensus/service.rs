@@ -3,7 +3,7 @@
 //! Consensus service managing SCP node and message handling.
 
 use super::{validation::TransactionValidator, value::ConsensusValue};
-use crate::ledger::ChainState;
+use crate::{ledger::ChainState, mempool::PendingTx};
 use bth_common::NodeID;
 use bth_consensus_scp::{
     ballot::Ballot,
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     fmt,
-    sync::{Arc, RwLock},
+    sync::{Arc, RwLock, Weak},
     time::{Duration, Instant},
 };
 use tracing::{debug, info, instrument, trace, warn, Span};
@@ -280,6 +280,9 @@ struct TxCacheEntry {
     /// Applied values may remain referenced by SCP. Reclaim their payload once
     /// those references disappear, including completed regular transfers.
     retired: bool,
+    /// An immutable, locally admitted source for these exact signed bytes.
+    /// The transaction ID alone does not identify its ring signature.
+    mempool_source: Weak<PendingTx>,
 }
 
 /// Recent block info for dynamic timing calculation
@@ -875,11 +878,7 @@ impl ConsensusService {
             }
 
             // Sort minting txs by priority (highest first) - best PoW wins
-            minting_txs.sort_by(|a, b| {
-                b.priority
-                    .cmp(&a.priority)
-                    .then_with(|| a.tx_hash.cmp(&b.tx_hash))
-            });
+            minting_txs.sort_by_key(ConsensusValue::mint_order);
 
             // Only keep the best minting tx (one coinbase per block)
             minting_txs.truncate(1);
@@ -1536,6 +1535,7 @@ impl ConsensusService {
                     data: tx_data,
                     is_minting_tx: false,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }
@@ -1544,19 +1544,58 @@ impl ConsensusService {
         debug!(?value, "Transaction submitted for consensus");
     }
 
+    /// Offer a ranked pool snapshot, serializing each admission only once while
+    /// its bytes stay in the consensus cache. A replacement or retired entry
+    /// takes the normal serialization path even when the ID is unchanged.
+    pub(crate) fn submit_mempool_transfers(&mut self, transfers: &[([u8; 32], Arc<PendingTx>)]) {
+        let mut state = self.shared_state.write().ok();
+        for (hash, pending) in transfers {
+            if let Some(state) = state.as_mut() {
+                let reusable = state.tx_cache.get(hash).is_some_and(|entry| {
+                    !entry.retired && entry.mempool_source.as_ptr() == Arc::as_ptr(pending)
+                });
+                if !reusable {
+                    state.tx_cache.insert(
+                        *hash,
+                        TxCacheEntry {
+                            data: bincode::serialize(&pending.tx)
+                                .expect("Failed to serialize transaction"),
+                            is_minting_tx: false,
+                            retired: false,
+                            mempool_source: Arc::downgrade(pending),
+                        },
+                    );
+                }
+            }
+            // Slot advancement may have cleared the nomination independently
+            // of the payload's lifetime. Always offer the current selection.
+            self.pending_values
+                .insert(ConsensusValue::from_transaction(*hash, pending.tx.fee));
+        }
+    }
+
     fn time_since_externalization(&self) -> Duration {
         self.last_externalized_at
             .unwrap_or(self.started_at)
             .elapsed()
     }
 
+    fn proposed_mint(&self) -> Option<&ConsensusValue> {
+        self.proposed_values
+            .iter()
+            .find(|value| value.is_minting_tx)
+    }
+
+    /// Before nomination, competing local proofs can improve the proposal.
+    /// Once nominated, the slot reuses its pinned mint until decision.
+    pub(crate) fn accepts_local_mint(&self) -> bool {
+        self.externalized.is_none() && self.proposed_mint().is_none()
+    }
+
     /// Return the mint that peers need to validate our proposal for a stalled
     /// slot.
     pub fn stalled_proposed_mint(&self) -> Option<crate::block::MintingTx> {
-        let proposed = self
-            .proposed_values
-            .iter()
-            .find(|value| value.is_minting_tx)?;
+        let proposed = self.proposed_mint()?;
         // A proposal may wait for another nomination leader before this
         // node has any votes of its own. Peers still need the proposed mint.
         if self.externalized.is_some()
@@ -1570,10 +1609,7 @@ impl ConsensusService {
 
     /// Submit a minting transaction for consensus
     pub fn submit_minting_tx(&mut self, tx_hash: [u8; 32], pow_priority: u64, tx_data: Vec<u8>) {
-        // SCP advances before the run loop applies its decision. The local
-        // miner still works on the old tip during that gap; do not enqueue its
-        // candidates for the next slot. Peer payload registration stays open.
-        if self.externalized.is_some() {
+        if !self.accepts_local_mint() {
             return;
         }
         let value = ConsensusValue::from_minting_tx(tx_hash, pow_priority);
@@ -1586,6 +1622,7 @@ impl ConsensusService {
                     data: tx_data,
                     is_minting_tx: true,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }
@@ -1609,6 +1646,7 @@ impl ConsensusService {
                 data: tx_data,
                 is_minting_tx: true,
                 retired: false,
+                mempool_source: Weak::new(),
             });
         }
     }
@@ -1633,6 +1671,7 @@ impl ConsensusService {
                 data: tx_data,
                 is_minting_tx: false,
                 retired: false,
+                mempool_source: Weak::new(),
             });
         }
     }
@@ -1754,8 +1793,9 @@ impl ConsensusService {
 
         // Try to propose values if we have pending ones
         if !self.pending_values.is_empty() && self.last_slot_attempt.elapsed() >= slot_duration {
-            self.propose_pending_values();
+            // Start the interval here so validation time counts toward the cadence.
             self.last_slot_attempt = Instant::now();
+            self.propose_pending_values();
         }
 
         // Check if slot externalized
@@ -1896,22 +1936,13 @@ impl ConsensusService {
         // (validity is tip-agnostic and block-apply still enforces every
         // tip-relative rule). After externalize, all pending minting txs are
         // pruned (see `check_externalized`), so the next slot starts fresh.
-        let already_proposed_minting = self.proposed_values.iter().any(|v| v.is_minting_tx);
-        let minting_tx = if already_proposed_minting {
-            // Re-propose the exact minting value we already committed to this
-            // slot, if it is still known.
-            self.proposed_values
-                .iter()
-                .find(|v| v.is_minting_tx)
-                .cloned()
-        } else {
-            // Find the best (highest priority) minting tx to propose.
+        let minting_tx = self.proposed_mint().cloned().or_else(|| {
             self.pending_values
                 .iter()
                 .filter(|v| v.is_minting_tx)
                 .max_by_key(|v| v.priority)
                 .cloned()
-        };
+        });
 
         let Some(minting_tx) = minting_tx else {
             // Keep transfers queued while the miner prepares the next mint.
@@ -1942,6 +1973,36 @@ impl ConsensusService {
             return;
         }
 
+        let checked_parent = self
+            .proposal_verdicts
+            .1
+            .filter(|_| self.proposal_verdicts.0 == slot);
+        let trace_selection = || {
+            if let Some(parent) = checked_parent {
+                if tracing::enabled!(target: "botho::consensus::fee_handoff", tracing::Level::TRACE)
+                {
+                    use sha2::{Digest, Sha256};
+                    // The set is in ascending hash order. The digest binds the
+                    // accepted transfers to the recorded mint and proposal parent.
+                    let mut digest = Sha256::new();
+                    for value in to_propose.iter().filter(|v| !v.is_minting_tx) {
+                        digest.update(value.tx_hash);
+                    }
+                    trace!(target: "botho::consensus::fee_handoff", slot, parent_height = parent.height,
+                        parent_hash = %hex::encode(parent.hash), mint = %hex::encode(minting_tx.tx_hash),
+                        transfers = to_propose.len() - 1, digest = %hex::encode(digest.finalize()),
+                        "Admitted proposal transfer digest");
+                }
+                trace_proposal_selection(
+                    slot,
+                    parent,
+                    &minting_tx,
+                    remaining_slots,
+                    &proposable,
+                    &to_propose,
+                );
+            }
+        };
         Span::current().record("value_count", to_propose.len());
 
         let slot = self.scp_node.current_slot_index();
@@ -1972,6 +2033,7 @@ impl ConsensusService {
             // (we only include the best one per block, others are discarded)
             self.pending_values.retain(|v| !v.is_minting_tx);
 
+            trace_selection();
             self.externalized = Some(values.clone());
             // Slot-stall clock (issue #653): record the externalization time
             // on the solo direct-externalize path too, so `slot_status` keeps
@@ -1985,16 +2047,21 @@ impl ConsensusService {
         }
 
         // Normal SCP path for multi-node consensus
-        match self.scp_node.propose_values(to_propose.clone()) {
-            Ok(Some(msg)) => {
-                trace!("Proposal accepted, broadcasting message");
+        match self
+            .scp_node
+            .propose_values_with_admission(to_propose.clone())
+        {
+            Ok((message, all_admitted)) => {
+                if all_admitted {
+                    trace_selection();
+                }
                 self.proposed_values.extend(to_propose);
-                self.queue_broadcast(msg);
-            }
-            Ok(None) => {
-                // No message to send (might be waiting for quorum)
-                trace!("Proposal queued, waiting for quorum");
-                self.proposed_values.extend(to_propose);
+                if let Some(msg) = message {
+                    trace!("Proposal accepted, broadcasting message");
+                    self.queue_broadcast(msg);
+                } else {
+                    trace!("Proposal queued, waiting for quorum");
+                }
             }
             Err(e) => {
                 warn!("Failed to propose values: {}", e);
@@ -2679,6 +2746,52 @@ impl fmt::Debug for ConsensusService {
     }
 }
 
+/// A local proposal can be diagnosed only from candidates eligible at the
+/// same parent and decision. Emit one event per new contended selection. Keep
+/// the full candidate list atomic and bounded for journald.
+fn trace_proposal_selection(
+    slot: SlotIndex,
+    parent: SlotParent,
+    mint: &ConsensusValue,
+    transfer_slots: usize,
+    eligible: &BTreeSet<ConsensusValue>,
+    selected: &BTreeSet<ConsensusValue>,
+) {
+    const TARGET: &str = "botho::consensus::fee_selection";
+    const MAX_CANDIDATES: usize = 256;
+    if !tracing::enabled!(target: TARGET, tracing::Level::TRACE) {
+        return;
+    }
+    let transfers = eligible.iter().filter(|v| !v.is_minting_tx);
+    let count = transfers.clone().count();
+    if count <= transfer_slots {
+        return;
+    }
+    let complete = count <= MAX_CANDIDATES;
+    let mut candidates = Vec::new();
+    if complete {
+        candidates.extend(transfers.map(|value| {
+            (
+                hex::encode(value.tx_hash),
+                value.priority,
+                selected.contains(value),
+            )
+        }));
+    }
+    trace!(
+        target: TARGET,
+        slot,
+        parent_height = parent.height,
+        parent_hash = %hex::encode(parent.hash),
+        mint = %hex::encode(mint.tx_hash),
+        transfer_slots,
+        eligible_transfers = count,
+        complete,
+        candidates = %serde_json::json!(candidates),
+        "Accepted local proposal transfer selection"
+    );
+}
+
 /// Pick at most `limit` transfer (non-minting) values from `pending` for a
 /// local proposal, highest `priority` (raw fee, see [`ConsensusValue`]) first.
 ///
@@ -2723,6 +2836,51 @@ mod tests {
     };
     use bth_consensus_scp_types::test_utils::test_node_id;
     use bth_transaction_types::ClusterTagVector;
+
+    #[test]
+    fn handoff_reuses_only_the_live_admission_and_restores_a_cleared_nomination() {
+        let tx = transfer_with(7, MIN_TX_FEE, 1);
+        let hash = tx.hash();
+        let bytes = bincode::serialize(&tx).unwrap();
+        let value = ConsensusValue::from_transaction(hash, tx.fee);
+        let mut batch = [(hash, Arc::new(PendingTx::new(tx)))];
+        let mut svc = solo_service();
+        svc.register_transfer_tx(hash, bytes.clone());
+
+        svc.submit_mempool_transfers(&batch);
+        let first_buffer = svc.shared_state.read().unwrap().tx_cache[&hash]
+            .data
+            .as_ptr();
+        svc.pending_values.clear();
+        svc.submit_mempool_transfers(&batch);
+        assert!(svc.pending_values.contains(&value));
+        {
+            let state = svc.shared_state.read().unwrap();
+            let entry = &state.tx_cache[&hash];
+            assert_eq!(entry.data, bytes);
+            assert_eq!(entry.data.as_ptr(), first_buffer);
+        }
+
+        // Eviction and readmission can keep the ID but supply a new signed
+        // payload. Retaining only a weak reference leaves removal unimpeded.
+        let previous = Arc::downgrade(&batch[0].1);
+        batch[0].1 = Arc::new((*batch[0].1).clone());
+        assert!(previous.upgrade().is_none());
+        svc.submit_mempool_transfers(&batch);
+        {
+            let mut state = svc.shared_state.write().unwrap();
+            let entry = state.tx_cache.get_mut(&hash).unwrap();
+            assert_eq!(entry.mempool_source.as_ptr(), Arc::as_ptr(&batch[0].1));
+            assert_eq!(entry.data, bytes);
+            entry.retired = true;
+        }
+
+        svc.submit_mempool_transfers(&batch);
+        assert!(!svc.shared_state.read().unwrap().tx_cache[&hash].retired);
+        svc.shared_state.write().unwrap().tx_cache.remove(&hash);
+        svc.submit_mempool_transfers(&batch);
+        assert_eq!(svc.get_tx_data(&hash).unwrap(), bytes);
+    }
 
     #[test]
     fn mint_invariant_solo_waits_for_mint_without_losing_transfers() {
@@ -3231,6 +3389,93 @@ mod tests {
         }
     }
 
+    fn capture_fee_trace<T>(filter: &str, action: impl FnOnce() -> T) -> (T, String) {
+        use std::io::{Read, Seek};
+        let mut log = tempfile::tempfile().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+            .without_time()
+            .with_target(false)
+            .with_ansi(false)
+            .with_writer(log.try_clone().unwrap())
+            .finish();
+        let result = tracing::subscriber::with_default(subscriber, action);
+        log.rewind().unwrap();
+        let mut text = String::new();
+        log.read_to_string(&mut text).unwrap();
+        (result, text)
+    }
+
+    #[test]
+    fn fee_selection_trace_matches_the_eligible_federated_proposal() {
+        let (high, lows) = contention_fixture(99);
+        let filter = "off,botho::consensus::fee_selection=trace";
+        let (selected, text) = capture_fee_trace(filter, || {
+            let mut svc = peered_service(&[1, 2]);
+            let rejected = transfer_with(2_000_000, 8 * MIN_TX_FEE, 1);
+            svc.set_transfer_slot_check(StubLedger::new(&[rejected.hash()]));
+            submit_tx(&mut svc, &rejected);
+            propose_contended(svc, &high, &lows, false)
+        });
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.contains("Accepted local proposal transfer selection slot=1 "));
+        let (fields, rows) = text.trim().split_once(" candidates=").unwrap();
+        let mint = selected.iter().find(|v| v.is_minting_tx).unwrap();
+        assert!(fields.contains(&format!(
+            "slot=1 parent_height=0 parent_hash={}",
+            hex::encode([0; 32])
+        )));
+        assert!(fields.contains(&format!("mint={}", hex::encode(mint.tx_hash))));
+        assert!(fields.contains("transfer_slots=99 eligible_transfers=100 complete=true"));
+        let rows: Vec<(String, u64, bool)> = serde_json::from_str(rows).unwrap();
+        let expected: BTreeSet<_> = lows
+            .iter()
+            .chain(std::iter::once(&high))
+            .map(|tx| {
+                let hash = tx.hash();
+                (
+                    hex::encode(hash),
+                    tx.fee,
+                    selected.iter().any(|v| v.tx_hash == hash),
+                )
+            })
+            .collect();
+        assert_eq!(rows.len(), 100);
+        assert_eq!(rows.iter().filter(|row| row.2).count(), 99);
+        assert_eq!(rows.into_iter().collect::<BTreeSet<_>>(), expected);
+        let (_, under_capacity) = capture_fee_trace(filter, || {
+            let mut svc = solo_service();
+            svc.set_transfer_slot_check(StubLedger::new(&[]));
+            propose_contended(svc, &high, &lows[..98], false)
+        });
+        assert!(under_capacity.is_empty());
+    }
+
+    #[test]
+    fn fee_selection_trace_bounds_large_sets_and_respects_the_filter() {
+        let eligible: BTreeSet<_> = (0..257u32)
+            .map(|i| {
+                let mut hash = [0u8; 32];
+                hash[..4].copy_from_slice(&i.to_be_bytes());
+                ConsensusValue::from_transaction(hash, MIN_TX_FEE)
+            })
+            .collect();
+        let mint = ConsensusValue::from_minting_tx([0xff; 32], 1);
+        let selected = eligible.iter().take(99).copied().collect();
+        let parent = SlotParent {
+            height: 0,
+            hash: [0; 32],
+        };
+        let emit = || trace_proposal_selection(1, parent, &mint, 99, &eligible, &selected);
+        let (_, text) = capture_fee_trace("off,botho::consensus::fee_selection=trace", emit);
+        assert_eq!(text.lines().count(), 1);
+        assert!(text
+            .trim()
+            .ends_with("eligible_transfers=257 complete=false candidates=[]"));
+        let (_, off) = capture_fee_trace("info", emit);
+        assert!(off.is_empty());
+    }
+
     #[test]
     fn fee_priority_full_queue_admits_high_fee_transfer_solo_and_federated() {
         let cap = ConsensusConfig::default().max_txs_per_slot;
@@ -3618,6 +3863,28 @@ mod tests {
             ConsensusConfig::fixed_timing(1),
             ChainState::default(),
         )
+    }
+
+    #[test]
+    fn proposal_interval_starts_before_proposal_work() {
+        let mut svc = solo_service();
+        let interval = Duration::from_secs(60);
+        svc.config.slot_duration = interval;
+        submit_mint(&mut svc);
+        svc.last_slot_attempt = Instant::now();
+
+        svc.tick();
+        assert!(svc.externalized.is_none(), "the interval has not elapsed");
+
+        svc.last_slot_attempt = Instant::now() - interval;
+        svc.tick();
+        let decision = svc
+            .last_externalized_at
+            .expect("the due attempt closed the slot");
+        assert!(
+            svc.last_slot_attempt <= decision,
+            "proposal work must count toward the interval between attempts"
+        );
     }
 
     #[test]
@@ -4067,6 +4334,7 @@ mod tests {
                     data: tx_bytes,
                     is_minting_tx: false,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }
@@ -5296,12 +5564,20 @@ mod tests {
             owner.stalled_proposed_mint().is_none(),
             "healthy nomination"
         );
+        assert!(!owner.accepts_local_mint());
+        let pending = owner.pending_count();
         let later = intrinsic_valid_minting_tx(2, [0; 32], 1);
         owner.submit_minting_tx(
             later.hash(),
             later.pow_priority(),
             bincode::serialize(&later).unwrap(),
         );
+        assert_eq!(owner.pending_count(), pending);
+        assert!(owner.get_tx_data(&later.hash()).is_none());
+
+        // A peer can still supply a competing mint for the same slot.
+        owner.register_minting_tx(later.hash(), bincode::serialize(&later).unwrap());
+        assert!(owner.get_tx_data(&later.hash()).is_some());
         owner.last_externalized_at = Some(Instant::now() - Duration::from_secs(5));
         let retry = owner
             .stalled_proposed_mint()
@@ -5322,7 +5598,9 @@ mod tests {
         assert_eq!(decided.len(), 1);
         assert_eq!(decided[0].tx_hash, mint.hash());
         assert!(owner.stalled_proposed_mint().is_none());
+        assert!(!owner.accepts_local_mint());
         owner.advance_slot();
+        assert!(owner.accepts_local_mint());
         assert!(owner.stalled_proposed_mint().is_none());
     }
 
@@ -6845,6 +7123,7 @@ mod tests {
                     data: tx_bytes,
                     is_minting_tx: false,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }
@@ -7047,6 +7326,7 @@ mod tests {
                     data: tx_bytes,
                     is_minting_tx: false,
                     retired: false,
+                    mempool_source: Weak::new(),
                 },
             );
         }

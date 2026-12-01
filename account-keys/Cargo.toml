@@ -11,7 +11,7 @@ rust-version = { workspace = true }
 std = ["bth-util-repr-bytes/alloc"]
 prost = ["dep:prost", "bth-util-repr-bytes/prost", "bth-crypto-keys/prost"]
 serde = ["dep:serde", "bth-crypto-keys/serde", "curve25519-dalek/serde"]
-pq = ["dep:bth-crypto-pq", "dep:bs58", "dep:sha2", "dep:tiny-bip39", "std"]  # Post-quantum keys require std
+pq = ["bth-core/bip39", "dep:bth-crypto-pq", "dep:bs58", "dep:sha2", "dep:tiny-bip39", "std"]  # Post-quantum keys require std
 default = [
     "std",
     "prost",

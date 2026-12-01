@@ -196,6 +196,55 @@ pub(in crate::ledger) fn root(block: &Block, records: &[Record]) -> Result<[u8; 
     ))
 }
 
+/// Rebuild payout records and authenticate the stored body through its header.
+pub(in crate::ledger) fn stored_records(
+    block: &Block,
+    load: impl FnMut(UtxoId) -> Result<StoredContext, LedgerError>,
+) -> Result<Vec<Record>, LedgerError> {
+    stored_records_with_root(block, load, |root| root)
+}
+pub(in crate::ledger) fn stored_records_with_root(
+    block: &Block,
+    mut load: impl FnMut(UtxoId) -> Result<StoredContext, LedgerError>,
+    commit: impl FnOnce([u8; 32]) -> [u8; 32],
+) -> Result<Vec<Record>, LedgerError> {
+    let hash = block.hash();
+    let mut records = Vec::with_capacity(block.lottery_outputs.len());
+    for (ordinal, o) in block.lottery_outputs.iter().enumerate() {
+        let id = UtxoId::new(hash, ordinal as u32 + 1);
+        let context = match load(id)? {
+            StoredContext::Lottery {
+                ordinal: stored,
+                height,
+                context,
+            } if stored as usize == ordinal && height == block.height() => context,
+            _ => {
+                return Err(LedgerError::InconsistentRecord(
+                    "payout without its lottery context".into(),
+                ))
+            }
+        };
+        records.push(Record {
+            ordinal: ordinal as u32,
+            winner: Outpoint {
+                hash: o.winner_tx_hash,
+                index: o.winner_output_index,
+            },
+            amount: o.payout,
+            target: o.target_key,
+            public_key: o.public_key,
+            ciphertext: o.kem_ciphertext.clone(),
+            context,
+        });
+    }
+    if block.height() > 0 && commit(root(block, &records)?) != block.header.tx_root {
+        return Err(LedgerError::InconsistentRecord(
+            "stored payouts/contexts do not reproduce the body root".into(),
+        ));
+    }
+    Ok(records)
+}
+
 fn source<R: DerivationReads + ?Sized>(
     reads: &R,
     id: &Outpoint,
@@ -239,15 +288,26 @@ pub(in crate::ledger) fn drawing<R: DerivationReads + ?Sized>(
     reads: &R,
     block: &Block,
 ) -> Result<(BlockLotteryResult, LotteryPoolAccounting), LedgerError> {
+    drawing_with_fees(reads, block, 0)
+}
+
+fn drawing_with_fees<R: DerivationReads + ?Sized>(
+    reads: &R,
+    block: &Block,
+    additional_fees: u64,
+) -> Result<Drawing, LedgerError> {
     let config = canonical_config();
     if config.draw_config.winners_per_draw > CANDIDATE_MAX_AWARDS {
         return Err(invalid("experimental award bound"));
     }
     let seed = seed(reads, block)?;
     let candidates = reads.lottery_candidates(block, &seed, &config.draw_config)?;
-    let fees = block.transactions.iter().try_fold(0u64, |sum, t| {
-        sum.checked_add(t.fee).ok_or(LedgerError::FeeOverflow)
-    })?;
+    let fees = block
+        .transactions
+        .iter()
+        .try_fold(additional_fees, |sum, t| {
+            sum.checked_add(t.fee).ok_or(LedgerError::FeeOverflow)
+        })?;
     let cap = reward_cap(
         &candidates,
         block.height(),
@@ -344,7 +404,7 @@ pub(in crate::ledger) fn validate<R: ValidationReads + DerivationReads + ?Sized>
     records: &[Record],
     state: &ChainState,
 ) -> Result<u128, LedgerError> {
-    validate_drawn(reads, block, records, state, None)
+    validate_drawn(reads, block, records, state, None, |root| root)
 }
 
 /// A drawing the production validator already computed over the SAME pinned
@@ -363,10 +423,11 @@ fn validate_drawn<R: ValidationReads + DerivationReads + ?Sized>(
     records: &[Record],
     state: &ChainState,
     prechecked: Option<Prechecked>,
+    commit: impl FnOnce([u8; 32]) -> [u8; 32],
 ) -> Result<u128, LedgerError> {
     // Root comes from independent decoding and recomputation, never from a
     // supplied validation token. All ordinary checks retain their order.
-    let root = RootRule::BodyV2(root(block, records)?);
+    let root = RootRule::BodyV2(commit(root(block, records)?));
     let (draw, accounting) = match prechecked {
         Some(Prechecked(drawn)) => {
             reads.validate_ordinary_body(block, state, root)?;
@@ -457,11 +518,28 @@ pub(in crate::ledger) fn validate_block<R: ValidationReads + DerivationReads + ?
     block: &Block,
     state: &ChainState,
 ) -> Result<(Vec<Record>, u128), LedgerError> {
+    validate_block_with_fees(reads, block, state, 0, |root| root)
+}
+
+pub(in crate::ledger) fn validate_block_with_fees<R: ValidationReads + DerivationReads + ?Sized>(
+    reads: &R,
+    block: &Block,
+    state: &ChainState,
+    additional_fees: u64,
+    commit: impl FnOnce([u8; 32]) -> [u8; 32],
+) -> Result<(Vec<Record>, u128), LedgerError> {
     reads.validate_ordinary_header(block, state)?;
-    let drawn = drawing(reads, block)?;
+    let drawn = drawing_with_fees(reads, block, additional_fees)?;
     let records = records_for(reads, block, &drawn.0)?;
     bind_outputs(block, &records).map_err(|reason| invalid(format!("V2 payouts: {reason}")))?;
-    let pool = validate_drawn(reads, block, &records, state, Some(Prechecked(drawn)))?;
+    let pool = validate_drawn(
+        reads,
+        block,
+        &records,
+        state,
+        Some(Prechecked(drawn)),
+        commit,
+    )?;
     Ok((records, pool))
 }
 
@@ -511,9 +589,16 @@ fn records_for<R: DerivationReads + ?Sized>(
 /// producer pre-state (height/parent).
 pub(in crate::ledger) fn derive<R: DerivationReads + ?Sized>(
     reads: &R,
-    mut block: Block,
+    block: Block,
 ) -> Result<(Block, Vec<Record>), LedgerError> {
-    let (draw, _) = drawing(reads, &block)?;
+    derive_with_fees(reads, block, 0)
+}
+pub(in crate::ledger) fn derive_with_fees<R: DerivationReads + ?Sized>(
+    reads: &R,
+    mut block: Block,
+    additional_fees: u64,
+) -> Result<(Block, Vec<Record>), LedgerError> {
+    let (draw, _) = drawing_with_fees(reads, &block, additional_fees)?;
     let records = records_for(reads, &block, &draw)?;
     block.lottery_outputs = records
         .iter()

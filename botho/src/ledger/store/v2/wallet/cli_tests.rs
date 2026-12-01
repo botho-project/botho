@@ -57,7 +57,7 @@ fn cli_balance_counts_stealth_outputs_and_v2_payouts() {
         .is_empty());
 
     let summary = balance::summarize(&f.ledger, &f.owner).unwrap();
-    assert_eq!(summary.picocredits, f.owned_total());
+    assert_eq!(summary.picocredits, u128::from(f.owned_total()));
     assert_eq!(summary.utxo_count, f.owned_ids().len());
     assert_eq!(summary.lottery_payout_count, f.payouts.len());
 
@@ -65,7 +65,10 @@ fn cli_balance_counts_stealth_outputs_and_v2_payouts() {
     let unspent = f.ledger.unspent_wallet_outputs(&f.owner).unwrap();
     assert_eq!(
         summary.picocredits,
-        unspent.iter().map(|o| o.utxo.output.amount).sum::<u64>()
+        unspent
+            .iter()
+            .map(|o| u128::from(o.utxo.output.amount))
+            .sum::<u128>()
     );
     assert_eq!(summary.utxo_count, unspent.len());
 }
@@ -111,7 +114,7 @@ fn cli_send_spends_v2_payouts_and_balance_sees_the_change() {
     let summary = balance::summarize(&f.ledger, &f.owner).unwrap();
     assert_eq!(summary.utxo_count, 1);
     assert_eq!(summary.lottery_payout_count, 0);
-    assert_eq!(summary.picocredits, prepared.change);
+    assert_eq!(summary.picocredits, u128::from(prepared.change));
 }
 
 #[test]
@@ -137,7 +140,7 @@ fn cli_wallet_receives_and_spends_a_stealth_output() {
     // The received one-time output shows up in balance, though the address
     // lookup still cannot see it.
     let summary = balance::summarize(&f.ledger, &cli).unwrap();
-    assert_eq!(summary.picocredits, received);
+    assert_eq!(summary.picocredits, u128::from(received));
     assert_eq!(summary.utxo_count, 1);
     assert_eq!(summary.lottery_payout_count, 0);
     assert!(f
@@ -155,7 +158,7 @@ fn cli_wallet_receives_and_spends_a_stealth_output() {
     assert_eq!(spend.change, change);
     confirm(&f, spend.tx);
     let summary = balance::summarize(&f.ledger, &cli).unwrap();
-    assert_eq!(summary.picocredits, change);
+    assert_eq!(summary.picocredits, u128::from(change));
     assert_eq!(summary.utxo_count, 1);
 }
 
@@ -191,7 +194,7 @@ fn cli_balance_and_send_exclude_legacy_aliases() {
     txn.commit().unwrap();
 
     let summary = balance::summarize(&f.ledger, &f.owner).unwrap();
-    assert_eq!(summary.picocredits, f.owned_total());
+    assert_eq!(summary.picocredits, u128::from(f.owned_total()));
     assert_eq!(summary.utxo_count, f.owned_ids().len());
 
     // Counting the alias would cover this; excluding it cannot.

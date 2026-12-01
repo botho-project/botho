@@ -4,6 +4,8 @@ Cargo.lock merge=theirs
 **/*.bin binary
 **/*.mdb binary
 **/*.pub binary
+botho/tests/fixtures/testnet-height-8.snapshot binary
+scripts/check-release-runtime.sh text eol=lf
 
 # BEGIN LOOM-MANAGED (merge drivers, #4528)
 # install-metadata.json is a machine-local install stamp (loom_version,

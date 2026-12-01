@@ -62,6 +62,31 @@ use crate::{
     wallet::Wallet,
 };
 
+/// Apply the same ordered activity sample at startup and after a live commit.
+fn record_committed_activity(
+    node: &Node,
+    consensus: &mut ConsensusService,
+    config: &ConsensusConfig,
+    header: &crate::block::BlockHeader,
+    transfers: usize,
+) {
+    consensus.record_block(header.timestamp, transfers);
+    let duration = consensus.current_slot_duration();
+    let context = crate::mempool::FeeRateContext {
+        height: header.height,
+        block_hash: header.hash(),
+        slot_seconds: duration.as_secs(),
+    };
+    if let Ok(mut pool) = node.shared_mempool().write() {
+        pool.record_committed_fee(
+            context,
+            transfers,
+            config.max_txs_per_slot,
+            config.is_at_min_block_time(duration),
+        );
+    }
+}
+
 /// Timeout for initial peer discovery (seconds)
 const DISCOVERY_TIMEOUT_SECS: u64 = 30;
 
@@ -982,8 +1007,8 @@ async fn run_async_with_shutdown(
     .with_operator_audit_log(operator_audit_log);
 
     // Initialize wallet for RPC (balance checking, faucet, etc.)
-    if let Some(mnemonic) = config.mnemonic() {
-        match Wallet::from_mnemonic(mnemonic) {
+    if let Some(wallet_config) = config.wallet.as_ref() {
+        match Wallet::from_config(wallet_config) {
             Ok(wallet) => {
                 // Initialize faucet if enabled in config (testnet only)
                 if config.faucet.enabled {
@@ -1031,16 +1056,6 @@ async fn run_async_with_shutdown(
     }
 
     let rpc_state = Arc::new(rpc_state);
-
-    // Spawn RPC server task
-    let rpc_state_clone = rpc_state.clone();
-    let rpc_task = tokio::spawn(async move {
-        if let Err(e) = start_rpc_server(rpc_addr, rpc_state_clone).await {
-            error!("RPC server error: {}", e);
-        }
-    });
-
-    info!("RPC server listening on {}", rpc_addr);
 
     // Initialize and start Prometheus metrics server
     let metrics_updater = MetricsUpdater::new();
@@ -1166,8 +1181,12 @@ async fn run_async_with_shutdown(
         .unwrap_or_else(consensus_config_from_env);
     #[cfg(not(test))]
     let consensus_config = consensus_config_from_env();
-    let mut consensus =
-        ConsensusService::new(node_id, scp_quorum_set, consensus_config, chain_state);
+    let mut consensus = ConsensusService::new(
+        node_id,
+        scp_quorum_set,
+        consensus_config.clone(),
+        chain_state,
+    );
     // #1920: a transfer is a valid SCP value for a slot only if the block
     // built on the slot's recorded parent (height parent + 1, not the slot
     // index) accepts it, fee floor at that height included.
@@ -1232,6 +1251,32 @@ async fn run_async_with_shutdown(
     // `ConsensusService::set_initial_sync_complete`).
     let mut initial_sync_complete = min_peers_to_wait == 0;
     consensus.set_initial_sync_complete(initial_sync_complete);
+
+    // Reconstruct pricing and timing before the first RPC read or admission.
+    // With the relay EMA's default alpha of 1/8, the weight of an omitted
+    // prefix after 512 samples is (7/8)^512 < 3e-30. A recent snapshot
+    // warms from its available suffix. Neither value feeds block validation.
+    let activity = ledger
+        .read()
+        .map_err(|_| anyhow::anyhow!("Ledger lock poisoned"))?
+        .recent_block_activity(512)
+        .context("restore recent block activity")?;
+    for (header, transfers) in activity {
+        record_committed_activity(&node, &mut consensus, &consensus_config, &header, transfers);
+    }
+    *scp_slot_status
+        .write()
+        .map_err(|_| anyhow::anyhow!("SCP status lock poisoned"))? = Some(consensus.slot_status());
+
+    // Spawn RPC server task
+    let rpc_state_clone = rpc_state.clone();
+    let rpc_task = tokio::spawn(async move {
+        if let Err(e) = start_rpc_server(rpc_addr, rpc_state_clone).await {
+            error!("RPC server error: {}", e);
+        }
+    });
+
+    info!("RPC server listening on {}", rpc_addr);
 
     // Track minting state - can change as peers connect/disconnect
     let mut minting_enabled = false;
@@ -1681,7 +1726,7 @@ async fn run_async_with_shutdown(
                                 let (can_mint_now, msg) = check_minting_eligibility(&config, &connected, mint);
                                 if !can_mint_now {
                                     warn!("Quorum lost! {} - stopping minting", msg);
-                                    node.stop_minting_public();
+                                    node.pause_minting();
                                     minting_enabled = false;
                                     if let Ok(mut active) = minting_active.write() {
                                         *active = false;
@@ -1699,13 +1744,16 @@ async fn run_async_with_shutdown(
                             let shared_ledger = node.shared_ledger();
                             let response = match shared_ledger.read() {
                                 Ok(ledger) => match request {
-                                    SyncRequest::GetStatus => {
-                                        let state = ledger.get_chain_state().unwrap_or_default();
-                                        SyncResponse::Status {
+                                    SyncRequest::GetStatus => match ledger.get_chain_state() {
+                                        Ok(state) => SyncResponse::Status {
                                             height: state.height,
                                             tip_hash: state.tip_hash,
+                                        },
+                                        Err(e) => {
+                                            warn!(error = %e, "Failed to read sync status");
+                                            SyncResponse::Error("Ledger state unavailable".into())
                                         }
-                                    }
+                                    },
                                     SyncRequest::GetBlocks { start_height, count } => {
                                         let mut blocks = Vec::new();
                                         let end_height = start_height.saturating_add(count as u64).saturating_sub(1);
@@ -2151,12 +2199,36 @@ async fn run_async_with_shutdown(
             // `Consensus` job this is the ONLY place the consensus slot is
             // advanced: externalize -> apply -> `advance_slot`, strictly
             // ordered, exactly once per surfaced decision, never after a
-            // terminal failure. Every other origin runs the post-commit hooks
-            // of its former inline site here, on the loop, in the same order.
+            // terminal failure. Run post-commit hooks on the loop before
+            // updating the slot or sync state for the completed job.
             outcome = join_in_flight(&mut apply_queue), if apply_queue.has_in_flight() => {
                 let InFlight { origin, top_height, .. } = apply_queue
                     .take_in_flight()
                     .expect("completion arm is guarded by has_in_flight()");
+                // Only successfully committed blocks feed timing and relay fees, in
+                // commit order, including the valid prefix of a partial sync batch.
+                if let Ok(applied) = &outcome {
+                    for (block, difficulty) in &applied.committed {
+                        node.after_block_commit(block, *difficulty);
+                        count_won_block(&minter_health, block);
+                        let transfers = block.transactions.len();
+                        record_committed_activity(&node, &mut consensus, &consensus_config, &block.header, transfers);
+                        if let ApplyOrigin::Gossip { received_at } = &origin {
+                            metrics_updater.observe_block_processing(received_at.elapsed().as_secs_f64());
+                            metrics_updater.inc_blocks_processed();
+                            metrics_updater.add_transactions_processed(transfers as u64);
+                        }
+                        if !origin.is_sync() {
+                            ws_broadcaster.new_block(
+                                block.height(),
+                                &block.hash(),
+                                block.header.timestamp,
+                                transfers,
+                                block.header.difficulty,
+                            );
+                        }
+                    }
+                }
                 if let ApplyOrigin::Consensus { slot_index, values } = origin {
                     let block_height = top_height.unwrap_or_default();
                     let single = match outcome {
@@ -2260,27 +2332,7 @@ async fn run_async_with_shutdown(
                                 break 'node_loop;
                             }
                         }
-                        Ok(new_difficulty) => {
-                            // Post-commit step on the loop: mempool purge against
-                            // the new tip, then minter work.
-                            node.after_block_commit(&block, new_difficulty);
-
-                            // Count toward blocksFound if this node
-                            // won the slot (its coinbase) (#543).
-                            count_won_block(&minter_health, &block);
-
-                            // Record for dynamic timing
-                            consensus.record_block(block.header.timestamp, block.transactions.len());
-
-                            // Broadcast to WebSocket clients
-                            ws_broadcaster.new_block(
-                                block.height(),
-                                &block.hash(),
-                                block.header.timestamp,
-                                block.transactions.len(),
-                                block.header.difficulty,
-                            );
-
+                        Ok(_) => {
                             // Update consensus chain state
                             if let Ok(ledger) = node.shared_ledger().read() {
                                 if let Ok(state) = ledger.get_chain_state() {
@@ -2331,7 +2383,7 @@ async fn run_async_with_shutdown(
                             // apply fails closed.
                             error!(source = origin.label(), height = ?top_height, error = %join_error,
                                 "Off-loop block apply aborted");
-                            if let ApplyOrigin::Sync { peer, .. } = &origin {
+                            if let ApplyOrigin::Sync { peer } = &origin {
                                 // A panic while applying a peer's batch is
                                 // charged to the batch (#1832): the block's
                                 // content is what triggered it. Later applies
@@ -2345,53 +2397,6 @@ async fn run_async_with_shutdown(
                             continue;
                         }
                     };
-                    let max_txs = ConsensusConfig::default().max_txs_per_slot;
-                    // Read AFTER `record_block`, as the inline paths did: the
-                    // dynamic slot timing it feeds decides `at_min_time`.
-                    let at_min_block_time = |consensus: &ConsensusService| {
-                        ConsensusConfig::is_at_min_block_time(
-                            &ConsensusConfig::default(),
-                            consensus.current_slot_duration(),
-                        )
-                    };
-
-                    // Per committed block, in commit order.
-                    for (block, new_difficulty) in &outcome.committed {
-                        // Post-commit step: mempool purge against the new
-                        // tip, then minter work. `remove_confirmed` needs
-                        // every block's txs.
-                        node.after_block_commit(block, *new_difficulty);
-                        // Count toward blocksFound if this node's coinbase
-                        // won, e.g. the block came back via gossip before
-                        // our own externalize landed it, or a re-sync of our
-                        // own past blocks (#543).
-                        count_won_block(&minter_health, block);
-                        if let ApplyOrigin::Gossip { received_at } = &origin {
-                            // Receive-to-commit time, including queue wait.
-                            metrics_updater.observe_block_processing(received_at.elapsed().as_secs_f64());
-                            metrics_updater.inc_blocks_processed();
-                            metrics_updater.add_transactions_processed(block.transactions.len() as u64);
-                        }
-                        // Record for dynamic timing
-                        consensus.record_block(block.header.timestamp, block.transactions.len());
-                        if !origin.is_sync() {
-                            // Update dynamic fee based on congestion
-                            node.update_dynamic_fee_after_block(
-                                block.transactions.len(),
-                                max_txs,
-                                at_min_block_time(&consensus),
-                            );
-                            // Broadcast to WebSocket clients
-                            ws_broadcaster.new_block(
-                                block.height(),
-                                &block.hash(),
-                                block.header.timestamp,
-                                block.transactions.len(),
-                                block.header.difficulty,
-                            );
-                        }
-                    }
-
                     // The first failure (the job stopped there). Never terminal.
                     if let Some((block, e)) = &outcome.failure {
                         // #1535: a full LMDB map is a LOCAL storage fault. The
@@ -2405,7 +2410,7 @@ async fn run_async_with_shutdown(
                         }
                         match &origin {
                             _ if storage_full => {
-                                if let ApplyOrigin::Sync { peer, .. } = &origin {
+                                if let ApplyOrigin::Sync { peer } = &origin {
                                     // Back off the sync state machine without a
                                     // reputation hit against the peer.
                                     sync_manager.on_blocks_applied(
@@ -2420,7 +2425,7 @@ async fn run_async_with_shutdown(
                                 "Failed to add reconstructed block: {} (catch-up handles non-contiguous gaps)",
                                 e
                             ),
-                            ApplyOrigin::Sync { peer, .. } => {
+                            ApplyOrigin::Sync { peer } => {
                                 // #1832: charge the peer only for a block that
                                 // failed validation, not for a local fault.
                                 let outcome =
@@ -2441,20 +2446,13 @@ async fn run_async_with_shutdown(
                     let applied_any = !outcome.committed.is_empty();
                     let zero_progress = !applied_any && outcome.failure.is_none();
                     match &origin {
-                        ApplyOrigin::Sync { peer, last_tx_count } => {
+                        ApplyOrigin::Sync { peer } => {
                             if applied_any && outcome.failure.is_none() {
                                 // The whole batch validated and applied: only
                                 // now does the response earn reputation (#1832).
                                 sync_manager.on_blocks_applied(peer, BatchApplyOutcome::Applied);
                             }
                             if applied_any {
-                                // Update dynamic fee after syncing (use the
-                                // batch's last block's tx count)
-                                node.update_dynamic_fee_after_block(
-                                    *last_tx_count,
-                                    max_txs,
-                                    at_min_block_time(&consensus),
-                                );
                                 // Update consensus chain state and inform the
                                 // sync manager of our new height so it can tell
                                 // whether we have caught up to the target.
@@ -2530,6 +2528,7 @@ async fn run_async_with_shutdown(
 
             // Periodic status
             _ = status_interval.tick() => {
+                node.expire_paused_dataset(Instant::now());
                 let connected = get_connected_peer_ids(&discovery);
                 let (_, quorum_status) = check_minting_eligibility(&config, &connected, mint);
                 info!(
@@ -2808,7 +2807,8 @@ async fn run_async_with_shutdown(
                 // release the gate. Here we release it the moment the sync state
                 // machine reports `Synced`, regardless of how the node got
                 // there.
-                if initial_sync_gate_releases(initial_sync_complete, &sync_manager) {
+                let just_synced = initial_sync_gate_releases(initial_sync_complete, &sync_manager);
+                if just_synced {
                     initial_sync_complete = true;
                     consensus.set_initial_sync_complete(true);
 
@@ -2837,25 +2837,27 @@ async fn run_async_with_shutdown(
 
                     info!("Initial sync to fleet tip complete — minting/nomination gate released (issue #770)");
 
-                    // Arm minting now if it was deferred purely on the sync gate
-                    // at startup (quorum was already reachable). Mirrors the
-                    // peer-connect arm's eligibility check.
-                    if should_recheck_minting(mint, minting_enabled, minting_paused_for_balance) {
-                        let connected = get_connected_peer_ids(&discovery);
-                        let (can_mint_now, msg) =
-                            check_minting_eligibility(&config, &connected, mint);
-                        if should_arm_minting(can_mint_now, initial_sync_complete) {
-                            info!("Starting minting after initial sync — {}", msg);
-                            if let Err(e) = node.start_minting_public() {
-                                warn!("Failed to start minting: {}", e);
-                            } else {
-                                minting_enabled = true;
-                                if let Ok(mut active) = minting_active.write() {
-                                    *active = true;
-                                }
-                                metrics_updater.set_minting_active(true);
-                                ws_broadcaster.minting_status(true, 0.0, 0);
+                }
+
+                // A reconnect can arrive while a previous worker is still
+                // joining. Retry that intentional pause after the join even
+                // when the healthy peers stay connected and send no new event.
+                if (just_synced || node.paused_workers_have_stopped())
+                    && should_recheck_minting(mint, minting_enabled, minting_paused_for_balance)
+                {
+                    let connected = get_connected_peer_ids(&discovery);
+                    let (can_mint_now, msg) = check_minting_eligibility(&config, &connected, mint);
+                    if should_arm_minting(can_mint_now, initial_sync_complete) {
+                        info!("Starting eligible minting on sync tick — {}", msg);
+                        if let Err(e) = node.start_minting_public() {
+                            warn!("Failed to start minting: {}", e);
+                        } else {
+                            minting_enabled = true;
+                            if let Ok(mut active) = minting_active.write() {
+                                *active = true;
                             }
+                            metrics_updater.set_minting_active(true);
+                            ws_broadcaster.minting_status(true, 0.0, 0);
                         }
                     }
                 }
@@ -2903,56 +2905,60 @@ async fn run_async_with_shutdown(
 
                 let minting_tx = &minted_tx.minting_tx;
 
-                // Pre-validate the minting transaction before submitting to consensus
-                // This catches any remaining invalid transactions
-                let chain_state = match node.shared_ledger().read() {
-                    Ok(ledger) => match ledger.get_chain_state() {
-                        Ok(state) => state,
-                        Err(e) => {
-                            warn!("Cannot get chain state for validation: {}", e);
+                // After nomination, further local proofs cannot replace this slot's
+                // mint. The stall retry re-announces the pinned mint to peers.
+                if consensus.accepts_local_mint() {
+                    // Pre-validate the minting transaction before submitting to consensus
+                    // This catches any remaining invalid transactions
+                    let chain_state = match node.shared_ledger().read() {
+                        Ok(ledger) => match ledger.get_chain_state() {
+                            Ok(state) => state,
+                            Err(e) => {
+                                warn!("Cannot get chain state for validation: {}", e);
+                                continue;
+                            }
+                        },
+                        Err(_) => {
+                            warn!("Cannot acquire ledger lock for validation");
                             continue;
                         }
-                    },
-                    Err(_) => {
-                        warn!("Cannot acquire ledger lock for validation");
+                    };
+
+                    let temp_state = Arc::new(RwLock::new(chain_state));
+                    let validator = TransactionValidator::new(temp_state);
+
+                    if let Err(e) = validator.validate_minting_tx(minting_tx) {
+                        debug!(
+                            height = minting_tx.block_height,
+                            error = %e,
+                            "Discarding stale minting tx (chain advanced)"
+                        );
                         continue;
                     }
-                };
 
-                let temp_state = Arc::new(RwLock::new(chain_state));
-                let validator = TransactionValidator::new(temp_state);
-
-                if let Err(e) = validator.validate_minting_tx(minting_tx) {
-                    debug!(
+                    info!(
                         height = minting_tx.block_height,
-                        error = %e,
-                        "Discarding stale minting tx (chain advanced)"
+                        priority = minted_tx.pow_priority,
+                        "Submitting minting tx to consensus"
                     );
-                    continue;
-                }
 
-                info!(
-                    height = minting_tx.block_height,
-                    priority = minted_tx.pow_priority,
-                    "Submitting minting tx to consensus"
-                );
+                    // Serialize and submit to consensus
+                    let tx_bytes = bincode::serialize(minting_tx)
+                        .expect("Failed to serialize minting tx");
+                    let tx_hash = minting_tx.hash();
 
-                // Serialize and submit to consensus
-                let tx_bytes = bincode::serialize(minting_tx)
-                    .expect("Failed to serialize minting tx");
-                let tx_hash = minting_tx.hash();
+                    consensus.submit_minting_tx(tx_hash, minted_tx.pow_priority, tx_bytes);
 
-                consensus.submit_minting_tx(tx_hash, minted_tx.pow_priority, tx_bytes);
-
-                // Broadcast the minting tx so peers can validate the
-                // corresponding SCP consensus value when its hash appears in a
-                // nominate/ballot message. Without this, peers reject our SCP
-                // messages ("Transaction not in cache") and multi-node
-                // nomination never reaches quorum (issue #409).
-                if let Err(e) =
-                    NetworkDiscovery::broadcast_minting_tx(&mut swarm, discovery.stats_ref(), minting_tx)
-                {
-                    debug!("Failed to broadcast minting tx: {}", e);
+                    // Broadcast the minting tx so peers can validate the
+                    // corresponding SCP consensus value when its hash appears in a
+                    // nominate/ballot message. Without this, peers reject our SCP
+                    // messages ("Transaction not in cache") and multi-node
+                    // nomination never reaches quorum (issue #409).
+                    if let Err(e) =
+                        NetworkDiscovery::broadcast_minting_tx(&mut swarm, discovery.stats_ref(), minting_tx)
+                    {
+                        debug!("Failed to broadcast minting tx: {}", e);
+                    }
                 }
 
                 // Also check for pending transfer transactions in mempool
@@ -2970,16 +2976,14 @@ async fn run_async_with_shutdown(
                 let refeed_now = Instant::now();
                 let (mut refeed_published, mut refeed_suppressed) = (0usize, 0usize);
                 let refeed_txs = if !apply_queue.is_busy() {
-                    node.get_pending_transactions(10)
+                    node.shared_mempool().read().map(|pool| {
+                        pool.ranked_transfers_for_mint(minting_tx, consensus_config.max_txs_per_slot)
+                    }).unwrap_or_default()
                 } else {
                     Vec::new()
                 };
-                for tx in refeed_txs {
-                    let tx_hash = tx.hash();
-                    let tx_fee = tx.fee;
-                    let tx_bytes = bincode::serialize(&tx)
-                        .expect("Failed to serialize transaction");
-
+                consensus.submit_mempool_transfers(&refeed_txs);
+                for (tx_hash, pending) in refeed_txs {
                     // Broadcast to network so other nodes see it, subject to
                     // the per-tx backoff (#1547). This arm
                     // runs every 100 ms; ungated it re-published the same
@@ -2989,19 +2993,13 @@ async fn run_async_with_shutdown(
                         if let Err(e) = NetworkDiscovery::broadcast_transaction(
                             &mut swarm,
                             discovery.stats_ref(),
-                            &tx,
+                            &pending.tx,
                         ) {
                             debug!("Failed to broadcast transaction: {}", e);
                         }
                     } else {
                         refeed_suppressed += 1;
                     }
-
-                    // Submit to consensus for ordering. The fee is threaded
-                    // through as the deterministic consensus-value priority
-                    // (issue #449) so the same tx maps to the same value on
-                    // every node and SCP nomination converges.
-                    consensus.submit_transaction(tx_hash, tx_fee, tx_bytes);
                 }
                 // Log suppressed counts too, even when nothing went out, so
                 // the attribution check sees the backoff working (#1547).
@@ -3039,7 +3037,7 @@ async fn run_async_with_shutdown(
                 let window_was_enabled = mint_window.deadline.is_some();
                 let continuous = mint_window.active(wall, clock);
                 if expired_window_requires_pause(window_was_enabled, continuous, minting_enabled) {
-                    node.stop_minting_public();
+                    node.pause_minting();
                     minting_enabled = false;
                     minting_paused_for_balance = true;
                     if let Ok(mut active) = minting_active.write() {
@@ -3138,7 +3136,7 @@ async fn run_async_with_shutdown(
                         balance_bth,
                         FAUCET_BALANCE_HIGH as f64 / 1_000_000_000_000.0
                     );
-                    node.stop_minting_public();
+                    node.pause_minting();
                     minting_enabled = false;
                     minting_paused_for_balance = true;
                     if let Ok(mut active) = minting_active.write() {

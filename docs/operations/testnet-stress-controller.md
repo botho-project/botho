@@ -1490,9 +1490,61 @@ These are separate claims:
   active adjustment, and a quote above its floor.
 - Quote recovery requires a later block on the **same node**, reduced fullness,
   and the baseline quote. One hot node and a different cold node cannot pass it.
+- Nodes with committed pricing context return the height, block hash and effective
+  slot duration in `fee_getRate.pricingContext`. These fields describe the
+  commit that updated the quoted rate. The controller records them alongside
+  the quote. A null context means the node has yet to process a pricing sample.
+  Reports list the hosts that activated and recovered with committed context.
+  Older journals retain their status-poll evidence. Recovery requires two
+  observations of the same kind and the same baseline rate.
+
 - Priority remains **not exercised** without a trace proving that competing
   transactions were available in the same proposal opportunity. Different fees
   or different confirmation latencies do not establish priority.
+
+For a qualification validator running from its configuration file, set
+`RUST_LOG=warn,botho::consensus::fee_selection=trace,botho::consensus::fee_handoff=trace`
+before startup.
+`Accepted local proposal transfer selection` records the checked parent, SCP
+slot, mint hash and eligible transfers when the slot admits the full proposed
+set and the proposer must omit a transfer. Each of up to 256 candidates carries
+its hash, raw fee and selection flag. Larger candidate sets have counts only.
+
+The producer also records the mempool ranking for a mint when the queue exceeds
+its transfer capacity. For up to 256 pending transfers, each row gives the hash,
+paid fee and production fee density. The selected prefix fills the available
+slots, with ascending transaction hash breaking density ties. The verifier pairs
+this record with the same process's admitted proposal digest, parent and mint.
+It calculates the digest over the sorted 32-byte transfer hashes and checks the
+selected set against each closed ledger. Conflicting rankings for the same mint
+cannot identify its competitors. Larger queues provide counts only.
+
+After the campaign closes, use its retained validator and controller archives
+and an earlier canonical checkpoint to check the decisions offline.
+
+```sh
+cargo build --locked --release -p botho --example fee_selection_ledger
+python3 scripts/stress/proposal_selection.py --fleet PATH_TO_FLEET_ARCHIVE \
+    --reader PATH_TO_BUILT_FEE_SELECTION_LEDGER --checkpoint PATH_TO_CHECKPOINT/data.mdb
+```
+
+The fleet directory contains `campaign-start.json` and `final-evidence/`.
+The verifier reads the stopped controller journal and the five validator
+archives. It uses temporary ledger copies under `TMPDIR`. Supply a checkpoint
+at or before the first parent being priced. The ordinary block commit path
+advances its copy to each requested parent. Campaigns with no matching proposals
+can be checked without a checkpoint.
+
+For each complete trace the verifier compares the parent, mint and exact set of
+selected transaction hashes and fees with the finalized block on all five
+validators. Each comparison requires signed 1×, 2× and 4× transfers from one
+scheduled cohort, valid at that parent, with matching wire shape, output-derived
+factor and effective factor after ring and import floors. A higher tier earns
+a preference observation when it makes the cutoff and the lower tier misses
+it. The supplemental report requires all three pairwise comparisons and reports
+any observed raw-fee inversion. It reads production fee activation and recovery
+from the original journal's quotes. The JSON includes source hashes and the
+block and signed transfer hashes for each witness.
 
 Default production capacity is 100 transactions/slot. Sustaining >75% fullness
 at three seconds requires roughly **25+ transactions/second**. Even this

@@ -29,6 +29,10 @@ pub struct DetectedDeposit {
     /// Ephemeral public key (hex, for key recovery)
     pub public_key: String,
 
+    /// True for an independently keyed V2 award in the payout stream.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lottery_payout: bool,
+
     /// Timestamp of detection (ISO 8601)
     pub detected_at: String,
 }
@@ -55,6 +59,7 @@ impl DetectedDeposit {
             confirmations,
             target_key: hex::encode(target_key),
             public_key: hex::encode(public_key),
+            lottery_payout: false,
             detected_at: bth_util_utc::UtcTimestamp::now().to_rfc3339(),
         }
     }
@@ -91,7 +96,7 @@ pub struct ScanBatchResult {
     pub deposits_found: u64,
 
     /// Total amount deposited (picocredits)
-    pub total_amount: u64,
+    pub total_amount: u128,
 
     /// List of detected deposits
     pub deposits: Vec<DetectedDeposit>,
@@ -112,7 +117,7 @@ impl ScanBatchResult {
 
     /// Add a detected deposit to this batch.
     pub fn add_deposit(&mut self, deposit: DetectedDeposit) {
-        self.total_amount += deposit.amount;
+        self.total_amount += u128::from(deposit.amount);
         self.deposits_found += 1;
         self.deposits.push(deposit);
     }

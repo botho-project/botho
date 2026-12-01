@@ -1791,6 +1791,7 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct1-archive",
  "bth-gossip",
  "bth-quorum-sim",
  "bth-transaction-clsag",
@@ -1899,6 +1900,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bth-account-keys",
+ "bth-address-codec",
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
@@ -1917,6 +1919,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
@@ -1958,6 +1961,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "uniffi",
@@ -1979,6 +1983,8 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct-opening-reference",
+ "bth-ct1-archive",
  "bth-transaction-clsag",
  "bth-transaction-types",
  "bth-util-from-random",
@@ -2480,18 +2486,74 @@ dependencies = [
 name = "bth-ct-demurrage-reference"
 version = "0.0.0"
 dependencies = [
+ "botho",
+ "botho-wallet",
+ "bth-account-keys",
+ "bth-address-codec",
  "bth-cluster-tax",
  "bth-crypto-keys",
+ "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct-opening-reference",
+ "bth-transaction-types",
  "bth-util-from-random",
  "bulletproofs-og",
  "curve25519-dalek 4.1.3",
  "curve25519-dalek 5.1.0",
+ "heed",
  "merlin",
  "num-bigint 0.5.1",
  "rand 0.10.3",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
+ "sha2 0.10.9",
+ "tempfile",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "bth-ct-opening-reference"
+version = "0.0.0"
+dependencies = [
+ "bth-account-keys",
+ "bth-address-codec",
+ "bth-bridge-core",
+ "bth-core",
+ "bth-crypto-keys",
+ "bth-crypto-pq",
+ "bth-crypto-ring-signature",
+ "bth-util-from-random",
+ "chacha20poly1305",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
+ "hkdf 0.12.4",
+ "sha2 0.10.9",
+ "tiny-bip39",
+ "wasm-bindgen",
+ "zeroize",
+]
+
+[[package]]
+name = "bth-ct1-archive"
+version = "0.0.0"
+dependencies = [
+ "bth-account-keys",
+ "bth-cluster-tax",
+ "bth-crypto-keys",
+ "bth-crypto-pq",
+ "bth-crypto-ring-signature",
+ "bth-ct-opening-reference",
+ "bth-util-from-random",
+ "bulletproofs-og",
+ "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
+ "hex",
+ "merlin",
+ "num-bigint 0.5.1",
+ "rand 0.10.3",
+ "serde",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2564,6 +2626,7 @@ dependencies = [
  "bth-util-from-random",
  "ctr",
  "getrandom 0.4.3",
+ "hex",
  "hkdf 0.12.4",
  "rand 0.10.3",
  "rand_core 0.10.1",
@@ -2764,6 +2827,7 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct1-archive",
  "bth-transaction-clsag",
  "bth-transaction-types",
  "bth-util-from-random",
@@ -2776,7 +2840,9 @@ dependencies = [
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
+ "tiny-bip39",
  "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]

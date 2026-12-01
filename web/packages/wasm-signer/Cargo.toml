@@ -14,7 +14,13 @@ name = "bth_wasm_signer"
 crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
+[features]
+ct1-history = ["dep:bth-ct1-archive", "bth-account-keys/pq", "dep:tiny-bip39", "dep:zeroize"]
+
 [dependencies]
+bth-ct1-archive = { path = "../../../scripts/research/ct-demurrage/archive", features = ["wallet-scan"], optional = true }
+tiny-bip39 = { workspace = true, optional = true }
+zeroize = { workspace = true, features = ["alloc"], optional = true }
 # The shared, node-identical CLSAG transaction implementation. Producing a
 # transaction via this crate guarantees byte-for-byte the same bincode wire
 # format the node deserializes in `tx_submit`. The `pq` feature exposes the

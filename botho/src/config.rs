@@ -175,6 +175,16 @@ impl RpcConfig {
 pub struct WalletConfig {
     /// BIP39 mnemonic phrase (24 words)
     pub mnemonic: String,
+    /// First customer subaddress to scan in addition to the default and change.
+    #[serde(default)]
+    pub subaddress_min: u64,
+    /// Last customer subaddress to scan, inclusive.
+    #[serde(default = "default_customer_subaddress_max")]
+    pub subaddress_max: u64,
+}
+
+fn default_customer_subaddress_max() -> u64 {
+    bth_account_keys::DEFAULT_CUSTOMER_SUBADDRESS_MAX
 }
 
 impl Config {
@@ -1113,7 +1123,11 @@ impl Config {
     pub fn new(mnemonic: String, network_type: Network) -> Self {
         Self {
             network_type,
-            wallet: Some(WalletConfig { mnemonic }),
+            wallet: Some(WalletConfig {
+                mnemonic,
+                subaddress_min: 0,
+                subaddress_max: default_customer_subaddress_max(),
+            }),
             network: NetworkConfig::default(),
             minting: MintingConfig::default(),
             faucet: FaucetConfig::default(),

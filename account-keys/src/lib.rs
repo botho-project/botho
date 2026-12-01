@@ -37,5 +37,8 @@ pub use crate::{
     identity::{RootEntropy, RootIdentity},
 };
 
+/// Highest customer index scanned by default by the exchange and owner wallets.
+pub const DEFAULT_CUSTOMER_SUBADDRESS_MAX: u64 = 10_000;
+
 #[cfg(feature = "pq")]
 pub use crate::quantum_safe::QuantumSafeAccountKey;

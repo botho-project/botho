@@ -49,6 +49,9 @@ mod v2_activation_tests;
 #[path = "store/v2_tests.rs"]
 mod v2_tests;
 
+pub mod backup;
+#[cfg(feature = "ct1")]
+pub(crate) mod ct_origin;
 pub(super) mod snapshot_v2;
 pub(super) mod v2;
 pub(super) mod validation;
@@ -440,10 +443,9 @@ pub fn wrap_eligible(output: &TxOutput, producing_tx: &BothoTransaction) -> bool
 ///
 /// The mempool floor multiplies the size fee by a *dynamic* base
 /// (`DynamicFeeBase::compute_base`) that reflects local congestion. That base
-/// carries an f64 EMA that is node-local and reset on restart
-/// (`dynamic_fee.rs:79-80`), so it MUST NOT enter consensus (a node with a hot
-/// vs. cold congestion EMA would otherwise accept a different set of blocks —
-/// audit cycle 6 M1). This constant is the neutral, no-congestion value:
+/// carries a node-local f64 EMA, so it MUST NOT enter consensus (a node with a
+/// hot vs. cold congestion EMA would otherwise accept a different set of blocks
+/// — audit cycle 6 M1). This constant is the neutral, no-congestion value:
 /// `DynamicFeeBase::default().base_min` (the fee-per-byte floor the dynamic
 /// controller returns whenever the network is uncongested — i.e. not at
 /// minimum block time, or below the target fullness; see
@@ -948,10 +950,10 @@ impl Ledger {
             .put(wtxn, META_TIP_HASH, &genesis_hash)
             .map_err(|e| LedgerError::Database(format!("Failed to put tip_hash: {}", e)))?;
         meta_db
-            .put(wtxn, META_TOTAL_MINED, &0u64.to_le_bytes())
+            .put(wtxn, META_TOTAL_MINED, &0u128.to_le_bytes())
             .map_err(|e| LedgerError::Database(format!("Failed to put total_mined: {}", e)))?;
         meta_db
-            .put(wtxn, META_FEES_BURNED, &0u64.to_le_bytes())
+            .put(wtxn, META_FEES_BURNED, &0u128.to_le_bytes())
             .map_err(|e| LedgerError::Database(format!("Failed to put fees_burned: {}", e)))?;
         meta_db
             .put(
@@ -977,89 +979,45 @@ impl Ledger {
     /// caller (the V2 snapshot export, #1646) can read the chain state and the
     /// tables it describes from one consistent LMDB snapshot.
     fn chain_state_in(&self, rtxn: &heed::RoTxn<'_>) -> Result<ChainState, LedgerError> {
-        let height = self
-            .meta_db
-            .get(rtxn, META_HEIGHT)
-            .map_err(|e| LedgerError::Database(format!("Failed to get height: {}", e)))?
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
-            .unwrap_or(0);
+        use super::lottery_v2::{fixed, DerivationReads};
 
-        let tip_hash = self
-            .meta_db
-            .get(rtxn, META_TIP_HASH)
-            .map_err(|e| LedgerError::Database(format!("Failed to get tip_hash: {}", e)))?
-            .map(|b| b.try_into().unwrap_or([0u8; 32]))
-            .unwrap_or([0u8; 32]);
-
-        let total_mined = self
-            .meta_db
-            .get(rtxn, META_TOTAL_MINED)
-            .map_err(|e| LedgerError::Database(format!("Failed to get total_mined: {}", e)))?
-            .map(|b| u128::from_le_bytes(b.try_into().unwrap_or([0; 16])))
-            .unwrap_or(0);
-
-        let total_fees_burned = self
-            .meta_db
-            .get(rtxn, META_FEES_BURNED)
-            .map_err(|e| LedgerError::Database(format!("Failed to get fees_burned: {}", e)))?
-            .map(|b| u128::from_le_bytes(b.try_into().unwrap_or([0; 16])))
-            .unwrap_or(0);
-
-        let difficulty = self
-            .meta_db
-            .get(rtxn, META_DIFFICULTY)
-            .map_err(|e| LedgerError::Database(format!("Failed to get difficulty: {}", e)))?
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
-            .unwrap_or(crate::node::minter::INITIAL_DIFFICULTY);
-
-        // Get tip timestamp from the tip block (if exists)
-        let tip_timestamp = if height > 0 {
-            self.blocks_db
-                .get(rtxn, &height)
-                .ok()
-                .flatten()
-                .and_then(|bytes| bincode::deserialize::<Block>(bytes).ok())
-                .map(|block| block.header.timestamp)
-                .unwrap_or(0)
-        } else {
+        let view = self.production_view(rtxn);
+        let supply = view.supply_snapshot()?;
+        let tip_timestamp = if supply.height == 0 {
             0
+        } else {
+            view.tip_header()?.timestamp
         };
 
-        // EmissionController state
-        let total_tx = self
-            .meta_db
-            .get(rtxn, META_TOTAL_TX)
-            .map_err(|e| LedgerError::Database(format!("Failed to get total_tx: {}", e)))?
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
-            .unwrap_or(0);
-
-        let epoch_tx = self
-            .meta_db
-            .get(rtxn, META_EPOCH_TX)
-            .map_err(|e| LedgerError::Database(format!("Failed to get epoch_tx: {}", e)))?
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
-            .unwrap_or(0);
-
-        let epoch_emission = self
-            .meta_db
-            .get(rtxn, META_EPOCH_EMISSION)
-            .map_err(|e| LedgerError::Database(format!("Failed to get epoch_emission: {}", e)))?
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
-            .unwrap_or(0);
-
-        let epoch_burns = self
-            .meta_db
-            .get(rtxn, META_EPOCH_BURNS)
-            .map_err(|e| LedgerError::Database(format!("Failed to get epoch_burns: {}", e)))?
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
-            .unwrap_or(0);
-
-        let current_reward = self
-            .meta_db
-            .get(rtxn, META_CURRENT_REWARD)
-            .map_err(|e| LedgerError::Database(format!("Failed to get current_reward: {}", e)))?
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
-            .unwrap_or(crate::block::difficulty::INITIAL_REWARD);
+        // The controller writes these five rows together on its first update.
+        // A ledger advanced without a controller may still have none of them.
+        let controller = |key: &[u8]| -> Result<Option<u64>, LedgerError> {
+            self.meta_db
+                .get(rtxn, key)
+                .map_err(|e| LedgerError::Database(e.to_string()))?
+                .map(|bytes| fixed(bytes).map(u64::from_le_bytes))
+                .transpose()
+        };
+        let counters = [
+            controller(META_TOTAL_TX)?,
+            controller(META_EPOCH_TX)?,
+            controller(META_EPOCH_EMISSION)?,
+            controller(META_EPOCH_BURNS)?,
+            controller(META_CURRENT_REWARD)?,
+        ];
+        let [total_tx, epoch_tx, epoch_emission, epoch_burns, current_reward] = match counters {
+            [Some(tx), Some(et), Some(emission), Some(burns), Some(reward)] => {
+                [tx, et, emission, burns, reward]
+            }
+            [None, None, None, None, None] => {
+                [0, 0, 0, 0, crate::block::difficulty::INITIAL_REWARD]
+            }
+            _ => {
+                return Err(LedgerError::InconsistentRecord(
+                    "incomplete emission controller state".into(),
+                ))
+            }
+        };
 
         // Median-time-past window (#1848): one small meta row, not 11 block
         // decodes (this read is hot: RPC, minter work, validation).
@@ -1069,12 +1027,12 @@ impl Ledger {
             )?)?;
 
         Ok(ChainState {
-            height,
-            tip_hash,
+            height: supply.height,
+            tip_hash: supply.tip_hash,
             tip_timestamp,
-            total_mined,
-            total_fees_burned,
-            difficulty,
+            total_mined: supply.total_mined,
+            total_fees_burned: supply.total_fees_burned,
+            difficulty: supply.difficulty,
             total_tx,
             epoch_tx,
             epoch_emission,
@@ -1101,6 +1059,50 @@ impl Ledger {
         };
 
         bincode::deserialize(bytes).map_err(|e| LedgerError::Serialization(e.to_string()))
+    }
+
+    /// Recent committed headers and transfer counts, oldest first.
+    /// Genesis never enters the live activity window. A snapshot supplies its
+    /// base block and later blocks, even when earlier bodies are unavailable.
+    pub(crate) fn recent_block_activity(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(crate::block::BlockHeader, usize)>, LedgerError> {
+        let txn = self
+            .env
+            .read_txn()
+            .map_err(|e| LedgerError::Database(e.to_string()))?;
+        let tip = self.chain_state_in(&txn)?.height;
+        let base = self.snapshot_base_in(&txn)?.unwrap_or(1).max(1);
+        let mut samples = Vec::new();
+        for height in (base..=tip).rev().take(limit) {
+            let bytes = self
+                .blocks_db
+                .get(&txn, &height)
+                .map_err(|e| LedgerError::Database(e.to_string()))?
+                .ok_or(LedgerError::BlockNotFound(height))?;
+            // The stored Block starts with its header, minting transaction,
+            // and the fixint u64 length of the transfer Vec. Reading this
+            // prefix avoids loading every ring signature and lottery payout.
+            let (header, _, count): (crate::block::BlockHeader, crate::block::MintingTx, u64) =
+                bincode::deserialize(bytes).map_err(|e| {
+                    LedgerError::StorageEncoding(format!("block {height} activity: {e}"))
+                })?;
+            if header.height != height {
+                return Err(LedgerError::InconsistentRecord(format!(
+                    "block {height} activity header height"
+                )));
+            }
+            if count > bytes.len() as u64 {
+                return Err(LedgerError::StorageEncoding(format!(
+                    "block {height} transfer count exceeds row size"
+                )));
+            }
+            let count = count as usize;
+            samples.push((header, count));
+        }
+        samples.reverse();
+        Ok(samples)
     }
 
     /// Get the tip (latest) block
@@ -1299,7 +1301,7 @@ impl Ledger {
     ///
     /// Consensus state: the pool accumulates the fee pool share plus the
     /// height-scheduled emission share, and drains via capped per-block
-    /// payouts. Missing key (fresh/pre-upgrade ledger) means zero.
+    /// payouts. The pool row may be absent at genesis.
     ///
     /// The balance is the cumulative carryover and can grow without bound under
     /// sustained high-fee inflow, so it is `u128` (persisted as 16-byte LE).
@@ -1308,18 +1310,8 @@ impl Ledger {
             .env
             .read_txn()
             .map_err(|e| LedgerError::Database(format!("Failed to start read txn: {}", e)))?;
-        match self.meta_db.get(&rtxn, META_LOTTERY_POOL) {
-            // Cumulative carryover persists as 16-byte LE u128 (widened from
-            // 8-byte u64 to prevent saturation; rides the testnet reset #323).
-            Ok(Some(bytes)) if bytes.len() == 16 => {
-                Ok(u128::from_le_bytes(bytes.try_into().unwrap_or([0u8; 16])))
-            }
-            Ok(_) => Ok(0),
-            Err(e) => Err(LedgerError::Database(format!(
-                "Failed to get lottery_pool: {}",
-                e
-            ))),
-        }
+        use super::lottery_v2::DerivationReads;
+        self.production_view(&rtxn).lottery_pool()
     }
 
     /// Update the difficulty in chain state
@@ -1760,8 +1752,8 @@ impl Ledger {
     /// - `tx_size`/`num_outputs`/`num_memos`/`output_sum` come straight off the
     ///   transaction.
     /// - The fee base is the fixed [`CONSENSUS_FEE_BASE`] constant, NOT the
-    ///   mempool's `DynamicFeeBase` (whose f64 restart-reset EMA must never
-    ///   reach consensus — audit cycle 6 M1). Congestion pricing stays a
+    ///   mempool's `DynamicFeeBase` (whose node-local f64 EMA must never reach
+    ///   consensus — audit cycle 6 M1). Congestion pricing stays a
     ///   mempool-relay-only policy that can only make a node stricter.
     /// - `cluster_wealth` is resolved from the committed per-cluster wealth
     ///   state via [`Ledger::get_cluster_wealth`], fail-closed (a DB error
@@ -2975,22 +2967,16 @@ impl Ledger {
 
     /// Write a snapshot to a file.
     pub fn write_snapshot_to_file(&self, path: &std::path::Path) -> Result<u64, LedgerError> {
-        let snapshot = self.create_snapshot()?;
-
-        let file = std::fs::File::create(path)
-            .map_err(|e| LedgerError::Database(format!("Failed to create file: {}", e)))?;
-
-        let mut writer = std::io::BufWriter::new(file);
-        snapshot
-            .write_to(&mut writer)
-            .map_err(|e| LedgerError::Serialization(e.to_string()))?;
-
-        let size = writer
-            .into_inner()
-            .map_err(|e| LedgerError::Database(format!("Failed to flush: {}", e)))?
-            .metadata()
-            .map_err(|e| LedgerError::Database(format!("Failed to get metadata: {}", e)))?
-            .len();
+        let size = self
+            .create_snapshot()?
+            .write_to_file(path)
+            .map_err(|e| match e {
+                super::SnapshotError::Io(e) => LedgerError::Database(format!(
+                    "Failed to write snapshot at {}: {e}",
+                    path.display()
+                )),
+                e => LedgerError::Serialization(e.to_string()),
+            })?;
 
         info!(
             path = %path.display(),
@@ -7307,6 +7293,23 @@ mod tests {
              plain={floor_rich_plain}"
         );
     }
+    fn seed_decoy_fixture(ledger: &Ledger, utxos: &[Utxo]) {
+        let state = ChainState {
+            height: 100,
+            ..ChainState::default()
+        };
+        let snapshot = crate::ledger::snapshot::UtxoSnapshot::new(
+            state.height,
+            [0; 32],
+            state,
+            utxos.to_vec(),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        ledger.seed_fixture_snapshot_unvalidated(&snapshot).unwrap();
+    }
+
     #[test]
     fn legacy_lottery_aliases_never_enter_native_decoy_pools() {
         use rand::{rngs::StdRng, SeedableRng};
@@ -7329,16 +7332,7 @@ mod tests {
         payout.output.amount = 20_000_000;
         payout.created_at = 90;
         utxos.extend([original.clone(), payout.clone()]);
-        insert_test_utxos(&ledger, &utxos);
-        let mut wtxn = ledger.env.write_txn().unwrap();
-        for utxo in &utxos {
-            ledger.add_to_address_index(&mut wtxn, utxo).unwrap();
-        }
-        ledger
-            .meta_db
-            .put(&mut wtxn, META_HEIGHT, &100u64.to_le_bytes())
-            .unwrap();
-        wtxn.commit().unwrap();
+        seed_decoy_fixture(&ledger, &utxos);
         let expected = RingMember::from_output(&original.output);
         assert_ne!(expected, RingMember::from_output(&payout.output));
         use crate::wallet::WalletRead;
@@ -7418,16 +7412,7 @@ mod tests {
             })
             .collect();
         utxos.sort_by_key(|u| u.id.to_bytes());
-        insert_test_utxos(&ledger, &utxos);
-        let mut wtxn = ledger.env.write_txn().unwrap();
-        for utxo in &utxos {
-            ledger.add_to_address_index(&mut wtxn, utxo).unwrap();
-        }
-        ledger
-            .meta_db
-            .put(&mut wtxn, META_HEIGHT, &100u64.to_le_bytes())
-            .unwrap();
-        wtxn.commit().unwrap();
+        seed_decoy_fixture(&ledger, &utxos);
         let excluded = [utxos[0].output.target_key];
         let selected = ledger
             .get_decoy_outputs_for_input(

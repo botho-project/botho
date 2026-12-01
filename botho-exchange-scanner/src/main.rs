@@ -2,7 +2,10 @@
 //!
 //! A deposit detection tool for cryptocurrency exchanges.
 
-use anyhow::Result;
+mod rows;
+
+use anyhow::{Context, Result};
+use bth_address_codec::Network;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -11,9 +14,8 @@ use botho_exchange_scanner::{
     batch::scan_confirmed_batch,
     config::ScannerConfig,
     output::{create_handler, OutputHandler},
-    scanner::{ExchangeScanner, RpcOutput},
-    subaddress::derive_subaddress_from_hex,
-    sync::SyncState,
+    scanner::{ExchangeScanner, RpcOutput, ScannerKeys},
+    sync::{ScanScope, SyncState},
 };
 
 #[derive(Parser)]
@@ -44,6 +46,14 @@ enum Commands {
         /// Run once and exit (don't poll)
         #[arg(long)]
         once: bool,
+
+        /// Bind an older checkpoint to its original account and customer range
+        #[arg(long)]
+        adopt_legacy_scope: bool,
+
+        /// Report only V2 lottery payouts with a separate checkpoint
+        #[arg(long)]
+        lottery_payouts_only: bool,
     },
 
     /// Derive a subaddress for a customer
@@ -65,7 +75,11 @@ enum Commands {
     },
 
     /// Show current sync status
-    Status,
+    Status {
+        /// Show the payout checkpoint
+        #[arg(long)]
+        lottery_payouts_only: bool,
+    },
 
     /// Validate configuration file
     ValidateConfig,
@@ -91,14 +105,32 @@ async fn main() -> Result<()> {
     };
 
     match cli.command {
-        Commands::Scan { from_height, once } => run_scanner(&config, from_height, once).await,
+        Commands::Scan {
+            from_height,
+            once,
+            lottery_payouts_only,
+            adopt_legacy_scope,
+        } => {
+            run_scanner(
+                &config,
+                from_height,
+                once,
+                lottery_payouts_only,
+                adopt_legacy_scope,
+            )
+            .await
+        }
         Commands::DeriveAddress { index } => derive_address(&config, index),
         Commands::DeriveAddressBatch { start, count } => {
             derive_address_batch(&config, start, count)
         }
-        Commands::Status => show_status(&config),
+        Commands::Status {
+            lottery_payouts_only,
+        } => show_status(&config, lottery_payouts_only),
         Commands::ValidateConfig => {
+            ScannerKeys::from_config(&config)?;
             println!("Configuration is valid.");
+            println!("  Network: {}", config.expected_network()?.chain_id());
             println!("  RPC endpoints: {:?}", config.rpc_endpoints);
             println!(
                 "  Subaddress range: {} - {} ({} addresses)",
@@ -125,8 +157,16 @@ fn init_logging(level: &str) -> Result<()> {
     Ok(())
 }
 
-async fn run_scanner(config: &ScannerConfig, from_height: Option<u64>, once: bool) -> Result<()> {
+async fn run_scanner(
+    config: &ScannerConfig,
+    mut from_height: Option<u64>,
+    once: bool,
+    payouts_only: bool,
+    adopt_legacy_scope: bool,
+) -> Result<()> {
     tracing::info!("Starting exchange scanner");
+
+    let network = config.expected_network()?;
 
     // Initialize scanner
     let scanner = ExchangeScanner::from_config(config)?;
@@ -136,13 +176,21 @@ async fn run_scanner(config: &ScannerConfig, from_height: Option<u64>, once: boo
     );
 
     // Load or create sync state
-    let mut sync_state = SyncState::load(&config.state_file)?;
+    let checkpoint = config.checkpoint_path(payouts_only);
+    let _state_lock = SyncState::lock(&checkpoint)?;
+    let mut sync_state = SyncState::load(&checkpoint)?;
 
-    // Override start height if specified
-    if let Some(height) = from_height {
-        tracing::info!("Starting from specified height: {}", height);
-        sync_state.set_start_height(height);
-    }
+    sync_state.check_network(network, config.network.is_some())?;
+
+    let account = config.hybrid.as_ref().map(|h| h.account_address.as_str());
+    sync_state.check_scope(
+        &ScanScope::from_scanner(&scanner),
+        account,
+        payouts_only,
+        adopt_legacy_scope,
+    )?;
+    sync_state.lottery_payouts_only = payouts_only;
+    sync_state.hybrid_account = account.map(str::to_owned);
 
     // Create output handler
     let handler = create_handler(
@@ -153,12 +201,23 @@ async fn run_scanner(config: &ScannerConfig, from_height: Option<u64>, once: boo
 
     // Create HTTP client for RPC
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
 
     // Main scanning loop
     loop {
-        match scan_batch(&client, &scanner, handler.as_ref(), &mut sync_state, config).await {
+        match scan_batch(
+            &client,
+            &scanner,
+            handler.as_ref(),
+            &mut sync_state,
+            config,
+            network,
+            &mut from_height,
+        )
+        .await
+        {
             Ok(deposits_found) => {
                 if deposits_found > 0 {
                     tracing::info!(
@@ -169,8 +228,9 @@ async fn run_scanner(config: &ScannerConfig, from_height: Option<u64>, once: boo
                 }
 
                 // Save state after each batch
-                sync_state.save(&config.state_file)?;
+                sync_state.save(&checkpoint)?;
             }
+            Err(e) if once => return Err(e),
             Err(e) => {
                 tracing::error!("Scan error: {}", e);
             }
@@ -194,47 +254,135 @@ async fn scan_batch(
     handler: &dyn OutputHandler,
     sync_state: &mut SyncState,
     config: &ScannerConfig,
+    network: Network,
+    from_height: &mut Option<u64>,
 ) -> Result<u64> {
-    let chain_info = get_chain_info(client, &config.rpc_endpoints[0]).await?;
+    let next_height = from_height.unwrap_or_else(|| sync_state.next_scan_height());
+    let (endpoint, tip) = verified_endpoint(
+        client,
+        &config.rpc_endpoints,
+        network,
+        next_height,
+        config.min_confirmations,
+    )
+    .await?;
+    if sync_state.genesis_hash.is_none() || sync_state.scan_scope.is_none() {
+        // Persist identity before the first webhook can be delivered, even if
+        // the process exits before checkpointing that delivery.
+        let mut bound = sync_state.clone();
+        bound.genesis_hash = Some(network.genesis_hash().to_owned());
+        bound.scan_scope = Some(ScanScope::from_scanner(scanner));
+        bound.save(&config.checkpoint_path(sync_state.lottery_payouts_only))?;
+        *sync_state = bound;
+    }
+    if let Some(height) = from_height.take() {
+        tracing::info!("Starting from specified height: {height}");
+        sync_state.set_start_height(height);
+    }
 
     // Scans only blocks that already have `min_confirmations` (#1779), at
     // most `effective_batch_size` of them (#1656), and checkpoints there.
+    let payouts_only = sync_state.lottery_payouts_only;
     scan_confirmed_batch(
         scanner,
         handler,
         sync_state,
-        chain_info.height,
+        tip,
         config.min_confirmations,
         config.effective_batch_size(),
-        |start, end| get_outputs(client, &config.rpc_endpoints[0], start, end),
+        |start, end| get_outputs(client, endpoint, start, end, payouts_only),
     )
     .await
 }
 
-#[derive(serde::Deserialize)]
-struct ChainInfo {
-    height: u64,
+async fn verified_endpoint<'a>(
+    client: &reqwest::Client,
+    endpoints: &'a [String],
+    network: Network,
+    next_height: u64,
+    min_confirmations: u64,
+) -> Result<(&'a str, u64)> {
+    let mut idle = None;
+    let mut last_error = anyhow::anyhow!("No scanner RPC endpoints configured");
+    for endpoint in endpoints {
+        match verified_chain_height(client, endpoint, network).await {
+            Ok(height) => {
+                if botho_exchange_scanner::sync::confirmed_tip(height, min_confirmations)
+                    .is_some_and(|confirmed| confirmed >= next_height)
+                {
+                    return Ok((endpoint, height));
+                }
+                // If every verified endpoint is waiting for confirmations, the
+                // batch is idle. Preserve the operator's configured order.
+                idle.get_or_insert((endpoint.as_str(), height));
+            }
+            Err(error) => {
+                tracing::warn!("Skipping scanner RPC endpoint: {error}");
+                last_error = error;
+            }
+        }
+    }
+    idle.ok_or(last_error)
+        .context("No scanner RPC endpoint passed chain verification")
 }
 
-async fn get_chain_info(client: &reqwest::Client, endpoint: &str) -> Result<ChainInfo> {
-    let response: serde_json::Value = client
+async fn verified_chain_height(
+    client: &reqwest::Client,
+    endpoint: &str,
+    network: Network,
+) -> Result<u64> {
+    let status = rpc_result(client, endpoint, "node_getStatus", serde_json::json!({})).await?;
+    anyhow::ensure!(
+        status["network"].as_str() == Some(network.chain_id()),
+        "RPC network differs from the configured {}",
+        network.chain_id()
+    );
+    let block = rpc_result(
+        client,
+        endpoint,
+        "getBlockByHeight",
+        serde_json::json!({"height": 0}),
+    )
+    .await?;
+    anyhow::ensure!(
+        block["height"].as_u64() == Some(0)
+            && block["hash"].as_str() == Some(network.genesis_hash()),
+        "RPC block zero differs from the expected {} genesis",
+        network.chain_id()
+    );
+    status["chainHeight"]
+        .as_u64()
+        .context("Missing chain height in node status")
+}
+
+async fn rpc_result(
+    client: &reqwest::Client,
+    endpoint: &str,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value> {
+    let response = client
         .post(endpoint)
         .json(&serde_json::json!({
             "jsonrpc": "2.0",
-            "method": "getChainInfo",
-            "params": {},
+            "method": method,
+            "params": params,
             "id": 1
         }))
         .send()
-        .await?
-        .json()
         .await?;
-
-    let result = response
-        .get("result")
-        .ok_or_else(|| anyhow::anyhow!("No result in response"))?;
-
-    Ok(serde_json::from_value(result.clone())?)
+    anyhow::ensure!(
+        response.status().is_success(),
+        "HTTP {} from {method}",
+        response.status()
+    );
+    let mut response: serde_json::Value = response.json().await?;
+    anyhow::ensure!(
+        response.get("error").is_none_or(serde_json::Value::is_null)
+            && !response["result"].is_null(),
+        "Missing successful result from {method}"
+    );
+    Ok(response["result"].take())
 }
 
 async fn get_outputs(
@@ -242,26 +390,15 @@ async fn get_outputs(
     endpoint: &str,
     start_height: u64,
     end_height: u64,
+    payouts_only: bool,
 ) -> Result<Vec<RpcOutput>> {
-    let response: serde_json::Value = client
-        .post(endpoint)
-        .json(&serde_json::json!({
-            "jsonrpc": "2.0",
-            "method": "chain_getOutputs",
-            "params": {
-                "start_height": start_height,
-                "end_height": end_height
-            },
-            "id": 1
-        }))
-        .send()
-        .await?
-        .json()
-        .await?;
-
-    let result = response
-        .get("result")
-        .ok_or_else(|| anyhow::anyhow!("No result in response"))?;
+    let result = rpc_result(
+        client,
+        endpoint,
+        "chain_getOutputs",
+        serde_json::json!({"start_height": start_height, "end_height": end_height}),
+    )
+    .await?;
 
     // The node returns the block list as the result itself; accept a legacy
     // `{blocks: [...]}` wrapper too.
@@ -270,94 +407,11 @@ async fn get_outputs(
         .or_else(|| result.get("blocks").and_then(|b| b.as_array()))
         .ok_or_else(|| anyhow::anyhow!("No blocks in response"))?;
 
-    // Every requested block must be served, or the checkpoint (advanced to
-    // `end_height` by the caller) would skip the missing ones' deposits.
-    let last = blocks
-        .last()
-        .and_then(|b| b.get("height"))
-        .and_then(|h| h.as_u64());
-    if last != Some(end_height) {
-        anyhow::bail!(
-            "chain_getOutputs [{start_height}, {end_height}] ended at {last:?}; \
-             refusing to advance past unserved blocks"
-        );
-    }
-
-    let mut outputs = Vec::new();
-
-    for block in blocks {
-        let block_height = block.get("height").and_then(|h| h.as_u64()).unwrap_or(0);
-
-        let block_outputs = block
-            .get("outputs")
-            .and_then(|o| o.as_array())
-            .map(|arr| arr.as_slice())
-            .unwrap_or(&[]);
-
-        for output in block_outputs {
-            let tx_hash = output
-                .get("txHash")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            let output_index = output
-                .get("outputIndex")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32;
-
-            let target_key = output
-                .get("targetKey")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            let public_key = output
-                .get("publicKey")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            let amount = output
-                .get("amountCommitment")
-                .and_then(|v| v.as_str())
-                .and_then(parse_amount_le)
-                .unwrap_or(0);
-
-            // Unified ML-KEM ciphertext (issue #970): present marks a hybrid
-            // output. Without it the scanner would silently miss hybrid funds.
-            let kem_ciphertext = output
-                .get("kemCiphertext")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-
-            outputs.push(RpcOutput {
-                tx_hash,
-                output_index,
-                target_key,
-                public_key,
-                amount,
-                block_height,
-                kem_ciphertext,
-            });
-        }
-    }
-
-    Ok(outputs)
-}
-
-fn parse_amount_le(hex_str: &str) -> Option<u64> {
-    let bytes = hex::decode(hex_str).ok()?;
-    if bytes.len() >= 8 {
-        Some(u64::from_le_bytes(bytes[..8].try_into().ok()?))
-    } else {
-        None
-    }
+    rows::decode_page(blocks, start_height, end_height, payouts_only)
 }
 
 fn derive_address(config: &ScannerConfig, index: u64) -> Result<()> {
-    let derived =
-        derive_subaddress_from_hex(&config.view_private_key, &config.spend_public_key, index)?;
+    let derived = ScannerKeys::from_config(config)?.address(index)?;
 
     println!("Subaddress {}:", index);
     println!("  Address: {}", derived.address_string);
@@ -374,10 +428,12 @@ fn derive_address_batch(config: &ScannerConfig, start: u64, count: u64) -> Resul
     );
     println!();
 
+    let keys = ScannerKeys::from_config(config)?;
     for i in 0..count {
-        let index = start + i;
-        let derived =
-            derive_subaddress_from_hex(&config.view_private_key, &config.spend_public_key, index)?;
+        let index = start
+            .checked_add(i)
+            .ok_or_else(|| anyhow::anyhow!("subaddress index overflow"))?;
+        let derived = keys.address(index)?;
 
         println!("{}: {}", index, derived.address_string);
     }
@@ -385,8 +441,147 @@ fn derive_address_batch(config: &ScannerConfig, start: u64, count: u64) -> Resul
     Ok(())
 }
 
-fn show_status(config: &ScannerConfig) -> Result<()> {
-    let state = SyncState::load(&config.state_file)?;
+fn show_status(config: &ScannerConfig, payouts_only: bool) -> Result<()> {
+    let state = SyncState::load(&config.checkpoint_path(payouts_only))?;
     println!("{}", state.summary());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    // Serve exactly the scripted methods. An output request to a rejected
+    // candidate, or a missing genesis request on the selected one, fails.
+    async fn endpoint(script: Vec<(&'static str, Value)>) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            for (method, result) in script {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut length = None;
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((key, value)) = line.split_once(':') {
+                        if key.eq_ignore_ascii_case("content-length") {
+                            length = Some(value.trim().parse::<usize>().unwrap());
+                        }
+                    }
+                }
+                let mut body = vec![0; length.unwrap()];
+                reader.read_exact(&mut body).await.unwrap();
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(request["method"], method);
+                if method == "getBlockByHeight" {
+                    assert_eq!(request["params"], json!({"height": 0}));
+                }
+                let reply =
+                    json!({"jsonrpc":"2.0", "id":request["id"], "result":result}).to_string();
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+                reader
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        (format!("http://{address}/rpc"), task)
+    }
+
+    async fn mainnet_tip(height: u64) -> (String, tokio::task::JoinHandle<()>) {
+        let network = Network::Mainnet;
+        endpoint(vec![
+            (
+                "node_getStatus",
+                json!({"network": network.chain_id(), "chainHeight": height}),
+            ),
+            (
+                "getBlockByHeight",
+                json!({"height": 0, "hash": network.genesis_hash()}),
+            ),
+        ])
+        .await
+    }
+
+    #[tokio::test]
+    async fn scanner_prefers_first_node_with_a_confirmed_next_block() {
+        let (behind, first) = mainnet_tip(440).await;
+        let (ready, second) = mainnet_tip(441).await;
+        let endpoints = [behind, ready];
+        let (url, tip) = verified_endpoint(
+            &reqwest::Client::new(),
+            &endpoints,
+            Network::Mainnet,
+            440,
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!((url, tip), (endpoints[1].as_str(), 441));
+        first.await.unwrap();
+        second.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scanner_waits_when_all_verified_nodes_are_still_confirming() {
+        let (preferred, first) = mainnet_tip(439).await;
+        let (other, second) = mainnet_tip(440).await;
+        let endpoints = [preferred, other];
+        let (url, tip) = verified_endpoint(
+            &reqwest::Client::new(),
+            &endpoints,
+            Network::Mainnet,
+            440,
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!((url, tip), (endpoints[0].as_str(), 439));
+        first.await.unwrap();
+        second.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scanner_skips_wrong_genesis_before_selecting_a_tip() {
+        let network = Network::Mainnet;
+        let status = json!({"network":network.chain_id(),"chainHeight":12});
+        let (bad, bad_requests) = endpoint(vec![
+            ("node_getStatus", status.clone()),
+            (
+                "getBlockByHeight",
+                json!({"height":0, "hash":Network::Testnet.genesis_hash()}),
+            ),
+        ])
+        .await;
+        let (good, good_requests) = endpoint(vec![
+            ("node_getStatus", status),
+            (
+                "getBlockByHeight",
+                json!({"height":0, "hash":network.genesis_hash()}),
+            ),
+        ])
+        .await;
+        let endpoints = [bad, good];
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let (url, height) =
+                verified_endpoint(&reqwest::Client::new(), &endpoints, network, 10, 2)
+                    .await
+                    .unwrap();
+            assert_eq!((url, height), (endpoints[1].as_str(), 12));
+            bad_requests.await.unwrap();
+            good_requests.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
 }

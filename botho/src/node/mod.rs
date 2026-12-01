@@ -6,8 +6,9 @@ mod map_full_tests;
 use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
-    sync::{mpsc::Receiver, Arc, Mutex, RwLock},
+    sync::{mpsc::Receiver, Arc, Mutex, OnceLock, RwLock},
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 use tracing::{info, warn};
 
@@ -47,6 +48,17 @@ const PENDING_TXS_FILE: &str = "pending_txs.bin";
 
 pub use minter::{MintedMintingTx, Minter, MinterHealth, MintingWork};
 
+// Reconnect runs every five seconds. Keep the epoch dataset across brief
+// automatic pauses, and release it on the first status tick after expiry.
+const PAUSED_DATASET_TTL: Duration = Duration::from_secs(30);
+
+struct PausedDataset {
+    dataset: minter::SharedDataset,
+    // A worker in the native dataset builder still owns the allocation.
+    // Start the idle period once the last retiring worker has joined.
+    idle_since: Arc<OnceLock<Instant>>,
+}
+
 /// The main Botho node
 pub struct Node {
     config: Config,
@@ -55,6 +67,7 @@ pub struct Node {
     ledger: SharedLedger,
     mempool: SharedMempool,
     minter: Option<Minter>,
+    paused_dataset: Option<PausedDataset>,
     /// Worker joins requested by a non-blocking minting stop. Keeping these
     /// handles lets restart refuse to overlap two minting generations and
     /// ensures final node teardown still waits for every worker.
@@ -78,8 +91,8 @@ impl Node {
     /// Create a new node from config
     pub fn new(config: Config, config_path: &Path) -> Result<Self> {
         // Wallet is optional - only create if mnemonic is configured
-        let wallet = if let Some(mnemonic) = config.mnemonic() {
-            Some(Wallet::from_mnemonic(mnemonic)?)
+        let wallet = if let Some(wallet_config) = config.wallet.as_ref() {
+            Some(Wallet::from_config(wallet_config)?)
         } else {
             info!("Running in relay mode (no wallet configured)");
             None
@@ -118,6 +131,7 @@ impl Node {
             ledger,
             mempool,
             minter: None,
+            paused_dataset: None,
             pending_minter_stops: Vec::new(),
             minter_health: Arc::new(RwLock::new(None)),
             minting_tx_receiver: None,
@@ -218,10 +232,7 @@ impl Node {
         // NOT pass the node-wide `self.shutdown` here: `Minter::stop` sets the
         // shutdown flag permanently, so reusing a shared flag would make every
         // minter after the first stop a no-op (issue #388).
-        let mut minter = Minter::new(threads, wallet.default_address());
-
-        // Take the minting tx receiver
-        self.minting_tx_receiver = minter.take_tx_receiver();
+        let address = wallet.default_address();
 
         // Set initial work from chain state
         let ledger = self
@@ -240,6 +251,14 @@ impl Node {
             total_minted: state.total_mined,
             min_timestamp: state.next_min_timestamp(),
         };
+        self.expire_paused_dataset(Instant::now());
+        let dataset = self
+            .paused_dataset
+            .take()
+            .map(|paused| paused.dataset)
+            .unwrap_or_default();
+        let mut minter = Minter::with_dataset(threads, address, dataset);
+        self.minting_tx_receiver = minter.take_tx_receiver();
         minter.update_work(work);
 
         minter.start();
@@ -255,12 +274,47 @@ impl Node {
         Ok(())
     }
 
+    /// Stop the workers immediately and keep only their epoch dataset for a
+    /// short automatic pause. Start still waits for all retiring workers.
+    pub(crate) fn pause_minting(&mut self) {
+        if let Some(minter) = self.minter.take() {
+            let idle_since = Arc::new(OnceLock::new());
+            self.paused_dataset = Some(PausedDataset {
+                dataset: minter.dataset(),
+                idle_since: Arc::clone(&idle_since),
+            });
+            self.pending_minter_stops
+                .push(minter.stop_async_then(move || {
+                    let _ = idle_since.set(Instant::now());
+                }));
+        }
+    }
+
+    pub(crate) fn expire_paused_dataset(&mut self, now: Instant) {
+        if self
+            .paused_dataset
+            .as_ref()
+            .and_then(|paused| paused.idle_since.get())
+            .is_some_and(|stopped| now.saturating_duration_since(*stopped) >= PAUSED_DATASET_TTL)
+        {
+            self.paused_dataset = None;
+        }
+    }
+
     fn stop_minting(&mut self) {
         if let Some(minter) = self.minter.take() {
             // Signal shutdown and mark health inactive immediately, but move
             // potentially expensive worker joins off the network event loop.
             self.pending_minter_stops.push(minter.stop_async());
         }
+    }
+
+    pub(crate) fn paused_workers_have_stopped(&self) -> bool {
+        !self.pending_minter_stops.is_empty()
+            && self
+                .pending_minter_stops
+                .iter()
+                .all(JoinHandle::is_finished)
     }
 
     fn reap_minter_stops(&mut self) {
@@ -271,6 +325,7 @@ impl Node {
 
     /// Wait for all detached minting workers during final node shutdown.
     pub fn finish_minting_shutdown(&mut self) {
+        self.paused_dataset = None;
         if let Some(minter) = self.minter.take() {
             self.pending_minter_stops.push(minter.stop_async());
         }
@@ -301,6 +356,7 @@ impl Node {
 
     /// Stop minting (public for network integration)
     pub fn stop_minting_public(&mut self) {
+        self.paused_dataset = None;
         self.stop_minting()
     }
 
@@ -665,5 +721,45 @@ pub fn commit_block_locked(
 impl Drop for Node {
     fn drop(&mut self) {
         self.finish_minting_shutdown();
+    }
+}
+
+#[cfg(test)]
+mod paused_dataset_tests {
+    use super::*;
+    use bth_transaction_types::constants::Network;
+
+    #[test]
+    fn paused_dataset_expires_at_deadline_or_on_explicit_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::new_relay(Network::Testnet);
+        let mut node = Node::new(config, &dir.path().join("config.toml")).unwrap();
+        let deadline = Instant::now() + PAUSED_DATASET_TTL;
+        let dataset = minter::SharedDataset::default();
+        let retained = Arc::downgrade(&dataset);
+        let idle_since = Arc::new(OnceLock::new());
+        node.paused_dataset = Some(PausedDataset {
+            dataset,
+            idle_since: Arc::clone(&idle_since),
+        });
+        node.expire_paused_dataset(deadline);
+        assert!(
+            retained.upgrade().is_some(),
+            "a retiring worker still owns this dataset"
+        );
+        idle_since.set(deadline - PAUSED_DATASET_TTL).unwrap();
+        node.expire_paused_dataset(deadline - Duration::from_nanos(1));
+        assert!(retained.upgrade().is_some());
+        node.expire_paused_dataset(deadline);
+        assert!(retained.upgrade().is_none());
+
+        let dataset = minter::SharedDataset::default();
+        let retained = Arc::downgrade(&dataset);
+        node.paused_dataset = Some(PausedDataset {
+            dataset,
+            idle_since: Arc::new(OnceLock::new()),
+        });
+        node.stop_minting_public();
+        assert!(retained.upgrade().is_none());
     }
 }

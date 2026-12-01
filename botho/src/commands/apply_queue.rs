@@ -50,9 +50,7 @@ pub(crate) enum ApplyOrigin {
     /// (`NewCompactBlock`) or after a `BlockTxn` response.
     Compact { block_hash: [u8; 32] },
     /// One `SyncResponse::Blocks` batch, applied in order as one job.
-    /// `last_tx_count` is the batch's last block's tx count, which feeds the
-    /// dynamic fee exactly as the inline batch loop did.
-    Sync { peer: PeerId, last_tx_count: usize },
+    Sync { peer: PeerId },
 }
 
 impl ApplyOrigin {
@@ -284,12 +282,8 @@ impl<H> ApplyQueue<H> {
     /// and a batch that was entirely at or below it drives #644
     /// `on_zero_progress`.
     pub(crate) fn push_sync(&mut self, peer: PeerId, blocks: Vec<Block>) {
-        let last_tx_count = blocks.last().map_or(0, |b| b.transactions.len());
         self.queued.push_back(ApplyJob {
-            origin: ApplyOrigin::Sync {
-                peer,
-                last_tx_count,
-            },
+            origin: ApplyOrigin::Sync { peer },
             blocks,
         });
     }

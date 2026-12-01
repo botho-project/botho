@@ -37,6 +37,33 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <cassert>
 #include <limits>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_OSX
+#include <sys/mman.h>
+
+namespace {
+	// macOS malloc can keep the full dataset resident after free(). Give
+	// this large, data-only allocation its own page-aligned mapping so a
+	// paused miner can return the pages when its last dataset owner exits.
+	struct DatasetAllocator {
+		static void* allocMemory(size_t bytes) {
+			void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+				MAP_PRIVATE | MAP_ANON, -1, 0);
+			return p == MAP_FAILED ? nullptr : p;
+		}
+
+		static void freeMemory(void* p, size_t bytes) {
+			munmap(p, bytes);
+		}
+	};
+}
+#else
+using DatasetAllocator = randomx::DefaultAllocator;
+#endif
+
 #if defined(__SSE__) || defined(__SSE2__) || (defined(_M_IX86_FP) && (_M_IX86_FP > 0))
 #define USE_CSR_INTRINSICS
 #include <xmmintrin.h>
@@ -160,8 +187,8 @@ extern "C" {
 				dataset->memory = (uint8_t*)randomx::LargePageAllocator::allocMemory(randomx::DatasetSize);
 			}
 			else {
-				dataset->dealloc = &randomx::deallocDataset<randomx::DefaultAllocator>;
-				dataset->memory = (uint8_t*)randomx::DefaultAllocator::allocMemory(randomx::DatasetSize);
+				dataset->dealloc = &randomx::deallocDataset<DatasetAllocator>;
+				dataset->memory = (uint8_t*)DatasetAllocator::allocMemory(randomx::DatasetSize);
 			}
 		}
 		catch (std::exception &ex) {

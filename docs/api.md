@@ -330,7 +330,7 @@ curl -X POST http://localhost:7101/ \
 
 Get mempool information.
 
-**Parameters:** None
+The optional boolean `includeSpendImages` requests the current set of pending key images.
 
 **Response:**
 | Field | Type | Description |
@@ -338,6 +338,7 @@ Get mempool information.
 | `size` | integer | Number of transactions |
 | `totalFees` | integer | Sum of all fees |
 | `txHashes` | string[] | Transaction hashes (up to 100) |
+| `pendingKeyImages` | string[] | Hex-encoded pending key images when `includeSpendImages` is true |
 
 ---
 
@@ -350,6 +351,7 @@ Get transaction outputs for a range of blocks. Used by thin wallets to scan for 
 |------|------|----------|-------------|
 | `start_height` | integer | Yes | Start block height |
 | `end_height` | integer | No | End block height (default: start + 100) |
+| `includeSpendImages` | boolean | No | Include each block's confirmed transaction key images in a `spentKeyImages` array |
 
 **Range cap (#1656):** one call serves at most **1000 blocks**
 (`MAX_GET_OUTPUTS_BLOCKS`). A longer range is clamped to
@@ -793,3 +795,65 @@ cors_origins = ["http://localhost", "http://127.0.0.1", "https://botho.io"]
 ```
 
 Use `"*"` to allow all origins (not recommended for production).
+
+### Confidential wallet funding context
+
+The local CT1 committee RPC method `wallet_scanFunding` takes a starting
+`height` (at least 1), transaction `offset` (initially 0), and inclusive
+`through` height from a pinned status response. It returns up to 32 block
+fragments within a 3 MiB payload budget. Each contains the block hash, parent,
+height, offset, mining or settled output records, public spent key images,
+and `nextOffset`. Continue at that offset in the same block if present,
+otherwise at offset 0 of the next block. Clients check the links from the
+selected network's genesis through the pinned tip. The method requires
+archival blocks and the local node authenticates each body against its
+commitment. Page requests are independent of wallet keys and ownership.
+
+An explicitly configured CT1 committee node serves `wallet_getFundingContext` on
+its local wallet RPC. Pass the `parent` hash from that endpoint’s
+`node_getStatus` and an `outpoints` array of objects with a hexadecimal
+32-byte `id` and a numeric `index`. Supply the entire public funding ring,
+including its decoys. The supported range is 20 to 320 distinct outpoints.
+
+One ledger read returns the network magic, genesis hash, parent hash and
+height, origin epoch, gross epoch issuance and funding records in request
+order. Amounts and gross issuance are decimal strings in picocredits. Mining
+reward records include the public and target keys and the optional KEM
+ciphertext. Settled payment records include the canonical encoded output.
+The node verifies the records' provenance, maturity and common origin epoch.
+A stale parent, unknown outpoint or invalid ring returns an RPC error.
+After a parent change the wallet must fetch a fresh context, recompute the fee
+and construct a proof for the new inclusion height.
+
+`wallet_submitAtParent` accepts `parent` and `tx_hex`. A successful intake
+returns `status: accepted` and `txHash`. A previously confirmed copy receives
+the same hash even after the chain advances. If the node has advanced and has
+no confirmed copy, it returns `status: parentChanged`. Wallets can use this
+explicit response to reprice the transaction and request fresh approval.
+Transport failures leave the submission outcome unknown.
+
+The funding context also reports the static committee identifier. New standalone
+wallets include that identifier as `committee` in `wallet_submitAtParent` and
+`wallet_getInclusion`. The validator checks the identifier against its bound
+ledger before admission or lookup. Older callers may omit this field.
+
+After acceptance, `wallet_getInclusion` takes `txHash`, `parent` and
+`parentHeight` for the signed proof. It returns `undecided` while that
+parent is the accepted tip. Once its child is certified, the node checks the
+committed block body and transaction index and returns `confirmed` or
+`expired` with the parent, height and block hash. A missing certificate or
+inconsistent index returns an error. After expiry, a wallet can construct a
+fresh payment for review.
+
+A wallet can independently verify this decision through two public reads.
+`wallet_getDecisionProof` accepts `committee`, `parent`, and `parentHeight`.
+Its `pending` status leaves the payment unresolved. A `finalized` result
+supplies the child header, hex-encoded quorum certificate, native body root
+and confidential batch length in bytes. `wallet_getDecisionPage` takes
+`committee`, `height` and a byte `offset` aligned to 32 KiB. It returns
+the hex-encoded bytes at that offset, up to 32 KiB. Clients authenticate
+the complete batch using the signed header before deciding inclusion or
+expiry. Both reads omit the wallet's transaction ID.
+
+An archive operator can serve these two methods from a certified ledger
+with `botho-ct1-ledger --network mainnet --ledger PATH serve-receipts --listen 127.0.0.1:17110`.

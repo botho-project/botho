@@ -71,6 +71,9 @@ dictionary SessionStatus {
     u64? expires_in_seconds;
 };
 
+// With the ct1-history Cargo feature, Ct1TestnetArchive.open(funding, funding_root,
+// expected_tip) verifies the pinned funding snapshot and append(block) applies each block.
+// MobileWallet.ct1_archive_history(archive, subaddresses) returns native-format receipt JSON.
 interface MobileWallet {
     constructor();
 

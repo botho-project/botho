@@ -1,6 +1,6 @@
 //! Send transaction command
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use std::path::Path;
 
 use crate::{
@@ -10,8 +10,9 @@ use crate::{
     rpc_pool::RpcPool,
     storage::EncryptedWallet,
     transaction::{
-        apply_pending_change_tags, format_amount, parse_amount, sync_wallet, to_tx_hex, OwnedUtxo,
-        TransactionBuilder, DUST_THRESHOLD, MIN_TX_FEE, PICOCREDITS_PER_CAD,
+        apply_pending_change_tags, format_amount, format_balance, parse_amount, to_tx_hex,
+        wallet_balance_snapshot_in_range, OwnedUtxo, TransactionBuilder, DUST_THRESHOLD,
+        MIN_TX_FEE, PICOCREDITS_PER_CAD,
     },
 };
 
@@ -19,13 +20,36 @@ use super::{
     decrypt_wallet_with_rate_limiting, print_error, print_success, print_warning, prompt_confirm,
 };
 
+/// Optional sender-selected ceiling on the signed network fee.
+#[derive(clap::Args)]
+pub struct FeeLimit {
+    /// Maximum fee for this payment in BTH, inclusive
+    #[arg(long, value_name = "BTH", value_parser = parse_amount)]
+    max_fee: Option<u64>,
+}
+
+impl FeeLimit {
+    pub(super) fn check(&self, actual_fee: u64) -> Result<()> {
+        if let Some(max_fee) = self.max_fee {
+            anyhow::ensure!(
+                actual_fee <= max_fee,
+                "Payment fee {} exceeds --max-fee {}",
+                format_amount(actual_fee),
+                format_amount(max_fee)
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Run the send command
 pub async fn run(
     wallet_path: &Path,
     address: &str,
-    amount: f64,
+    amount: impl ToString,
     skip_confirm: bool,
     quantum_private: bool,
+    fee_limit: FeeLimit,
 ) -> Result<()> {
     // Handle deprecated quantum-private flag (per ADR-0001)
     if quantum_private {
@@ -39,25 +63,23 @@ pub async fn run(
     }
 
     // Standard transaction flow with CLSAG ring signatures
-    run_classical(wallet_path, address, amount, skip_confirm).await
+    let picocredits = parse_amount(&amount.to_string())?;
+    run_classical(wallet_path, address, picocredits, skip_confirm, fee_limit).await
 }
 
 /// Run a classical (non-PQ) transaction
 async fn run_classical(
     wallet_path: &Path,
     address: &str,
-    amount: f64,
+    amount_picocredits: u64,
     skip_confirm: bool,
+    fee_limit: FeeLimit,
 ) -> Result<()> {
     // Check wallet exists
     if !EncryptedWallet::exists(wallet_path) {
         print_error("No wallet found. Run 'botho-wallet init' first.");
         return Ok(());
     }
-
-    // Parse amount
-    let amount_str = format!("{}", amount);
-    let amount_picocredits = parse_amount(&amount_str)?;
 
     if amount_picocredits == 0 {
         return Err(anyhow!("Amount must be greater than 0"));
@@ -90,7 +112,8 @@ async fn run_classical(
     let keys = WalletKeys::from_mnemonic(&mnemonic)?;
 
     // Parse recipient address
-    let recipient = parse_address(address)?;
+    let network = wallet.address_network()?;
+    let recipient = parse_address(address, network)?;
 
     // Connect to network
     println!();
@@ -100,14 +123,40 @@ async fn run_classical(
         .get_discovery_state(&password)?
         .unwrap_or_else(NodeDiscovery::new);
 
-    let mut rpc = RpcPool::new(discovery);
+    let mut rpc = RpcPool::for_network(discovery, network);
     rpc.connect().await?;
 
     println!("Connected to {} nodes", rpc.connected_count());
 
+    #[cfg(not(feature = "pq"))]
+    {
+        // Protocol 6 introduced mandatory hybrid outputs. Legacy builds may
+        // spend only when the node explicitly reports a classical-era protocol.
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Protocol {
+            protocol_version: Option<String>,
+        }
+        let chain: Protocol = rpc.call("getChainInfo", serde_json::json!({})).await?;
+        let major = chain
+            .protocol_version
+            .as_deref()
+            .and_then(|version| version.split('.').next())
+            .and_then(|value| value.parse::<u32>().ok());
+        anyhow::ensure!(
+            matches!(major, Some(1..=5)),
+            "Sending on this chain requires the pq wallet build"
+        );
+    }
+
     // Sync wallet
     println!("Syncing wallet...");
-    let (mut utxos, height) = sync_wallet(&mut rpc, &keys, wallet.sync_height).await?;
+    let (mut utxos, height) = wallet_balance_snapshot_in_range(
+        &mut rpc,
+        &keys,
+        crate::storage::customer_subaddresses(wallet_path)?,
+    )
+    .await?;
 
     // Apply pending change tags to discovered UTXOs (issue #249)
     // This ensures accurate fee estimation for change outputs from previous txs.
@@ -143,14 +192,17 @@ async fn run_classical(
 
     // Build transaction
     let builder = TransactionBuilder::new(keys.clone(), utxos, height);
-    let balance = builder.balance();
+    let balance = builder.total_balance();
 
     // Check sufficient funds for the local estimate first (cheap, no RPC).
-    if balance < amount_picocredits + fee {
+    let estimated_total = amount_picocredits
+        .checked_add(fee)
+        .ok_or_else(|| anyhow!("Amount plus fee exceeds the picocredit range"))?;
+    if balance < u128::from(estimated_total) {
         print_error(&format!(
             "Insufficient funds. Balance: {}, needed: {}",
-            format_amount(balance),
-            format_amount(amount_picocredits + fee)
+            format_balance(balance),
+            format_amount(estimated_total)
         ));
         return Ok(());
     }
@@ -158,21 +210,25 @@ async fn run_classical(
     // Sign and price against the node's consensus fee floor (#2001). The
     // local estimate above cannot see the demurrage / class-exit charge
     // (#1685) or the input import floor (#1687), which depend on the ring
-    // and on node-side cluster wealth; the node quotes the signed draft and
-    // the wallet re-signs until the fee settles. Signing happens before the
-    // confirmation prompt so the fee shown is the fee that will be paid.
+    // and on node-side cluster wealth. The node prices a copy with the input
+    // signatures and key images removed. The wallet keeps the signed transaction
+    // locally until the user confirms the settled fee.
     println!();
     println!("Signing transaction...");
     let transfer_result = builder
         .build_priced_transfer(&mut rpc, &recipient, amount_picocredits, fee)
         .await?;
     let actual_fee = transfer_result.transaction.fee;
+    fee_limit.check(actual_fee)?;
     let spent: u64 = transfer_result
         .selected_inputs
         .iter()
         .map(|u| u.amount)
         .sum();
-    let change = spent.saturating_sub(amount_picocredits + actual_fee);
+    let total = amount_picocredits
+        .checked_add(actual_fee)
+        .ok_or_else(|| anyhow!("Amount plus fee exceeds the picocredit range"))?;
+    let change = spent - total;
 
     // Show transaction details
     println!();
@@ -186,10 +242,7 @@ async fn run_classical(
             format_amount(fee)
         );
     }
-    println!(
-        "  Total:     {}",
-        format_amount(amount_picocredits + actual_fee)
-    );
+    println!("  Total:     {}", format_amount(total));
     println!();
 
     // Show progressive fee breakdown
@@ -205,7 +258,7 @@ async fn run_classical(
     }
     println!(
         "  Balance after: {}",
-        format_amount(balance.saturating_sub(amount_picocredits + actual_fee))
+        format_balance(balance - u128::from(total))
     );
 
     // Confirm
@@ -217,17 +270,31 @@ async fn run_classical(
         }
     }
 
-    // Submit transaction
+    // The user can leave the confirmation prompt open across several blocks.
+    // Recheck the fee with an unsigned pricing copy immediately before submission.
+    let wire = to_tx_hex(&transfer_result.transaction)?;
+    let quote = rpc.quote_draft_fee(&wire).await?;
+    ensure!(
+        actual_fee >= quote.settle_fee,
+        "The approved fee of {} is below the current wallet fee of {}. Run send again to review a fresh quote.",
+        format_amount(actual_fee),
+        format_amount(quote.settle_fee),
+    );
+
+    let tx_hash = hex::encode(transfer_result.transaction.hash());
+    let lookup = format!("botho-wallet status {tx_hash}");
     println!("Submitting transaction...");
-
-    let tx_hash = rpc
-        .submit_transaction(&to_tx_hex(&transfer_result.transaction)?)
-        .await?;
-
-    println!();
-    print_success("Transaction sent!");
-    println!();
-    println!("Transaction hash: {}", tx_hash);
+    println!("Transaction hash: {tx_hash}");
+    let reported_hash = rpc
+        .submit_transaction(&wire)
+        .await
+        .with_context(|| format!("Submission could not be verified. Check with `{lookup}`."))?;
+    ensure!(
+        tx_hash.eq_ignore_ascii_case(&reported_hash),
+        "The node returned a different transaction hash. Check the signed payment with `{lookup}`."
+    );
+    print_success("Transaction submitted. Awaiting confirmation.");
+    println!("Check confirmation with `{lookup}`.");
 
     // Store pending change tags for cluster tag propagation (issue #249)
     // If there's a change output, compute blended tags from inputs and store them
@@ -258,32 +325,30 @@ async fn run_classical(
     Ok(())
 }
 
-/// Parse a recipient address from string
-fn parse_address(address: &str) -> Result<bth_account_keys::PublicAddress> {
-    // Expected format: cad:<view_key_hex>:<spend_key_hex>
-    // or: view:<hex>\nspend:<hex>
+/// Decode the recipient's full keys and verify the chain before contacting any
+/// node.
+#[cfg(feature = "pq")]
+pub(super) fn parse_address(
+    address: &str,
+    expected: bth_address_codec::Network,
+) -> Result<bth_account_keys::PublicAddress> {
+    let (recipient, network) = bth_address_codec::decode_address(address)
+        .map_err(|e| anyhow!("Invalid receiving address: {e}"))?;
+    anyhow::ensure!(
+        network == expected,
+        "Recipient address belongs to {}, wallet is on {}",
+        network.chain_id(),
+        expected.chain_id()
+    );
+    Ok(recipient)
+}
 
-    if address.starts_with("cad:") {
-        let parts: Vec<&str> = address.split(':').collect();
-        if parts.len() != 3 {
-            return Err(anyhow!("Invalid address format"));
-        }
-
-        let view_bytes = hex::decode(parts[1]).map_err(|_| anyhow!("Invalid view key hex"))?;
-        let spend_bytes = hex::decode(parts[2]).map_err(|_| anyhow!("Invalid spend key hex"))?;
-
-        // For now, we need the full 32-byte keys
-        // The cad: format uses 16-byte prefixes for display
-        if view_bytes.len() < 16 || spend_bytes.len() < 16 {
-            return Err(anyhow!("Address keys too short"));
-        }
-
-        // This is a simplified version - in production we'd need full keys
-        return Err(anyhow!(
-            "Short address format not yet supported. Please provide full public keys."
-        ));
-    }
-
+// Legacy classical builds accept a pair of full public keys.
+#[cfg(not(feature = "pq"))]
+fn parse_address(
+    address: &str,
+    _network: bth_address_codec::Network,
+) -> Result<bth_account_keys::PublicAddress> {
     // Try parsing as view:<hex>\nspend:<hex> format
     if address.contains("view:") && address.contains("spend:") {
         let mut view_bytes = None;
@@ -312,7 +377,7 @@ fn parse_address(address: &str) -> Result<bth_account_keys::PublicAddress> {
     }
 
     Err(anyhow!(
-        "Invalid address format. Expected 'cad:<view>:<spend>' or 'view:<hex>\\nspend:<hex>'"
+        "Invalid classical address. Expected 'view:<hex>\\nspend:<hex>'"
     ))
 }
 
@@ -345,4 +410,66 @@ fn select_utxos_for_preview(utxos: &[OwnedUtxo], target_amount: u64) -> Vec<Owne
     }
 
     selected
+}
+
+#[cfg(all(test, feature = "pq"))]
+mod address_tests {
+    use super::*;
+    use bth_address_codec::Network;
+
+    #[test]
+    fn displayed_wallet_address_retains_recipient_keys_and_chain() {
+        let keys = WalletKeys::generate().unwrap();
+        let mut wallet = EncryptedWallet::encrypt(keys.mnemonic_phrase(), "test-password").unwrap();
+        for (chain, other) in [
+            (Network::Testnet, Network::Mainnet),
+            (Network::Mainnet, Network::Testnet),
+        ] {
+            wallet.network = chain.chain_id().to_owned();
+            let (_, text) = super::super::address::display_address(&wallet, &keys).unwrap();
+            let decoded = parse_address(&text, chain).unwrap();
+            assert_eq!(decoded, keys.public_address());
+            assert!(!decoded.kem_public_key().is_empty());
+            assert!(!decoded.dsa_public_key().is_empty());
+            assert!(parse_address(&text, other).is_err());
+            assert!(parse_address(&keys.address_string(), chain).is_err());
+            assert!(parse_address(
+                &format!(
+                    "view:{}\nspend:{}",
+                    hex::encode(keys.view_public_key_bytes()),
+                    hex::encode(keys.spend_public_key_bytes())
+                ),
+                chain
+            )
+            .is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod fee_limit_tests {
+    use super::FeeLimit;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct FeeOptions {
+        #[command(flatten)]
+        fee_limit: FeeLimit,
+    }
+
+    fn from_cli(args: &[&str]) -> Result<FeeLimit, clap::Error> {
+        FeeOptions::try_parse_from(["fee-test"].into_iter().chain(args.iter().copied()))
+            .map(|options| options.fee_limit)
+    }
+
+    #[test]
+    fn exact_fee_limit_applies_at_picocredit_precision() {
+        let limit = from_cli(&["--max-fee", "0.568719476736"]).unwrap();
+        assert!(limit.check(568_719_476_736).is_ok());
+        assert!(limit.check(568_719_476_737).is_err());
+        assert!(from_cli(&["--max-fee", "0"]).unwrap().check(1).is_err());
+        assert!(from_cli(&[]).unwrap().check(u64::MAX).is_ok());
+        assert!(from_cli(&["--max-fee", "0.0000000000001"]).is_err());
+        assert!(from_cli(&["--max-fee", "18446744.073709551616"]).is_err());
+    }
 }

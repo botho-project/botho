@@ -7,7 +7,9 @@ license = "Apache-2.0"
 rust-version = { workspace = true }
 
 [features]
+ct1-wallet = ["ct1-archive", "botho/ct1", "bth-ct1-archive/wallet-prover"]
 default = ["pq"]
+ct1-archive = ["pq", "dep:bth-ct1-archive", "bth-ct1-archive/wallet-scan", "dep:bth-ct-opening-reference"]
 pq = ["bth-account-keys/pq", "bth-crypto-ring-signature/pq", "botho/pq", "dep:bth-crypto-pq"]
 # TEST ONLY: lets the stress adapter's ledger-seeded unit test reach botho's
 # hidden fixture API (`Ledger::seed_fixture_snapshot_unvalidated`). Never
@@ -19,6 +21,8 @@ name = "botho-wallet"
 path = "src/main.rs"
 
 [dependencies]
+bth-ct1-archive = { path = "../scripts/research/ct-demurrage/archive", optional = true }
+bth-ct-opening-reference = { path = "../scripts/research/ct-opening", optional = true }
 # Crypto
 bth-account-keys = { path = "../account-keys" }
 bth-address-codec = { path = "../address-codec" }
@@ -72,6 +76,7 @@ dirs = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zeroize = { workspace = true }
+tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
@@ -81,9 +86,8 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_Memory",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
 ] }
-
-[dev-dependencies]
-tempfile = { workspace = true }

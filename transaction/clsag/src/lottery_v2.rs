@@ -1,6 +1,9 @@
 //! INACTIVE candidate primitives for #1293 / #1286. No production caller uses
 //! these rules. Context parsing is NOT chain authentication; consumers must
 //! authenticate provenance separately before using these helpers.
+mod rpc;
+pub use rpc::{crypto_output_index, LotteryContext, OutputDerivation};
+
 use crate::TxOutput;
 use bth_crypto_keys::{RistrettoPrivate, RistrettoPublic};
 use bth_crypto_ring_signature::Scalar;

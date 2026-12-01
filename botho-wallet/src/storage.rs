@@ -17,6 +17,14 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{discovery::NodeDiscovery, fee_estimation::PendingChangeTags};
 
+mod wallet_file;
+
+#[cfg(feature = "ct1-wallet")]
+pub(crate) use wallet_file::publish as publish_private;
+
+#[cfg(feature = "pq")]
+pub(crate) use wallet_file::write_private_new;
+
 /// Current wallet file format version
 const WALLET_VERSION: u32 = 1;
 
@@ -210,6 +218,36 @@ impl DecryptionRateLimiter {
     }
 }
 
+/// Inclusive customer address range assigned to this wallet by its operator.
+/// A mnemonic-only restore uses the exchange scanner's default allocation.
+pub fn customer_subaddresses(wallet_path: &Path) -> Result<std::ops::RangeInclusive<u64>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Allocation {
+        subaddress_min: u64,
+        subaddress_max: u64,
+    }
+    let mut name = wallet_path.as_os_str().to_owned();
+    name.push(".subaddresses.json");
+    let bytes = match fs::read(Path::new(&name)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(0..=bth_account_keys::DEFAULT_CUSTOMER_SUBADDRESS_MAX);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let range: Allocation = serde_json::from_slice(&bytes)?;
+    anyhow::ensure!(
+        range
+            .subaddress_max
+            .checked_sub(range.subaddress_min)
+            .and_then(|n| n.checked_add(1))
+            .is_some(),
+        "invalid customer subaddress range"
+    );
+    Ok(range.subaddress_min..=range.subaddress_max)
+}
+
 /// Encrypted wallet file structure
 #[derive(Serialize, Deserialize)]
 pub struct EncryptedWallet {
@@ -242,6 +280,12 @@ pub struct EncryptedWallet {
 }
 
 impl EncryptedWallet {
+    /// Network selected when this wallet was created or recovered.
+    pub fn address_network(&self) -> Result<bth_address_codec::Network> {
+        bth_address_codec::Network::from_chain_id(&self.network)
+            .ok_or_else(|| anyhow!("Unrecognized wallet network: {}", self.network))
+    }
+
     /// Create a new encrypted wallet from a mnemonic phrase
     pub fn encrypt(mnemonic: &str, password: &str) -> Result<Self> {
         // Generate random salt for Argon2
@@ -271,7 +315,7 @@ impl EncryptedWallet {
             discovery_state: None,
             pending_change_tags: None,
             sync_height: 0,
-            network: "botho-mainnet".to_string(),
+            network: bth_address_codec::Network::Mainnet.chain_id().to_owned(),
         })
     }
 
@@ -382,52 +426,12 @@ impl EncryptedWallet {
 
     /// Save the wallet to a file
     pub fn save(&self, path: &Path) -> Result<()> {
-        // Create parent directory if needed
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        wallet_file::publish(path, &serde_json::to_vec_pretty(self)?, true)
+    }
 
-        // Serialize to JSON
-        let json = serde_json::to_string_pretty(self)?;
-
-        // Write with restricted permissions
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(path)?;
-            use std::io::Write;
-            file.write_all(json.as_bytes())?;
-        }
-
-        #[cfg(windows)]
-        {
-            use std::io::Write;
-            // Write file first
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(path)?;
-            file.write_all(json.as_bytes())?;
-            drop(file);
-
-            // Set restrictive ACL (owner-only access)
-            set_windows_owner_only_acl(path)?;
-        }
-
-        #[cfg(not(any(unix, windows)))]
-        {
-            // Fallback for other platforms - at least log a warning
-            tracing::warn!("Unable to set restrictive file permissions on this platform");
-            fs::write(path, json)?;
-        }
-
-        Ok(())
+    /// Publish a new wallet only if the destination is still unused.
+    pub fn save_new(&self, path: &Path) -> Result<()> {
+        wallet_file::publish(path, &serde_json::to_vec_pretty(self)?, false)
     }
 
     /// Load a wallet from a file
@@ -647,150 +651,6 @@ pub fn secure_zero(data: &mut [u8]) {
     data.zeroize();
 }
 
-/// Set Windows ACL to owner-only access (equivalent to Unix 0600)
-#[cfg(windows)]
-fn set_windows_owner_only_acl(path: &Path) -> Result<()> {
-    use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
-    use windows::{
-        core::PCWSTR,
-        Win32::{
-            Foundation::{CloseHandle, LocalFree, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL},
-            Security::{
-                Authorization::{
-                    SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, SET_ACCESS,
-                    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_TYPE, TRUSTEE_W,
-                },
-                GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE,
-                PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
-            },
-        },
-    };
-
-    // Get current process token and user SID
-    // SAFETY: GetCurrentProcess returns a pseudo-handle that doesn't require
-    // closing. OpenProcessToken is called with valid parameters: the process
-    // handle, TOKEN_QUERY permission, and a valid mutable pointer to receive
-    // the token handle. The token handle is later closed with CloseHandle after
-    // use.
-    let token = unsafe {
-        let mut token = HANDLE::default();
-        let current_process = windows::Win32::System::Threading::GetCurrentProcess();
-        windows::Win32::System::Threading::OpenProcessToken(
-            current_process,
-            TOKEN_QUERY,
-            &mut token,
-        )?;
-        token
-    };
-
-    // Get token user info
-    let mut token_info_len = 0u32;
-    // SAFETY: First call to GetTokenInformation with null buffer to query required
-    // size. The function is called with a valid token handle and writes the
-    // required buffer size to token_info_len. The return value is ignored as
-    // this call is expected to fail with ERROR_INSUFFICIENT_BUFFER.
-    unsafe {
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut token_info_len);
-    }
-
-    let mut token_info = vec![0u8; token_info_len as usize];
-    // SAFETY: Second call to GetTokenInformation with properly sized buffer.
-    // - token is a valid handle obtained from OpenProcessToken above
-    // - token_info buffer is allocated with the exact size returned by the first
-    //   call
-    // - token_info_len correctly reflects the buffer size
-    // - CloseHandle is called on the token handle which was successfully opened
-    // The token_info buffer will contain a valid TOKEN_USER structure after
-    // success.
-    unsafe {
-        GetTokenInformation(
-            token,
-            TokenUser,
-            Some(token_info.as_mut_ptr() as *mut _),
-            token_info_len,
-            &mut token_info_len,
-        )?;
-        CloseHandle(token)?;
-    }
-
-    // SAFETY: The token_info buffer was filled by GetTokenInformation with
-    // TokenUser class. The Windows API guarantees the buffer contains a valid
-    // TOKEN_USER structure when the call succeeds. The buffer is properly
-    // aligned (heap-allocated) and the reference is valid for the lifetime of
-    // token_info.
-    let token_user = unsafe { &*(token_info.as_ptr() as *const TOKEN_USER) };
-    let user_sid = token_user.User.Sid;
-
-    // Create EXPLICIT_ACCESS for owner with full control
-    let ea = EXPLICIT_ACCESS_W {
-        grfAccessPermissions: (GENERIC_READ | GENERIC_WRITE).0,
-        grfAccessMode: SET_ACCESS,
-        grfInheritance: NO_INHERITANCE,
-        Trustee: TRUSTEE_W {
-            TrusteeForm: TRUSTEE_IS_SID,
-            TrusteeType: TRUSTEE_TYPE(0), // TRUSTEE_IS_USER
-            ptstrName: windows::core::PWSTR(user_sid.0 as *mut u16),
-            ..Default::default()
-        },
-    };
-
-    // Create ACL with the explicit access entry
-    let mut new_acl: *mut ACL = std::ptr::null_mut();
-    // SAFETY: SetEntriesInAclW is called with:
-    // - A valid slice containing one EXPLICIT_ACCESS_W entry
-    // - None for the existing ACL (creating a new one)
-    // - A valid mutable pointer to receive the new ACL
-    // The resulting ACL pointer must be freed with LocalFree when done.
-    // Convert the returned WIN32_ERROR into a Result.
-    unsafe {
-        SetEntriesInAclW(Some(&[ea]), None, &mut new_acl).ok()?;
-    }
-
-    // Convert path to wide string
-    let path_wide: Vec<u16> = OsStr::new(path)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    // Set the new DACL on the file
-    // SAFETY: SetNamedSecurityInfoW is called with:
-    // - A valid null-terminated wide string path (path_wide)
-    // - SE_FILE_OBJECT indicating this is a file path
-    // - Security info flags to set DACL with protection
-    // - Default (null) owner and group SIDs (not being modified)
-    // - The ACL created by SetEntriesInAclW above
-    // The path_wide Vec lives through this call, so the pointer remains valid.
-    let result = unsafe {
-        SetNamedSecurityInfoW(
-            PCWSTR::from_raw(path_wide.as_ptr()),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            None,
-            None,
-            Some(new_acl),
-            None,
-        )
-    };
-
-    // Free the ACL
-    // SAFETY: new_acl was allocated by SetEntriesInAclW and must be freed with
-    // LocalFree. We check for null before freeing. LocalFree takes ownership of
-    // the memory and invalidates the pointer - we don't use new_acl after this
-    // point.
-    if !new_acl.is_null() {
-        unsafe {
-            let _ = LocalFree(Some(HLOCAL(new_acl.cast())));
-        }
-    }
-
-    if result.is_err() {
-        tracing::warn!("Failed to set file ACL: {:?}", result);
-        // Don't fail - file is still written, just with default permissions
-    }
-
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -798,6 +658,31 @@ mod tests {
 
     const TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
     const TEST_PASSWORD: &str = "test-password-123";
+
+    #[test]
+    fn customer_range_survives_a_cold_restore() {
+        let directory = TempDir::new().unwrap();
+        let wallet = directory.path().join("owner.dat");
+        let allocation = directory.path().join("owner.dat.subaddresses.json");
+        assert_eq!(customer_subaddresses(&wallet).unwrap(), 0..=10_000);
+        fs::write(
+            &allocation,
+            br#"{"subaddress_min":1000007,"subaddress_max":1000007}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            customer_subaddresses(&wallet).unwrap(),
+            1_000_007..=1_000_007
+        );
+        for invalid in [
+            r#"{"subaddress_min":7,"subaddress_max":6}"#,
+            "{}",
+            r#"{"subaddress_min":0,"subaddress_max":18446744073709551615}"#,
+        ] {
+            fs::write(&allocation, invalid).unwrap();
+            assert!(customer_subaddresses(&wallet).is_err());
+        }
+    }
 
     #[test]
     fn test_encrypt_decrypt() {
@@ -824,6 +709,106 @@ mod tests {
         let loaded = EncryptedWallet::load(&wallet_path).unwrap();
         let decrypted = loaded.decrypt(TEST_PASSWORD).unwrap();
         assert_eq!(&*decrypted, TEST_MNEMONIC);
+    }
+
+    #[test]
+    fn simultaneous_new_wallets_publish_only_one() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("wallet.dat");
+        let wallet = EncryptedWallet::encrypt(TEST_MNEMONIC, TEST_PASSWORD).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                barrier.wait();
+                wallet.save_new(&path)
+            });
+            barrier.wait();
+            let second = wallet.save_new(&path);
+            [first.join().unwrap(), second]
+        });
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            serde_json::to_vec_pretty(&wallet).unwrap()
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_follows_wallet_link_and_preserves_open_reader() {
+        use std::{
+            io::Read,
+            os::unix::fs::{symlink, PermissionsExt},
+        };
+        let dir = TempDir::new().unwrap();
+        let link = dir.path().join("wallet-link");
+        let target = dir.path().join("wallet.dat");
+        symlink("wallet.dat", &link).unwrap();
+        let mut wallet = EncryptedWallet::encrypt(TEST_MNEMONIC, TEST_PASSWORD).unwrap();
+        wallet.save_new(&link).unwrap();
+        let original = fs::read(&target).unwrap();
+        let mut reader = fs::File::open(&link).unwrap();
+        wallet.set_sync_height(42);
+        wallet.save(&link).unwrap();
+        let mut still_open = Vec::new();
+        reader.read_to_end(&mut still_open).unwrap();
+        assert_eq!(still_open, original);
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("wallet.dat"));
+        assert_eq!(EncryptedWallet::load(&target).unwrap().sync_height, 42);
+        assert_eq!(
+            fs::metadata(target).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_write_preserves_wallet() {
+        const CHILD_PATH: &str = "BOTHO_WALLET_TEST_FILE_SIZE_LIMIT";
+        if let Some(path) = std::env::var_os(CHILD_PATH) {
+            let path = Path::new(&path);
+            let mut wallet = EncryptedWallet::load(path).unwrap();
+            wallet.set_sync_height(42);
+            // SAFETY: only this subprocess changes its own signal handler and
+            // file-size limit. The kernel returns EFBIG on the short write.
+            unsafe {
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                let mut limits = libc::rlimit {
+                    rlim_cur: 0,
+                    rlim_max: 0,
+                };
+                assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut limits), 0);
+                limits.rlim_cur = limits.rlim_cur.min(64);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limits), 0);
+            }
+            assert!(wallet.save(path).is_err());
+            return;
+        }
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("wallet.dat");
+        let wallet = EncryptedWallet::encrypt(TEST_MNEMONIC, TEST_PASSWORD).unwrap();
+        wallet.save(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "storage::tests::failed_write_preserves_wallet"])
+            .env(CHILD_PATH, &path)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+        let after = fs::read(path).unwrap();
+        assert_eq!(
+            after.len(),
+            original.len(),
+            "failed save changed the wallet length"
+        );
+        assert_eq!(after, original);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

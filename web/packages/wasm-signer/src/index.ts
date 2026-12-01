@@ -359,8 +359,37 @@ export interface DerivedPqPublicKeys {
   dsaPublicKey: string
 }
 
+/** Offline first-epoch CT1 testnet receipts, matching the native ct1-history command. */
+export interface Ct1WalletHistory {
+  height: number
+  tip: string
+  unspent_picocredits: string
+  receipts: {
+    height: number
+    txid: string
+    output_index: number
+    subaddress: string
+    amount_picocredits: string
+    spent: boolean
+  }[]
+}
+
+export interface Ct1HistoryReader {
+  append(block: Uint8Array): void
+  /** Read after replay reaches the pinned tip. Default and change addresses are always scanned. */
+  history(mnemonic: string, additionalSubaddresses: BigUint64Array): Ct1WalletHistory
+  free(): void
+}
+
 /** The wasm module's exported surface. */
 export interface WasmSigner {
+  /** Present in ct1-history builds. Obtain both checkpoint hashes independently of the archive. */
+  openCt1History?(
+    network: 'testnet',
+    funding: Uint8Array,
+    fundingRoot: string,
+    expectedTip: string,
+  ): Ct1HistoryReader
   /**
    * Build and CLSAG-sign a transaction. Returns the hex-encoded bincode bytes
    * of the signed transaction, ready to submit via `tx_submit`.
@@ -444,6 +473,7 @@ export async function loadSigner(): Promise<WasmSigner> {
   cached = (async () => {
     let mod: {
       default: (init?: unknown) => Promise<unknown>
+      openCt1History?: WasmSigner['openCt1History']
       buildAndSign: (request: unknown) => string
       scanOwnedOutputs: (request: unknown) => unknown
       computeOwnedOutputKeyImages: (request: unknown) => unknown
@@ -481,6 +511,7 @@ export async function loadSigner(): Promise<WasmSigner> {
     // `default` is the wasm init function; awaiting it instantiates the module.
     await mod.default()
     return {
+      ...(mod.openCt1History && { openCt1History: mod.openCt1History }),
       buildAndSign: (request: SignRequest) => mod.buildAndSign(request),
       scanOwnedOutputs: (request: ScanRequest) =>
         mod.scanOwnedOutputs(request) as OwnedOutput[],

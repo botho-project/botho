@@ -61,6 +61,19 @@ macro_rules! read_lock {
     };
 }
 
+/// Return an RPC error when authoritative ledger state is unavailable.
+macro_rules! ledger_read {
+    ($result:expr, $id:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(e) => {
+                error!(error = %e, "Failed to read ledger state");
+                return JsonRpcResponse::error($id, INTERNAL_ERROR, "Failed to read ledger state")
+            }
+        }
+    };
+}
+
 /// Helper macro to acquire a write lock, returning a JSON-RPC error if poisoned
 macro_rules! write_lock {
     ($lock:expr, $id:expr) => {
@@ -997,7 +1010,7 @@ async fn handle_rpc_method(request: &JsonRpcRequest, state: &RpcState) -> JsonRp
         "getSupplyInfo" => handle_supply_info(id, state).await,
         "getBlockByHeight" => handle_get_block(id, &request.params, state).await,
         "getBlockByHash" => handle_get_block_by_hash(id, &request.params, state).await,
-        "getMempoolInfo" => handle_mempool_info(id, state).await,
+        "getMempoolInfo" => handle_mempool_info(id, &request.params, state).await,
         "estimateFee" | "tx_estimateFee" => handle_estimate_fee(id, &request.params, state).await,
         "fee_getRate" => handle_get_fee_rate(id, state).await,
 
@@ -1228,7 +1241,7 @@ fn status_fault_flags(
 
 async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
     // Ledger LMDB map usage (#1535), read live from the environment.
     let storage = ledger.storage_usage();
     let minting = *read_lock!(state.minting_active, id.clone());
@@ -1464,7 +1477,7 @@ async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
 /// meaning.
 async fn handle_node_identity(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
     drop(ledger);
 
     let identity = &state.identity;
@@ -1497,26 +1510,21 @@ async fn handle_node_identity(id: Value, state: &RpcState) -> JsonRpcResponse {
 
 async fn handle_chain_info(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let supply = ledger_read!(ledger.supply_snapshot(), id);
     let mempool = read_lock!(state.mempool, id.clone());
-
-    // Calculate circulating supply: total mined minus fees burned
-    let circulating_supply = chain_state
-        .total_mined
-        .saturating_sub(chain_state.total_fees_burned);
 
     JsonRpcResponse::success(
         id,
         json!({
-            "height": chain_state.height,
-            "tipHash": hex::encode(chain_state.tip_hash),
-            "difficulty": chain_state.difficulty,
+            "height": supply.height,
+            "tipHash": hex::encode(supply.tip_hash),
+            "difficulty": supply.difficulty,
             // Monetary totals are u128 picocredits and always exceed JS's
             // 2^53 safe-integer limit; emit as decimal strings so JSON clients
             // can parse them into BigInt without precision loss (#333).
-            "totalMined": chain_state.total_mined.to_string(),
-            "totalFeesBurned": chain_state.total_fees_burned.to_string(),
-            "circulatingSupply": circulating_supply.to_string(),
+            "totalMined": supply.total_mined.to_string(),
+            "totalFeesBurned": supply.total_fees_burned.to_string(),
+            "circulatingSupply": supply.circulating_supply.to_string(),
             "mempoolSize": mempool.len(),
             "mempoolFees": mempool.total_fees(),
             // Lottery-rules generation (#1286 P4): 2 = V2 independently keyed
@@ -1538,29 +1546,17 @@ async fn handle_chain_info(id: Value, state: &RpcState) -> JsonRpcResponse {
 /// - `circulatingSupply`: Net supply = totalMined - totalFeesBurned
 async fn handle_supply_info(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
-
-    // Calculate circulating supply: total mined minus fees burned
-    let circulating_supply = chain_state
-        .total_mined
-        .saturating_sub(chain_state.total_fees_burned);
-
-    // Redistribution-lottery carryover pool (consensus state): the cumulative
-    // balance awaiting payout, which the per-block lottery draws from (capped at
-    // one block reward per block). Exposed so monetary clients and the
-    // fee->pool->payout accounting tests can observe that payouts are drawn from
-    // the pool and the pool never underflows. Missing/error -> 0.
-    let lottery_pool = ledger.get_lottery_pool().unwrap_or(0);
+    let supply = ledger_read!(ledger.supply_snapshot(), id);
 
     JsonRpcResponse::success(
         id,
         json!({
-            "height": chain_state.height,
+            "height": supply.height,
             // u128 picocredits emitted as decimal strings — see handle_chain_info (#333).
-            "totalMined": chain_state.total_mined.to_string(),
-            "totalFeesBurned": chain_state.total_fees_burned.to_string(),
-            "circulatingSupply": circulating_supply.to_string(),
-            "lotteryPool": lottery_pool.to_string(),
+            "totalMined": supply.total_mined.to_string(),
+            "totalFeesBurned": supply.total_fees_burned.to_string(),
+            "circulatingSupply": supply.circulating_supply.to_string(),
+            "lotteryPool": supply.lottery_pool.to_string(),
         }),
     )
 }
@@ -1673,21 +1669,25 @@ async fn handle_get_block_by_hash(id: Value, params: &Value, state: &RpcState) -
     }
 }
 
-async fn handle_mempool_info(id: Value, state: &RpcState) -> JsonRpcResponse {
+async fn handle_mempool_info(id: Value, params: &Value, state: &RpcState) -> JsonRpcResponse {
     let mempool = read_lock!(state.mempool, id.clone());
 
     // Get transaction hashes from mempool
     let txs = mempool.get_transactions(100);
     let tx_hashes: Vec<String> = txs.iter().map(|tx| hex::encode(tx.hash())).collect();
 
-    JsonRpcResponse::success(
-        id,
-        json!({
-            "size": mempool.len(),
-            "totalFees": mempool.total_fees(),
-            "txHashes": tx_hashes,
-        }),
-    )
+    let mut info = json!({
+        "size": mempool.len(),
+        "totalFees": mempool.total_fees(),
+        "txHashes": tx_hashes,
+    });
+    if params.get("includeSpendImages").and_then(Value::as_bool) == Some(true) {
+        info["pendingKeyImages"] = json!(mempool
+            .pending_key_images()
+            .map(hex::encode)
+            .collect::<Vec<_>>());
+    }
+    JsonRpcResponse::success(id, info)
 }
 
 /// Parse a `cluster_wealth` RPC parameter as `u128` picocredits.
@@ -1916,6 +1916,8 @@ async fn handle_estimate_fee(id: Value, params: &Value, state: &RpcState) -> Jso
 /// - `congestion`: Network congestion level (0.0 to 1.0)
 /// - `adjustmentActive`: Whether dynamic adjustment is active
 /// - `blocksToRecovery`: Estimated blocks until fees return to minimum
+/// - `pricingContext`: Committed height, block hash and effective slot seconds
+///   used by relay pricing. Null before a committed sample is available.
 async fn handle_get_fee_rate(id: Value, state: &RpcState) -> JsonRpcResponse {
     let mempool = read_lock!(state.mempool, id.clone());
 
@@ -1934,6 +1936,11 @@ async fn handle_get_fee_rate(id: Value, state: &RpcState) -> JsonRpcResponse {
             "targetFullness": fee_state.target_fullness,
             "adjustmentActive": fee_state.adjustment_active,
             "blocksToRecovery": dynamic_fee.blocks_to_recovery(),
+            "pricingContext": mempool.fee_rate_context().map(|context| json!({
+                "height": context.height,
+                "blockHash": hex::encode(context.block_hash),
+                "slotSeconds": context.slot_seconds,
+            })),
         }),
     )
 }
@@ -2108,6 +2115,7 @@ async fn handle_get_outputs_capped(
     max_blocks: u64,
 ) -> JsonRpcResponse {
     let (start_height, end_height) = get_outputs_range(params, max_blocks);
+    let include_spends = params.get("includeSpendImages").and_then(Value::as_bool) == Some(true);
 
     let ledger = read_lock!(state.ledger, id.clone());
     let mut blocks = Vec::new();
@@ -2147,7 +2155,11 @@ async fn handle_get_outputs_capped(
             // never creates a ledger output. Keep the requested block envelope
             // without advertising a nonexistent coinbase to wallet ring pools.
             if height == 0 {
-                blocks.push(json!({"height": height, "outputs": []}));
+                let mut genesis = json!({"height": height, "outputs": []});
+                if include_spends {
+                    genesis["spentKeyImages"] = json!([]);
+                }
+                blocks.push(genesis);
                 continue;
             }
             let mut outputs = Vec::new();
@@ -2264,10 +2276,17 @@ async fn handle_get_outputs_capped(
                 }
             }
 
-            blocks.push(json!({
-                "height": height,
-                "outputs": outputs,
-            }));
+            let mut page = json!({"height": height, "outputs": outputs});
+            if include_spends {
+                let images: Vec<_> = block
+                    .transactions
+                    .iter()
+                    .flat_map(|tx| tx.key_images())
+                    .map(hex::encode)
+                    .collect();
+                page["spentKeyImages"] = json!(images);
+            }
+            blocks.push(page);
         }
     }
 
@@ -2555,7 +2574,7 @@ async fn handle_get_transaction(id: Value, params: &Value, state: &RpcState) -> 
     };
 
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
 
     // First check mempool
     let mempool = read_lock!(state.mempool, id.clone());
@@ -2666,7 +2685,7 @@ async fn handle_get_transaction_status(
     };
 
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
 
     // Check mempool first
     let mempool = read_lock!(state.mempool, id.clone());
@@ -2792,7 +2811,7 @@ async fn handle_validate_address(id: Value, params: &Value, _state: &RpcState) -
 async fn handle_minting_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     let active = *read_lock!(state.minting_active, id.clone());
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
     drop(ledger);
 
     // Live hashrate / total-hashes and the stuck-miner verdict come from the
@@ -3812,7 +3831,7 @@ async fn handle_entropy_estimate_fee(
     state: &RpcState,
 ) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
     let mempool = read_lock!(state.mempool, id.clone());
 
     // Parse parameters
@@ -3888,7 +3907,7 @@ async fn handle_entropy_estimate_fee(
 /// - `minimalDecayRate`: Decay rate without proof (transition period)
 async fn handle_entropy_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
-    let chain_state = ledger.get_chain_state().unwrap_or_default();
+    let chain_state = ledger_read!(ledger.get_chain_state(), id);
 
     let entropy_proof_required = is_entropy_proof_required(chain_state.height);
     let entropy_proof_mandatory = is_entropy_proof_mandatory(chain_state.height);
@@ -4837,6 +4856,42 @@ mod tests {
         )
     }
 
+    #[tokio::test]
+    async fn ledger_read_errors_reach_public_rpc_callers() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = RpcState::new(
+            crate::ledger::Ledger::open_single_reader(dir.path()).unwrap(),
+            crate::mempool::Mempool::new(),
+            Network::Testnet,
+            None,
+            None,
+            vec![],
+            Arc::new(WsBroadcaster::new(16)),
+        );
+        let ledger = state.ledger.read().unwrap();
+        let reader = ledger.read_txn_for_test().unwrap();
+        for method in [
+            "node_getStatus",
+            "node_getIdentity",
+            "getChainInfo",
+            "getSupplyInfo",
+            "minting_getStatus",
+            "entropy_estimateFee",
+            "entropy_getStatus",
+        ] {
+            let request = serde_json::from_value(json!({
+                "jsonrpc": "2.0", "id": 17, "method": method, "params": {}
+            }))
+            .unwrap();
+            let response = handle_rpc_method(&request, &state).await;
+            assert_eq!(response.id, json!(17));
+            assert!(response.result.is_none(), "{method}");
+            assert_eq!(response.error.unwrap().code, INTERNAL_ERROR, "{method}");
+        }
+        drop(reader);
+        assert!(handle_supply_info(json!(18), &state).await.result.is_some());
+    }
+
     /// #2001 review follow-up 3: the draft quote runs the structural rules
     /// before pricing. A well-formed draft is priced; a short ring, an
     /// over-long output list, a dust output and malformed output tags are
@@ -5339,6 +5394,30 @@ mod tests {
         let state = empty_test_state();
         let status = handle_node_status(json!(1), &state).await.result.unwrap();
         assert_eq!(status["operatorRejectedRequests"], 0);
+    }
+
+    #[tokio::test]
+    async fn public_wallet_spend_images_are_opt_in() {
+        let state = empty_test_state();
+        for enabled in [false, true] {
+            let params = json!({"start_height":0,"end_height":0,"includeSpendImages":enabled});
+            let pages = handle_get_outputs(json!(1), &params, &state)
+                .await
+                .result
+                .unwrap();
+            let mempool = handle_mempool_info(json!(2), &params, &state)
+                .await
+                .result
+                .unwrap();
+            assert_eq!(
+                pages[0].get("spentKeyImages"),
+                enabled.then_some(json!([])).as_ref()
+            );
+            assert_eq!(
+                mempool.get("pendingKeyImages"),
+                enabled.then_some(json!([])).as_ref()
+            );
+        }
     }
 
     /// #392: thin wallets cannot learn which of their owned outputs are spent
@@ -6234,7 +6313,7 @@ mod tests {
         // node state rather than a fabricated value.
         let expected = {
             let ledger = state.ledger.read().unwrap();
-            ledger.get_chain_state().unwrap_or_default()
+            ledger.get_chain_state().unwrap()
         };
         assert_eq!(result["chainHeight"], json!(expected.height));
         let tip_hash = result["tipHash"].as_str().unwrap();

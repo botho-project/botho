@@ -1,0 +1,36 @@
+[package]
+name = "bth-ct-opening-reference"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Inactive research codec for ordinary CT1 output openings"
+
+[dependencies]
+bth-account-keys = { workspace = true }
+bth-crypto-keys = { workspace = true }
+bth-crypto-pq = { workspace = true }
+bth-crypto-ring-signature = { workspace = true }
+bth-util-from-random = { workspace = true }
+chacha20poly1305 = { workspace = true }
+hkdf = { workspace = true }
+sha2 = { workspace = true }
+zeroize = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+bth-core = { workspace = true, features = ["bip39"] }
+tiny-bip39 = { workspace = true }
+bth-address-codec = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wasm-bindgen = "0.2"
+getrandom = { workspace = true, features = ["wasm_js"] }
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dev-dependencies]
+bth-bridge-core = { path = "../../../bridge/core" }
+
+[[example]]
+name = "web_vectors"
+crate-type = ["cdylib"]

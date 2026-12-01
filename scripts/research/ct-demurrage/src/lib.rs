@@ -1,10 +1,7 @@
-//! Inactive arithmetic research: integer witness checker and R1CS allocation
-//! census. The companion proof_experiment module exercises actual randomized
-//! proofs. Neither is production proof code, consensus validation, or an
-//! accepted ADR.
-#![cfg(test)]
-
-// Frozen source retained solely for explicitly historical discriminators.
+// Shared exact-integer proof constraints for CT1 archive reading and the
+// research harness. Frozen source retained solely for explicitly historical
+// discriminators.
+#[cfg(test)]
 mod legacy_kernel;
 mod proof_experiment;
 use bulletproofs_og::{
@@ -20,10 +17,15 @@ const M: u64 = u64::MAX;
 // Full-domain widths, checked against arbitrary ranged assignments below.
 const EXCESS_BITS: usize = 147;
 const REMAINDER_BITS: usize = 90;
+#[cfg(test)]
 const INPUT_RANGE_BITS: usize = 64 + 3 * (64 + EXCESS_BITS + 2 * REMAINDER_BITS) + 5 * 64;
+#[cfg(test)]
 const INPUT_PRODUCTS: usize = 5;
+#[cfg(test)]
 const INPUT_EQUATIONS: usize = 9;
+#[cfg(test)]
 const INPUT_MULTIPLIERS: usize = INPUT_RANGE_BITS + INPUT_PRODUCTS;
+#[cfg(test)]
 const INPUT_CONSTRAINTS: usize = 2 * INPUT_RANGE_BITS + 2 + INPUT_EQUATIONS + 3 * INPUT_PRODUCTS;
 fn n(x: u64) -> BigUint {
     x.into()
@@ -40,6 +42,34 @@ fn scalar(x: &BigUint) -> Scalar {
     let mut fixed = [0; 32];
     fixed[..bytes.len()].copy_from_slice(&bytes);
     Option::<Scalar>::from(Scalar::from_canonical_bytes(fixed)).unwrap()
+}
+
+/// Public rate policy for the inactive exact-charge experiments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChargeSchedule {
+    Uniform(u32),
+    Protocol10 { height: u64 },
+}
+
+impl From<u32> for ChargeSchedule {
+    fn from(rate: u32) -> Self {
+        Self::Uniform(rate)
+    }
+}
+
+impl ChargeSchedule {
+    fn rates(self) -> (u32, u32) {
+        match self {
+            Self::Uniform(rate) => (rate, rate),
+            Self::Protocol10 { height } => {
+                let policy = bth_cluster_tax::monetary::mainnet_policy_mirror();
+                (
+                    policy.demurrage_rate_bps(height),
+                    policy.exit_pricing_rate_bps(height),
+                )
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -204,15 +234,16 @@ impl Candidate {
         input: u64,
         output: u64,
         elapsed: u64,
-        rate: u32,
+        schedule: impl Into<ChargeSchedule>,
         year: u64,
         horizon: u64,
     ) -> Self {
+        let (accrual_rate, exit_rate) = schedule.into().rates();
         let mut cs = Self::default();
         cs.amount = cs.wire("value", n(value), 64);
-        let accrued = cs.exact_charge("accrued", input, rate, elapsed, year);
-        let ci = cs.exact_charge("capital.in", input, rate, horizon, year);
-        let co = cs.exact_charge("capital.out", output, rate, horizon, year);
+        let accrued = cs.exact_charge("accrued", input, accrual_rate, elapsed, year);
+        let ci = cs.exact_charge("capital.in", input, exit_rate, horizon, year);
+        let co = cs.exact_charge("capital.out", output, exit_rate, horizon, year);
         // Clamping and capped charge are monotone in the raw factor, so the
         // positive difference is also zero whenever production's raw-factor
         // early return (output >= input) applies.

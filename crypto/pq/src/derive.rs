@@ -137,7 +137,14 @@ pub fn derive_pq_keys(input: &[u8]) -> PqKeyMaterial {
     }
 }
 
-/// Derive separate seeds for KEM and signature keypairs from BIP39 seed
+/// Return the account's ML-KEM seed for a delegated deposit scanner.
+/// This subkey can recognize hybrid payments. Spend and signing keys stay with
+/// the wallet.
+pub fn derive_scan_kem_seed(seed: &[u8; BIP39_SEED_SIZE]) -> zeroize::Zeroizing<[u8; 32]> {
+    zeroize::Zeroizing::new(derive_seeds_from_bip39(seed).kem_seed)
+}
+
+/// Derive separate seeds for KEM and signature keypairs from BIP39 seed.
 fn derive_seeds_from_bip39(seed: &[u8; BIP39_SEED_SIZE]) -> DerivedSeeds {
     let hk = Hkdf::<Sha256>::new(Some(BOTHO_PQ_DOMAIN), seed);
 

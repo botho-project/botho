@@ -205,7 +205,7 @@ curl -fsS -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":2,"m
 ```
 
 Record the matching pair alongside the artifact digest and deployed source
-revision.
+revision. Wallets and scanners with a v2 account address check the same pair.
 
 ## Troubleshooting
 
