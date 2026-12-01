@@ -24,9 +24,6 @@ use crate::secmem::{lock_string, LockedRegion};
 #[cfg(feature = "pq")]
 use bth_account_keys::QuantumSafeAccountKey;
 
-/// Number of words in the mnemonic phrase
-const MNEMONIC_WORDS: usize = 24;
-
 /// Known test mnemonics that must not be used in production
 const TEST_MNEMONIC_PREFIXES: &[&str] = &[
     "abandon abandon abandon", // BIP39 test vector prefix
@@ -77,20 +74,7 @@ impl WalletKeys {
 
     /// Restore a wallet from a mnemonic phrase
     pub fn from_mnemonic(phrase: &str) -> Result<Self> {
-        let mnemonic = Mnemonic::from_phrase(phrase, Language::English)
-            .map_err(|e| anyhow!("Invalid mnemonic phrase: {}", e))?;
-
-        // Validate word count
-        let word_count = phrase.split_whitespace().count();
-        if word_count != MNEMONIC_WORDS {
-            return Err(anyhow!(
-                "Expected {} word mnemonic, got {} words",
-                MNEMONIC_WORDS,
-                word_count
-            ));
-        }
-
-        Self::from_mnemonic_internal(mnemonic)
+        Self::from_mnemonic_internal(parse_recovery_mnemonic(phrase)?)
     }
 
     /// Internal constructor from validated mnemonic
@@ -272,19 +256,16 @@ impl WalletKeys {
 
 /// Validate a mnemonic phrase without creating keys
 pub fn validate_mnemonic(phrase: &str) -> Result<()> {
+    parse_recovery_mnemonic(phrase).map(|_| ())
+}
+
+fn parse_recovery_mnemonic(phrase: &str) -> Result<Mnemonic> {
     let word_count = phrase.split_whitespace().count();
-    if word_count != MNEMONIC_WORDS {
-        return Err(anyhow!(
-            "Expected {} words, got {}",
-            MNEMONIC_WORDS,
-            word_count
-        ));
+    if !matches!(word_count, 12 | 24) {
+        return Err(anyhow!("Expected 12 or 24 words, got {}", word_count));
     }
-
     Mnemonic::from_phrase(phrase, Language::English)
-        .map_err(|e| anyhow!("Invalid mnemonic: {}", e))?;
-
-    Ok(())
+        .map_err(|e| anyhow!("Invalid mnemonic phrase: {}", e))
 }
 
 /// Check if a word is a valid BIP39 word
@@ -359,6 +340,21 @@ mod tests {
     }
 
     #[test]
+    fn restore_browser_phrase_checks_length_and_checksum() {
+        let short = Mnemonic::from_entropy(&[0; 16], Language::English).unwrap();
+        assert!(validate_mnemonic(short.phrase()).is_ok());
+        let restored = WalletKeys::from_mnemonic(short.phrase()).unwrap();
+        assert_eq!(restored.mnemonic_phrase(), short.phrase());
+
+        let bad_checksum = vec!["abandon"; 12].join(" ");
+        let unsupported = Mnemonic::from_entropy(&[0; 20], Language::English).unwrap();
+        for phrase in [&bad_checksum[..], unsupported.phrase()] {
+            assert!(validate_mnemonic(phrase).is_err());
+            assert!(WalletKeys::from_mnemonic(phrase).is_err());
+        }
+    }
+
+    #[test]
     fn test_is_valid_word() {
         // Our simplified check just validates it's lowercase ascii
         assert!(is_valid_word("abandon"));
@@ -396,10 +392,16 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_not_test_mnemonic_in_debug() {
-        // In debug builds, validate_not_test_mnemonic always succeeds
+    fn known_test_phrase_validation_matches_the_build_profile() {
         let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
-        assert!(keys.validate_not_test_mnemonic().is_ok());
+        assert_eq!(
+            keys.validate_not_test_mnemonic().is_ok(),
+            cfg!(debug_assertions)
+        );
+        assert!(WalletKeys::generate()
+            .unwrap()
+            .validate_not_test_mnemonic()
+            .is_ok());
     }
 
     #[test]

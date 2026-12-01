@@ -3,6 +3,7 @@
 //! An aggregate which represents an amount of some token in the Botho
 //! blockchain.
 
+pub use decimal::parse_bth_amount;
 pub use error::AmountError;
 
 use crate::TokenId;
@@ -11,6 +12,7 @@ use bth_crypto_digestible::Digestible;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
+mod decimal;
 mod error;
 
 /// An amount of some token, in the "base" (u64) denomination.

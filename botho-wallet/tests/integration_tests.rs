@@ -516,21 +516,21 @@ mod amount_formatting {
 
     #[test]
     fn test_format_whole_amounts() {
-        assert_eq!(format_amount(PICOCREDITS_PER_CAD), "1.000000 CAD");
-        assert_eq!(format_amount(10 * PICOCREDITS_PER_CAD), "10.000000 CAD");
-        assert_eq!(format_amount(100 * PICOCREDITS_PER_CAD), "100.000000 CAD");
+        assert_eq!(format_amount(PICOCREDITS_PER_CAD), "1.000000 BTH");
+        assert_eq!(format_amount(10 * PICOCREDITS_PER_CAD), "10.000000 BTH");
+        assert_eq!(format_amount(100 * PICOCREDITS_PER_CAD), "100.000000 BTH");
     }
 
     #[test]
     fn test_format_fractional_amounts() {
-        assert_eq!(format_amount(500_000_000_000), "0.500000 CAD");
-        assert_eq!(format_amount(123_456_789_012), "0.123457 CAD"); // Rounds
-        assert_eq!(format_amount(1_000_000), "0.000001 CAD");
+        assert_eq!(format_amount(500_000_000_000), "0.500000 BTH");
+        assert_eq!(format_amount(123_456_789_012), "0.123456789012 BTH");
+        assert_eq!(format_amount(1_000_000), "0.000001 BTH");
     }
 
     #[test]
     fn test_format_zero() {
-        assert_eq!(format_amount(0), "0.000000 CAD");
+        assert_eq!(format_amount(0), "0.000000 BTH");
     }
 
     #[test]
@@ -576,19 +576,15 @@ mod amount_formatting {
             PICOCREDITS_PER_CAD,
             500_000_000_000,
             1_234_567_890_000,
+            9_007_199_254_740_993,
+            u64::MAX,
             1_000_000,
         ];
 
         for original in amounts {
             let formatted = format_amount(original);
             let parsed = parse_amount(&formatted).unwrap();
-            // May lose some precision due to float conversion
-            let diff = if original > parsed {
-                original - parsed
-            } else {
-                parsed - original
-            };
-            assert!(diff < 1_000_000, "Roundtrip failed for {}", original);
+            assert_eq!(parsed, original);
         }
     }
 }
@@ -653,9 +649,13 @@ mod mnemonic_validation {
         // Too few words
         assert!(validate_mnemonic("abandon abandon abandon").is_err());
 
-        // 12 words (valid BIP39 but we require 24)
+        assert!(validate_mnemonic(&["abandon"; 11].join(" ")).is_err());
+    }
+
+    #[test]
+    fn test_twelve_word_recovery() {
         let twelve_words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-        assert!(validate_mnemonic(twelve_words).is_err());
+        assert!(WalletKeys::from_mnemonic(twelve_words).is_ok());
     }
 
     #[test]

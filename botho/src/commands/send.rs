@@ -1,9 +1,10 @@
 // Copyright (c) 2024 Botho Foundation
 
+use super::format_bth;
 use anyhow::{Context, Result};
 use bth_account_keys::PublicAddress;
 use bth_cluster_tax::{FeeConfig, TransactionType};
-use std::{fs, path::Path};
+use std::{collections::HashSet, path::Path};
 
 use bth_transaction_types::ClusterTagVector;
 
@@ -15,8 +16,8 @@ use crate::{
     wallet::Wallet,
 };
 
-/// Pending transactions file name
-const PENDING_TXS_FILE: &str = "pending_txs.bin";
+use super::pending;
+pub use pending::{clear_pending_txs, load_pending_txs};
 
 /// Send BTH to an address
 ///
@@ -68,13 +69,20 @@ pub fn run(
     println!();
     println!("Creating private transaction with CLSAG ring signatures...");
 
+    let pending_path = config_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(pending::FILE_NAME);
+
+    let reserved = pending::reserved_inputs(&load_pending_txs(&pending_path)?);
     let PreparedSend {
         tx,
         fee,
         change,
         fee_config,
-    } = prepare(&ledger, &wallet, &recipient, amount, memo)?;
+    } = prepare(&ledger, &wallet, &recipient, amount, memo, &reserved)?;
 
+    pending::save_pending_tx(&pending_path, &tx)?;
     let tx_hash = tx.hash();
     let num_inputs = tx.inputs.len();
     let tx_type_str = "Private";
@@ -84,7 +92,7 @@ pub fn run(
     println!("=== {} Transaction Created ===", tx_type_str);
     println!("From: your wallet");
     println!("To: {}", address_str);
-    println!("Amount: {:.12} BTH", amount as f64 / 1_000_000_000_000.0);
+    println!("Amount: {}", format_bth(amount));
     println!();
     println!("Fee breakdown:");
     println!("  Type: {} (ring signatures)", tx_type_str);
@@ -100,24 +108,16 @@ pub fn run(
             fee_config.fee_per_memo
         );
     }
-    println!("  Total fee: {:.12} BTH", fee as f64 / 1_000_000_000_000.0);
+    println!("  Total fee: {}", format_bth(fee));
     println!();
     if change > 0 {
-        println!("Change: {:.12} BTH", change as f64 / 1_000_000_000_000.0);
+        println!("Change: {}", format_bth(change));
     }
     println!("Privacy: Ring signatures hide which UTXO was spent");
     println!();
-    println!("Transaction hash: {}", hex::encode(&tx_hash[0..16]));
+    println!("Transaction hash: {}", hex::encode(tx_hash));
     println!("Inputs: {}", num_inputs);
     println!("Outputs: {}", tx.outputs.len());
-
-    // Save transaction to pending file
-    let pending_path = config_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(PENDING_TXS_FILE);
-
-    save_pending_tx(&pending_path, &tx)?;
 
     println!();
     println!("Transaction saved to pending queue.");
@@ -151,6 +151,7 @@ pub(crate) fn prepare(
     recipient: &PublicAddress,
     amount: u64,
     memo: Option<&str>,
+    reserved: &HashSet<[u8; 32]>,
 ) -> Result<PreparedSend> {
     // Get chain state
     let state = ledger
@@ -162,6 +163,7 @@ pub(crate) fn prepare(
         .unspent_wallet_outputs(wallet)
         .map_err(|e| anyhow::anyhow!("Failed to scan wallet UTXOs: {}", e))?
         .into_iter()
+        .filter(|owned| !reserved.contains(&owned.key_image))
         .map(|owned| owned.utxo)
         .collect();
 
@@ -224,7 +226,7 @@ pub(crate) fn prepare(
     // drops a rejected pending tx with only a warning. The faucet and
     // `botho-wallet` seed the same way.
     let mut fee = fee.saturating_add(demurrage).max(MIN_TX_FEE);
-    let total_balance: u64 = utxos.iter().map(|u| u.output.amount).sum();
+    let total_balance: u128 = utxos.iter().map(|u| u128::from(u.output.amount)).sum();
 
     // The typical-size estimate assumes a small transaction; a send that
     // gathers many inputs (e.g. a wallet holding several lottery payouts) is
@@ -295,21 +297,23 @@ fn sign(
     ledger: &Ledger,
     wallet: &Wallet,
     utxos: &[Utxo],
-    total_balance: u64,
+    total_balance: u128,
     recipient: &PublicAddress,
     amount: u64,
     fee: u64,
     memo: Option<&str>,
     height: u64,
 ) -> Result<(Transaction, u64)> {
-    let required = amount + fee;
+    let required = amount
+        .checked_add(fee)
+        .context("Amount plus fee exceeds the picocredit range")?;
 
-    if total_balance < required {
+    if total_balance < u128::from(required) {
         return Err(anyhow::anyhow!(
-            "Insufficient balance: have {:.12} BTH, need {:.12} BTH (including {:.12} fee)",
-            total_balance as f64 / 1_000_000_000_000.0,
-            required as f64 / 1_000_000_000_000.0,
-            fee as f64 / 1_000_000_000_000.0
+            "Insufficient balance: have {}, need {} (including {} fee)",
+            format_bth(total_balance),
+            format_bth(required),
+            format_bth(fee)
         ));
     }
 
@@ -322,7 +326,9 @@ fn sign(
             break;
         }
         selected_utxos.push(utxo.clone());
-        selected_amount += utxo.output.amount;
+        selected_amount = selected_amount
+            .checked_add(utxo.output.amount)
+            .context("Selected inputs exceed the transfer amount range")?;
     }
 
     // Build outputs.
@@ -367,85 +373,17 @@ fn sign(
     Ok((tx, change))
 }
 
-/// Save a transaction to the pending transactions file
-fn save_pending_tx(path: &Path, tx: &Transaction) -> Result<()> {
-    // Load existing pending transactions
-    let mut pending: Vec<Transaction> = load_pending_txs(path).unwrap_or_default();
-
-    // Check if already exists
-    let tx_hash = tx.hash();
-    if pending.iter().any(|t| t.hash() == tx_hash) {
-        return Err(anyhow::anyhow!("Transaction already in pending queue"));
-    }
-
-    // Add new transaction
-    pending.push(tx.clone());
-
-    // Save back
-    let bytes = bincode::serialize(&pending).context("Failed to serialize pending transactions")?;
-    fs::write(path, bytes).context("Failed to save pending transactions")?;
-
-    Ok(())
-}
-
-/// Load pending transactions from file
-pub fn load_pending_txs(path: &Path) -> Result<Vec<Transaction>> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-
-    let bytes = fs::read(path).context("Failed to read pending transactions")?;
-
-    let pending: Vec<Transaction> =
-        bincode::deserialize(&bytes).context("Failed to deserialize pending transactions")?;
-
-    Ok(pending)
-}
-
-/// Clear pending transactions file
-pub fn clear_pending_txs(path: &Path) -> Result<()> {
-    if path.exists() {
-        fs::remove_file(path).context("Failed to remove pending transactions file")?;
-    }
-    Ok(())
-}
-
 /// Parse an amount string (in credits) to picocredits
 fn parse_amount(s: &str) -> Result<u64> {
-    let amount: f64 = s
-        .parse()
-        .context("Invalid amount. Please enter a number.")?;
-
-    if amount <= 0.0 {
-        return Err(anyhow::anyhow!("Amount must be positive"));
-    }
-
-    // Maximum safe amount that can be converted without overflow
-    // u64::MAX / 1_000_000_000_000 ≈ 18,446 credits
-    const MAX_CREDITS: f64 = 18_000.0; // Conservative limit
-
-    if amount > MAX_CREDITS {
-        return Err(anyhow::anyhow!(
-            "Amount too large. Maximum is {} credits",
-            MAX_CREDITS
-        ));
-    }
-
-    // Convert credits to picocredits with explicit rounding
-    let picocredits_f64 = (amount * 1_000_000_000_000.0).round();
-
-    // Verify the conversion is valid
-    if picocredits_f64 < 0.0 || picocredits_f64 > u64::MAX as f64 {
-        return Err(anyhow::anyhow!("Amount conversion overflow"));
-    }
-
-    let picocredits = picocredits_f64 as u64;
-
-    if picocredits == 0 {
-        return Err(anyhow::anyhow!("Amount too small"));
-    }
-
-    Ok(picocredits)
+    let amount = bth_transaction_types::parse_bth_amount(s).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(amount > 0, "Amount must be positive");
+    // The node CLI's existing per-payment limit is denominated in BTH.
+    let limit = 18_000 * bth_transaction_types::constants::BTH_TO_PICOCREDITS;
+    anyhow::ensure!(
+        amount <= limit,
+        "Amount too large. Maximum is 18000 credits"
+    );
+    Ok(amount)
 }
 
 // NOTE (issue #903 / ADR 0006): the quantum-private send path (run_quantum,

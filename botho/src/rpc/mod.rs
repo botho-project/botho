@@ -997,7 +997,7 @@ async fn handle_rpc_method(request: &JsonRpcRequest, state: &RpcState) -> JsonRp
         "getSupplyInfo" => handle_supply_info(id, state).await,
         "getBlockByHeight" => handle_get_block(id, &request.params, state).await,
         "getBlockByHash" => handle_get_block_by_hash(id, &request.params, state).await,
-        "getMempoolInfo" => handle_mempool_info(id, state).await,
+        "getMempoolInfo" => handle_mempool_info(id, &request.params, state).await,
         "estimateFee" | "tx_estimateFee" => handle_estimate_fee(id, &request.params, state).await,
         "fee_getRate" => handle_get_fee_rate(id, state).await,
 
@@ -1673,21 +1673,25 @@ async fn handle_get_block_by_hash(id: Value, params: &Value, state: &RpcState) -
     }
 }
 
-async fn handle_mempool_info(id: Value, state: &RpcState) -> JsonRpcResponse {
+async fn handle_mempool_info(id: Value, params: &Value, state: &RpcState) -> JsonRpcResponse {
     let mempool = read_lock!(state.mempool, id.clone());
 
     // Get transaction hashes from mempool
     let txs = mempool.get_transactions(100);
     let tx_hashes: Vec<String> = txs.iter().map(|tx| hex::encode(tx.hash())).collect();
 
-    JsonRpcResponse::success(
-        id,
-        json!({
-            "size": mempool.len(),
-            "totalFees": mempool.total_fees(),
-            "txHashes": tx_hashes,
-        }),
-    )
+    let mut info = json!({
+        "size": mempool.len(),
+        "totalFees": mempool.total_fees(),
+        "txHashes": tx_hashes,
+    });
+    if params.get("includeSpendImages").and_then(Value::as_bool) == Some(true) {
+        info["pendingKeyImages"] = json!(mempool
+            .pending_key_images()
+            .map(hex::encode)
+            .collect::<Vec<_>>());
+    }
+    JsonRpcResponse::success(id, info)
 }
 
 /// Parse a `cluster_wealth` RPC parameter as `u128` picocredits.
@@ -2116,6 +2120,7 @@ async fn handle_get_outputs_capped(
     max_blocks: u64,
 ) -> JsonRpcResponse {
     let (start_height, end_height) = get_outputs_range(params, max_blocks);
+    let include_spends = params.get("includeSpendImages").and_then(Value::as_bool) == Some(true);
 
     let ledger = read_lock!(state.ledger, id.clone());
     let mut blocks = Vec::new();
@@ -2155,7 +2160,11 @@ async fn handle_get_outputs_capped(
             // never creates a ledger output. Keep the requested block envelope
             // without advertising a nonexistent coinbase to wallet ring pools.
             if height == 0 {
-                blocks.push(json!({"height": height, "outputs": []}));
+                let mut genesis = json!({"height": height, "outputs": []});
+                if include_spends {
+                    genesis["spentKeyImages"] = json!([]);
+                }
+                blocks.push(genesis);
                 continue;
             }
             let mut outputs = Vec::new();
@@ -2272,10 +2281,17 @@ async fn handle_get_outputs_capped(
                 }
             }
 
-            blocks.push(json!({
-                "height": height,
-                "outputs": outputs,
-            }));
+            let mut page = json!({"height": height, "outputs": outputs});
+            if include_spends {
+                let images: Vec<_> = block
+                    .transactions
+                    .iter()
+                    .flat_map(|tx| tx.key_images())
+                    .map(hex::encode)
+                    .collect();
+                page["spentKeyImages"] = json!(images);
+            }
+            blocks.push(page);
         }
     }
 
@@ -5347,6 +5363,30 @@ mod tests {
         let state = empty_test_state();
         let status = handle_node_status(json!(1), &state).await.result.unwrap();
         assert_eq!(status["operatorRejectedRequests"], 0);
+    }
+
+    #[tokio::test]
+    async fn public_wallet_spend_images_are_opt_in() {
+        let state = empty_test_state();
+        for enabled in [false, true] {
+            let params = json!({"start_height":0,"end_height":0,"includeSpendImages":enabled});
+            let pages = handle_get_outputs(json!(1), &params, &state)
+                .await
+                .result
+                .unwrap();
+            let mempool = handle_mempool_info(json!(2), &params, &state)
+                .await
+                .result
+                .unwrap();
+            assert_eq!(
+                pages[0].get("spentKeyImages"),
+                enabled.then_some(json!([])).as_ref()
+            );
+            assert_eq!(
+                mempool.get("pendingKeyImages"),
+                enabled.then_some(json!([])).as_ref()
+            );
+        }
     }
 
     /// #392: thin wallets cannot learn which of their owned outputs are spent

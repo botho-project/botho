@@ -44,11 +44,15 @@ enum Commands {
         /// Recover from existing mnemonic
         #[arg(long)]
         recover: bool,
+
+        /// Create or recover a testnet wallet (default: mainnet)
+        #[arg(long)]
+        testnet: bool,
     },
 
     /// Show wallet receive address
     Address {
-        /// Show quantum-safe (post-quantum) address
+        /// Also display the raw quantum-safe public keys
         #[arg(long)]
         pq: bool,
     },
@@ -65,8 +69,8 @@ enum Commands {
         /// Recipient address
         address: String,
 
-        /// Amount to send in CAD
-        amount: f64,
+        /// Amount to send in BTH
+        amount: String,
 
         /// Skip confirmation prompt
         #[arg(long)]
@@ -76,6 +80,12 @@ enum Commands {
         /// secure)
         #[arg(long)]
         quantum_private: bool,
+    },
+
+    /// Look up a submitted transaction on the wallet's network
+    Status {
+        /// Full 64-character transaction hash printed by send
+        tx_hash: String,
     },
 
     /// Sync wallet with the network
@@ -129,7 +139,14 @@ async fn main() -> Result<()> {
     });
 
     match cli.command {
-        Commands::Init { recover } => commands::init::run(&wallet_path, recover).await,
+        Commands::Init { recover, testnet } => {
+            let network = if testnet {
+                bth_address_codec::Network::Testnet
+            } else {
+                bth_address_codec::Network::Mainnet
+            };
+            commands::init::run_on_network(&wallet_path, recover, network).await
+        }
         Commands::Address { pq } => commands::address::run(&wallet_path, pq).await,
         Commands::Balance { detailed } => commands::balance::run(&wallet_path, detailed).await,
         Commands::Send {
@@ -138,6 +155,7 @@ async fn main() -> Result<()> {
             yes,
             quantum_private,
         } => commands::send::run(&wallet_path, &address, amount, yes, quantum_private).await,
+        Commands::Status { tx_hash } => commands::status::run(&wallet_path, &tx_hash).await,
         Commands::Sync { full } => commands::sync::run(&wallet_path, full).await,
         Commands::History { limit } => commands::history::run(&wallet_path, limit).await,
         Commands::Export { output } => commands::export::run(&wallet_path, output).await,

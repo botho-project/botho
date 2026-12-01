@@ -242,6 +242,12 @@ pub struct EncryptedWallet {
 }
 
 impl EncryptedWallet {
+    /// Network selected when this wallet was created or recovered.
+    pub fn address_network(&self) -> Result<bth_address_codec::Network> {
+        bth_address_codec::Network::from_chain_id(&self.network)
+            .ok_or_else(|| anyhow!("Unrecognized wallet network: {}", self.network))
+    }
+
     /// Create a new encrypted wallet from a mnemonic phrase
     pub fn encrypt(mnemonic: &str, password: &str) -> Result<Self> {
         // Generate random salt for Argon2
@@ -271,7 +277,7 @@ impl EncryptedWallet {
             discovery_state: None,
             pending_change_tags: None,
             sync_height: 0,
-            network: "botho-mainnet".to_string(),
+            network: bth_address_codec::Network::Mainnet.chain_id().to_owned(),
         })
     }
 

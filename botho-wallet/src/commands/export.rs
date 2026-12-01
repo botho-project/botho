@@ -18,10 +18,11 @@ pub async fn run(wallet_path: &Path, output: Option<String>) -> Result<()> {
     }
 
     // Load and decrypt wallet with rate limiting protection
-    let (_wallet, mnemonic, _password) = decrypt_wallet_with_rate_limiting(wallet_path)?;
+    let (wallet, mnemonic, _password) = decrypt_wallet_with_rate_limiting(wallet_path)?;
 
     let keys = WalletKeys::from_mnemonic(&mnemonic)?;
     let words = keys.mnemonic_words();
+    let (label, address) = super::address::display_address(&wallet, &keys)?;
 
     // Determine output mode
     if let Some(output_path) = output {
@@ -37,7 +38,7 @@ pub async fn run(wallet_path: &Path, output: Option<String>) -> Result<()> {
         let backup = format!(
             "# Botho Wallet Backup\n\
              # Created: {}\n\
-             # Address: {}\n\
+             # {label}: {address}\n\
              #\n\
              # KEEP THIS FILE SAFE AND SECRET!\n\
              # Anyone with this phrase can access your funds.\n\
@@ -45,7 +46,6 @@ pub async fn run(wallet_path: &Path, output: Option<String>) -> Result<()> {
              \n\
              {}\n",
             bth_util_utc::UtcTimestamp::now().export_label(),
-            keys.address_string(),
             mnemonic.as_str()
         );
 
@@ -84,7 +84,7 @@ pub async fn run(wallet_path: &Path, output: Option<String>) -> Result<()> {
         }
 
         println!();
-        println!("Your recovery phrase (24 words):");
+        println!("Your recovery phrase ({} words):", words.len());
         println!();
 
         // Display in 4 columns
@@ -96,7 +96,7 @@ pub async fn run(wallet_path: &Path, output: Option<String>) -> Result<()> {
         }
         println!();
         println!();
-        println!("Address: {}", keys.address_string());
+        println!("{label}: {address}");
     }
 
     Ok(())

@@ -567,18 +567,26 @@ impl FeeEstimator {
 
 /// Format a fee estimate for display.
 pub fn format_fee_estimate(estimate: &FeeEstimate, picocredits_per_cad: u64) -> String {
-    let fee_cad = estimate.total_fee as f64 / picocredits_per_cad as f64;
+    let display = |value: u64| {
+        let scaled = u128::from(value) * u128::from(crate::transaction::PICOCREDITS_PER_BTH);
+        match scaled.checked_div(u128::from(picocredits_per_cad)) {
+            Some(amount) => crate::transaction::format_balance(amount),
+            None => format!("{value} picocredits"),
+        }
+    };
     let cluster_multiplier = estimate.cluster_factor as f64 / 1000.0;
 
     let mut lines = vec![
-        format!("Estimated Fee: {:.6} CAD", fee_cad),
+        format!("Estimated Fee: {}", display(estimate.total_fee)),
         format!("  Transaction size: {} bytes", estimate.tx_size),
         format!("  Cluster factor: {:.2}x", cluster_multiplier),
     ];
 
     if estimate.output_penalty > 0 {
-        let penalty_cad = estimate.output_penalty as f64 / picocredits_per_cad as f64;
-        lines.push(format!("  Output penalty: {:.6} CAD", penalty_cad));
+        lines.push(format!(
+            "  Output penalty: {}",
+            display(estimate.output_penalty)
+        ));
     }
 
     lines.push(format!("  {}", estimate.explanation));
@@ -608,8 +616,8 @@ pub struct DraftFeeQuote {
     pub resign_fee: u64,
 }
 
-/// Most sign-quote passes a send makes before giving up: each pass draws a
-/// fresh ring, so the floor moves; the `botho send` and faucet loops use 8.
+/// Maximum pricing passes per send. The floor can change with the chain or
+/// when covering the fee requires another input.
 pub const MAX_FEE_PASSES: usize = 8;
 
 /// One pricing pass: `None` when a draft signed at `fee` settles against
@@ -775,7 +783,7 @@ mod tests {
         };
 
         let formatted = format_fee_estimate(&estimate, 1_000_000_000_000);
-        assert!(formatted.contains("Estimated Fee"));
+        assert!(formatted.contains("Estimated Fee: 0.000000009 BTH"));
         assert!(formatted.contains("6000 bytes"));
         assert!(formatted.contains("1.50x"));
     }

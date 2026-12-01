@@ -7,6 +7,25 @@ use crate::{keys::WalletKeys, storage::EncryptedWallet};
 
 use super::{decrypt_wallet_with_rate_limiting, print_error};
 
+/// Label and value for the CLI and plaintext backup.
+pub(super) fn display_address(
+    wallet: &EncryptedWallet,
+    keys: &WalletKeys,
+) -> Result<(&'static str, String)> {
+    #[cfg(feature = "pq")]
+    {
+        Ok((
+            "Address",
+            keys.public_address_string(wallet.address_network()?)?,
+        ))
+    }
+    #[cfg(not(feature = "pq"))]
+    {
+        let _ = wallet;
+        Ok(("Classical key fingerprint", keys.address_string()))
+    }
+}
+
 /// Run the address command
 pub async fn run(wallet_path: &Path, show_pq: bool) -> Result<()> {
     // Check wallet exists
@@ -16,15 +35,15 @@ pub async fn run(wallet_path: &Path, show_pq: bool) -> Result<()> {
     }
 
     // Load and decrypt wallet with rate limiting protection
-    let (_wallet, mnemonic, _password) = decrypt_wallet_with_rate_limiting(wallet_path)?;
+    let (wallet, mnemonic, _password) = decrypt_wallet_with_rate_limiting(wallet_path)?;
 
     let keys = WalletKeys::from_mnemonic(&mnemonic)?;
 
-    // Display classical address
+    let (label, address) = display_address(&wallet, &keys)?;
     println!();
-    println!("Your receiving address (classical):");
+    println!("{label}:");
     println!();
-    println!("  {}", keys.address_string());
+    println!("  {address}");
     println!();
     println!("Classical public keys:");
     println!("  View:  {}", hex::encode(keys.view_public_key_bytes()));
@@ -34,7 +53,7 @@ pub async fn run(wallet_path: &Path, show_pq: bool) -> Result<()> {
     #[cfg(feature = "pq")]
     if show_pq {
         println!();
-        println!("Quantum-safe address (ML-KEM-768 + ML-DSA-65):");
+        println!("Quantum-safe public keys (ML-KEM-768 + ML-DSA-65):");
         println!();
         let pq_addr = keys.pq_public_address();
         println!(
@@ -47,10 +66,6 @@ pub async fn run(wallet_path: &Path, show_pq: bool) -> Result<()> {
             pq_addr.dsa_public_key().len()
         );
         println!("    {}", hex::encode(pq_addr.dsa_public_key()));
-        println!();
-        println!("  Note: post-quantum public keys are now part of the unified");
-        println!("  address (format v2). The compact base58 v2 address string is");
-        println!("  introduced in a later rollout step.");
     }
 
     #[cfg(not(feature = "pq"))]

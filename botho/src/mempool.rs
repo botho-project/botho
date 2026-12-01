@@ -1615,6 +1615,11 @@ impl Mempool {
         self.spent_key_images.contains_key(key_image)
     }
 
+    /// All images subject to the same pending-spend check as the per-image RPC.
+    pub fn pending_key_images(&self) -> impl Iterator<Item = &[u8; 32]> {
+        self.spent_key_images.keys()
+    }
+
     /// Get a transaction by hash
     pub fn get(&self, tx_hash: &[u8; 32]) -> Option<&Transaction> {
         self.txs.get(tx_hash).map(|p| &p.tx)

@@ -9,7 +9,7 @@ use crate::{
     keys::WalletKeys,
     rpc_pool::RpcPool,
     storage::EncryptedWallet,
-    transaction::{apply_pending_change_tags, format_amount, sync_wallet},
+    transaction::{apply_pending_change_tags, format_balance, wallet_balance_snapshot},
 };
 
 use super::{decrypt_wallet_with_rate_limiting, print_error, print_success};
@@ -35,41 +35,17 @@ pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
         .get_discovery_state(&password)?
         .unwrap_or_else(NodeDiscovery::new);
 
-    let mut rpc = RpcPool::new(discovery);
+    let mut rpc = RpcPool::for_network(discovery, wallet.address_network()?);
     rpc.connect().await?;
 
     println!("Connected to {} nodes", rpc.connected_count());
 
-    // Determine starting height
-    let from_height = if full {
+    if full {
         println!("Performing full rescan from genesis...");
-        0
     } else {
-        let h = wallet.sync_height;
-        if h > 0 {
-            println!("Resuming sync from block {}...", h);
-        } else {
-            println!("Performing initial sync...");
-        }
-        h
-    };
-
-    // Get current chain height
-    let chain_info = rpc.get_chain_info().await?;
-    let current_height = chain_info.height;
-
-    if from_height >= current_height {
-        println!();
-        print_success("Wallet is already synced!");
-        println!("Current height: {}", current_height);
-        return Ok(());
+        println!("Checking wallet outputs and their spend status...");
     }
-
-    let blocks_to_scan = current_height - from_height;
-    println!("Scanning {} blocks...", blocks_to_scan);
-
-    // Sync wallet
-    let (mut utxos, height) = sync_wallet(&mut rpc, &keys, from_height).await?;
+    let (mut utxos, height) = wallet_balance_snapshot(&mut rpc, &keys).await?;
 
     // Apply pending change tags to discovered UTXOs (issue #249)
     // This propagates cluster attribution from inputs to change outputs.
@@ -89,7 +65,7 @@ pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
     }
 
     // Calculate balance
-    let total: u64 = utxos.iter().map(|u| u.amount).sum();
+    let total: u128 = utxos.iter().map(|u| u128::from(u.amount)).sum();
 
     // Update wallet state
     wallet.set_sync_height(height);
@@ -101,7 +77,7 @@ pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
     println!();
     println!("Synced to block: {}", height);
     println!("UTXOs found: {}", utxos.len());
-    println!("Balance: {}", format_amount(total));
+    println!("Balance: {}", format_balance(total));
 
     Ok(())
 }
