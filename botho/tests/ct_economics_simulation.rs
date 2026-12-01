@@ -1,5 +1,7 @@
 //! Inactive CT1 candidate economics with actual production selection routes.
 //! Synthetic point bytes are identifiers here; this does NOT test signatures.
+#[path = "../../scripts/research/ct-economics/mixed_input.rs"]
+mod mixed_input;
 #[path = "../../scripts/research/ct-economics/reference.rs"]
 mod reference;
 use botho::decoy_selection::{
