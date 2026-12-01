@@ -34,8 +34,8 @@ const WASM_PKG_DIR = path.resolve(
  * source). Once bundled, that resolves to `/pkg/bth_wasm_signer.js` at the site
  * root, and the glue in turn fetches `/pkg/bth_wasm_signer_bg.wasm`. Neither
  * exists unless we publish the `pkg/` directory at `/pkg/`. This plugin:
- *   - dev/preview: answers `/pkg/*` requests straight from the pkg dir, and
- *   - build: copies `pkg/` into `dist/pkg/`,
+ *   - dev: serves the generated files from the workspace, and
+ *   - build: copies them into the selected output directory for preview and deployment,
  * so the real client-side build/sign/submit path works in the browser. No-ops
  * (with a warning) when the artifact is absent so a wasm-less build still runs.
  */
@@ -64,18 +64,18 @@ function wasmSignerPkgPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(serve as never)
     },
-    configurePreviewServer(server) {
-      server.middlewares.use(serve as never)
-    },
-    closeBundle() {
-      if (!existsSync(WASM_PKG_DIR)) {
-        this.warn(
-          `@botho/wasm-signer pkg not found at ${WASM_PKG_DIR}; the in-browser ` +
-            'signer will not load. Build it with `pnpm --filter @botho/wasm-signer build:wasm`.',
-        )
+    writeBundle(options) {
+      if (!options.dir) return
+      const runtime = ['bth_wasm_signer.js', 'bth_wasm_signer_bg.wasm']
+      const missing = runtime.filter(name => !existsSync(path.join(WASM_PKG_DIR, name)))
+      if (missing.length) {
+        const message = `Missing signer files in ${WASM_PKG_DIR}: ${missing.join(', ')}. ` +
+          'Run `pnpm --filter @botho/wasm-signer build:wasm` to build the signer.'
+        if (missing.length < runtime.length) this.error(message)
+        this.warn(message)
         return
       }
-      cpSync(WASM_PKG_DIR, path.resolve(__dirname, 'dist', 'pkg'), { recursive: true })
+      cpSync(WASM_PKG_DIR, path.join(options.dir, 'pkg'), { recursive: true })
     },
   }
 }
@@ -246,7 +246,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // Cache the signer glue and its matching WebAssembly together across wallet updates.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}', 'pkg/**/*.wasm'],
         // Keep the operator dashboard document out of the precache manifest
         // (#772, §8.3.1 option (a)). The SW must never cache or serve
         // `operator.html`, so the browser always fetches the operator entry

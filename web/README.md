@@ -35,6 +35,7 @@ built site with `pnpm preview` to review the public pages with JavaScript disabl
 
 - Node.js 22 (CI pins `node-version: 22`)
 - [pnpm](https://pnpm.io/) (the workspace uses pnpm workspaces)
+- For a deployable web wallet, install the repository’s Rust toolchain, the `wasm32-unknown-unknown` target and `wasm-pack`.
 
 ## Install & build
 
@@ -178,6 +179,6 @@ should be gated separately and kept tolerant/skippable.
 ## Deploy
 
 ```bash
-pnpm deploy           # build web wallet + deploy to Cloudflare Pages
-pnpm deploy:preview   # deploy a preview build
+pnpm run deploy           # build web wallet + deploy to Cloudflare Pages
+pnpm run deploy:preview   # deploy a preview build
 ```
