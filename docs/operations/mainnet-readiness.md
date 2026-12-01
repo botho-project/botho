@@ -26,6 +26,24 @@ selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
 
+## November 23–26 endurance result
+
+Five isolated validators ran protocol 10.0.0 from source `afca399a` for exactly
+72 hours. Each validator recorded all 21,880 scheduled campaign payments and
+360 rehearsal payments. The controller reconciled the final balances with zero
+accounting difference and zero reserved inputs. All seven phase gates passed.
+The ledger review matched 56,273 distinct inputs and 7,773 shared blocks.
+[Campaign evidence and source record hashes](testnet-stress-evidence/2026-11-26-x2-endurance.json)
+
+The final controller report classified workload delivery as `completed` and
+coverage as `incomplete`. The fee floor masked the signed tiers on all 22,240
+payments. The run supplied no same-opportunity trace of which transactions a
+producer selected under contention, and it did not exercise dynamic fee
+activation or quote recovery. These are outstanding release-candidate checks.
+The November 19–21 entries below describe earlier rehearsals.
+[Fee qualification criteria](https://github.com/botho-project/botho/issues/1731) ·
+[Endurance criteria](https://github.com/botho-project/botho/issues/1576)
+
 ## Isolated endurance qualification, 2026-11-19
 
 The November 19 six-host rehearsal reconciled all 360 payments with zero

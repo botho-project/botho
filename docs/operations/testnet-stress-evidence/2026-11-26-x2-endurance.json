@@ -1,0 +1,227 @@
+{
+  "run": "q20261122-x2-campaign",
+  "attempt": "q20261122-x2-campaign-a",
+  "protocol": "10.0.0",
+  "source_commit": "afca399aaf87dbe08693cae003b7b78d9a661abe",
+  "node_sha256": "7a242665ae5b52dcdf23820db1a32ecdb325372984d59d53252f3cadd8662e0b",
+  "signer_sha256": "229fa7ca05c9fc3e89da9d9ae8e9e80974f8e80f0ba83ae36d2153bbf218cf8a",
+  "plan_sha256": "1b8fb346a2012a9398a8edb356a1cd32f423bb0fe11955ef6911733b6a3aed21",
+  "start_utc": "2026-11-23T02:54:20.586117Z",
+  "end_utc": "2026-11-26T02:54:20.586117Z",
+  "duration_seconds": 259200,
+  "network": {
+    "environment": "isolated testnet",
+    "validators": 5,
+    "quorum": 4,
+    "producers": 1
+  },
+  "endurance_result": "passed",
+  "workload_delivery": "completed",
+  "journal_status": "complete",
+  "discovery_report": {
+    "status": "incomplete",
+    "reason": "workload completed; production fee activation/priority coverage not established",
+    "fee_coverage": {
+      "coverage_complete": false,
+      "dynamic_activation": "not_exercised",
+      "floor_masked_payments": 22240,
+      "matched_shape_cohorts": 2231,
+      "paid_fee_total": 5189200000000,
+      "priority": "not_exercised",
+      "priority_reason": "No same-opportunity mempool contention/selection trace; latency alone is not priority proof.",
+      "quote_recovery": "not_exercised",
+      "quote_samples": 86802,
+      "signed_tiers": "observed",
+      "tiers": {
+        "1": {
+          "paid_fee": 741400000000,
+          "raw_wire_bytes": 70224610,
+          "reconciled": 7414
+        },
+        "2": {
+          "paid_fee": 1482600000000,
+          "raw_wire_bytes": 70026683,
+          "reconciled": 7413
+        },
+        "4": {
+          "paid_fee": 2965200000000,
+          "raw_wire_bytes": 70385915,
+          "reconciled": 7413
+        }
+      }
+    },
+    "coverage": {
+      "confidential_amounts": false,
+      "lottery_v2_spend": true,
+      "public_node_faults": false,
+      "snap": false,
+      "validator_degrade": true,
+      "web": false
+    }
+  },
+  "phase_gates": {
+    "correctness": true,
+    "sustained": true,
+    "idle": true,
+    "ramp": true,
+    "recovery": true,
+    "degrade": true,
+    "repeat": true
+  },
+  "rehearsal_acceptance": "generator_limited (plan opt-in, #1576 decision 1)",
+  "verified_payments": {
+    "rehearsal": 360,
+    "campaign": 21880
+  },
+  "validator_receipts": {
+    "rehearsal": 1800,
+    "campaign": 109400
+  },
+  "schedule_discrepancies": {
+    "missing": 0,
+    "unexpected": 0,
+    "changed": 0,
+    "unfinished": 0
+  },
+  "final_reconciliation": "verified",
+  "accounting_difference_picocredits": 0,
+  "unresolved_intents": 0,
+  "reserved_inputs": 0,
+  "lottery_v2": {
+    "received_count": 19700,
+    "received_picocredits": 3085080000000,
+    "spent_count": 17871,
+    "spent_picocredits": 2852900000000,
+    "undiscovered_count": 0,
+    "unspent_count": 1829,
+    "unspent_picocredits": 232180000000
+  },
+  "controller_and_operator_checks": {
+    "journal_complete": true,
+    "archived_terminal_report_matches_journal": true,
+    "full_72_hours": true,
+    "frozen_schedule": true,
+    "all_phase_gates": true,
+    "campaign_delivered": true,
+    "rehearsal_delivered": true,
+    "final_reconciliation": true,
+    "all_recoveries_corroborated": true,
+    "five_validators_signed_payment_receipts": true,
+    "common_block_after_each_recovery": true,
+    "d5_safe_halt_then_resume": true,
+    "five_host_loop_samples_and_no_5s_delays": true
+  },
+  "recoveries": {
+    "D1": {
+      "controller_fault_observed": true,
+      "operator_receipts": "complete",
+      "recovery_supported": true,
+      "common_block": {
+        "hash": "909560fe3b75cfdb325634ffe4828014eb708d9eccce3d4be30c3ce12bba0a0f",
+        "height": 5583
+      }
+    },
+    "D2": {
+      "controller_fault_observed": true,
+      "operator_receipts": "complete",
+      "recovery_supported": true,
+      "common_block": {
+        "hash": "11892c72cadde6555735ede882ca97ccb36c15eac5162f66b40cfdf5e6f7470a",
+        "height": 5683
+      }
+    },
+    "D3": {
+      "controller_fault_observed": true,
+      "operator_receipts": "complete",
+      "recovery_supported": true,
+      "common_block": {
+        "hash": "f35458a60c75d74b776e511233db4776d3740d0debfc47a1252f4138afb6e481",
+        "height": 5772
+      }
+    },
+    "D4": {
+      "controller_fault_observed": "unknown",
+      "operator_receipts": "complete",
+      "recovery_supported": true,
+      "common_block": {
+        "hash": "08916ff3b31a4d919a3092313fbda5e6e2d80f5325fd7088af4a306896a9de19",
+        "height": 5861
+      }
+    },
+    "D5": {
+      "controller_fault_observed": true,
+      "operator_receipts": "complete",
+      "recovery_supported": true,
+      "common_block": {
+        "hash": "a0fafe4c751b9f410d756d6416d443893476f313e9ad567d903eb8c99db7a1b0",
+        "height": 5913
+      }
+    }
+  },
+  "ledger_replay": {
+    "heights": {
+      "n1": 7772,
+      "n2": 7773,
+      "n3": 7775,
+      "n4": 7776,
+      "n5": 7777
+    },
+    "payments": 22240,
+    "unique_inputs": 56273,
+    "shared_blocks_verified": 7773,
+    "shared_prefix_digest": "6ccdd0c498d038060f56539d80652e90cc237b6a5cb4d386f4f8f7c07b6a0b4e",
+    "payment_and_input_locations_digest": "2c631e4536ed5e2a3bc8257ba55d08ccf25703c59130c5d4a3fd2dbbb6a63202"
+  },
+  "resource_checks": {
+    "n1": {
+      "in_window_samples": 51839,
+      "max_swap_bytes": 0,
+      "delayed_node_loop_events": 0,
+      "kernel_oom_events": 0
+    },
+    "n2": {
+      "in_window_samples": 51839,
+      "max_swap_bytes": 0,
+      "delayed_node_loop_events": 0,
+      "kernel_oom_events": 0
+    },
+    "n3": {
+      "in_window_samples": 51838,
+      "max_swap_bytes": 0,
+      "delayed_node_loop_events": 0,
+      "kernel_oom_events": 0
+    },
+    "n4": {
+      "in_window_samples": 51839,
+      "max_swap_bytes": 0,
+      "delayed_node_loop_events": 0,
+      "kernel_oom_events": 0
+    },
+    "n5": {
+      "in_window_samples": 51839,
+      "max_swap_bytes": 0,
+      "delayed_node_loop_events": 0,
+      "kernel_oom_events": 0
+    }
+  },
+  "capture_note": "The n3 resource log grew during the post-run archive read. All captured rows parsed and the series spans the timed window. Ledger and journal checks used separate inputs.",
+  "evidence": {
+    "independent_disks_verified": 2,
+    "source_records_sha256": {
+      "campaign-source.json": "0dc7a24dca0715a5d33f3dac96a451519631f121f7ee519f3a1ffef0b1a713fe",
+      "endurance-journal-review.json": "5e9e57a109a69dd5d530a3dbe6ebba3f1727d2e84695417c6ea3df40bdfd7d90",
+      "endurance-validator-ledgers.json": "7b6a1163561958f711730fdf76ad005ed5ceecb6121a11a812c5adfcb548fe72",
+      "endurance-node-log-review.json": "10095c6c5e586da495ee940571a2399c74e845df11292e01843823ce73b872b1",
+      "final-report-q20261122-x2-campaign-a.json": "e959f8ba655a495c94010845fa09959a2d9507238ad42469225f522ad2cefc3a",
+      "final-evidence-manifest.json": "d3b75f891861395ba75e3e7170fb4ab7be70cfc0a76d67c7749f2288cb9674b8"
+    },
+    "host_archive_sha256": {
+      "controller": "b3987018a9a3a1f2522f9d4068a13dff799e83028fa30c8c3ab5c5902aedd2b7",
+      "n1": "faff152b978446f19e8eba458065492573e12f85417b19a61dac50b6b60538c0",
+      "n2": "ad1ea51ce775814bd8b65ac6acf4db452f7c5f67414ae96f6d4387c02c9d54e4",
+      "n3": "fcf70db6241dcd9201952e8c58fa45f6573ae9cfba865185cda132c96d72334f",
+      "n4": "1542ba6afe81ab9bb3d5034659ee9b33e0876eff7c4fa46f830812069c908b0e",
+      "n5": "eeb64342e40a10ea28f26e11d7e09eeac7f182c3e2fcfe8389ffbb587bb1beaa"
+    }
+  }
+}
