@@ -14,6 +14,10 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
+#[cfg(feature = "ct1-history")]
+mod ct1_history;
+#[cfg(feature = "ct1-history")]
+pub use ct1_history::Ct1TestnetArchive;
 mod rpc;
 mod wallet_ops;
 
@@ -560,12 +564,8 @@ impl MobileWallet {
         Ok(NodeRpc::new(&url))
     }
 
-    /// Re-derive the wallet's signer keys (hex spend/view private keys) and the
-    /// parseable address from the unlocked session's mnemonic. Validates the
-    /// session is unlocked and not expired, and refreshes the activity timer.
-    ///
-    /// Private keys are derived on demand and never stored beyond this call.
-    async fn signer_keys(&self) -> MobileResult<(SignerKeys, String)> {
+    /// Take a short-lived, zeroizing copy after checking the session timeout.
+    async fn unlocked_identity(&self) -> MobileResult<(Zeroizing<String>, String)> {
         let mut session_guard = self.session.lock().await;
         let session = session_guard
             .as_mut()
@@ -577,9 +577,16 @@ impl MobileWallet {
         }
 
         session.touch();
-        let mnemonic = session.mnemonic.clone();
-        let address = session.address.display.clone();
-        drop(session_guard);
+        Ok((session.mnemonic.clone(), session.address.display.clone()))
+    }
+
+    /// Re-derive the wallet's signer keys (hex spend/view private keys) and the
+    /// parseable address from the unlocked session's mnemonic. Validates the
+    /// session is unlocked and not expired, and refreshes the activity timer.
+    ///
+    /// Private keys are derived on demand and never stored beyond this call.
+    async fn signer_keys(&self) -> MobileResult<(SignerKeys, String)> {
+        let (mnemonic, address) = self.unlocked_identity().await?;
 
         let keys = botho_wallet::keys::WalletKeys::from_mnemonic(&mnemonic)
             .map_err(|_| MobileWalletError::InvalidMnemonic)?;

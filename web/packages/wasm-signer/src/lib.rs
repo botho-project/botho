@@ -33,6 +33,9 @@
 
 pub mod core;
 
+#[cfg(feature = "ct1-history")]
+pub mod ct1_receipts;
+
 #[cfg(all(target_arch = "wasm32", feature = "ct1-history"))]
 mod ct1_history;
 
