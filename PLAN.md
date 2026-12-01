@@ -9,12 +9,13 @@ The campaign harness and validator rejoin fix merged in November.
 [Campaign harness](https://github.com/botho-project/botho/pull/2038) ·
 [Validator rejoin fix](https://github.com/botho-project/botho/pull/2039)
 
-The November 19 six-host rehearsal confirmed 360 payments. On November 21,
-five validators on one workstation confirmed 540 payments at a scheduled
-two-second interval using the integrated build at `52c3483c`. Its measured
-fees fit the campaign caps. These November results cover the builds named
-in the readiness checklist. The 12-hour ramp at 810 offers per hour and
-the formal 72-hour run each require a result tied to the tested release.
+From November 23 to 26, the five-validator qualification fleet completed the
+72-hour protocol 10 workload at `afca399a`. All 21,880 scheduled payments
+reconciled with zero accounting difference. The controller graded fee coverage
+incomplete. Dynamic activation, quote recovery and fee-priority selection under
+contention still need qualification on a release candidate. The 12-hour benchmark
+at 810 offers per hour is tracked separately in [#1568](https://github.com/botho-project/botho/issues/1568).
+[November campaign evidence](docs/operations/testnet-stress-evidence/2026-11-26-x2-endurance.json) ·
 [Mainnet readiness checklist](docs/operations/mainnet-readiness.md)
 
 The core launch gates are **confidential amounts and their economics
