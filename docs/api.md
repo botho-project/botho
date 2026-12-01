@@ -420,7 +420,16 @@ relay at the same tip.
 
 ### `estimateFee` / `tx_estimateFee`
 
-Estimate the transaction fee.
+Pass `tx_hex` (or `txHex`) with the serialized draft to quote its consensus
+and relay floors. The response includes `inclusionHeight`, `relayFeeBase`
+and the same `pricingContext` fields as `fee_getRate`. The quoted parent is
+one block below `inclusionHeight`. At genesis the inclusion height is 1 and
+the pricing context is null. A relay catching up to its ledger returns RPC
+error `-32005` if it cannot quote one committed block after two short retries.
+A wallet can request the quote again before deciding whether to sign or submit.
+
+An amount-only request gives a size-based preview with the relay's latest
+pricing context.
 
 **Parameters:**
 | Name | Type | Required | Default | Description |

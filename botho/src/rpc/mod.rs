@@ -29,6 +29,9 @@ use anyhow::Result;
 /// JSON-RPC internal error code
 const INTERNAL_ERROR: i32 = -32603;
 
+/// The ledger and relay pricing have not yet reached the same committed block.
+const FEE_QUOTE_SYNCING: i32 = -32005;
+
 /// Operator surface is not configured (`[rpc.operator]` absent / empty secret).
 /// A clean, stable "feature off" signal — distinct from an auth failure so the
 /// dashboard can degrade to the public read-only view (#707).
@@ -106,7 +109,7 @@ use crate::{
     config::QuorumConfig,
     consensus::{QuorumGateSnapshot, ScpSlotSnapshot},
     ledger::Ledger,
-    mempool::Mempool,
+    mempool::{FeeRateContext, Mempool},
     network::{NetworkStats, SyncStatusSnapshot},
     node::MinterHealth,
     transaction::{TxOutput, MIN_TX_FEE},
@@ -1741,8 +1744,16 @@ pub fn quote_draft_fee(
     tx: &crate::transaction::Transaction,
     relay_fee_base: u64,
 ) -> Result<DraftFeeQuote, crate::ledger::LedgerError> {
-    let tip = ledger.get_chain_state()?.height;
-    let inclusion_height = tip.saturating_add(1);
+    quote_draft_fee_at(ledger, tx, relay_fee_base, ledger.get_chain_state()?.height)
+}
+
+fn quote_draft_fee_at(
+    ledger: &Ledger,
+    tx: &crate::transaction::Transaction,
+    relay_fee_base: u64,
+    tip_height: u64,
+) -> Result<DraftFeeQuote, crate::ledger::LedgerError> {
+    let inclusion_height = tip_height.saturating_add(1);
     let consensus_floor = ledger.consensus_fee_floor(tx, inclusion_height)?;
     let relay_floor = ledger
         .fee_floor_at_base(tx, inclusion_height, relay_fee_base)?
@@ -1779,6 +1790,38 @@ pub fn check_draft_structure(tx: &crate::transaction::Transaction) -> Result<(),
     Ok(())
 }
 
+/// A single ledger revision must supply the parent, both floors and wealth.
+/// Block application also uses a shared ledger guard. The LMDB revision,
+/// rather than that guard, detects a commit between these short reads.
+fn committed_draft_quote(
+    ledger: &Ledger,
+    tx: &crate::transaction::Transaction,
+    relay_fee_base: u64,
+    context: Option<FeeRateContext>,
+) -> Result<Option<(DraftFeeQuote, u128)>, crate::ledger::LedgerError> {
+    let revision = ledger.read_revision()?;
+    let tip = ledger.get_chain_state()?;
+    let aligned = match context {
+        Some(sample) => (sample.height, sample.block_hash) == (tip.height, tip.tip_hash),
+        None => tip.height == 0,
+    };
+    if !aligned {
+        return Ok(None);
+    }
+    let quote = quote_draft_fee_at(ledger, tx, relay_fee_base, tip.height)?;
+    let wealth = ledger.effective_cluster_wealth_from_outputs(&tx.outputs)?;
+    Ok((ledger.read_revision()? == revision).then_some((quote, wealth)))
+}
+
+fn fee_context_json(context: FeeRateContext) -> Value {
+    json!({
+        "height": context.height,
+        "blockHash": hex::encode(context.block_hash),
+        "slotSeconds": context.slot_seconds,
+        "historyBlocks": context.history_blocks,
+    })
+}
+
 /// `estimateFee` with `tx_hex`: quote a signed draft (#2001). See
 /// [`quote_draft_fee`].
 async fn handle_estimate_draft_fee(id: Value, tx_hex: &str, state: &RpcState) -> JsonRpcResponse {
@@ -1793,23 +1836,44 @@ async fn handle_estimate_draft_fee(id: Value, tx_hex: &str, state: &RpcState) ->
     if let Err(e) = check_draft_structure(&tx) {
         return JsonRpcResponse::error(id, -32602, &format!("Invalid draft transaction: {}", e));
     }
-    let relay_fee_base = read_lock!(state.mempool, id.clone()).relay_fee_base();
-    let ledger = read_lock!(state.ledger, id.clone());
-    let quote = match quote_draft_fee(&ledger, &tx, relay_fee_base) {
-        Ok(q) => q,
-        Err(e) => {
-            return JsonRpcResponse::error(
-                id,
-                -32000,
-                &format!("Failed to compute the fee floor: {}", e),
+    let mut retries = 2;
+    let (quote, cluster_wealth, cluster_factor, context, base) = loop {
+        let (context, base, config) = {
+            let pool = read_lock!(state.mempool, id.clone());
+            (
+                pool.fee_rate_context(),
+                pool.relay_fee_base(),
+                pool.fee_config().clone(),
             )
+        };
+        let result = {
+            let ledger = read_lock!(state.ledger, id.clone());
+            committed_draft_quote(&ledger, &tx, base, context)
+        };
+        match result {
+            Ok(Some((quote, wealth))) => {
+                break (quote, wealth, config.cluster_factor(wealth), context, base)
+            }
+            Ok(None) if retries > 0 => {
+                retries -= 1;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Ok(None) => {
+                return JsonRpcResponse::error(
+                    id,
+                    FEE_QUOTE_SYNCING,
+                    "Relay fee pricing is catching up to the ledger. Retry the quote.",
+                )
+            }
+            Err(e) => {
+                return JsonRpcResponse::error(
+                    id,
+                    -32000,
+                    &format!("Failed to compute the fee floor: {e}"),
+                )
+            }
         }
     };
-    let cluster_wealth = ledger
-        .effective_cluster_wealth_from_outputs(&tx.outputs)
-        .unwrap_or(0);
-    drop(ledger);
-    let cluster_factor = read_lock!(state.mempool, id.clone()).cluster_factor(cluster_wealth);
     JsonRpcResponse::success(
         id,
         json!({
@@ -1821,6 +1885,8 @@ async fn handle_estimate_draft_fee(id: Value, tx_hex: &str, state: &RpcState) ->
             "recommendedFee": quote.resign_fee,
             "highPriorityFee": quote.resign_fee.saturating_mul(2),
             "inclusionHeight": quote.inclusion_height,
+            "pricingContext": context.map(fee_context_json),
+            "relayFeeBase": base,
             "txFee": tx.fee,
             "feeSettles": tx.fee >= quote.settle_fee,
             "clusterFactor": cluster_factor,
@@ -1888,6 +1954,7 @@ async fn handle_estimate_fee(id: Value, params: &Value, state: &RpcState) -> Jso
         id,
         json!({
             "minimumFee": minimum_fee,
+            "pricingContext": mempool.fee_rate_context().map(fee_context_json),
             "clusterFactor": cluster_factor,  // 1000 = 1x, 6000 = 6x
             "clusterFactorDisplay": format!("{:.2}x", cluster_factor as f64 / 1000.0),
             "recommendedFee": avg_fee.max(minimum_fee),
@@ -1936,12 +2003,7 @@ async fn handle_get_fee_rate(id: Value, state: &RpcState) -> JsonRpcResponse {
             "targetFullness": fee_state.target_fullness,
             "adjustmentActive": fee_state.adjustment_active,
             "blocksToRecovery": dynamic_fee.blocks_to_recovery(),
-            "pricingContext": mempool.fee_rate_context().map(|context| json!({
-                "height": context.height,
-                "blockHash": hex::encode(context.block_hash),
-                "slotSeconds": context.slot_seconds,
-                "historyBlocks": context.history_blocks,
-            })),
+            "pricingContext": mempool.fee_rate_context().map(fee_context_json),
         }),
     )
 }
@@ -4893,6 +4955,79 @@ mod tests {
         assert!(handle_supply_info(json!(18), &state).await.result.is_some());
     }
 
+    #[tokio::test]
+    async fn signed_draft_uses_the_committed_fee_sample_for_its_parent() {
+        use crate::ledger::wallet_v2_fixture::Fixture;
+
+        let fixture = Fixture::build();
+        let draft = fixture.spend(&fixture.nested);
+        let tip = fixture.ledger.get_tip().unwrap().header;
+        let parent = fixture.ledger.get_block(tip.height - 1).unwrap().header;
+        let params = json!({"tx_hex": hex::encode(bincode::serialize(&draft).unwrap())});
+        let state = RpcState::new(
+            fixture.ledger,
+            Mempool::new(),
+            Network::Testnet,
+            None,
+            None,
+            vec![],
+            Arc::new(WsBroadcaster::new(16)),
+        );
+
+        let record = |header: &crate::block::BlockHeader| {
+            state
+                .mempool
+                .write()
+                .unwrap()
+                .record_committed_fee(header, 3, 100, 100, true);
+        };
+        // Positive height needs a pricing sample. A sample for the previous
+        // height or for another block at this height also requires a retry.
+        let mut different = tip.clone();
+        different.timestamp += 1;
+        for sample in [None, Some(&parent), Some(&different)] {
+            if let Some(header) = sample {
+                record(header);
+            }
+            let response = handle_estimate_fee(json!(1), &params, &state).await;
+            assert_eq!(response.error.unwrap().code, FEE_QUOTE_SYNCING);
+            assert!(response.result.is_none());
+        }
+
+        // The same request can finish when the post-commit update arrives
+        // during the bounded retry. No ledger or mempool lock spans the wait.
+        let pricing_update = async {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            record(&tip);
+        };
+        let (response, ()) = tokio::join!(
+            handle_estimate_fee(json!(2), &params, &state),
+            pricing_update
+        );
+        let quote = response.result.unwrap();
+        let rate = handle_get_fee_rate(json!(3), &state).await.result.unwrap();
+        let preview = handle_estimate_fee(json!(4), &json!({"amount": 1}), &state)
+            .await
+            .result
+            .unwrap();
+        assert_eq!(quote["pricingContext"], rate["pricingContext"]);
+        assert_eq!(preview["pricingContext"], rate["pricingContext"]);
+        assert_eq!(quote["pricingContext"]["height"], tip.height);
+        assert_eq!(
+            quote["pricingContext"]["blockHash"],
+            hex::encode(tip.hash())
+        );
+        assert_eq!(quote["pricingContext"]["historyBlocks"], 1);
+        assert_eq!(quote["inclusionHeight"], tip.height + 1);
+        assert_eq!(quote["relayFeeBase"], rate["baseRate"]);
+        let ledger = state.ledger.read().unwrap();
+        let expected =
+            quote_draft_fee(&ledger, &draft, quote["relayFeeBase"].as_u64().unwrap()).unwrap();
+        assert_eq!(quote["relayFeeFloor"], expected.relay_floor);
+        assert_eq!(quote["consensusFeeFloor"], expected.consensus_floor);
+        assert_eq!(quote["settleFee"], expected.settle_fee);
+    }
+
     /// #2001 review follow-up 3: the draft quote runs the structural rules
     /// before pricing. A well-formed draft is priced; a short ring, an
     /// over-long output list, a dust output and malformed output tags are
@@ -4946,7 +5081,10 @@ mod tests {
 
         let ok = quote(&draft(MIN_RING_SIZE, vec![good.clone()]), &state).await;
         assert!(ok.error.is_none(), "{:?}", ok.error);
-        assert!(ok.result.unwrap()["settleFee"].as_u64().unwrap() > 0);
+        let genesis_quote = ok.result.unwrap();
+        assert!(genesis_quote["settleFee"].as_u64().unwrap() > 0);
+        assert_eq!(genesis_quote["inclusionHeight"], 1);
+        assert!(genesis_quote["pricingContext"].is_null());
 
         let mut bad_tags = ClusterTagVector::empty();
         bad_tags.entries = vec![
