@@ -15,10 +15,13 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Dry run (build but do not release)'
+        description: 'Run all release checks and keep the artifacts for review'
         required: false
-        default: 'false'
+        default: false
         type: boolean
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -35,17 +38,15 @@ jobs:
 
     strategy:
       fail-fast: false
-      matrix:
+      matrix: &release_matrix
         include:
           # Linux x86_64
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             artifact_name: linux-x86_64
 
-          # Linux aarch64 (native ARM runner; our actual deploy target - the
-          # seed/faucet hosts are ARM64 Ubuntu). Built natively on an ARM
-          # runner so no cross-linker is required.
-          - os: ubuntu-24.04-arm
+          # Build against the libc shipped on the Ubuntu 22.04 ARM64 nodes.
+          - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             artifact_name: linux-aarch64
 
@@ -58,7 +59,7 @@ jobs:
             artifact_name: macos-x86_64
 
           # macOS ARM (Apple Silicon)
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             artifact_name: macos-aarch64
 
@@ -98,6 +99,15 @@ jobs:
           chmod +x ./scripts/build-release.sh
           ./scripts/build-release.sh --target ${{ matrix.target }}
 
+      - name: Start each Linux binary on Ubuntu 22.04
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --network none --read-only \
+            --mount "type=bind,src=$PWD/dist,dst=/dist,readonly" ubuntu:22.04 \
+            sh -ec 'for binary in botho botho-wallet botho-exchange-scanner; do
+              "/dist/$binary" --version
+            done'
+
       # Upload artifacts
       - name: Upload binaries
         uses: actions/upload-artifact@v7
@@ -110,106 +120,84 @@ jobs:
   # Verification Job
   # ==========================================================================
   verify:
-    name: Verify Reproducibility
+    name: Verify and package release assets
     needs: build
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
         with:
+          pattern: binaries-*
           path: artifacts/
 
-      - name: Display checksums
-        run: |
-          echo "=== Build Checksums ==="
-          for dir in artifacts/binaries-*/; do
-            platform=$(basename "$dir" | sed 's/binaries-//')
-            echo ""
-            echo "--- $platform ---"
-            if [[ -f "$dir/checksums.txt" ]]; then
-              cat "$dir/checksums.txt"
-            fi
-            if [[ -f "$dir/build-info.txt" ]]; then
-              echo ""
-              cat "$dir/build-info.txt"
-            fi
-          done
+      - name: Test release packaging
+        run: python3 -m unittest discover -s scripts -p test_package_release.py
 
-      - name: Create combined checksums
-        run: |
-          mkdir -p release-checksums
-          for dir in artifacts/binaries-*/; do
-            platform=$(basename "$dir" | sed 's/binaries-//')
-            if [[ -f "$dir/checksums.txt" ]]; then
-              sed "s|^|$platform/|" "$dir/checksums.txt" >> release-checksums/all-checksums.txt
-            fi
-          done
-          cat release-checksums/all-checksums.txt
+      - name: Validate builds and package archives
+        env:
+          RELEASE_ID: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: python3 scripts/package_release.py artifacts prepared "$RELEASE_ID" "$GITHUB_SHA"
 
-      - name: Upload combined checksums
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: release-checksums
-          path: release-checksums/
+          path: prepared/all-checksums.txt
           retention-days: 90
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: prepared/assets/
+          retention-days: 7
+          if-no-files-found: error
+
+  archive-runtime:
+    name: Run packaged binaries (${{ matrix.artifact_name }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: *release_matrix
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: release-assets/
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Check the packaged revision, testnet restore and mainnet genesis
+        shell: bash
+        env:
+          RELEASE_ID: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          PLATFORM: ${{ matrix.artifact_name }}
+        run: bash scripts/check-release-runtime.sh release-assets "$RELEASE_ID" "$PLATFORM" "$GITHUB_SHA"
 
   # ==========================================================================
   # Release Job (only on tags)
   # ==========================================================================
   release:
     name: Create Release
-    needs: [build, verify]
+    needs: [archive-runtime, reproducibility-check]
     runs-on: ubuntu-22.04
-    if: startsWith(github.ref, 'refs/tags/v') && github.event.inputs.dry_run != 'true'
+    if: startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
 
     permissions:
       contents: write
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
-          path: artifacts/
-
-      - name: Prepare release assets
-        run: |
-          mkdir -p release-assets
-
-          # Package each platform
-          for dir in artifacts/binaries-*/; do
-            platform=$(basename "$dir" | sed 's/binaries-//')
-
-            # Create tarball for Unix platforms
-            if [[ "$platform" != windows* ]]; then
-              # Restore exec bits stripped by actions/upload-artifact (issue #640)
-              # so extracted tarball binaries are runnable without a manual chmod.
-              chmod +x "$dir"/botho "$dir"/botho-wallet "$dir"/botho-exchange-scanner 2>/dev/null || true
-
-              tar -czvf "release-assets/botho-${GITHUB_REF_NAME}-${platform}.tar.gz" \
-                -C "$dir" \
-                --exclude='*.sha256' \
-                --exclude='*.sig' \
-                --exclude='*.txt' \
-                .
-            else
-              # Create zip for Windows
-              (cd "$dir" && zip -r "../../release-assets/botho-${GITHUB_REF_NAME}-${platform}.zip" \
-                . -x '*.sha256' -x '*.sig' -x '*.txt')
-            fi
-
-            # Copy checksums
-            cp "$dir/checksums.txt" "release-assets/checksums-${platform}.txt" || true
-            cp "$dir/build-info.txt" "release-assets/build-info-${platform}.txt" || true
-          done
-
-          # Create combined checksums
-          cat release-assets/checksums-*.txt > release-assets/SHA256SUMS.txt
-
-          ls -la release-assets/
+          name: release-assets
+          path: release-assets/
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -217,22 +205,11 @@ jobs:
           files: release-assets/*
           generate_release_notes: true
           body: |
-            ## Reproducible Build
+            Verify the downloaded archive using `archive-checksums.txt`.
+            The `checksums-<platform>.txt` files cover the three extracted binaries.
+            The Linux x86_64 binaries passed an independent rebuild comparison.
 
-            These binaries were built using reproducible build infrastructure.
-            Third parties can verify the builds by:
-
-            1. Checking out this tag
-            2. Running `./scripts/build-release.sh`
-            3. Comparing SHA256 checksums
-
-            See `docs/operations/reproducible-builds.md` for detailed verification instructions.
-
-            ### Checksums
-
-            ```
-            $(cat release-assets/SHA256SUMS.txt)
-            ```
+            [Verification instructions](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/operations/reproducible-builds.md)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -243,7 +220,6 @@ jobs:
     name: Reproducibility Check
     needs: build
     runs-on: ubuntu-22.04
-    if: github.event.inputs.dry_run != 'true'
 
     steps:
       - name: Checkout
@@ -261,49 +237,21 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: binaries-linux-x86_64
-          path: original-build/
+          # botho/build.rs embeds the working-tree state in the node binary.
+          path: ${{ runner.temp }}/original-build
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev
 
       - name: Rebuild
         run: |
           chmod +x ./scripts/build-release.sh
           ./scripts/build-release.sh --target x86_64-unknown-linux-gnu
 
-      - name: Compare checksums
+      - name: Compare all three binaries byte for byte
         run: |
-          echo "=== Original Build ==="
-          cat original-build/checksums.txt
-
-          echo ""
-          echo "=== Rebuild ==="
-          cat dist/checksums.txt
-
-          echo ""
-          echo "=== Comparison ==="
-
-          # Compare each binary
-          MATCH=true
-          while IFS= read -r line; do
-            hash=$(echo "$line" | cut -d' ' -f1)
-            file=$(echo "$line" | cut -d' ' -f3)
-
-            if [[ -f "dist/$file" ]]; then
-              rebuild_hash=$(sha256sum "dist/$file" | cut -d' ' -f1)
-              if [[ "$hash" == "$rebuild_hash" ]]; then
-                echo "MATCH: $file"
-              else
-                echo "MISMATCH: $file"
-                echo "  Original: $hash"
-                echo "  Rebuild:  $rebuild_hash"
-                MATCH=false
-              fi
-            fi
-          done < original-build/checksums.txt
-
-          if [[ "$MATCH" == "true" ]]; then
-            echo ""
-            echo "SUCCESS: All binaries match - build is reproducible!"
-          else
-            echo ""
-            echo "FAILURE: Some binaries differ - build is NOT reproducible"
-            exit 1
-          fi
+          for binary in botho botho-wallet botho-exchange-scanner; do
+            cmp "$RUNNER_TEMP/original-build/$binary" "dist/$binary"
+          done

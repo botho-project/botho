@@ -145,8 +145,13 @@ jobs:
       # run above skips this file (no `pkg/` yet), so build the `--target web`
       # artifact (shares the cargo cache with the bundler build) and run it with
       # BOTHO_REQUIRE_WASM=1 so it can never silently skip.
-      - name: Build wasm-signer web artifact (V2 lottery WASM vectors)
-        run: pnpm --filter @botho/wasm-signer build:wasm
+      - name: Build the deployable web wallet and compare its signer files
+        run: |
+          pnpm run build:web
+          for asset in bth_wasm_signer.js bth_wasm_signer_bg.wasm; do
+            cmp "packages/wasm-signer/pkg/$asset" "packages/web-wallet/dist/pkg/$asset"
+            grep -Fq "pkg/$asset" packages/web-wallet/dist/sw.js
+          done
 
       - name: Run V2 lottery WASM vector + orchestration tests
         env:

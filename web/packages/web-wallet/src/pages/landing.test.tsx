@@ -64,6 +64,40 @@ describe('LandingPage i18n', () => {
     expect(screen.queryByText('Private by Default')).toBeNull()
   })
 
+  it.each([
+    ['en', '', 'Announcements'],
+    ['es', '/es', 'Anuncios'],
+    ['zh', '/zh', '公告'],
+  ])('links to the index and assessment in the active %s locale', async (locale, prefix, label) => {
+    await i18n.changeLanguage(locale)
+    const { container } = render(
+      <MemoryRouter initialEntries={[prefix || '/']}>
+        <LandingPage />
+      </MemoryRouter>,
+    )
+    const indexLinks = screen.getAllByRole('link', { name: label })
+    expect(indexLinks).toHaveLength(2)
+    for (const link of indexLinks) expect(link.getAttribute('href')).toBe(prefix + '/announcements')
+    expect(screen.getByRole('link', { name: /ML-KEM-768/ }).getAttribute('href')).toBe(
+      prefix + '/announcements/ml-kem-768',
+    )
+    expect(container.querySelector('a button')).toBeNull()
+    expect(container.querySelector('nav a[href="' + prefix + '/network"]')).toBeTruthy()
+  })
+
+  it('closes the mobile navigation with Escape and restores focus to its toggle', () => {
+    render(<MemoryRouter><LandingPage /></MemoryRouter>)
+    const toggle = screen.getByRole('button', { name: 'Open menu' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const link = screen.getByRole('navigation').querySelector('a')!
+    link.focus()
+    fireEvent.keyDown(link, { key: 'Escape' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(toggle)
+  })
+
   // The retired PQ signature name (protocol role removed by ADR 0006). Built by
   // concatenation so the #907 acceptance grep for the literal in web/packages
   // stays at zero hits.

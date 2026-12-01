@@ -23,7 +23,7 @@
 #     botho-exchange-scanner   - Exchange scanner binary
 #     botho-exchange-scanner.sha256 - SHA256 checksum
 #     checksums.txt            - All checksums in one file
-#     *.sig                    - GPG signatures (if --sign)
+#     *.asc                    - GPG signatures (if --sign)
 
 set -euo pipefail
 
@@ -58,9 +58,11 @@ done
 
 cd "$PROJECT_ROOT"
 
+BUILD_TARGET="${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+
 echo "=== Reproducible Build ==="
 echo "Project root: $PROJECT_ROOT"
-echo "Target: ${TARGET:-host}"
+echo "Target: $BUILD_TARGET"
 echo "Sign: $SIGN"
 echo ""
 
@@ -86,6 +88,11 @@ export TZ=UTC
 # - Use static relocation model for consistent addresses
 export CARGO_INCREMENTAL=0
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$PROJECT_ROOT=botho"
+if [[ "$BUILD_TARGET" == *-apple-darwin ]]; then
+    # ld hashes debug-map object paths into the Mach-O UUID. Strip only
+    # the checkout prefix so the UUID and embedded ad hoc signature match.
+    export RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-reproducible -C link-arg=-Wl,-oso_prefix,."
+fi
 
 # C/C++ flags for reproducibility (issue #640)
 # randomx-rs builds the RandomX C++ library via cmake, which honours CFLAGS/CXXFLAGS.
@@ -116,6 +123,7 @@ echo "=== Building Release Binaries ==="
 # a release, so we build the binary crates explicitly instead.
 BUILD_ARGS=(
     --release
+    --locked
     -p botho
     -p botho-wallet
     -p botho-exchange-scanner
@@ -149,31 +157,22 @@ sha256() {
     fi
 }
 
-# List of binaries to package
-BINARIES=(
-    "botho"
-    "botho-wallet"
-    "botho-exchange-scanner"
-)
+# Use the target's executable suffix for both native and cross builds.
+EXE_SUFFIX=""
+if [[ "$BUILD_TARGET" == *-windows-* ]]; then
+    EXE_SUFFIX=".exe"
+fi
+BINARIES=("botho$EXE_SUFFIX" "botho-exchange-scanner$EXE_SUFFIX" "botho-wallet$EXE_SUFFIX")
 
-# Copy binaries and generate checksums
 for bin in "${BINARIES[@]}"; do
-    BINARY_PATH="$BINARY_DIR/$bin"
-
-    if [[ -f "$BINARY_PATH" ]]; then
-        cp "$BINARY_PATH" "$DIST_DIR/"
-
-        # Generate individual checksum
-        (cd "$DIST_DIR" && sha256 "$bin" > "$bin.sha256")
-
-        echo "  $bin: $(cat "$DIST_DIR/$bin.sha256" | cut -d' ' -f1)"
-    else
-        echo "  $bin: NOT FOUND (skipped)"
+    if [[ ! -s "$BINARY_DIR/$bin" ]]; then
+        echo "Missing release binary: $BINARY_DIR/$bin" >&2
+        exit 1
     fi
+    cp "$BINARY_DIR/$bin" "$DIST_DIR/$bin"
+    (cd "$DIST_DIR" && sha256 "$bin" > "$bin.sha256")
+    cat "$DIST_DIR/$bin.sha256" >> "$DIST_DIR/checksums.txt"
 done
-
-# Generate combined checksums file
-(cd "$DIST_DIR" && sha256 * 2>/dev/null | grep -v '\.sha256$' | grep -v '\.sig$' | grep -v 'checksums.txt' > checksums.txt) || true
 
 echo ""
 echo "=== Build Metadata ==="
@@ -192,7 +191,7 @@ Rust Version:
 $(rustc --version)
 $(cargo --version)
 
-Target: ${TARGET:-$(rustc -vV | grep host | cut -d' ' -f2)}
+Target: $BUILD_TARGET
 
 Cargo Profile: release
 
