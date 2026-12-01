@@ -142,19 +142,18 @@ unsafe fn munlock_unix(ptr: NonNull<u8>, len: usize) {
 unsafe fn mlock_windows(ptr: NonNull<u8>, len: usize) -> LockResult {
     use windows::Win32::System::Memory::VirtualLock;
 
-    let result = VirtualLock(ptr.as_ptr() as *const std::ffi::c_void, len);
-
-    if result.is_ok() {
-        tracing::debug!("Successfully locked {} bytes of memory", len);
-        LockResult::Locked
-    } else {
-        // Get last error for diagnostics
-        let error = windows::core::Error::from_win32();
-        tracing::warn!(
-            "Failed to lock memory: {}. Mnemonic may be swapped to disk.",
-            error
-        );
-        LockResult::Failed
+    match VirtualLock(ptr.as_ptr() as *const std::ffi::c_void, len) {
+        Ok(()) => {
+            tracing::debug!("Successfully locked {} bytes of memory", len);
+            LockResult::Locked
+        }
+        Err(error) => {
+            tracing::warn!(
+                "Failed to lock memory: {}. Mnemonic may be swapped to disk.",
+                error
+            );
+            LockResult::Failed
+        }
     }
 }
 

@@ -7,7 +7,7 @@
     "dev": "pnpm --filter @botho/web-wallet dev",
     "dev:desktop": "pnpm --filter @botho/desktop dev",
     "build": "pnpm -r build",
-    "build:web": "pnpm --filter @botho/web-wallet build",
+    "build:web": "pnpm --filter @botho/web-wallet run build:all",
     "build:desktop": "pnpm --filter @botho/desktop build",
     "preview": "pnpm --filter @botho/web-wallet preview",
     "typecheck": "pnpm -r typecheck",
@@ -20,8 +20,8 @@
     "test:e2e:fullstack": "E2E_FULLSTACK=1 playwright test --config=e2e/playwright.config.ts --project=fullstack",
     "test:e2e:ui": "playwright test --config=e2e/playwright.config.ts --ui",
     "test:e2e:report": "playwright show-report test-results/report",
-    "deploy": "pnpm build:web && wrangler pages deploy packages/web-wallet/dist --project-name=botho",
-    "deploy:preview": "pnpm build:web && wrangler pages deploy packages/web-wallet/dist --project-name=botho --branch=preview"
+    "deploy": "pnpm --filter @botho/web-wallet run deploy",
+    "deploy:preview": "pnpm --filter @botho/web-wallet run deploy --branch=preview"
   },
   "devDependencies": {
     "@botho/core": "workspace:*",

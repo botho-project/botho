@@ -138,7 +138,7 @@ multiple-versions = "warn"
 # Deny crates we want to avoid
 deny = [
     # Vulnerable versions of ring (0.16.x)
-    { crate = "ring@=0.16", wrappers = [] },
+    { crate = "ring@0.16", wrappers = [] },
 ]
 # Allow specific crates that may have duplicates
 skip = [

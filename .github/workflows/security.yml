@@ -43,6 +43,23 @@ jobs:
           cargo +nightly-2026-10-23 miri test --manifest-path vendor/lru/Cargo.toml --locked --test pop_panic_safety
           cargo +nightly-2026-10-23 miri test --manifest-path vendor/lru/Cargo.toml --locked --test pop_panic_safety --no-default-features
 
+  dalek-x86-backend:
+    name: Legacy Dalek x86-64 backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the v4 compiler configuration on the pinned nightly
+        run: |
+          rustc --version | grep -F nightly
+          cargo rustc --locked -p curve25519-dalek@4.1.3 --lib -- --print=cfg > "$RUNNER_TEMP/dalek-cfg"
+          grep -Fx 'target_arch="x86_64"' "$RUNNER_TEMP/dalek-cfg"
+          grep -Fx 'curve25519_dalek_backend="simd"' "$RUNNER_TEMP/dalek-cfg"
+          if grep -Fxq nightly "$RUNNER_TEMP/dalek-cfg"; then
+            echo "Dalek v4 compiled its nightly-only AVX-512 backend" >&2
+            exit 1
+          fi
+
   cargo-deny:
     name: cargo deny
     runs-on: ubuntu-latest

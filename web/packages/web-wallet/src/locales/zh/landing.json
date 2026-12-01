@@ -1,6 +1,7 @@
 {
   "brand": "Botho",
   "nav": {
+    "skipToContent": "跳至正文",
     "explorer": "浏览器",
     "network": "网络",
     "trade": "交易",
@@ -21,32 +22,33 @@
   "hero": {
     "titleLead": "面向量子时代的",
     "titleHighlight": "隐私货币",
-    "subtitle": "SCP 即时最终性。抗量子的收款人地址。奖励流通而非囤积的渐进式经济机制。",
+    "subtitle": "探索 Botho 测试网。钱包使用一次性密钥收款，验证节点通过 SCP 确认付款，手续费部分取决于币的来源。",
     "openWallet": "打开钱包",
     "readDocs": "阅读文档"
   },
   "stats": {
-    "finality": { "label": "最终性", "value": "<5s", "note": "SCP 共识" },
+    "finality": { "label": "目标出块间隔", "value": "3–40 秒", "note": "随交易活跃度调整" },
     "ringSize": { "label": "环大小", "value": "20", "note": "CLSAG 签名" },
-    "feeRange": { "label": "手续费区间", "value": "1-6x", "note": "基于来源" },
-    "addresses": { "label": "地址", "value": "ML-KEM", "note": "抗量子" }
+    "feeRange": { "label": "集群费率系数", "value": "1-6x", "note": "基于来源" },
+    "addresses": { "label": "地址", "value": "ML-KEM", "note": "混合收款密钥" }
   },
   "features": {
     "private": {
       "title": "默认隐私",
-      "description": "每笔交易都使用环签名。没有透明模式，也不会出现 T 地址式的失误。隐私是基线，而非高级功能。"
+      "description": "每笔转账都使用 CLSAG 环签名，证明花费者控制环中的一个成员。公开的金额和付款时间可能缩小候选范围。"
     },
     "economics": {
       "title": "渐进式经济机制",
-      "description": "手续费基于币的来源，而非身份。新铸造的币付费更高；充分流通的币付费更低。80% 的手续费通过均匀抽奖发放。拆分不会降低你的费率——标签追踪的是来源，而非金额。可测量的不平等下降尚未得到证明；重新设计正在研究中。"
+      "description": "币的来源会影响付款手续费。协议将每个区块交易手续费的 80% 存入抽奖池，其余部分销毁。这一机制对财富集中度的影响仍在研究中。"
     },
     "quantum": {
-      "title": "在关键之处抗量子",
-      "description": "收款人地址使用 ML-KEM-768——量子计算机无法追踪谁收到了资金。通过 Pedersen 承诺隐藏金额的功能正在开发中（ADR 0006）；目前金额是公开的。发送方隐私通过高效的 CLSAG 环签名实现。"
+      "announcement": "阅读我们的 ML-KEM-768 评估",
+      "title": "收款人隐私",
+      "description": "每笔付款都使用由 ML-KEM-768 和经典密码学共同派生的一次性密钥。目前金额公开。通过 Pedersen 承诺隐藏金额的功能正在开发中（ADR 0006）。"
     },
     "finality": {
-      "title": "即时最终性",
-      "description": "SCP 共识意味着交易在几秒内即成为最终交易。没有重组，无需等待 6 个区块，没有双花风险。"
+      "title": "付款何时最终确认",
+      "description": "验证节点通过恒星共识协议（SCP）就区块达成一致时，该区块中的付款即获最终确认。确认时间取决于网络活跃度和验证节点的可用性。"
     }
   },
   "cta": {

@@ -10,7 +10,7 @@ import {
   DEFAULT_LOCALE,
   isSupportedLocale,
   type SupportedLocale,
-} from './i18n'
+} from './locales'
 
 /**
  * Split a pathname into its (optional) leading locale segment and the rest of

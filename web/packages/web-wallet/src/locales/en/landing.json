@@ -1,6 +1,7 @@
 {
   "brand": "Botho",
   "nav": {
+    "skipToContent": "Skip to content",
     "explorer": "Explorer",
     "network": "Network",
     "trade": "Trade",
@@ -21,32 +22,33 @@
   "hero": {
     "titleLead": "Private Currency for the",
     "titleHighlight": "Quantum Era",
-    "subtitle": "Instant SCP finality. Quantum-safe recipient addresses. Progressive economics that reward circulation over hoarding.",
+    "subtitle": "Explore the Botho testnet. Wallets use one-time receiving keys, validators confirm payments with SCP, and fees depend in part on coin provenance.",
     "openWallet": "Open Wallet",
     "readDocs": "Read the Docs"
   },
   "stats": {
-    "finality": { "label": "Finality", "value": "<5s", "note": "SCP consensus" },
+    "finality": { "label": "Target block interval", "value": "3–40 s", "note": "Varies with activity" },
     "ringSize": { "label": "Ring Size", "value": "20", "note": "CLSAG signatures" },
-    "feeRange": { "label": "Fee Range", "value": "1-6x", "note": "Based on provenance" },
-    "addresses": { "label": "Addresses", "value": "ML-KEM", "note": "Quantum-safe" }
+    "feeRange": { "label": "Cluster fee factor", "value": "1-6x", "note": "Based on provenance" },
+    "addresses": { "label": "Addresses", "value": "ML-KEM", "note": "Hybrid recipient keys" }
   },
   "features": {
     "private": {
       "title": "Private by Default",
-      "description": "Every transaction uses ring signatures. No transparent mode, no T-addr mistake. Privacy is the baseline, not a premium feature."
+      "description": "Each transfer uses CLSAG ring signatures. A signature proves the spender controls one of the ring members. Public amounts and payment timing can narrow the possibilities."
     },
     "economics": {
       "title": "Progressive Economics",
-      "description": "Fees based on coin provenance, not identity. Fresh mints pay more; well-traded coins pay less. 80% of fees are paid out via a uniform lottery. Splitting doesn't lower your fee rate—tags track origin, not amount. A measurable reduction in inequality is not yet demonstrated; a redesign is under study."
+      "description": "Coin provenance influences the fee on a payment. The protocol sends 80% of each block’s fees to a lottery pool and burns the remainder. How much this changes wealth concentration is still under study."
     },
     "quantum": {
-      "title": "Quantum-Safe Where It Matters",
-      "description": "Recipient addresses use ML-KEM-768—quantum computers can't trace who received funds. Hidden amounts via Pedersen commitments are in development (ADR 0006); today amounts are public. Sender privacy via efficient CLSAG ring signatures."
+      "announcement": "Read our ML-KEM-768 assessment",
+      "title": "Recipient privacy",
+      "description": "Each payment uses a one-time key derived with ML-KEM-768 and classical cryptography. Amounts are public today. Hidden amounts via Pedersen commitments are in development (ADR 0006)."
     },
     "finality": {
-      "title": "Instant Finality",
-      "description": "SCP consensus means transactions are final in seconds. No reorgs, no 6-block waits, no double-spend risk."
+      "title": "How payments become final",
+      "description": "A payment becomes final when validators reach agreement on its block through the Stellar Consensus Protocol (SCP). Confirmation time varies with network activity and validator availability."
     }
   },
   "cta": {

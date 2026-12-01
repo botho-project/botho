@@ -12,35 +12,53 @@ Reproducible builds ensure that the same source code always produces identical b
 
 ## Quick Verification
 
-To verify a release binary:
+Work in an empty directory. Set `tag` to the release under review and
+`platform` to the build you intend to install. This Linux example also works
+for historical releases, including v0.6.0.
 
 ```bash
-# 1. Download the release
-wget https://github.com/botho-project/botho/releases/download/v1.0.0/botho-v1.0.0-linux-x86_64.tar.gz
-wget https://github.com/botho-project/botho/releases/download/v1.0.0/SHA256SUMS.txt
-
-# 2. Verify the checksum
-sha256sum -c SHA256SUMS.txt
-
-# 3. (Optional) Rebuild from source and compare
-git checkout v1.0.0
-./scripts/build-release.sh
-cat dist/checksums.txt  # Should match SHA256SUMS.txt
+set -e
+tag=v0.6.0
+platform=linux-x86_64
+base="https://github.com/botho-project/botho/releases/download/$tag"
+archive="botho-$tag-$platform.tar.gz"
+curl -fSLO "$base/$archive"
+curl -fSLO "$base/checksums-$platform.txt"
 ```
+
+For releases that publish `archive-checksums.txt`, verify the compressed
+download before extraction. v0.6.0 publishes only per-binary checksums.
+The following commands use GNU `sha256sum`. On macOS, use `shasum -a 256 -c`
+for the check.
+
+```bash
+curl -fSLO "$base/archive-checksums.txt"
+awk -v name="$archive" '$2 == name { print; n++ } END { if (n != 1) exit 1 }' \
+  archive-checksums.txt > selected-archive.sha256
+sha256sum -c selected-archive.sha256
+```
+
+Verify all three installed files against their platform's manifest before
+running them. Windows distributes a ZIP containing the three `.exe` files.
+
+```bash
+mkdir extracted
+tar -xzf "$archive" -C extracted
+(cd extracted && sha256sum -c "../checksums-$platform.txt")
+```
+
+The historical `SHA256SUMS.txt` concatenates per-platform binary manifests.
+New releases retain it for compatibility. Checksums establish agreement with
+the release files served by GitHub. The rebuild procedure below additionally
+compares those files to a build from the tagged source.
 
 ## How It Works
 
 ### Pinned Rust Toolchain
 
-The project uses a pinned nightly Rust version in `rust-toolchain`:
-
-```toml
-[toolchain]
-channel = "nightly-2025-12-03"
-components = ["rustfmt", "clippy"]
-```
-
-This ensures all builders use the identical compiler version.
+Rustup uses the nightly selected in the checked-out tag's `rust-toolchain`.
+The release's `build-info-<platform>.txt` records the commit, target and
+compiler used for each set of binaries.
 
 ### Reproducible Build Script
 
@@ -51,6 +69,7 @@ The `scripts/build-release.sh` script controls all environment factors:
 | `SOURCE_DATE_EPOCH` | Git commit timestamp | Consistent embedded timestamps |
 | `CARGO_INCREMENTAL` | `0` | Disable incremental compilation |
 | `RUSTFLAGS` | `--remap-path-prefix` | Normalize file paths |
+| macOS linker | `-reproducible -oso_prefix .` | Remove checkout paths from the object map used to compute the Mach-O UUID |
 | `LC_ALL` | `C.UTF-8` | Consistent locale |
 | `TZ` | `UTC` | Consistent timezone |
 | `CARGO_HOME` | Isolated | Prevent host contamination |
@@ -79,38 +98,29 @@ project/
 ```bash
 git clone https://github.com/botho-project/botho.git
 cd botho
-git checkout v1.0.0
+git checkout "$tag"
 ```
 
 ### Step 2: Build
 
+On a Linux x86_64 builder matching the release runner, run
+
 ```bash
-./scripts/build-release.sh
+./scripts/build-release.sh --target x86_64-unknown-linux-gnu
 ```
 
 ### Step 3: Compare Checksums
 
 ```bash
-# Download official checksums
-wget https://github.com/botho-project/botho/releases/download/v1.0.0/SHA256SUMS.txt
-
-# Compare
-diff <(sort dist/checksums.txt) <(sort SHA256SUMS.txt)
+curl -fSLo "checksums-$platform.txt" "$base/checksums-$platform.txt"
+(cd dist && sha256sum -c "../checksums-$platform.txt")
 ```
 
-If the diff is empty, your build matches the official release.
-
-### Step 4: GPG Signature Verification (Optional)
-
-For signed releases:
-
-```bash
-# Import the release signing key
-gpg --keyserver keyserver.ubuntu.com --recv-keys <KEY_ID>
-
-# Verify signature
-gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
-```
+All three files must report `OK`. For builds made with
+`scripts/build-release.sh --sign`, the signer also produces
+`checksums.txt.asc` alongside `checksums.txt`. Verify it with
+`gpg --verify checksums.txt.asc checksums.txt` using an independently
+authenticated signing key.
 
 ## Cross-Platform Verification
 
@@ -123,7 +133,10 @@ gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
 ### Linux (aarch64)
 
 This is the deploy target for the ARM64 seed/faucet hosts. The release
-workflow builds it natively on an `ubuntu-24.04-arm` runner. To build it
+workflow builds it natively on an `ubuntu-22.04-arm` runner. The release
+job starts the node, wallet and exchange scanner in a clean Ubuntu 22.04
+container on each Linux architecture. The published v0.6.0 ARM64 node
+requires glibc 2.38 and fails to start on Ubuntu 22.04. To build it
 locally on a non-ARM host, use a cross-linker (e.g. `cross` or
 `cargo-zigbuild`):
 
@@ -157,12 +170,42 @@ For maximum reproducibility, use Docker:
 docker run --rm -v $(pwd):/workspace -w /workspace \
   rust:1.83-bookworm \
   bash -c "
-    rustup default nightly-2025-12-03 && \
+    rustup show active-toolchain && \
     ./scripts/build-release.sh --target x86_64-unknown-linux-gnu
   "
 ```
 
-This provides an identical build environment regardless of host system.
+Native compilers and system libraries in the image can differ from those on the release runner.
+
+## Verify the running node's chain
+
+After starting the candidate with the intended configuration, query the same
+RPC endpoint the wallet or exchange scanner will use. Compare both the network
+name and block zero with the release source. A node running on an existing
+data directory can report its configured name even if the ledger was
+initialized for another network.
+
+| Network | Block-zero header hash in this source |
+|---|---|
+| `botho-mainnet` | `34ccd72482b8bc48d294951a1644062e96f67db9f726ebe63b59f08f910cb09b` |
+| `botho-testnet` | `9ba39a7a724ce1c954d9cbf9b83c019e898a5129ef5f485c0488a3fad6d396df` |
+
+This example checks the loopback mainnet endpoint. For testnet, use port
+17101 and both testnet values from the table.
+
+```bash
+set -euo pipefail
+rpc=http://127.0.0.1:7101/rpc
+network=botho-mainnet
+genesis=34ccd72482b8bc48d294951a1644062e96f67db9f726ebe63b59f08f910cb09b
+curl -fsS -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"node_getStatus","params":{}}' "$rpc" |
+  jq -e --arg network "$network" '.result.network == $network'
+curl -fsS -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":2,"method":"getBlockByHeight","params":{"height":0}}' "$rpc" |
+  jq -e --arg genesis "$genesis" '.result.height == 0 and .result.hash == $genesis'
+```
+
+Record the matching pair alongside the artifact digest and deployed source
+revision.
 
 ## Troubleshooting
 
@@ -187,14 +230,31 @@ This provides an identical build environment regardless of host system.
 
 ## CI/CD Integration
 
-The GitHub Actions workflow automatically:
+The release workflow builds five targets, verifies each platform's three
+binaries against its manifest and packages the checked bytes. A runner
+for each target downloads its prepared archive, verifies its checksums
+and starts the node, wallet and exchange scanner. The packaged node
+restores a testnet snapshot at block 8. Its export must match the
+testnet genesis, original tip and state commitment. The same node must
+require explicit mainnet opt-in, initialize the expected mainnet genesis,
+reject that testnet snapshot on mainnet and re-export the original mainnet
+state byte for byte. From the restored testnet ledger the job starts a
+temporary loopback relay with seed discovery and minting disabled.
+It checks that the relay reports its own peer ID, the restored tip and the
+full Git commit selected by the release event. To repeat the check on the
+matching platform with Python 3 installed, run
+`bash scripts/check-release-runtime.sh path/to/release-assets "$tag" "$platform" "$commit"`.
+With three arguments the script uses `GITHUB_SHA`, a full commit supplied
+as the release identifier, or the commit behind the local release tag.
 
-1. Builds for all supported platforms
-2. Generates checksums
-3. Runs a reproducibility check (rebuild and compare)
-4. Publishes signed releases
+Both a manual dry run and a tagged release require a second Linux x86_64
+build to match all three binaries byte for byte. To rehearse a candidate,
+select its branch in the Release Build workflow and enable `dry_run`.
+The archives and checksums are available as workflow artifacts. Publication
+requires a version tag and `dry_run` disabled. Release signing is a separate
+operator step.
 
-See `.github/workflows/release.yml` for details.
+See [the release workflow](../../.github/workflows/release.yml).
 
 ## Security Considerations
 
@@ -232,13 +292,4 @@ why it matters.
 
 ## Release Key
 
-The Botho project signs releases with the following GPG key:
-
-```
-Key ID: [TO BE PUBLISHED]
-Fingerprint: [TO BE PUBLISHED]
-```
-
-The public key is available at:
-- GitHub: https://github.com/botho-project/botho/blob/main/keys/release-signing-key.asc
-- Keyserver: keyserver.ubuntu.com
+A project release-signing key and fingerprint are pending publication.
