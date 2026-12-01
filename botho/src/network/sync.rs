@@ -562,7 +562,7 @@ pub struct SyncRequestToken(u64);
 #[derive(Debug)]
 struct BatchLimit {
     peer: PeerId,
-    through: u64,
+    heights: std::ops::RangeInclusive<u64>,
     count: u32,
 }
 
@@ -960,7 +960,7 @@ impl ChainSyncManager {
     fn block_request_count(&self, peer: &PeerId, start_height: u64) -> u32 {
         self.batch_limit
             .as_ref()
-            .filter(|limit| &limit.peer == peer && start_height <= limit.through)
+            .filter(|limit| &limit.peer == peer && limit.heights.contains(&start_height))
             .map_or(BLOCKS_PER_REQUEST, |limit| limit.count)
     }
 
@@ -984,7 +984,7 @@ impl ChainSyncManager {
         let next = (known_count as u32 / 2).max(1);
         self.batch_limit = Some(BatchLimit {
             peer,
-            through: start.saturating_add(u64::from(count - 1)),
+            heights: start..=start.saturating_add(known_count - 1),
             count: next,
         });
         self.release_blocks_guard();
@@ -4495,8 +4495,6 @@ mod tests {
         assert!(matches!(manager.state(), SyncState::Failed { .. }));
     }
 
-    /// Regression 2b: an old block request to the SAME peer, superseded by a
-    /// newer one, does not clear the newer request's guard.
     #[test]
     fn legacy_archive_smaller_batch_is_scoped_to_the_current_request() {
         let peer = make_peer_id();
@@ -4524,13 +4522,16 @@ mod tests {
             requested_blocks(manager.tick(&[peer])),
             Some((peer, 710, 13))
         );
-        assert_eq!(manager.block_request_count(&peer, 797), BLOCKS_PER_REQUEST);
+        assert_eq!(manager.block_request_count(&peer, 696), BLOCKS_PER_REQUEST);
+        assert_eq!(manager.block_request_count(&peer, 723), BLOCKS_PER_REQUEST);
         assert_eq!(
             manager.block_request_count(&make_peer_id(), 710),
             BLOCKS_PER_REQUEST
         );
     }
 
+    /// Regression 2b: an old block request to the SAME peer, superseded by a
+    /// newer one, does not clear the newer request's guard.
     #[test]
     fn test_superseded_block_request_same_peer_is_ignored() {
         let mut manager = ChainSyncManager::new(0);
