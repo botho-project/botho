@@ -7,6 +7,9 @@ on:
       - 'scripts/research/ct-opening/**'
       - 'scripts/research/ct-demurrage/**'
       - 'botho-wallet/**'
+      - 'bridge/service/Cargo.toml'
+      - 'bridge/service/src/watchers/bth.rs'
+      - 'bridge/service/src/watchers/bth/tests/ct1_receiving.rs'
       - 'botho/src/ledger/store/ct_origin*'
       - 'botho/src/ledger/store/ct_origin/**'
       - 'botho/src/network/ct_sync*'
@@ -53,6 +56,8 @@ jobs:
         run: |
           cargo test --locked -p bth-ct-opening-reference
           cargo test --locked -p botho-wallet --features ct1-wallet --bin botho-wallet ct1_
+          cargo test --locked -p botho-wallet --features ct1-wallet --test ct1_receiving
+          cargo test --locked -p bth-bridge-service --lib ct1_receiving
       - name: Test confidential ledger and peer synchronization
         run: |
           cargo test --locked -p botho --features ct1 --lib ct_origin::

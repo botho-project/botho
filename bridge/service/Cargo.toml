@@ -122,6 +122,7 @@ clap = { workspace = true, features = ["derive"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+bth-ct-opening-reference = { path = "../../scripts/research/ct-opening" }
 proptest = { workspace = true, features = ["default-code-coverage"] }
 tempfile = { workspace = true }
 # Deterministic RNG for reproducible tx-construction test vectors (#856).

@@ -510,6 +510,9 @@ mod tests {
     use super::*;
     use std::{collections::BTreeMap, sync::Mutex};
 
+    #[path = "ct1_receiving.rs"]
+    mod ct1_receiving;
+
     /// In-memory BTH chain for driving the watcher deterministically.
     struct MockBthClient {
         blocks: Mutex<BTreeMap<u64, BthBlock>>,

@@ -2161,6 +2161,7 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct-opening-reference",
  "bth-transaction-clsag",
  "bth-transaction-types",
  "bth-util-from-random",
