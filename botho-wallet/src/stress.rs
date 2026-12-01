@@ -413,109 +413,41 @@ pub fn inspect_grants(bytes: &[u8]) -> Result<Value> {
     )
 }
 
-/// Assemble and sign a grant batch: `payments[i]` is output `i`, change (if
-/// above dust) is output `payments.len()`, otherwise it joins the fee.
-///
-/// This mirrors `TransactionBuilder::build_signed_transaction` output for
-/// output (hybrid PQ outputs, the inputs' inherited cluster tags on every
-/// output, a randomized real index per ring, one CLSAG message over every
-/// output). It is a separate function so the campaign transfer path stays
-/// byte-for-byte unchanged (#1937).
-fn sign_grant_batch(
-    keys: &WalletKeys,
-    height: u64,
-    selected: &[OwnedUtxo],
-    decoy_rings: Vec<Vec<bth_transaction_clsag::RingMember>>,
-    payments: &[(bth_account_keys::PublicAddress, u64)],
-    fee: u64,
-    total: u64,
-) -> Result<(Transaction, u64)> {
-    use bth_transaction_clsag::{ClsagRingInput, RingMember, TxOutput};
-    use bth_transaction_types::ClusterTagVector;
-    use rand::seq::SliceRandom;
+/// Both offline request types reserve a change output when estimating the fee.
+fn payment_fee(
+    inputs: &[OwnedUtxo],
+    recipients: usize,
+    base_rate: u64,
+    min_fee: u64,
+    multiplier: u64,
+) -> Result<(u64, u64)> {
+    let amounts_and_tags: Vec<_> = inputs.iter().map(|u| (u.amount, u.tags())).collect();
+    let fee_inputs: Vec<_> = amounts_and_tags.iter().map(|(v, t)| (*v, t)).collect();
+    let estimate = FeeEstimator::with_base_rate(base_rate)
+        .estimate_fee(&fee_inputs, recipients + 1)
+        .total_fee;
+    bounded_fee(estimate, min_fee, multiplier)
+}
 
-    ensure!(decoy_rings.len() == selected.len(), "one ring per input");
-    let principal = payments
+fn payment_decoys(
+    blocks: &[BlockOutputs],
+    height: u64,
+    inputs: &[OwnedUtxo],
+) -> Result<Vec<Vec<bth_transaction_clsag::RingMember>>> {
+    let excluded: Vec<_> = inputs.iter().map(|u| u.target_key).collect();
+    inputs
         .iter()
-        .try_fold(0u64, |sum, (_, amount)| sum.checked_add(*amount))
-        .context("grant sum overflow")?;
-    let change = principal
-        .checked_add(fee)
-        .and_then(|need| total.checked_sub(need))
-        .context("insufficient funds")?;
-    let inherited_tags = crate::transaction::inherited_cluster_tags(selected);
-    let mut outputs = Vec::with_capacity(payments.len() + 1);
-    for (index, (recipient, amount)) in payments.iter().enumerate() {
-        outputs.push(
-            TxOutput::new_hybrid_to_address(
-                *amount,
-                recipient,
-                index as u32,
-                None,
-                inherited_tags.clone(),
+        .map(|input| {
+            select_rpc_decoys_from_history(
+                blocks,
+                height,
+                height - input.created_at,
+                &excluded,
+                MIN_RING_SIZE - 1,
+                &mut OsRng,
             )
-            .map_err(|e| anyhow!("recipient address is not post-quantum: {}", e))?,
-        );
-    }
-    let actual_fee = if change >= DUST_THRESHOLD {
-        outputs.push(
-            TxOutput::new_hybrid_to_address(
-                change,
-                &keys.public_address(),
-                payments.len() as u32,
-                None,
-                inherited_tags,
-            )
-            .map_err(|e| anyhow!("wallet address is not post-quantum: {}", e))?,
-        );
-        fee
-    } else {
-        fee + change
-    };
-    let signing_hash =
-        Transaction::new_clsag(Vec::new(), outputs.clone(), actual_fee, height).signing_hash();
-    let mut rng = OsRng;
-    let mut ring_inputs = Vec::with_capacity(selected.len());
-    for (utxo, decoys) in selected.iter().zip(decoy_rings) {
-        ensure!(
-            decoys.len() >= MIN_RING_SIZE - 1,
-            "insufficient decoys for ring"
-        );
-        let onetime_private = utxo
-            .recover_spend_key(keys)
-            .context("owned output key recovery failed")?;
-        let real = RingMember::from_output(&TxOutput {
-            amount: utxo.amount,
-            target_key: utxo.target_key,
-            public_key: utxo.public_key,
-            e_memo: None,
-            cluster_tags: ClusterTagVector::empty(),
-            kem_ciphertext: None,
-        });
-        let mut ring = Vec::with_capacity(MIN_RING_SIZE);
-        ring.push(real);
-        ring.extend(decoys.into_iter().take(MIN_RING_SIZE - 1));
-        ring.shuffle(&mut rng);
-        let real_index = ring
-            .iter()
-            .position(|m| m.target_key == utxo.target_key)
-            .context("real input missing from ring")?;
-        ring_inputs.push(
-            ClsagRingInput::new(
-                ring,
-                real_index,
-                &onetime_private,
-                utxo.amount,
-                &signing_hash,
-                &mut rng,
-            )
-            .map_err(|e| anyhow!("Failed to create ring signature: {}", e))?,
-        );
-    }
-    Ok((
-        Transaction::new_clsag(ring_inputs, outputs, actual_fee, height),
-        actual_fee,
-    ))
+        })
+        .collect()
 }
 
 /// `PrepareGrants` (#1937). Input checks are `Prepare`'s, in the same order;
@@ -612,29 +544,15 @@ fn prepare_grants(
         .iter()
         .try_fold(0u64, |sum, u| sum.checked_add(u.amount))
         .context("input sum overflow")?;
-    let fee_inputs: Vec<_> = inputs.iter().map(|u| (u.amount, u.tags())).collect();
-    let fee_refs: Vec<_> = fee_inputs.iter().map(|(v, t)| (*v, t)).collect();
-    let estimate = FeeEstimator::with_base_rate(base_rate)
-        .estimate_fee(&fee_refs, grants.len() + 1)
-        .total_fee;
-    let (baseline_fee, fee) = bounded_fee(estimate, min_fee, 1)?;
+    let (baseline_fee, fee) = payment_fee(&inputs, payments.len(), base_rate, min_fee, 1)?;
     ensure!(
         principal.checked_add(fee).is_some_and(|need| need <= total),
         "insufficient funds"
     );
-    let excluded: Vec<_> = inputs.iter().map(|u| u.target_key).collect();
-    let mut rings = Vec::new();
-    for input in &inputs {
-        rings.push(select_rpc_decoys_from_history(
-            &blocks,
-            height,
-            height - input.created_at,
-            &excluded,
-            MIN_RING_SIZE - 1,
-            &mut OsRng,
-        )?);
-    }
-    let (tx, actual_fee) = sign_grant_batch(&keys, height, &inputs, rings, &payments, fee, total)?;
+    let rings = payment_decoys(&blocks, height, &inputs)?;
+    let builder = TransactionBuilder::new(keys, Vec::new(), height);
+    let result = builder.build_signed_payments(&payments, fee, inputs, total, rings)?;
+    let tx = result.transaction;
     let bytes = bincode::serialize(&tx)?;
     let mut info = inspect_grants(&bytes)?;
     let output_sum = tx
@@ -643,7 +561,7 @@ fn prepare_grants(
         .try_fold(0u64, |sum, o| sum.checked_add(o.amount))
         .context("output sum overflow")?;
     ensure!(
-        output_sum.checked_add(actual_fee) == Some(total),
+        output_sum.checked_add(result.actual_fee) == Some(total),
         "input/output accounting mismatch"
     );
     ensure!(
@@ -813,29 +731,13 @@ pub fn execute(request: Request) -> Result<Value> {
                 .iter()
                 .try_fold(0u64, |sum, u| sum.checked_add(u.amount))
                 .context("input sum overflow")?;
-            let fee_inputs: Vec<_> = inputs.iter().map(|u| (u.amount, u.tags())).collect();
-            let fee_refs: Vec<_> = fee_inputs.iter().map(|(v, t)| (*v, t)).collect();
-            let estimate = FeeEstimator::with_base_rate(base_rate)
-                .estimate_fee(&fee_refs, 2)
-                .total_fee;
-            let (baseline_fee, fee) = bounded_fee(estimate, min_fee, fee_multiplier)?;
+            let (baseline_fee, fee) = payment_fee(&inputs, 1, base_rate, min_fee, fee_multiplier)?;
             ensure!(
                 amount.checked_add(fee).is_some_and(|need| need <= total),
                 "insufficient funds"
             );
-            let excluded: Vec<_> = inputs.iter().map(|u| u.target_key).collect();
-            let mut rings = Vec::new();
-            for input in &inputs {
-                rings.push(select_rpc_decoys_from_history(
-                    &blocks,
-                    height,
-                    height - input.created_at,
-                    &excluded,
-                    MIN_RING_SIZE - 1,
-                    &mut OsRng,
-                )?);
-            }
-            let builder = TransactionBuilder::new(keys, inputs.clone(), height);
+            let rings = payment_decoys(&blocks, height, &inputs)?;
+            let builder = TransactionBuilder::new(keys, Vec::new(), height);
             let result = builder.build_signed_transaction(
                 &recipient_key,
                 amount,
@@ -972,6 +874,66 @@ mod tests {
         object.insert("allowed_recipients".into(), json!(allowed));
         object.insert("artifact".into(), json!(dir.join("grants.bin")));
         value
+    }
+
+    #[test]
+    fn one_grant_and_one_payment_have_the_same_transaction_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut payment = prepare_shape_fixture(dir.path(), 2);
+        payment["min_fee"] = json!(3 * MIN_TX_FEE);
+        let mut grant = payment.clone();
+        let request = grant.as_object_mut().unwrap();
+        let recipient = request.remove("recipient").unwrap();
+        let amount = request.remove("amount").unwrap();
+        request.insert(
+            "outputs".into(),
+            json!([{"recipient": recipient, "amount": amount}]),
+        );
+        request.insert("operation".into(), json!("prepare_grants"));
+        request.insert("artifact".into(), json!(dir.path().join("grant.bin")));
+
+        let ordinary = execute(serde_json::from_value(payment).unwrap()).unwrap();
+        let batch = execute(serde_json::from_value(grant).unwrap()).unwrap();
+        for field in [
+            "baseline_fee",
+            "fee",
+            "fee_multiplier",
+            "height",
+            "input_count",
+            "selected",
+        ] {
+            assert_eq!(ordinary[field], batch[field], "{field}");
+        }
+        let read_tx = |name: &str| -> Transaction {
+            bincode::deserialize(&fs::read(dir.path().join(name)).unwrap()).unwrap()
+        };
+        let ordinary = read_tx("signed.bin");
+        let batch = read_tx("grant.bin");
+        for tx in [&ordinary, &batch] {
+            assert_eq!(tx.inputs.len(), 2);
+            assert_eq!(tx.outputs.len(), 2);
+            tx.verify_ring_signatures().unwrap();
+        }
+        for (a, b) in ordinary.outputs.iter().zip(&batch.outputs) {
+            assert_eq!(a.amount, b.amount);
+            assert_eq!(a.cluster_tags, b.cluster_tags);
+        }
+        // This fixture supplies exactly one full set of eligible members for
+        // each input. Ring order and hybrid output keys are randomized.
+        for (a, b) in ordinary.inputs.clsag().iter().zip(batch.inputs.clsag()) {
+            let members = |input: &bth_transaction_clsag::ClsagRingInput| {
+                let mut keys: Vec<_> = input
+                    .ring
+                    .iter()
+                    .map(|m| (m.target_key, m.public_key, m.commitment))
+                    .collect();
+                keys.sort_unstable();
+                keys
+            };
+            assert_eq!(a.ring.len(), MIN_RING_SIZE);
+            assert_eq!(members(a), members(b));
+        }
     }
 
     #[test]
