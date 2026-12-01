@@ -49,19 +49,19 @@ export const LOCALE_METADATA: Record<SupportedLocale, LocaleMetadata> = {
   en: {
     title: 'Botho - Private Currency for the Quantum Era',
     description:
-      'Instant SCP finality. Quantum-safe recipient addresses. Progressive economics that reward circulation over hoarding.',
+      'Explore the Botho testnet. Wallets use one-time receiving keys, validators confirm payments with SCP, and fees depend in part on coin provenance.',
     htmlTitle: 'Botho',
   },
   es: {
     title: 'Botho - Moneda Privada para la Era Cuántica',
     description:
-      'Finalidad SCP instantánea. Direcciones de destinatario resistentes a la computación cuántica. Economía progresiva que premia la circulación sobre el acaparamiento.',
+      'Explora la red de pruebas de Botho. Los monederos usan claves de un solo uso para recibir pagos, los validadores los confirman con SCP y las comisiones dependen en parte de la procedencia de las monedas.',
     htmlTitle: 'Botho',
   },
   zh: {
     title: 'Botho - 面向量子时代的隐私货币',
     description:
-      'SCP 即时最终性。抗量子的收款人地址。奖励流通而非囤积的渐进式经济机制。',
+      '探索 Botho 测试网。钱包使用一次性密钥收款，验证节点通过 SCP 确认付款，手续费部分取决于币的来源。',
     htmlTitle: 'Botho',
   },
 }
@@ -353,6 +353,9 @@ export function localizeDocumentHtml(
   locale: SupportedLocale,
   pathname: string,
 ): string {
+  // Announcement documents already have localized article metadata and canonical links.
+  if (html.includes('<meta name="botho-page" content="announcements"')) return html
+
   const meta = LOCALE_METADATA[locale]
   const { rest } = parseLocaleFromPath(pathname)
 

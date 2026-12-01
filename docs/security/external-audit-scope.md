@@ -84,6 +84,11 @@ Critical.
 | Domain separation and keys | `transaction/types/src/domain_separators.rs`, BIP39 account derivation, hybrid one-time output keys and Ed25519 node identity. |
 | RandomX integration | Parameterization, PoW attribution binding and verification; upstream RandomX internals are separately audited. |
 
+Review the recipient-privacy claim for archived outputs and the wallet's ability
+to recover historical payments after a KEM transition. The December 1 assessment
+identifies the concrete parameters and the evidence that would warrant reopening
+the algorithm choice. [ML-KEM-768 risk assessment](ml-kem-768-risk-2026-12-01.md)
+
 ### 4.2 Consensus
 - SCP implementation and integration: `consensus/scp/`, node-side driving
   logic in `botho/src/consensus/` and `botho/src/commands/run.rs`.
