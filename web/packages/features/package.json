@@ -29,11 +29,11 @@
     "@botho/ui": "workspace:*",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
-    "lucide-react": "^1.55.0",
+    "lucide-react": "^1.83.0",
     "motion": "^13.1.0"
   },
   "devDependencies": {
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "typescript": "~7.0.2"
   }
