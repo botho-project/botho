@@ -53,6 +53,30 @@ test.describe('Smoke Tests', () => {
     })
   })
 
+  test.describe('Announcements', () => {
+    test.use({ javaScriptEnabled: false, serviceWorkers: 'block' })
+
+    for (const [locale, prefix, heading] of [
+      ['en', '', 'Announcements'], ['es', '/es', 'Anuncios'], ['zh', '/zh', '公告'],
+    ]) {
+      test(`reads the ${locale} announcement and its share metadata without wallet JavaScript`, async ({ page }) => {
+        const index = prefix + '/announcements'
+        const article = index + '/ml-kem-768'
+        await page.goto(index)
+        await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible()
+        await page.locator(`main a[href="${article}"]`).click()
+        const title = page.getByRole('heading', { level: 1 })
+        await expect(title).toContainText('ML-KEM-768')
+        await expect(page).toHaveTitle((await title.innerText()) + ' | Botho')
+        await expect(page.locator('html')).toHaveAttribute('lang', locale)
+        await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://botho.io' + article)
+        await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'article')
+        await expect(page.locator('article time')).toHaveAttribute('datetime', '2026-12-01')
+        await expect(page.locator('a[href="https://cirg.org/statements/1/"]')).toBeVisible()
+      })
+    }
+  })
+
   test.describe('Wallet Page', () => {
     test('loads successfully', async ({ page }) => {
       await page.goto(URLS.WALLET, { timeout: TIMEOUTS.PAGE_LOAD })

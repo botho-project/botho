@@ -1,5 +1,9 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { announcementDocuments } from './announcements-build'
+import { announcements, ANNOUNCEMENTS_PATH } from './src/lib/announcements'
+import { buildLocalePath } from './src/lib/locale-path'
+import { SUPPORTED_LOCALES } from './src/lib/locales'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
@@ -165,12 +169,43 @@ function sriHashPlugin(): Plugin {
   }
 }
 
+/** Publish the public reading routes, including each announcement in every site language. */
+function sitemapPlugin(): Plugin {
+  const paths = ['/', '/docs', '/explorer', '/network', ANNOUNCEMENTS_PATH, ...announcements.map(post => post.path)]
+  const entries = SUPPORTED_LOCALES.flatMap(locale => paths.map(path => {
+    const pathname = buildLocalePath(locale, path)
+    const href = new URL(pathname, 'https://botho.io').href.replace(/&/g, '&amp;')
+    return '  <url><loc>' + href + '</loc></url>'
+  }))
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries,
+    '</urlset>',
+    '',
+  ].join('\n')
+  return {
+    name: 'botho-sitemap',
+    configureServer(server) {
+      server.middlewares.use('/sitemap.xml', (_req, res) => {
+        res.setHeader('Content-Type', 'application/xml; charset=utf-8')
+        res.end(xml)
+      })
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: xml })
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    announcementDocuments(),
     tailwindcss(),
     wasmSignerPkgPlugin(),
     sriHashPlugin(),
+    sitemapPlugin(),
     VitePWA({
       registerType: 'autoUpdate',
       // We register the service worker ourselves via the `virtual:pwa-register`
@@ -221,7 +256,7 @@ export default defineConfig({
         globIgnores: ['operator.html'],
         // Never let the SPA's navigation fallback hijack /operator: it must
         // resolve to the standalone operator document, not the main app shell.
-        navigateFallbackDenylist: [/\.pdf$/, /^\/operator(\/|$)/, /\/operator\.html$/],
+        navigateFallbackDenylist: [/^\/(?:es\/|zh\/)?announcements(?:\/|$)/, /\.pdf$/, /^\/operator(\/|$)/, /\/operator\.html$/, /^\/(robots\.txt|sitemap\.xml)$/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

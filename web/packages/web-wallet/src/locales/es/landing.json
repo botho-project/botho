@@ -1,6 +1,7 @@
 {
   "brand": "Botho",
   "nav": {
+    "skipToContent": "Saltar al contenido",
     "explorer": "Explorador",
     "network": "Red",
     "trade": "Intercambiar",
@@ -21,32 +22,33 @@
   "hero": {
     "titleLead": "Moneda privada para la",
     "titleHighlight": "Era Cuántica",
-    "subtitle": "Finalidad instantánea con SCP. Direcciones de destinatario resistentes a la computación cuántica. Economía progresiva que premia la circulación frente al acaparamiento.",
+    "subtitle": "Explora la red de pruebas de Botho. Los monederos usan claves de un solo uso para recibir pagos, los validadores los confirman con SCP y las comisiones dependen en parte de la procedencia de las monedas.",
     "openWallet": "Abrir monedero",
     "readDocs": "Leer la documentación"
   },
   "stats": {
-    "finality": { "label": "Finalidad", "value": "<5s", "note": "Consenso SCP" },
+    "finality": { "label": "Intervalo objetivo", "value": "3–40 s", "note": "Según la actividad" },
     "ringSize": { "label": "Tamaño del anillo", "value": "20", "note": "Firmas CLSAG" },
-    "feeRange": { "label": "Rango de comisiones", "value": "1-6x", "note": "Según la procedencia" },
-    "addresses": { "label": "Direcciones", "value": "ML-KEM", "note": "Resistentes a la cuántica" }
+    "feeRange": { "label": "Factor de comisión", "value": "1-6x", "note": "Según la procedencia" },
+    "addresses": { "label": "Direcciones", "value": "ML-KEM", "note": "Claves híbridas" }
   },
   "features": {
     "private": {
       "title": "Privado por defecto",
-      "description": "Cada transacción usa firmas de anillo. Sin modo transparente, sin el error de la dirección T. La privacidad es la base, no una función premium."
+      "description": "Cada transferencia usa firmas de anillo CLSAG. La firma demuestra que quien gasta controla uno de los miembros del anillo. Los importes públicos y el momento del pago pueden reducir el número de candidatos."
     },
     "economics": {
       "title": "Economía progresiva",
-      "description": "Comisiones basadas en la procedencia de las monedas, no en la identidad. Las monedas recién acuñadas pagan más; las bien circuladas pagan menos. El 80 % de las comisiones se reparte mediante una lotería uniforme. Dividir no reduce tu tarifa: las etiquetas rastrean el origen, no el importe. Una reducción medible de la desigualdad aún no está demostrada; se estudia un rediseño."
+      "description": "La procedencia de las monedas influye en la comisión de un pago. El protocolo destina el 80 % de las comisiones de cada bloque al fondo de la lotería y quema el resto. Aún se estudia cómo afecta esto a la concentración de riqueza."
     },
     "quantum": {
-      "title": "Resistente a la cuántica donde importa",
-      "description": "Las direcciones de destinatario usan ML-KEM-768: los ordenadores cuánticos no pueden rastrear quién recibió los fondos. La ocultación de importes mediante compromisos de Pedersen está en desarrollo (ADR 0006); hoy los importes son públicos. La privacidad del remitente se logra con eficientes firmas de anillo CLSAG."
+      "announcement": "Leer nuestra evaluación de ML-KEM-768",
+      "title": "Privacidad del destinatario",
+      "description": "Cada pago usa una clave de un solo uso derivada con ML-KEM-768 y criptografía clásica. Hoy los importes son públicos. La ocultación de importes mediante compromisos de Pedersen está en desarrollo (ADR 0006)."
     },
     "finality": {
-      "title": "Finalidad instantánea",
-      "description": "El consenso SCP hace que las transacciones sean definitivas en segundos. Sin reorganizaciones, sin esperas de 6 bloques, sin riesgo de doble gasto."
+      "title": "Cuándo se confirma un pago",
+      "description": "Un pago es definitivo cuando los validadores acuerdan su bloque mediante el protocolo de consenso Stellar (SCP). El tiempo de confirmación depende de la actividad de la red y de la disponibilidad de los validadores."
     }
   },
   "cta": {

@@ -9,6 +9,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { NetworkProvider } from './contexts/network'
 import { WalletProvider } from './contexts/wallet'
+import { AnnouncementsPage } from './pages/announcements'
 import { LandingPage } from './pages/landing'
 import { WalletPage } from './pages/wallet'
 import { ClaimPage } from './pages/claim'
@@ -66,6 +67,7 @@ function AppRoutes() {
       {/* Landing is always reachable directly, regardless of host. */}
       <Route path="/home" element={<LandingPage />} />
       <Route path="/about" element={<LandingPage />} />
+      <Route path="/announcements/:slug?" element={<AnnouncementsPage />} />
       <Route path="/wallet" element={<WalletPage />} />
       <Route path="/claim" element={<ClaimPage />} />
       <Route path="/pay" element={<PayPage />} />
