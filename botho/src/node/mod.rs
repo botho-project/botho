@@ -494,7 +494,11 @@ impl Node {
             .map(Transaction::hash)
             .filter(|hash| tracked.contains(hash))
             .collect();
-        pending::remove_hashes(&self.config_dir.join(pending::FILE_NAME), &confirmed)?;
+        pending::remove_hashes(
+            &self.config_dir.join(pending::FILE_NAME),
+            &confirmed,
+            pending::LockMode::Try,
+        )?;
         for hash in confirmed {
             tracked.remove(&hash);
         }
@@ -537,7 +541,7 @@ impl Node {
             }
         }
         // Covers a crash after the ledger committed but before queue cleanup.
-        if let Err(err) = pending::remove_hashes(&path, &confirmed) {
+        if let Err(err) = pending::remove_hashes(&path, &confirmed, pending::LockMode::Try) {
             warn!("Failed to acknowledge already-confirmed wallet transactions: {err:#}");
         }
         Ok(loaded)

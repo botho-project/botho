@@ -17,9 +17,14 @@ fn directory(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+pub(crate) enum LockMode {
+    Wait,
+    Try,
+}
+
 // Keep the lock on a stable sibling. Atomic replacement changes the queue
 // inode.
-fn lock(path: &Path) -> Result<File> {
+fn lock(path: &Path, mode: LockMode) -> Result<File> {
     let file = File::options()
         .read(true)
         .write(true)
@@ -27,7 +32,12 @@ fn lock(path: &Path) -> Result<File> {
         .truncate(false)
         .open(path.with_added_extension("lock"))
         .context("Failed to open the pending transaction lock")?;
-    file.lock().context("Failed to lock pending transactions")?;
+    match mode {
+        LockMode::Wait => file.lock().context("Failed to lock pending transactions")?,
+        LockMode::Try => file
+            .try_lock()
+            .context("Pending queue cleanup deferred until restart")?,
+    }
     Ok(file)
 }
 
@@ -78,7 +88,7 @@ pub(super) fn reserved_inputs(pending: &[Transaction]) -> HashSet<[u8; 32]> {
 }
 
 pub(super) fn save_pending_tx(path: &Path, tx: &Transaction) -> Result<()> {
-    let _lock = lock(path)?;
+    let _lock = lock(path, LockMode::Wait)?;
     let mut pending = load_pending_txs(path)?;
     let hash = tx.hash();
     anyhow::ensure!(
@@ -98,11 +108,15 @@ pub(super) fn save_pending_tx(path: &Path, tx: &Transaction) -> Result<()> {
 }
 
 /// Remove only the named hashes from the latest queue.
-pub(crate) fn remove_hashes(path: &Path, hashes: &HashSet<[u8; 32]>) -> Result<usize> {
+pub(crate) fn remove_hashes(
+    path: &Path,
+    hashes: &HashSet<[u8; 32]>,
+    mode: LockMode,
+) -> Result<usize> {
     if hashes.is_empty() {
         return Ok(0);
     }
-    let _lock = lock(path)?;
+    let _lock = lock(path, mode)?;
     let mut pending = load_pending_txs(path)?;
     let before = pending.len();
     pending.retain(|tx| !hashes.contains(&tx.hash()));
@@ -117,7 +131,7 @@ pub fn clear_pending_txs(path: &Path) -> Result<()> {
     if !path.try_exists()? {
         return Ok(());
     }
-    let _lock = lock(path)?;
+    let _lock = lock(path, LockMode::Wait)?;
     store(path, &[])
 }
 
@@ -142,7 +156,7 @@ pub fn run(config_path: &Path, action: Action) -> Result<()> {
             let mut hash = [0; 32];
             hex::decode_to_slice(tx_hash, &mut hash)
                 .context("Expected a full 64-character transaction hash")?;
-            let count = remove_hashes(&path, &HashSet::from([hash]))?;
+            let count = remove_hashes(&path, &HashSet::from([hash]), LockMode::Wait)?;
             println!("Removed {count} local queue entries. Previously broadcast payments can still confirm.");
         }
     }
@@ -173,7 +187,7 @@ mod tests {
         for bad in [valid[..valid.len() - 1].to_vec(), [valid, vec![0]].concat()] {
             fs::write(&path, &bad).unwrap();
             assert!(save_pending_tx(&path, &transaction(2)).is_err());
-            assert!(remove_hashes(&path, &HashSet::from([tx.hash()])).is_err());
+            assert!(remove_hashes(&path, &HashSet::from([tx.hash()]), LockMode::Wait).is_err());
             assert_eq!(fs::read(&path).unwrap(), bad);
         }
     }
@@ -189,12 +203,26 @@ mod tests {
         )
         .unwrap();
         assert!(save_pending_tx(&path, &second).is_err());
-        remove_hashes(&path, &HashSet::from([first.hash()])).unwrap();
+        remove_hashes(&path, &HashSet::from([first.hash()]), LockMode::Wait).unwrap();
         assert_eq!(load_pending_txs(&path).unwrap()[0].hash(), second.hash());
-        remove_hashes(&path, &HashSet::from([first.hash()])).unwrap();
+        remove_hashes(&path, &HashSet::from([first.hash()]), LockMode::Wait).unwrap();
         assert_eq!(load_pending_txs(&path).unwrap().len(), 1);
-        remove_hashes(&path, &HashSet::from([second.hash()])).unwrap();
+        remove_hashes(&path, &HashSet::from([second.hash()]), LockMode::Wait).unwrap();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn node_cleanup_can_defer_while_a_wallet_writer_has_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let tx = transaction(1);
+        save_pending_tx(&path, &tx).unwrap();
+        let confirmed = HashSet::from([tx.hash()]);
+        let writer = lock(&path, LockMode::Wait).unwrap();
+        assert!(remove_hashes(&path, &confirmed, LockMode::Try).is_err());
+        assert_eq!(load_pending_txs(&path).unwrap().len(), 1);
+        drop(writer);
+        assert_eq!(remove_hashes(&path, &confirmed, LockMode::Try).unwrap(), 1);
     }
 
     #[test]
@@ -235,7 +263,12 @@ mod tests {
                 });
             }
             barrier.wait();
-            remove_hashes(&path, &HashSet::from([transaction(0).hash()])).unwrap();
+            remove_hashes(
+                &path,
+                &HashSet::from([transaction(0).hash()]),
+                LockMode::Wait,
+            )
+            .unwrap();
         });
         let mut fees: Vec<_> = load_pending_txs(&path)
             .unwrap()
