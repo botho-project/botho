@@ -92,6 +92,7 @@ fn cli_send_spends_v2_payouts_and_balance_sees_the_change() {
         &f.other.default_address(),
         amount,
         None,
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(prepared.tx.inputs.len(), f.owned_ids().len());
@@ -133,6 +134,7 @@ fn cli_wallet_receives_and_spends_a_stealth_output() {
         &cli.default_address(),
         received,
         Some("cli stealth receive"),
+        &Default::default(),
     )
     .unwrap();
     confirm(&f, payment.tx);
@@ -152,7 +154,15 @@ fn cli_wallet_receives_and_spends_a_stealth_output() {
     // Once mature, `send` spends it.
     pad(&f, 12);
     let sent = 10 * FEE;
-    let spend = send::prepare(&f.ledger, &cli, &f.owner.default_address(), sent, None).unwrap();
+    let spend = send::prepare(
+        &f.ledger,
+        &cli,
+        &f.owner.default_address(),
+        sent,
+        None,
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(spend.tx.inputs.len(), 1);
     let change = received - sent - spend.fee;
     assert_eq!(spend.change, change);
@@ -204,6 +214,7 @@ fn cli_balance_and_send_exclude_legacy_aliases() {
         &f.other.default_address(),
         f.owned_total() + FEE,
         None,
+        &Default::default(),
     )
     .err()
     .unwrap();
@@ -220,6 +231,7 @@ fn cli_balance_and_send_exclude_legacy_aliases() {
         &f.other.default_address(),
         f.owned_total() - 10 * FEE,
         None,
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(prepared.tx.inputs.len(), f.owned_ids().len());
