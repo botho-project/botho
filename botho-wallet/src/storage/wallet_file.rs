@@ -268,7 +268,8 @@ mod tests {
     }
 
     fn assert_owner_only(path: &Path) {
-        // Read the published DACL through the Windows ACL provider.
+        // Windows PowerShell exposes the file's DACL through .NET even when
+        // the optional Get-Acl cmdlet is unavailable to the test process.
         let status = std::process::Command::new("powershell.exe")
             .args([
                 "-NoProfile",
@@ -276,7 +277,7 @@ mod tests {
                 "-Command",
                 r#"
 $ErrorActionPreference = 'Stop'
-$acl = Get-Acl -LiteralPath $env:BOTHO_ACL_TEST_FILE
+$acl = [System.IO.File]::GetAccessControl($env:BOTHO_ACL_TEST_FILE)
 $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
 if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IsInherited -or
