@@ -31,6 +31,7 @@ use bth_consensus_scp::{
 
 use botho::{
     block::{Block, BlockLotterySummary, MintingTx},
+    config::WalletConfig,
     consensus::BlockBuilder,
     ledger::{ChainState, Ledger},
     transaction::Transaction,
@@ -412,7 +413,14 @@ fn build_test_network_with_config(config: TestNetworkConfig) -> TestNetwork {
 fn generate_test_wallet() -> Wallet {
     use bip39::{Language, Mnemonic, MnemonicType};
     let mnemonic = Mnemonic::new(MnemonicType::Words24, Language::English);
-    Wallet::from_mnemonic(mnemonic.phrase()).expect("Failed to create wallet from mnemonic")
+    // This network pays each wallet's default address and returns change.
+    // It assigns no customer addresses to recover.
+    Wallet::from_config(&WalletConfig {
+        mnemonic: mnemonic.phrase().to_owned(),
+        subaddress_min: 0,
+        subaddress_max: 0,
+    })
+    .expect("Failed to create test wallet")
 }
 
 /// Run the event loop for a test node
