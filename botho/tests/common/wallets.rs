@@ -5,6 +5,7 @@
 use bth_crypto_ring_signature::KeyImage;
 
 use botho::{
+    config::WalletConfig,
     transaction::{Utxo, UtxoId},
     wallet::Wallet,
 };
@@ -15,7 +16,18 @@ use crate::common::TestNetwork;
 pub fn generate_test_wallet() -> Wallet {
     use bip39::{Language, Mnemonic, MnemonicType};
     let mnemonic = Mnemonic::new(MnemonicType::Words24, Language::English);
-    Wallet::from_mnemonic(mnemonic.phrase()).expect("Failed to create wallet from mnemonic")
+    test_wallet_from_mnemonic(mnemonic.phrase())
+}
+
+/// These fixtures fund the default and change addresses and assign no customer
+/// addresses.
+pub fn test_wallet_from_mnemonic(phrase: &str) -> Wallet {
+    Wallet::from_config(&WalletConfig {
+        mnemonic: phrase.to_owned(),
+        subaddress_min: 0,
+        subaddress_max: 0,
+    })
+    .expect("Failed to create test wallet")
 }
 
 /// Scan the ledger for all UTXOs belonging to a wallet.
