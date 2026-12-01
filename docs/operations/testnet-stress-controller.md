@@ -2,6 +2,13 @@
 
 Implementation tracker: #1404. Design: #1401/#1403. Offline native signer: #1402/#1405.
 
+For a formal 72-hour x-series run, select the reviewed harness on upstream
+`main` and verify that the protocol in its `scripts/stress/x-series-plan.json`
+matches the qualified validator binary before provisioning. The September
+schedule uses a different manifest. The x-series section covers the five
+validators, rehearsal, offered load and recovery criteria.
+[X-series plan](#degrade-phase-plan-x-series) · [Qualification tracker](https://github.com/botho-project/botho/issues/1576)
+
 ## Operation
 
 The controller runs as a dedicated unprivileged systemd user service (lingering enabled) on `loom-worker-1`, separately from all five testnet nodes. Its state is `/home/ubuntu/.local/share/botho-stress-1404`. Code and the signer are installed under a versioned `/home/ubuntu/.local/lib/botho-stress-1404-*` directory with source hashes checked at startup. Local recovery material is protected outside the repository under `~/.local/state/botho-stress-1404/`.
@@ -1100,16 +1107,18 @@ on the value moved, not congestion. x2's fee-tier evidence
 (`fee_evidence`, `raw_wire_density`) therefore measures a mix of congestion
 and exit pricing; `baseline_fee` is the node quote.
 
-**Freeze the plan from the rehearsal.** Before freezing the x2 plan, take the
-99th percentile of the journaled `fee_floor_quote.resignFee` per BTH moved
-(per unit of the selected inputs' value) from the Part A rehearsal on the
-pinned build. Multiplied by 4 (the top tier) and by the shape's moved value
-(8×10^10 for every payment shape: a one-input payment can spend a probe's
-change, see above), it must
-stay under `max_single_signed_fee_picocredits` with the same factor-2 margin;
-for batches, the p99 batch quote must stay under `max_batch_fee_picocredits`.
-If not, shrink `grant_picocredits` (and re-run `plan.py`) rather than raising
-`max_single`.
+**Freeze the protocol-10 plan from Part A.** Run the fee check from the
+selected protocol-10 harness with the terminal controller report and the
+funding file that controller consumed. For payments, it ranks
+`(consensusFeeFloor + 1) / total_output_value` from the settling quotes.
+It scales the p99 ratio to the larger of the planned and observed input
+values, adds the size charge at peak congestion, and applies the wallet
+minimum, the top fee tier and the factor-2 margin. For funding batches,
+it compares the p99 absolute re-sign quote with the batch cap.
+The November 21 two-second rehearsal illustrates the difference. Its
+payment requirement was 800,000,000 picocredits against a 1,000,000,000
+cap. Scaling the entire re-sign quote would have projected 21,333,333,334.
+[Protocol-10 fee check](https://github.com/botho-project/botho/blob/21bee084d1a51c94ebddd370fdb228d12a7953c7/scripts/stress/payment_shape.py)
 
 ### In-flight accounting and measured ramp ceiling
 
@@ -1124,18 +1133,34 @@ did count against the cap. Bursts filled it between the 2.5-3 minute reconcile
 batches and skipped offers (`generator_slot_expired` / `generator_queue_limit`,
 or `queue budget` on the legacy plan).
 
-**Measured ceiling (pending re-measurement).** The w12 qualification run
-(`q20261022-w12-endurance`) sustained about **797 confirmed payments/hour**
-during the 30–42 h ramp phase. The nominal target is 810/hour: 660 offers at
-5-second spacing plus 150 at 2-second spacing in the final five minutes of each
-hour. 160 offers were skipped. Measurement conditions: discovery-v2 ramp
-profile, `max_inflight` widened to 64 by an operator script, and harness branch
-`fix/w7-endurance-performance` @ `b5b76009`. That branch had not landed on
-`main` and does not include the #1551 cap change. Part of the shortfall is
-node-side: burst blocks were slow to produce and apply on the minter (#1545,
-tracked as #1550 / #1565). Judge ramp runs against ~797/hour rather than 810/hour
-until the ceiling is re-measured with #1550 / #1565 and this cap change in place
-(#1568).
+The W12 fleet scheduled 810 payments per hour during campaign hours 30–42.
+Each hour comprised 660 offers five seconds apart and 150 offers two seconds
+apart. Its controller (`b5b76009`, `max_inflight=64`, before #1551) observed
+all-five confirmations for **6,284 payments in the eight complete hours**, or
+**785.5 per hour**. It observed another 482 before admission stopped at hour
+38.71. Across the scheduled ramp, 160 offers missed the signing deadline and
+64 signed payments remained unresolved. Neither archived validator ledger
+contained any of those 64 hashes. The remaining 2,730 slots were either
+still planned or never recorded.
+
+Two later fleets used the merged in-flight and minter fixes, and offered 760
+payments per hour for all 12 hours. The October 31 fleet (`a0325daa`) observed
+9,105 confirmations within that window. The November 6 fleet (harness
+`4606a66f`, node `8d085a3a`) observed 9,107. Both reconciled all 9,120 scheduled
+payments with zero skips. For an 810/hour rerun, the two-second burst also
+requires a two-second Part A rehearsal with 540 offers.
+
+On November 21, a local two-second rehearsal reconciled all 540 payments.
+The proxy received each within four seconds of its offer. Sixteen of the
+510 rolling windows fell outside the 59–61 second band. Wallet scan time
+showed the largest difference between the first and last payment in each
+of those windows. The plan accepted the result as `accepted_generator_limited`.
+A second local run funded 64 fresh wallets and recorded the funding file
+hash in the controller report. Staging verified both fee shapes against
+their caps for the 23,020-offer plan. All 540 payments reconciled again,
+and 489 of 510 rolling windows met the timing target. The hosted 12-hour
+measurement at 810 offers per hour remains open.
+[Qualification evidence](mainnet-readiness.md#isolated-endurance-qualification-2026-11-19) · [Ramp measurement issue #1568](https://github.com/botho-project/botho/issues/1568)
 
 ### Degrade-step recovery verdicts and measurements
 

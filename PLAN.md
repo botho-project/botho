@@ -2,10 +2,20 @@
 
 ## Current Status: Pre-Mainnet — Launch Gates Remain Open
 
-**Evidence review: 2026-09-19.** The current source advertises protocol
-**6.0.0**; this is a source inventory, not a fresh observation of the public
-fleet. The authoritative launch evidence and outstanding actions are in the
-[Mainnet readiness checklist](docs/operations/mainnet-readiness.md).
+As of November 21, 2026, upstream `main` at `c9212bac` advertises protocol
+**10.0.0**. Its 72-hour testnet campaign template still requests **6.0.0**.
+PR #2038 updates the harness and template for protocol 10.
+[Node protocol](botho/src/network/discovery.rs) ·
+[Campaign template](scripts/stress/x-series-plan.json) ·
+[Campaign harness PR](https://github.com/botho-project/botho/pull/2038)
+
+The November 19 six-host rehearsal confirmed 360 payments. On November 21,
+five validators on one workstation confirmed 540 payments at a scheduled
+two-second interval using the integrated build at `52c3483c`. Its measured
+fees fit the campaign caps. The exact release still needs a hosted memory
+run and validator rejoin check. The 12-hour ramp at 810 offers per hour
+and the formal 72-hour protocol-10 campaign remain open.
+[Mainnet readiness checklist](docs/operations/mainnet-readiness.md)
 
 The core launch gates are **confidential amounts and their economics
 specification** (#902/#904), plus **external security review and remediation**

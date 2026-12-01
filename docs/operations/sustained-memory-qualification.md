@@ -416,6 +416,25 @@ controller journal are never transfer evidence.
 
 ### Qualifying an x2 candidate
 
+For a memory run intended to qualify a formal campaign, choose the node
+revision before paying for the eight-hour fleet. The campaign accepts a
+node built at the selected upstream harness commit or one of its ancestors.
+The node reports its full build commit in `gitCommit`. A squash merge
+can preserve every source file while assigning a new commit. In that case,
+build the resulting upstream revision and use that Linux x86-64 executable
+for both fleets. The memory verifier checks its SHA-256 against the five
+collectors' manifest.
+
+In a clean checkout of the chosen campaign harness, set `COMMIT` to the
+full node revision. Both ancestry checks must succeed. Also confirm that
+the campaign template, controller and selected node use the same protocol.
+
+```sh
+git fetch --no-tags https://github.com/botho-project/botho.git refs/heads/main &&
+  git merge-base --is-ancestor HEAD FETCH_HEAD &&
+  git merge-base --is-ancestor "$COMMIT" HEAD
+```
+
 The 72-hour x-series run cannot provide this evidence. Its producer mints
 until `node_end` (no idle period), and degrade steps restart nodes on
 purpose. So qualify the exact x2 node artifact on a **separate, dedicated
@@ -439,7 +458,10 @@ cohort** before the x2 fleet is provisioned:
    ([choosing `MIN_BLOCKS`](#choosing-min_blocks)). Do not continue if the
    soak fails its start condition. Then on each host run
    `sample_sustained_memory.py --identity $(systemctl show -p MainPID
-   --value botho-RUN.service)`. Build the manifest once with
+   --value botho-RUN.service)`. Save the five records as
+   `ident/n1-identity.json` through `ident/n5-identity.json`. For an
+   x-series fleet, use the detached collectors below. For a manual run,
+   build the manifest once with
    `collect_sustained_memory.py manifest --started-at T0 --min-blocks
    MIN_BLOCKS`, and archive the soak data with it. Then start one
    `collect` per host against `http://127.0.0.1:19090/rpc` (the
@@ -453,6 +475,37 @@ cohort** before the x2 fleet is provisioned:
    ... n5.jsonl`, and archive everything with hashes. Check each file's
    SHA256 against the `out_sha256` its collector printed. Then let the stop
    timers and host deadline run out.
+
+#### Detached collection on the five validators
+
+On November 11 the operator laptop rebooted before its scheduled arm job.
+The five running validators reached their deadlines without taking a sample.
+After the cadence soak and identity capture in step 4, arm the measurement
+while the laptop is still connected. `FLEET` is the directory with the
+frozen infrastructure plan, render profile, binary pin and pinned SSH config.
+
+```sh
+python3 scripts/stress/arm_sustained_memory.py \
+  --fleet "$FLEET" --identities "$IDENT_DIR" --min-blocks "$MIN_BLOCKS"
+python3 scripts/stress/arm_sustained_memory.py \
+  --fleet "$FLEET" --identities "$IDENT_DIR" --min-blocks "$MIN_BLOCKS" --execute
+```
+
+The first command prints the fixed times and package hash. The second
+checks the run, role, host deadline and live process identity on each host
+before starting its systemd service. Wait for all five `armed` receipts.
+If the connection drops during installation, repeat the command with the
+same inputs before the five-minute cutoff. Each service builds its manifest
+at T0 minus five minutes and samples the local RPC through the final tick.
+The operator can disconnect once all five services are armed.
+
+For step 5, each validator's evidence directory is
+`/var/lib/botho-memqual-RUN/`. Preserve `manifest.json`, `manifest-receipt.json`,
+`nN.jsonl`, `nN.summary.json`, `nN.collector.log` and `nN.exit-status` from
+each host. Check that the five manifests match, each status is zero and
+each raw file matches its summary hash before accepting the analyzer result.
+The files persist on the original disks after the host stop timer fires.
+Export and verify a copy before retiring those disks.
 
 #### Choosing `MIN_BLOCKS`
 

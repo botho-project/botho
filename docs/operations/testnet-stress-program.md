@@ -2,6 +2,10 @@
 
 **Design date:** September 22, 2026. **Tracker:** [#1401](https://github.com/botho-project/botho/issues/1401).
 
+For the current 72-hour qualification, use the x-series controller guide. Its
+rehearsal and five-validator recovery phase use a separate campaign manifest.
+[X-series plan and acceptance criteria](testnet-stress-controller.md#degrade-phase-plan-x-series) · [Qualification tracker](https://github.com/botho-project/botho/issues/1576)
+
 **Status: design and offline schedule validation complete; execution is not activated.** The signer/controller, accounting oracle and live resource gates described here must pass implementation acceptance before scheduling this campaign. No start time is set. The previous overnight timers have expired.
 
 ## Objective and baseline

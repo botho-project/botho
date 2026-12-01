@@ -228,6 +228,21 @@ chmod 600 ~/.botho/config.toml
 
 ---
 
+### The wallet shows a balance but reports “Not enough age-similar decoy outputs”
+
+The standalone wallet needs 19 other confirmed outputs of similar age for
+each input it spends. An input can meet the ten-block confirmation minimum
+while its sampled age window still contains too few eligible outputs.
+The error gives the number found and the range of block ages it checked.
+
+Check the wallet's synced height with `botho-wallet balance --detailed`.
+If the chain is advancing, retry after more blocks have confirmed. On a
+sparsely used chain the wait depends on when other outputs were created.
+The wallet stops before submitting a transaction or paying a fee when it
+cannot assemble the ring. [Wallet ring selection](../../botho-wallet/src/ring_builder.rs)
+
+---
+
 ### Cannot send transaction
 
 **Symptoms:**
