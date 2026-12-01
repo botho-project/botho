@@ -1,7 +1,7 @@
 # Cloudflare Pages configuration for the Botho web wallet (mobile PWA).
 #
 # Deploy with:
-#   pnpm --filter @botho/web-wallet deploy
+#   pnpm --filter @botho/web-wallet run deploy
 # which runs `wrangler pages deploy dist --project-name=botho`.
 #
 # Requires CLOUDFLARE_API_TOKEN with the "Cloudflare Pages: Edit" permission.

@@ -1,18 +1,16 @@
 ## Primeros pasos con Botho
 
-Botho es una criptomoneda centrada en la privacidad, diseñada para la era poscuántica. Combina **direcciones sigilosas** para la privacidad de las transacciones con el **Protocolo de Consenso Stellar (SCP)** para lograr un consenso rápido y eficiente en energía. A diferencia de las criptomonedas de prueba de trabajo, Botho alcanza la firmeza en segundos manteniendo sólidas garantías de privacidad.
+Botho es una criptomoneda centrada en la privacidad, disponible actualmente en su red de pruebas. Los monederos crean un destino de un solo uso para cada pago. Los validadores acuerdan los bloques mediante el protocolo de consenso Stellar (SCP). El tiempo de confirmación depende de la actividad de la red y de la disponibilidad de los validadores.
 
 ### ¿Qué hace diferente a Botho?
 
-Las criptomonedas tradicionales como Bitcoin tienen cadenas de bloques transparentes en las que cualquiera puede rastrear el flujo de fondos entre direcciones. Incluso las llamadas "monedas de privacidad" a menudo dependen de supuestos criptográficos que los futuros ordenadores cuánticos podrían romper.
+En la red de pruebas puedes ver el importe de un pago y el bloque en el que se registró. Varios elementos del protocolo determinan qué más revela la cadena.
 
-Botho adopta un enfoque distinto:
-
-- Las **direcciones sigilosas** garantizan que cada pago que recibes vaya a una dirección única de un solo uso, lo que hace imposible vincular tus transacciones entre sí observando la cadena de bloques
-- La **criptografía poscuántica** protege tu privacidad frente a adversarios con ordenadores cuánticos
+- Las **direcciones sigilosas** permiten crear un destino distinto para cada pago a tu dirección pública. Tu monedero reconoce esas salidas con sus claves privadas.
+- **ML-KEM-768** aporta un secreto compartido que se combina con un intercambio clásico de claves para derivar ese destino. El texto cifrado permanece en la cadena y puede analizarse en el futuro. [Privacidad del destinatario en Botho](/es/docs#privacy)
 - El **Acuerdo Bizantino Federado** proporciona firmeza rápida: la seguridad del consenso nunca depende del poder de cómputo (hashpower)
 - La **emisión igualitaria** distribuye monedas nuevas mediante minería de CPU con RandomX, deliberadamente desacoplada del consenso: minar genera recompensas pero no otorga voz sobre qué transacciones se confirman
-- La **economía progresiva**: las comisiones escalan de 1× a 6× según la concentración de riqueza, el 80 % de cada comisión se redistribuye por lotería y el 20 % se quema (una reducción medible de la desigualdad aún no está demostrada; ver Tokenómica)
+- Las **comisiones progresivas** usan un factor de clúster de 1× a 6× según la procedencia de las monedas. El protocolo destina el 80 % de las comisiones de cada bloque al fondo de la lotería y quema el resto. Se sigue estudiando cómo afecta esto a la concentración de riqueza.
 
 ### Crear un monedero
 
@@ -27,16 +25,9 @@ Empezar con Botho solo requiere unos pocos pasos:
 
 ### Entender la dirección de tu monedero
 
-La dirección de tu monedero se parece a esto: `botho://1/4nuKn2U5qsRk3vD...` (unos 90 caracteres en total)
+Abre **Recibir** en tu monedero para copiar la dirección completa. Una dirección de la red de pruebas empieza por `tbotho://2/`. El prefijo correspondiente a la red principal es `botho://2/`. El formato v2 incluye las claves públicas clásicas de visualización y gasto y dos claves públicas poscuánticas. Por eso la dirección tiene varios miles de caracteres.
 
-Este formato de dirección incluye:
-- **Identificador de protocolo** (`botho://` en mainnet, `tbotho://` en testnet): los distintos prefijos evitan envíos accidentales entre redes
-- **Versión de dirección** (`1/`, la versión de dirección actual)
-- **Claves públicas**: tu clave de visualización y tu clave de gasto, codificadas juntas en base58
-
-No existe un tipo de dirección a prueba de cuántica separado: el antiguo nivel de direcciones cuánticas `1q/` fue retirado (ADR 0006). La privacidad poscuántica del destinatario es universal por diseño: las claves ML-KEM se derivan de tu dirección estándar, de modo que todas las direcciones mantienen el mismo formato corto.
-
-Puedes compartir esta dirección con total tranquilidad con cualquiera que quiera enviarte fondos. Gracias a las direcciones sigilosas, cada transacción entrante se enviará a una dirección derivada única que solo tú puedes gastar.
+Comparte la dirección con quien vaya a enviarte fondos. Su monedero usa las claves públicas de esa dirección para crear un destino distinto para cada pago. La frase de recuperación y las claves privadas se quedan contigo.
 
 ### Recibir tu primer pago
 
@@ -61,13 +52,9 @@ Las transacciones son definitivas una vez confirmadas: en Botho no hay contracar
 
 ### Comisiones de transacción
 
-Cada transacción de Botho requiere una pequeña comisión. Estas comisiones cumplen tres propósitos:
+El monedero muestra la comisión al revisar una transferencia. El mínimo depende del tamaño de la transacción, del número de salidas y mensajes y de la procedencia de las monedas. Puede aplicarse un cargo adicional según el valor y el tiempo de tenencia. Los nodos que retransmiten transacciones pueden elevar su mínimo cuando la red se congestiona.
 
-1. **Prevención de spam**: las comisiones encarecen inundar la red con transacciones basura
-2. **Tarificación progresiva**: las comisiones escalan de 1× a 6× según la riqueza del clúster, orientadas a la concentración sin habilitar ataques Sybil
-3. **Redistribución y deflación**: el 80 % de cada comisión se redistribuye a los poseedores mediante una lotería; el 20 % restante se quema permanentemente
-
-Las comisiones se basan en el tamaño, no en el importe: `fee = tarifa por byte × tamaño de la transacción × factor de clúster (1×–6×) × penalización por salida`. Consulta las secciones Etiquetas de clúster y Tokenómica para más detalles.
+El protocolo destina el 80 % de las comisiones de cada bloque al fondo de la lotería y quema el resto. El límite de pago por bloque permite que parte del fondo pase a sorteos posteriores.
 
 ### Buenas prácticas de seguridad
 

@@ -1,18 +1,16 @@
 ## Getting Started with Botho
 
-Botho is a privacy-focused cryptocurrency designed for the post-quantum era. It combines **stealth addresses** for transaction privacy with the **Stellar Consensus Protocol (SCP)** for fast, energy-efficient consensus. Unlike proof-of-work cryptocurrencies, Botho achieves finality in seconds while maintaining strong privacy guarantees.
+Botho is a privacy-focused cryptocurrency currently available on testnet. Wallets create a one-time destination for each payment. Validators use the Stellar Consensus Protocol (SCP) to agree on blocks. The time it takes a payment to confirm varies with network activity and validator availability.
 
 ### What Makes Botho Different?
 
-Traditional cryptocurrencies like Bitcoin have transparent blockchains where anyone can trace the flow of funds between addresses. Even "privacy coins" often rely on cryptographic assumptions that may be broken by future quantum computers.
+On the testnet you can see the amount of a payment and the block that recorded it. Several parts of the protocol determine what else the ledger reveals.
 
-Botho takes a different approach:
-
-- **Stealth addresses** ensure that each payment you receive goes to a unique one-time address, making it impossible to link your transactions together by watching the blockchain
-- **Post-quantum cryptography** protects your privacy against adversaries with quantum computers
+- **Stealth addresses** let a sender create a different destination for each payment to your public address. Your wallet recognizes those outputs with its private keys.
+- **ML-KEM-768** contributes a shared secret to that destination alongside a classical key exchange. The ciphertext stays on the ledger and can be studied in the future. [Recipient privacy on Botho](/docs#privacy)
 - **Federated Byzantine Agreement** provides fast finality — consensus safety never depends on hashpower
 - **Egalitarian issuance** distributes new coins through RandomX CPU mining that is deliberately decoupled from consensus: mining earns rewards but buys no say over which transactions confirm
-- **Progressive economics** — fees scale 1×–6× with wealth concentration, 80% of every fee is redistributed by lottery, and 20% is burned (a measurable reduction in inequality is not yet demonstrated; see Tokenomics)
+- **Progressive fees** use a cluster factor from 1× to 6× based on coin provenance. The protocol directs 80% of each block’s transaction fees to the lottery pool and burns the remainder. Researchers are still measuring how this affects wealth concentration.
 
 ### Creating a Wallet
 
@@ -27,16 +25,9 @@ Getting started with Botho takes just a few steps:
 
 ### Understanding Your Wallet Address
 
-Your wallet address looks like this: `botho://1/4nuKn2U5qsRk3vD...` (about 90 characters total)
+Use **Receive** in your wallet to copy the complete address. A testnet address starts with `tbotho://2/`. The corresponding mainnet prefix is `botho://2/`. The v2 format includes the classical view and spend public keys and two post-quantum public keys, so it is several thousand characters long.
 
-This address format includes:
-- **Protocol identifier** (`botho://` on mainnet, `tbotho://` on testnet) - Different prefixes prevent accidental cross-network sends
-- **Address version** (`1/`, the current address version)
-- **Public keys** - Your view key and spend key, encoded together in base58
-
-There is no separate quantum-safe address type: the earlier `1q/` quantum-address tier was retired (ADR 0006). Post-quantum recipient privacy is universal by design — ML-KEM keys are derived from your standard address, so every address keeps the same short format.
-
-You can safely share this address with anyone who wants to send you funds. Thanks to stealth addresses, each incoming transaction will be sent to a unique derived address that only you can spend from.
+Share the address with your sender. The wallet uses the public keys in the address to create a fresh destination for each payment. The recovery phrase and private keys stay with you.
 
 ### Receiving Your First Payment
 
@@ -61,13 +52,9 @@ Transactions are final once confirmed—there are no chargebacks or reversals in
 
 ### Transaction Fees
 
-Every Botho transaction requires a small fee. These fees serve three purposes:
+The wallet displays the fee when you review a transfer. The minimum depends on transaction size, the number of outputs and memos, and coin provenance. An additional charge can depend on value and holding time. Relays can raise their minimum under congestion.
 
-1. **Spam prevention** - Fees make it expensive to flood the network with junk transactions
-2. **Progressive pricing** - Fees scale 1× to 6× based on cluster wealth, aimed at concentration without enabling Sybil attacks
-3. **Redistribution and deflation** - 80% of every fee is redistributed to holders through a lottery; the remaining 20% is permanently burned
-
-Fees are size-based, not amount-based: `fee = per-byte rate × transaction size × cluster factor (1×–6×) × output penalty`. See the Cluster Tags and Tokenomics sections for details.
+The protocol directs 80% of each block’s transaction fees to the lottery pool and burns the remainder. A per-block payout cap allows part of the pool to carry over to later draws.
 
 ### Security Best Practices
 

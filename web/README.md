@@ -7,7 +7,8 @@ Monorepo for Botho's web apps:
   `/` (landing), `/home`, `/wallet`, `/pay`, `/claim`, `/contacts`,
   `/explorer`, `/explorer/block/:hash`, `/explorer/tx/:hash`, `/network`
   (stats dashboard), `/trade`, `/node` + `/node/status` + `/node/success`
-  (managed node hosting), `/operator` (operator dashboard), `/docs`, `/about`.
+  (managed node hosting), `/operator` (operator dashboard), `/docs`, `/about`,
+  and `/announcements` (project updates).
   All routes are also served locale-prefixed (`/es/...`, `/zh/...`); English
   is unprefixed.
 - **`packages/desktop`** (`@botho/desktop`) — the desktop (Tauri) wallet UI.
@@ -22,10 +23,19 @@ Monorepo for Botho's web apps:
   `RemoteNodeAdapter`.
 - **`packages/core`**, **`packages/ui`** — shared core logic and UI components.
 
+## Publishing an announcement
+
+Add the date, path and translated titles and summaries to
+`packages/web-wallet/src/lib/announcements.ts`. Add a Markdown article with the
+same slug under each language in `packages/web-wallet/src/announcements/`.
+The web build emits the index, articles, share metadata and sitemap. Open the
+built site with `pnpm preview` to review the public pages with JavaScript disabled.
+
 ## Prerequisites
 
 - Node.js 22 (CI pins `node-version: 22`)
 - [pnpm](https://pnpm.io/) (the workspace uses pnpm workspaces)
+- For a deployable web wallet, install the repository’s Rust toolchain, the `wasm32-unknown-unknown` target and `wasm-pack`.
 
 ## Install & build
 
@@ -169,6 +179,6 @@ should be gated separately and kept tolerant/skippable.
 ## Deploy
 
 ```bash
-pnpm deploy           # build web wallet + deploy to Cloudflare Pages
-pnpm deploy:preview   # deploy a preview build
+pnpm run deploy           # build web wallet + deploy to Cloudflare Pages
+pnpm run deploy:preview   # deploy a preview build
 ```

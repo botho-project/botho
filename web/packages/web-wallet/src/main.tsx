@@ -9,30 +9,27 @@ import { shouldReloadOnControllerChange } from './lib/sw-reload'
 import './lib/i18n'
 import '@botho/ui/styles/theme.css'
 
-// Auto-update the PWA after a deploy.
-//
-// vite-plugin-pwa is configured with `registerType: 'autoUpdate'`, so this
-// generated `registerSW` automatically applies any new service worker it finds
-// (the SW also uses skipWaiting + clientsClaim). When the new worker takes
-// control the browser fires `controllerchange`; we reload exactly once so the
-// visitor gets the freshly deployed app within one navigation — no manual hard
-// refresh. The module-level `reloading` guard prevents a reload loop.
-//
-// EXCEPTION (#654): the `/pay` and `/claim` pages read a one-time fragment from
-// the URL and strip it on mount for privacy (#589). On a first visit the SW
-// activates a few seconds later — AFTER the strip — so reloading there would
-// land on a fragment-less URL and render a valid link as "not found". Skip the
-// reload on those routes; the visitor gets the new build on their next
-// navigation. See `shouldReloadOnControllerChange`.
+// A first visit already has the current app. Reloading when its first worker
+// claims it would discard an in-progress wallet import. Only a replacement
+// worker may refresh the page, subject to the fragment-link policy.
 if ('serviceWorker' in navigator) {
+  let hadController = !!navigator.serviceWorker.controller
   let reloading = false
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return
-    if (!shouldReloadOnControllerChange(window.location.pathname)) return
+    const hasController = !!navigator.serviceWorker.controller
+    const reload = hasController &&
+      shouldReloadOnControllerChange(window.location.pathname, hadController)
+    hadController = hasController
+    if (reloading || !reload) return
     reloading = true
     window.location.reload()
   })
-  registerSW({ immediate: true })
+  registerSW({
+    immediate: true,
+    // Workbox also requests a reload on activation. Let controllerchange own
+    // navigation so both initial claims and fragment links follow the same rule.
+    onNeedReload: () => {},
+  })
 }
 
 createRoot(document.getElementById('root')!).render(
