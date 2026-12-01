@@ -25,7 +25,8 @@ pub async fn run_on_network(
     network: bth_address_codec::Network,
 ) -> Result<()> {
     // Check if wallet already exists
-    if EncryptedWallet::exists(wallet_path) {
+    let overwrite = EncryptedWallet::exists(wallet_path);
+    if overwrite {
         print_error("Wallet already exists at this location");
         println!("Path: {}", wallet_path.display());
 
@@ -55,7 +56,11 @@ pub async fn run_on_network(
     let mut wallet = EncryptedWallet::encrypt(&mnemonic, &password)?;
     wallet.network = network.chain_id().to_owned();
     let (label, address) = super::address::display_address(&wallet, &keys)?;
-    wallet.save(wallet_path)?;
+    if overwrite {
+        wallet.save(wallet_path)?;
+    } else {
+        wallet.save_new(wallet_path)?;
+    }
 
     // Show success
     println!();

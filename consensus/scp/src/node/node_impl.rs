@@ -52,6 +52,27 @@ pub struct Node<V: Value, ValidationError: Clone + Display> {
 }
 
 impl<V: Value, ValidationError: Clone + Display + 'static> Node<V, ValidationError> {
+    /// Propose locally and return the outgoing message and the slot's whole-set
+    /// admission result. A frozen nomination may return an earlier message.
+    pub fn propose_values_with_admission(
+        &mut self,
+        values: BTreeSet<V>,
+    ) -> Result<(Option<Msg<V>>, bool), String> {
+        if values.is_empty() {
+            log::error!(self.logger, "propose_values called with 0 values.");
+            return Ok((None, false));
+        }
+        let (message, all_admitted) = self.current_slot.propose_values_with_admission(&values)?;
+        if let Some(Msg {
+            topic: Topic::Externalize(payload),
+            ..
+        }) = &message
+        {
+            self.externalize(payload)?;
+        }
+        Ok((message, all_admitted))
+    }
+
     /// Creates a new Node.
     ///
     /// # Arguments
@@ -100,17 +121,26 @@ impl<V: Value, ValidationError: Clone + Display + 'static> Node<V, ValidationErr
         logger: Logger,
     ) -> Self {
         let slot = Slot::new(
-            node_id.clone(),
-            quorum_set.clone(),
+            node_id,
+            quorum_set,
             current_slot_index,
             Self::bind_slot(&validity_fn, current_slot_index),
             combine_fn.clone(),
             logger.clone(),
         );
 
+        Self::with_initial_slot(slot, validity_fn, combine_fn, logger)
+    }
+
+    fn with_initial_slot(
+        slot: Slot<V, ValidationError>,
+        validity_fn: SlotValidityFn<V, ValidationError>,
+        combine_fn: CombineFn<V, ValidationError>,
+        logger: Logger,
+    ) -> Self {
         Self {
-            ID: node_id,
-            Q: quorum_set,
+            ID: slot.node_id.clone(),
+            Q: slot.quorum_set.clone(),
             current_slot: Box::new(slot),
             max_externalized_slots: MAX_EXTERNALIZED_SLOTS,
             externalized_slots: Vec::new(),
@@ -119,6 +149,46 @@ impl<V: Value, ValidationError: Clone + Display + 'static> Node<V, ValidationErr
             logger,
             scp_timebase: Duration::from_millis(1000),
         }
+    }
+
+    /// Capture a current or retained externalized slot at a publish boundary.
+    pub fn checkpoint(&self, index: SlotIndex) -> Option<crate::slot_state::SlotCheckpoint<V>> {
+        if index == self.current_slot.get_index() {
+            Some(self.current_slot.checkpoint())
+        } else {
+            self.get_externalized_slot(index)
+                .map(|slot| slot.checkpoint())
+        }
+    }
+
+    /// Continue from an authenticated local checkpoint and its independently
+    /// verified outgoing statement. Check every cached value against the
+    /// restored parent before the node can process messages or vote.
+    pub fn from_checkpoint(
+        expected: &Msg<V>,
+        checkpoint: crate::slot_state::SlotCheckpoint<V>,
+        validity: SlotValidityFn<V, ValidationError>,
+        combine: CombineFn<V, ValidationError>,
+        logger: Logger,
+    ) -> Result<Self, String> {
+        expected.validate()?;
+        for value in checkpoint.validated_values() {
+            validity(expected.slot_index, value).map_err(|e| e.to_string())?;
+        }
+        let mut slot = Slot::new(
+            expected.sender_id.clone(),
+            expected.quorum_set.clone(),
+            expected.slot_index,
+            Self::bind_slot(&validity, expected.slot_index),
+            combine.clone(),
+            logger.clone(),
+        );
+        checkpoint.install(&mut slot, expected)?;
+        let mut node = Self::with_initial_slot(slot, validity, combine, logger);
+        if let Topic::Externalize(payload) = &expected.topic {
+            node.externalize(payload)?;
+        }
+        Ok(node)
     }
 
     /// `validity_fn` with `slot_index` bound, as one slot's [`ValidityFn`].
@@ -227,22 +297,9 @@ impl<V: Value, ValidationError: Clone + Display + 'static> ScpNode<V> for Node<V
         self.externalized_slots.clear();
     }
 
-    /// Propose values for this node to nominate.
     fn propose_values(&mut self, values: BTreeSet<V>) -> Result<Option<Msg<V>>, String> {
-        if values.is_empty() {
-            log::error!(self.logger, "propose_values called with 0 values.");
-            return Ok(None);
-        }
-
-        match self.current_slot.propose_values(&values)? {
-            None => Ok(None),
-            Some(msg) => {
-                if let Topic::Externalize(ext_payload) = &msg.topic {
-                    self.externalize(ext_payload)?;
-                }
-                Ok(Some(msg))
-            }
-        }
+        self.propose_values_with_admission(values)
+            .map(|(message, _)| message)
     }
 
     /// Handle an incoming message from the network.
@@ -520,7 +577,9 @@ mod tests {
 
         // Should call `propose_values` on the current slot.
         let mut slot = MockScpSlot::new();
-        slot.expect_propose_values().times(1).return_const(Ok(None)); // No outgoing Msg.
+        slot.expect_propose_values_with_admission()
+            .times(1)
+            .return_const(Ok((None, true))); // No outgoing Msg.
         node.current_slot = Box::new(slot);
 
         // Should not call anything on an externalized slot.
@@ -548,9 +607,9 @@ mod tests {
             }),
         );
         let mut slot = MockScpSlot::new();
-        slot.expect_propose_values()
+        slot.expect_propose_values_with_admission()
             .times(1)
-            .return_const(Ok(Some(msg.clone()))); //  Outgoing Msg, not an Externalize.
+            .return_const(Ok((Some(msg.clone()), true))); //  Outgoing Msg, not an Externalize.
         node.current_slot = Box::new(slot);
 
         let values = btreeset!["a", "b", "c"];
@@ -576,9 +635,9 @@ mod tests {
         );
 
         let mut slot = MockScpSlot::new();
-        slot.expect_propose_values()
+        slot.expect_propose_values_with_admission()
             .times(1)
-            .return_const(Ok(Some(msg.clone()))); //  Outgoing Msg, not an Externalize.
+            .return_const(Ok((Some(msg.clone()), true))); //  Outgoing Msg, not an Externalize.
         slot.expect_get_index().return_const(slot_index);
         node.current_slot = Box::new(slot);
 
@@ -937,6 +996,22 @@ mod tests {
         let messages = node.process_timeouts();
         assert_eq!(messages.len(), 1);
         assert!(matches!(messages[0].topic, Topic::Externalize(_)));
+        let checkpoint = node.checkpoint(7).unwrap();
+        let message = &messages[0];
+        let restored = |expected: &Msg<&'static str>, validity| {
+            Node::from_checkpoint(
+                expected,
+                checkpoint.clone(),
+                validity,
+                node.combine_fn.clone(),
+                node.logger.clone(),
+            )
+        };
+        assert!(restored(message, Arc::new(|_, _| Err(TransactionValidationError))).is_err());
+        let mut wrong = message.clone();
+        wrong.slot_index += 1;
+        assert!(restored(&wrong, node.validity_fn.clone()).is_err());
+        let mut node = restored(message, node.validity_fn.clone()).unwrap();
         assert_eq!(
             node.current_slot_index(),
             8,

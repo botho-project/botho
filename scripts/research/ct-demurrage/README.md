@@ -6,6 +6,10 @@ not production proof code, consensus validation, or an accepted ADR. CI runs it
 in `Workspace Build` (`cargo test --locked --release -p
 bth-ct-demurrage-reference`).
 
+The [wallet transfer experiment](WALLET-TRANSFER.md) spends ordinary encrypted
+outputs through the combined protocol-10 proof and measures exact-height
+transfers on native, browser and mobile runtimes.
+
 ## Current exact relation
 
 For full-u64 amount, factor, elapsed and year, and a u32 rate:
@@ -36,11 +40,23 @@ is constructed independently from public parameters. Tests bound both sides
 of every equation for arbitrary ranged assignments, including invalid ones,
 and generate in-range malformed proofs that the cryptographic verifier rejects.
 
-The fixed research identifier `botho/inactive/demurrage-exact-9-v1` is bound in
-the single-input and combined transcripts and in the ownership statement
-digest, which feeds both arithmetic and indexed CLSAG messages. Mismatch
-controls exercise all three paths. This introduces no selectable relation
-mode or production protocol-version change.
+The original uniform-rate experiment uses the identifier
+`botho/inactive/demurrage-exact-9-v1`. The split-rate experiment uses
+`botho/inactive/demurrage-split-rate-10-v1`. Its prover and verifier derive
+the holding and exit rates from the mainnet policy mirror at the inclusion
+height. The holding rate prices the elapsed term. The exit rate prices both
+horizon terms. The single-input transcript, combined transcript and ownership
+statement bind the relation identifier, height and both rates. The combined
+verifier checks the inclusion height supplied by its caller against every
+input and uses the five-second reference year and five-year settlement horizon.
+
+At height 1, the 16-input fixture proves a 0.1 BTH exit charge on its first
+one-BTH input at factors 6000 and 1000. A one-BTH input held in class at
+factor 6000 incurs zero at height 6,307,199. At 6,307,200, one reference
+year of holding incurs 0.02 BTH. These are the individual charges before
+the experimental fee bucket and base fee. The fixtures use synthetic
+rings and supplied factors. Authentication of ring ages and cluster wealth,
+the CT aggregation rule, and independent construction review remain open.
 
 The current allocation formulas are 1,557 range bits plus five products per
 input: **1,562 multipliers and 3,140 constraints**, checked against actual

@@ -1,6 +1,9 @@
 use anyhow::Result;
 use bip39::{Language, Mnemonic, Seed};
-use bth_account_keys::{AccountKey, PublicAddress};
+use bth_account_keys::{
+    AccountKey, PublicAddress, ViewAccountKey, CHANGE_SUBADDRESS_INDEX,
+    DEFAULT_CUSTOMER_SUBADDRESS_MAX, DEFAULT_SUBADDRESS_INDEX,
+};
 use bth_cluster_tax::{
     crypto::{CommittedTagVectorSecret, EntropyProof, EntropyProofBuilder},
     ClusterId as TaxClusterId,
@@ -10,7 +13,7 @@ use bth_crypto_keys::RistrettoPrivate;
 use bth_transaction_types::{ClusterTagVector, TAG_WEIGHT_SCALE};
 use bth_util_from_random::OsRng;
 use rand::seq::SliceRandom;
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::RangeInclusive, sync::OnceLock};
 use tracing::{debug, warn};
 use zeroize::Zeroizing;
 
@@ -215,6 +218,8 @@ pub enum EntropyProofResult {
 /// preventing the sensitive recovery phrase from persisting in memory.
 pub struct Wallet {
     account_key: AccountKey,
+    standard_spend_keys: [[u8; 32]; 2],
+    customer_spend_keys: OnceLock<HashMap<[u8; 32], u64>>,
     #[cfg(feature = "pq")]
     pq_account_key: QuantumSafeAccountKey,
     /// Mnemonic phrase wrapped in Zeroizing for secure memory cleanup on drop.
@@ -286,12 +291,40 @@ impl Wallet {
             (account_key, pq_account_key)
         };
 
+        let view = ViewAccountKey::from(&account_key);
+        let standard_spend_keys = [DEFAULT_SUBADDRESS_INDEX, CHANGE_SUBADDRESS_INDEX]
+            .map(|index| view.subaddress_spend_public(index).to_bytes());
         Ok(Self {
             account_key,
+            standard_spend_keys,
+            customer_spend_keys: OnceLock::new(),
             #[cfg(feature = "pq")]
             pq_account_key,
             mnemonic_phrase: Zeroizing::new(mnemonic_phrase.to_string()),
         })
+    }
+
+    /// Recover the wallet using its operator-assigned customer address range.
+    pub fn from_config(config: &crate::config::WalletConfig) -> Result<Self> {
+        let wallet = Self::from_mnemonic(&config.mnemonic)?;
+        if config.subaddress_min != 0 || config.subaddress_max != DEFAULT_CUSTOMER_SUBADDRESS_MAX {
+            let count = config
+                .subaddress_max
+                .checked_sub(config.subaddress_min)
+                .and_then(|n| n.checked_add(1))
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| anyhow::anyhow!("Invalid customer subaddress range"))?;
+            let mut keys = HashMap::new();
+            keys.try_reserve(count)?;
+            wallet.index_customers(&mut keys, config.subaddress_min..=config.subaddress_max);
+            let _ = wallet.customer_spend_keys.set(keys);
+        }
+        Ok(wallet)
+    }
+
+    fn index_customers(&self, keys: &mut HashMap<[u8; 32], u64>, indices: RangeInclusive<u64>) {
+        let view = ViewAccountKey::from(&self.account_key);
+        keys.extend(indices.map(|index| (view.subaddress_spend_public(index).to_bytes(), index)));
     }
 
     /// Get the default public address for receiving funds
@@ -468,19 +501,41 @@ impl Wallet {
     ///
     /// Returns `Some(subaddress_index)` on a match.
     pub fn scan_output(&self, output: &TxOutput, output_index: u32) -> Option<u64> {
-        #[cfg(feature = "pq")]
-        {
-            output.belongs_to_account(
-                &self.account_key,
-                self.pq_account_key.pq_kem_keypair(),
-                output_index,
-            )
+        let view = self.account_key.view_private_key();
+        let public = if output.kem_ciphertext.is_some() {
+            #[cfg(feature = "pq")]
+            {
+                output.hybrid_recipient_spend_public(
+                    view,
+                    self.pq_account_key.pq_kem_keypair(),
+                    output_index,
+                )?
+            }
+            #[cfg(not(feature = "pq"))]
+            {
+                let _ = output_index;
+                return None;
+            }
+        } else {
+            output.classical_recipient_spend_public(view)?
         }
-        #[cfg(not(feature = "pq"))]
-        {
-            let _ = output_index;
-            output.belongs_to(&self.account_key)
+        .to_bytes();
+        if public == self.standard_spend_keys[0] {
+            return Some(DEFAULT_SUBADDRESS_INDEX);
         }
+        if public == self.standard_spend_keys[1] {
+            return Some(CHANGE_SUBADDRESS_INDEX);
+        }
+        // Most node wallets use only the default address and change. Derive the
+        // shared recovery range once, when an output first needs that lookup.
+        self.customer_spend_keys
+            .get_or_init(|| {
+                let mut keys = HashMap::new();
+                self.index_customers(&mut keys, 1..=DEFAULT_CUSTOMER_SUBADDRESS_MAX);
+                keys
+            })
+            .get(&public)
+            .copied()
     }
 
     /// Recover the one-time private key needed to spend `output`, matching
@@ -1214,6 +1269,75 @@ mod tests {
 
         // Verify the secret has the correct total mass
         assert_eq!(secret.total_mass, 1_000_000);
+    }
+
+    #[test]
+    fn customer_allocation_includes_assigned_and_standard_addresses() {
+        use bth_crypto_keys::RistrettoPublic;
+        let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let config = crate::config::WalletConfig {
+            mnemonic: words.to_owned(),
+            subaddress_min: 50_001,
+            subaddress_max: 50_002,
+        };
+        let wallet = Wallet::from_config(&config).unwrap();
+        for index in [
+            DEFAULT_SUBADDRESS_INDEX,
+            CHANGE_SUBADDRESS_INDEX,
+            50_001,
+            50_002,
+        ] {
+            let output = TxOutput::new(15, &wallet.account_key().subaddress(index));
+            assert_eq!(wallet.scan_output(&output, 0), Some(index));
+            let key = wallet.recover_output_spend_key(&output, index, 0).unwrap();
+            assert_eq!(RistrettoPublic::from(&key).to_bytes(), output.target_key);
+        }
+        for index in [3, 50_000, 50_003] {
+            assert_eq!(
+                wallet.scan_output(
+                    &TxOutput::new(15, &wallet.account_key().subaddress(index)),
+                    0
+                ),
+                None
+            );
+        }
+        assert!(Wallet::from_config(&crate::config::WalletConfig {
+            subaddress_min: 9,
+            subaddress_max: 8,
+            ..config.clone()
+        })
+        .is_err());
+        assert!(Wallet::from_config(&crate::config::WalletConfig {
+            subaddress_min: 0,
+            subaddress_max: u64::MAX,
+            ..config
+        })
+        .is_err());
+    }
+
+    #[cfg(feature = "pq")]
+    #[test]
+    fn recovered_node_wallet_owns_customer_hybrid_outputs_at_their_real_index() {
+        use bth_crypto_keys::RistrettoPublic;
+        let wallet = Wallet::from_mnemonic("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about").unwrap();
+        for index in [
+            3,
+            DEFAULT_CUSTOMER_SUBADDRESS_MAX,
+            DEFAULT_CUSTOMER_SUBADDRESS_MAX + 1,
+        ] {
+            let address = wallet.account_key().subaddress(index);
+            let output =
+                TxOutput::new_hybrid_to_address(15, &address, 1, None, ClusterTagVector::empty())
+                    .unwrap();
+            assert_eq!(wallet.scan_output(&output, 0), None);
+            if index > DEFAULT_CUSTOMER_SUBADDRESS_MAX {
+                assert_eq!(wallet.scan_output(&output, 1), None);
+            } else {
+                assert_eq!(wallet.scan_output(&output, 1), Some(index));
+                let secret = wallet.recover_output_spend_key(&output, index, 1).unwrap();
+                assert_eq!(RistrettoPublic::from(&secret).to_bytes(), output.target_key);
+            }
+        }
     }
 
     /// Node-side of the acceptance heart (issue #970): a hybrid output paid to

@@ -4,6 +4,16 @@ on:
     paths:
       - 'scripts/research/ct_contract_vectors.py'
       - 'scripts/research/fixtures/ct-*.json'
+      - 'scripts/research/ct-opening/**'
+      - 'scripts/research/ct-demurrage/**'
+      - 'botho-wallet/**'
+      - 'botho/src/ledger/store/ct_origin*'
+      - 'botho/src/ledger/store/ct_origin/**'
+      - 'botho/src/network/ct_sync*'
+      - 'botho/src/network/ct_sync/**'
+      - 'botho/src/consensus/ct.rs'
+      - 'botho/Cargo.toml'
+      - 'Cargo.lock'
       - 'docs/design/ct-transaction-contract.md'
       - 'docs/decisions/0009-confidential-amounts-economics.md'
       - 'cluster-tax/src/**'
@@ -27,3 +37,23 @@ jobs:
           python-version: '3.12'
       - name: Check inactive integer vectors and pinned source inventory
         run: python3 scripts/research/ct_contract_vectors.py
+  confidential-wallet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-06-09
+      - uses: Swatinem/rust-cache@v2
+      - name: Test encrypted output openings and wallet recovery
+        run: |
+          cargo test --locked -p bth-ct-opening-reference
+          cargo test --locked -p botho-wallet --features ct1-wallet --bin botho-wallet ct1_
+      - name: Test confidential ledger and peer synchronization
+        run: |
+          cargo test --locked -p botho --features ct1 --lib ct_origin::
+          cargo test --locked -p botho --features ct1 --lib ct_sync::

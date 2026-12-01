@@ -15,7 +15,7 @@ pub fn run(config_path: &Path) -> Result<()> {
     let wallet = config
         .wallet
         .as_ref()
-        .and_then(|w| Wallet::from_mnemonic(&w.mnemonic).ok());
+        .and_then(|w| Wallet::from_config(w).ok());
 
     // Open ledger
     let ledger_path = ledger_db_path_from_config(config_path);

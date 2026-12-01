@@ -115,6 +115,62 @@ fn all_contexts(ledger: &Ledger) -> Vec<(UtxoId, StoredContext)> {
 }
 
 #[test]
+fn snapshot_publication_keeps_open_readers_on_the_original_tip() {
+    let directory = TempDir::new().unwrap();
+    let (ledger, block) = ledger_at_height_one(directory.path());
+    let file = directory.path().join("published.snapshot");
+    let first = ledger.create_snapshot().unwrap();
+    first.write_to_file(&file).unwrap();
+    let reader = std::fs::File::open(&file).unwrap();
+
+    let (next, records) = payout_block(&block);
+    apply_v2(&ledger, &next, &records, &mut || Ok(())).unwrap();
+    let new_size = ledger.write_snapshot_to_file(&file).unwrap();
+    let previous = UtxoSnapshotV2::read_from(reader).unwrap();
+    assert_eq!(previous.commitment, first.commitment);
+    let replaced = std::fs::File::open(&file).unwrap();
+    assert_eq!(new_size, replaced.metadata().unwrap().len());
+    let current = UtxoSnapshotV2::read_from(replaced).unwrap();
+    assert_eq!(current.block_hash, next.hash());
+    assert_ne!(current.commitment, first.commitment);
+
+    // A previously captured snapshot still describes its own height and
+    // hash when published after the ledger has advanced.
+    first.write_to_file(&file).unwrap();
+    let replayed = Ledger::read_snapshot_file(&file).unwrap();
+    assert_eq!(replayed.chain_state.tip_hash, first.block_hash);
+    assert_eq!(replayed.chain_state.height, first.height);
+    assert_eq!(replayed.commitment, first.commitment);
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_replacement_preserves_the_link_and_target_mode() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let directory = TempDir::new().unwrap();
+    let (ledger, _) = ledger_at_height_one(directory.path());
+    let target = directory.path().join("saved");
+    let link = directory.path().join("latest");
+    symlink("saved", &link).unwrap();
+    let alias = directory.path().join("active");
+    symlink("latest", &alias).unwrap();
+    ledger.write_snapshot_to_file(&alias).unwrap();
+    assert!(link.is_symlink() && alias.is_symlink());
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    ledger.write_snapshot_to_file(&link).unwrap();
+    assert!(link.is_symlink());
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert_eq!(Ledger::read_snapshot_file(&target).unwrap().height, 1);
+    let cycle = directory.path().join("cycle");
+    symlink("cycle", &cycle).unwrap();
+    assert!(ledger.write_snapshot_to_file(&cycle).is_err());
+    assert!(cycle.is_symlink());
+}
+
+#[test]
 fn snapshot_round_trip_restores_utxos_contexts_and_tip() {
     let src_dir = TempDir::new().unwrap();
     let src = source_chain(src_dir.path());
@@ -760,12 +816,21 @@ fn recommit(
 }
 
 #[test]
-fn tip_timestamp_and_key_image_heights_are_checked() {
+fn inconsistent_snapshot_chain_state_and_key_image_heights_are_rejected() {
     let src_dir = TempDir::new().unwrap();
     let src = source_chain(src_dir.path());
     let snapshot = src.ledger.create_snapshot().unwrap();
     let dst_dir = TempDir::new().unwrap();
     let dst = Ledger::open(dst_dir.path()).unwrap();
+
+    let excess_burns = recommit(&snapshot, |s, _| s.total_fees_burned = s.total_mined + 1);
+    assert!(excess_burns.verify().is_err());
+    let err = assert_refused_untouched(&dst, |l| l.load_from_snapshot(&excess_burns, None));
+    assert!(
+        err.to_string()
+            .contains("burned fees exceed gross issuance"),
+        "{err}"
+    );
 
     let skewed = recommit(&snapshot, |s, _| s.tip_timestamp += 1);
     skewed.verify().unwrap();

@@ -697,32 +697,10 @@ pub struct LedgerOutpoint {
     pub output_index: u32,
 }
 
-/// Resolve only the supported coinbase/ordinary index contracts. Old nodes
-/// already mark coinbases explicitly; a bare MAX is not proof of coinbase.
-///
-/// This is the context-free contract. A V2 lottery row's derivation index is
-/// its `lotteryContext.baseIndex`, not its outpoint index; resolve those rows
-/// through [`TxOutput::derivation`], which applies this function only to rows
-/// without a lottery context.
-pub(crate) fn crypto_output_index(
-    index: u32,
-    coinbase: bool,
-    explicit: Option<u32>,
-) -> Option<u32> {
-    if coinbase {
-        if index != u32::MAX || explicit.is_some_and(|value| value != 0) {
-            return None;
-        }
-        Some(0)
-    } else if index == u32::MAX || explicit.is_some_and(|value| value != index) {
-        None
-    } else {
-        Some(index)
-    }
-}
+use bth_transaction_clsag::lottery_v2::crypto_output_index;
 
 /// The only lottery-context wire version a wallet accepts (#1286 / #1641).
-pub const LOTTERY_CONTEXT_VERSION: u8 = 2;
+pub const LOTTERY_CONTEXT_VERSION: u8 = bth_transaction_clsag::lottery_v2::CONTEXT_VERSION;
 
 /// Where to resume a paged `chain_getOutputs` scan of `[.., end]` after a page
 /// requested from `requested` whose last block is `last` (#1656).
@@ -766,57 +744,9 @@ pub fn next_outputs_page(requested: u64, end: u64, last: Option<u64>) -> Result<
 ///
 /// It cannot make the wallet sign for someone else's output or leak a key.
 /// Point the wallet at a node you run when payout discovery must be complete.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LotteryContext {
-    /// Context wire version. Only [`LOTTERY_CONTEXT_VERSION`] is accepted.
-    pub version: u8,
-    /// Original derivation index `j` of the lineage's first output.
-    pub base_index: u32,
-    /// Cumulative tweak scalar `T`: 64 lowercase hex characters, a canonical
-    /// nonzero Ristretto scalar.
-    pub tweak: String,
-    /// Award ordinal within the paying block.
-    pub ordinal: u32,
-    /// Height of the paying block.
-    pub height: u64,
-}
+pub use bth_transaction_clsag::lottery_v2::LotteryContext;
 
-impl LotteryContext {
-    /// The crypto context, if this row is a well-formed V2 payout context.
-    ///
-    /// Rejects other versions, non-lowercase or wrong-length hex, a
-    /// noncanonical scalar and the zero tweak (a payout always carries a
-    /// nonzero cumulative tweak). Syntax only: see the type-level trust note.
-    pub fn derivation(&self) -> Option<bth_transaction_clsag::lottery_v2::Context> {
-        use bth_transaction_clsag::lottery_v2;
-        if self.version != LOTTERY_CONTEXT_VERSION
-            || self.tweak.len() != 64
-            || !self
-                .tweak
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return None;
-        }
-        let tweak: [u8; 32] = hex::decode(&self.tweak).ok()?.try_into().ok()?;
-        // The shared semantic rule (version, zero and non-canonical tweak,
-        // #1667); the lowercase-hex syntax above is this wallet's own.
-        lottery_v2::payout_context(self.version, self.base_index, tweak).ok()
-    }
-}
-
-/// How one RPC row's one-time key was derived.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum OutputDerivation {
-    /// Ordinary or coinbase output, or a legacy (context-less) lottery
-    /// receipt, derived directly at `index`.
-    Direct { index: u32 },
-    /// V2 lottery payout: derived at `context.base_index` with `context.tweak`.
-    LotteryV2 {
-        context: bth_transaction_clsag::lottery_v2::Context,
-    },
-}
+pub(crate) use bth_transaction_clsag::lottery_v2::OutputDerivation;
 
 /// Resolve a row's derivation from its additive metadata.
 ///
@@ -1274,7 +1204,10 @@ mod tests {
                 "syncStatus":"synced", "chainHeight":tip, "tipHash":"00",
                 "peerCount":0,"mempoolSize":0,"mintingActive":false
             }),
-            "getBlockByHeight" => json!({"height": 0, "hash": Network::Testnet.genesis_hash()}),
+            "getBlockByHeight" => {
+                assert_eq!(request["params"]["height"], 0);
+                json!({"height":0,"hash":Network::Testnet.genesis_hash()})
+            }
             "chain_getOutputs" => {
                 counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let start = request["params"]["start_height"].as_u64().unwrap();
@@ -1342,7 +1275,7 @@ mod tests {
                     })).collect::<Vec<_>>())
                 }
                 "getMempoolInfo"=>{assert_eq!(params["includeSpendImages"],true);json!({"pendingKeyImages":[images[1]]})}
-                "getBlockByHeight" if params["height"] == 0 => json!({"height":0, "hash":Network::Testnet.genesis_hash()}),
+                "getBlockByHeight" if params["height"]==0=>json!({"height":0,"hash":Network::Testnet.genesis_hash()}),
                 "getBlockByHeight"=>{assert_eq!(params["height"],100);json!({"hash":"tip"})}
                 method=>panic!("unexpected snapshot request: {method}"),
             }

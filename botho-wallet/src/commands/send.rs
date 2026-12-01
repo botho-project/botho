@@ -11,14 +11,36 @@ use crate::{
     storage::EncryptedWallet,
     transaction::{
         apply_pending_change_tags, format_amount, format_balance, parse_amount, to_tx_hex,
-        wallet_balance_snapshot, OwnedUtxo, TransactionBuilder, DUST_THRESHOLD, MIN_TX_FEE,
-        PICOCREDITS_PER_CAD,
+        wallet_balance_snapshot_in_range, OwnedUtxo, TransactionBuilder, DUST_THRESHOLD,
+        MIN_TX_FEE, PICOCREDITS_PER_CAD,
     },
 };
 
 use super::{
     decrypt_wallet_with_rate_limiting, print_error, print_success, print_warning, prompt_confirm,
 };
+
+/// Optional sender-selected ceiling on the signed network fee.
+#[derive(clap::Args)]
+pub struct FeeLimit {
+    /// Maximum fee for this payment in BTH, inclusive
+    #[arg(long, value_name = "BTH", value_parser = parse_amount)]
+    max_fee: Option<u64>,
+}
+
+impl FeeLimit {
+    pub(super) fn check(&self, actual_fee: u64) -> Result<()> {
+        if let Some(max_fee) = self.max_fee {
+            anyhow::ensure!(
+                actual_fee <= max_fee,
+                "Payment fee {} exceeds --max-fee {}",
+                format_amount(actual_fee),
+                format_amount(max_fee)
+            );
+        }
+        Ok(())
+    }
+}
 
 /// Run the send command
 pub async fn run(
@@ -27,6 +49,7 @@ pub async fn run(
     amount: impl ToString,
     skip_confirm: bool,
     quantum_private: bool,
+    fee_limit: FeeLimit,
 ) -> Result<()> {
     // Handle deprecated quantum-private flag (per ADR-0001)
     if quantum_private {
@@ -41,7 +64,7 @@ pub async fn run(
 
     // Standard transaction flow with CLSAG ring signatures
     let picocredits = parse_amount(&amount.to_string())?;
-    run_classical(wallet_path, address, picocredits, skip_confirm).await
+    run_classical(wallet_path, address, picocredits, skip_confirm, fee_limit).await
 }
 
 /// Run a classical (non-PQ) transaction
@@ -50,6 +73,7 @@ async fn run_classical(
     address: &str,
     amount_picocredits: u64,
     skip_confirm: bool,
+    fee_limit: FeeLimit,
 ) -> Result<()> {
     // Check wallet exists
     if !EncryptedWallet::exists(wallet_path) {
@@ -127,7 +151,12 @@ async fn run_classical(
 
     // Sync wallet
     println!("Syncing wallet...");
-    let (mut utxos, height) = wallet_balance_snapshot(&mut rpc, &keys).await?;
+    let (mut utxos, height) = wallet_balance_snapshot_in_range(
+        &mut rpc,
+        &keys,
+        crate::storage::customer_subaddresses(wallet_path)?,
+    )
+    .await?;
 
     // Apply pending change tags to discovered UTXOs (issue #249)
     // This ensures accurate fee estimation for change outputs from previous txs.
@@ -190,6 +219,7 @@ async fn run_classical(
         .build_priced_transfer(&mut rpc, &recipient, amount_picocredits, fee)
         .await?;
     let actual_fee = transfer_result.transaction.fee;
+    fee_limit.check(actual_fee)?;
     let spent: u64 = transfer_result
         .selected_inputs
         .iter()
@@ -298,7 +328,7 @@ async fn run_classical(
 /// Decode the recipient's full keys and verify the chain before contacting any
 /// node.
 #[cfg(feature = "pq")]
-fn parse_address(
+pub(super) fn parse_address(
     address: &str,
     expected: bth_address_codec::Network,
 ) -> Result<bth_account_keys::PublicAddress> {
@@ -413,5 +443,33 @@ mod address_tests {
             )
             .is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod fee_limit_tests {
+    use super::FeeLimit;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct FeeOptions {
+        #[command(flatten)]
+        fee_limit: FeeLimit,
+    }
+
+    fn from_cli(args: &[&str]) -> Result<FeeLimit, clap::Error> {
+        FeeOptions::try_parse_from(["fee-test"].into_iter().chain(args.iter().copied()))
+            .map(|options| options.fee_limit)
+    }
+
+    #[test]
+    fn exact_fee_limit_applies_at_picocredit_precision() {
+        let limit = from_cli(&["--max-fee", "0.568719476736"]).unwrap();
+        assert!(limit.check(568_719_476_736).is_ok());
+        assert!(limit.check(568_719_476_737).is_err());
+        assert!(from_cli(&["--max-fee", "0"]).unwrap().check(1).is_err());
+        assert!(from_cli(&[]).unwrap().check(u64::MAX).is_ok());
+        assert!(from_cli(&["--max-fee", "0.0000000000001"]).is_err());
+        assert!(from_cli(&["--max-fee", "18446744.073709551616"]).is_err());
     }
 }

@@ -38,8 +38,8 @@ use botho::{
 };
 
 use crate::common::{
-    ConsensusValue, TestNodeMessage, DEFAULT_MAX_SLOT_VALUES, DEFAULT_NUM_NODES, DEFAULT_QUORUM_K,
-    SCP_TIMEBASE_MS,
+    generate_test_wallet, ConsensusValue, TestNodeMessage, DEFAULT_MAX_SLOT_VALUES,
+    DEFAULT_NUM_NODES, DEFAULT_QUORUM_K, SCP_TIMEBASE_MS,
 };
 
 /// Configuration for building a test network
@@ -406,13 +406,6 @@ fn build_test_network_with_config(config: TestNetworkConfig) -> TestNetwork {
         shutdown,
         config,
     }
-}
-
-/// Generate a random wallet for testing
-fn generate_test_wallet() -> Wallet {
-    use bip39::{Language, Mnemonic, MnemonicType};
-    let mnemonic = Mnemonic::new(MnemonicType::Words24, Language::English);
-    Wallet::from_mnemonic(mnemonic.phrase()).expect("Failed to create wallet from mnemonic")
 }
 
 /// Run the event loop for a test node

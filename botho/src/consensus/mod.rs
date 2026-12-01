@@ -11,6 +11,8 @@
 //! - Integration with gossip for SCP message propagation
 
 mod block_builder;
+#[cfg(feature = "ct1")]
+pub mod ct;
 pub mod lottery;
 mod service;
 mod validation;

@@ -1,9 +1,12 @@
 //! Inactive arithmetic core, with a private synthetic ownership experiment.
 //! Neither is a transaction codec or production verifier.
 use super::*;
-mod ownership;
+pub(crate) mod ownership;
+mod public_ratio;
+use public_ratio::InputPlan;
 
 const MAX_COUNT: usize = 16;
+#[cfg(test)]
 const DOMAIN_COMBINED: &[u8] = b"botho/inactive/combined-charge-v1";
 
 #[derive(Clone)]
@@ -24,8 +27,10 @@ struct Statement {
 }
 #[derive(Clone)]
 struct OutputWitness {
+    #[cfg(any(test, feature = "wallet-prover"))]
     value: u64,
     bits_value: BigUint,
+    #[cfg(any(test, feature = "wallet-prover"))]
     blind: Scalar,
 }
 #[derive(Clone)]
@@ -38,6 +43,7 @@ struct CombinedWitness {
 #[derive(Clone, Copy)]
 struct Controls {
     input_bindings: Bindings,
+    #[cfg(test)]
     statement: bool,
     output_binding: bool,
     lower: bool,
@@ -48,6 +54,7 @@ struct Controls {
 impl Controls {
     const COMPLETE: Self = Self {
         input_bindings: Bindings::COMPLETE,
+        #[cfg(test)]
         statement: true,
         output_binding: true,
         lower: true,
@@ -117,11 +124,26 @@ fn audit_input(layout: &CircuitLayout) -> Result<(), String> {
 }
 
 impl Statement {
+    fn relation(&self) -> &'static [u8] {
+        if self.version == public_ratio::EXIT_VERSION {
+            return public_ratio::EXIT_RELATION;
+        }
+        if self.version == public_ratio::VERSION {
+            return public_ratio::RELATION;
+        }
+        self.inputs
+            .first()
+            .map_or(EXACT_RELATION, |i| i.schedule.relation())
+    }
+
     fn endpoints(&self) -> Result<(u128, u128), String> {
         if !(1..=MAX_COUNT).contains(&self.inputs.len())
             || !(1..=MAX_COUNT).contains(&self.outputs.len())
             || !(2..=4).contains(&self.significant_bits)
-            || self.version != 1
+            || !matches!(
+                self.version,
+                1 | public_ratio::VERSION | public_ratio::EXIT_VERSION
+            )
             || self.height != self.expiry
             || self.inputs.iter().any(|i| i.token != 0)
         {
@@ -136,7 +158,19 @@ impl Statement {
     fn audit(&self) -> Result<(u128, u128), String> {
         let (lo, hi) = self.endpoints()?;
         for input in &self.inputs {
-            audit_input(&CircuitLayout::new(input))?;
+            input.check_schedule()?;
+            if input.schedule.relation() != self.inputs[0].schedule.relation()
+                || (self.version != 1
+                    && !matches!(input.schedule, ChargeSchedule::Protocol10 { .. }))
+            {
+                return Err("mixed arithmetic relations".into());
+            }
+            if let ChargeSchedule::Protocol10 { height } = input.schedule {
+                if height != self.height {
+                    return Err("input schedule height differs from transaction height".into());
+                }
+            }
+            audit_input(&InputPlan::new(self.version, input).layout)?;
         }
         let sum_inputs = n(M) * self.inputs.len();
         let sum_charges = sum_inputs.clone();
@@ -156,12 +190,14 @@ impl Statement {
         }
         Ok((lo, hi))
     }
+    #[cfg(test)]
     fn transcript(&self, control: Controls) -> Transcript {
         let mut t = Transcript::new(DOMAIN_COMBINED);
-        t.append_message(b"arithmetic-relation", EXACT_RELATION);
+        t.append_message(b"arithmetic-relation", self.relation());
         self.append_statement(&mut t, control);
         t
     }
+    #[cfg(test)]
     fn append_statement(&self, t: &mut Transcript, control: Controls) {
         if control.statement {
             t.append_u64(b"version", self.version);
@@ -192,12 +228,12 @@ impl Statement {
                     (b"input-factor", i.input_factor),
                     (b"output-factor", i.output_factor),
                     (b"elapsed", i.elapsed),
-                    (b"rate", i.rate as u64),
-                    (b"year", i.year),
-                    (b"horizon", i.horizon),
                 ] {
                     t.append_u64(label, value);
                 }
+                i.schedule.append(t);
+                t.append_u64(b"year", i.year);
+                t.append_u64(b"horizon", i.horizon);
                 t.append_message(b"input-network", &i.network);
                 t.append_message(b"input-context", &i.context);
             }
@@ -258,11 +294,22 @@ fn allocate<CS: ConstraintSystem>(
 ) -> Result<(), String> {
     let (lo, hi) = s.audit()?;
     for (index, input) in s.inputs.iter().enumerate() {
-        CircuitLayout::new(input).allocate(
+        let plan = InputPlan::new(s.version, input);
+        let values = witness.map(|w| plan.values(&w.inputs[index]));
+        if let Some(v) = &values {
+            if v.len() != plan.layout.wires.len()
+                || v.iter()
+                    .zip(&plan.layout.wires)
+                    .any(|(v, (_, bits))| v > &max(*bits))
+            {
+                return Err("input witness range".into());
+            }
+        }
+        plan.layout.allocate(
             cs,
             amounts[index].clone(),
             charges[index].clone(),
-            witness.map(|w| &w.inputs[index]),
+            values.as_deref(),
             control.input_bindings,
         );
     }
@@ -285,6 +332,7 @@ fn allocate<CS: ConstraintSystem>(
     }
     Ok(())
 }
+#[cfg(test)]
 fn prove_control(
     s: &Statement,
     w: &CombinedWitness,
@@ -294,6 +342,7 @@ fn prove_control(
     prove_control_with_transcript(s, w, bp, c, s.transcript(c))
 }
 
+#[cfg(any(test, feature = "wallet-prover"))]
 fn prove_control_with_transcript(
     s: &Statement,
     w: &CombinedWitness,
@@ -309,17 +358,6 @@ fn prove_control_with_transcript(
         || w.outputs.iter().any(|o| o.bits_value > max(64))
     {
         return Err("witness shape/range".into());
-    }
-    for (input, w) in s.inputs.iter().zip(&w.inputs) {
-        let layout = CircuitLayout::new(input);
-        if w.values.len() != layout.wires.len()
-            || w.values
-                .iter()
-                .zip(&layout.wires)
-                .any(|(v, (_, bits))| v > &max(*bits))
-        {
-            return Err("input witness range".into());
-        }
     }
     let gens = s.inputs[0].gens();
     let mut p = Prover::new(&gens, &mut t);
@@ -347,6 +385,7 @@ fn prove_control_with_transcript(
     let metrics = p.metrics();
     Ok((p.prove(bp).map_err(|e| e.to_string())?.to_bytes(), metrics))
 }
+#[cfg(test)]
 fn verify_control(
     s: &Statement,
     bytes: &[u8],
@@ -386,14 +425,20 @@ fn verify_control_with_transcript(
     Ok(metrics)
 }
 
+#[cfg(test)]
 fn fixture_combined(
     values: &[u64],
     output_count: usize,
     bits: u8,
     base: u64,
-    factors: (u64, u64, u64, u32, u64, u64),
+    factors: (u64, u64, u64, impl Into<ChargeSchedule>, u64, u64),
 ) -> Result<(Statement, CombinedWitness), String> {
     let (fi, fo, elapsed, rate, year, horizon) = factors;
+    let schedule = rate.into();
+    let height = match schedule {
+        ChargeSchedule::Uniform(_) => 10,
+        ChargeSchedule::Protocol10 { height } => height,
+    };
     let mut rng = ChaCha20Rng::from_seed([0x07; 32]);
     let mut s = Statement {
         version: 1,
@@ -402,8 +447,8 @@ fn fixture_combined(
         parent: [3; 32],
         policy: [4; 32],
         body: [5; 32],
-        height: 10,
-        expiry: 10,
+        height,
+        expiry: height,
         significant_bits: bits,
         base_unit: base,
         fee: 0,
@@ -417,7 +462,7 @@ fn fixture_combined(
         hi_gap: n(0),
     };
     for value in values {
-        let (mut input, mut witness) = fixture(*value, fi, fo, elapsed, rate, year, horizon);
+        let (mut input, mut witness) = fixture(*value, fi, fo, elapsed, schedule, year, horizon);
         witness.amount_blind = Scalar::random(&mut rng);
         witness.charge_blind = Scalar::random(&mut rng);
         input.amount_commitment = project_commit(*value, witness.amount_blind, 0);
@@ -647,6 +692,7 @@ fn combined_round_trips_and_measurements() {
     }
 }
 
+#[cfg(test)]
 fn baseline() -> (Statement, CombinedWitness) {
     fixture_combined(
         &[10000],
@@ -657,6 +703,7 @@ fn baseline() -> (Statement, CombinedWitness) {
     )
     .unwrap()
 }
+#[cfg(test)]
 fn set_output(s: &mut Statement, w: &mut CombinedWitness, value: u64) {
     w.outputs[0].value = value;
     w.outputs[0].bits_value = n(value);
@@ -664,6 +711,7 @@ fn set_output(s: &mut Statement, w: &mut CombinedWitness, value: u64) {
 }
 /// A deliberately detached control verifies; the same in-range witness with
 /// complete equations generates proof bytes but is rejected cryptographically.
+#[cfg(test)]
 fn omission(
     s: &Statement,
     w: &CombinedWitness,
@@ -820,7 +868,7 @@ fn combined_public_statement_and_opening_rejections() {
             0 => changed.fee += 1,
             1 => changed.base_unit += 1,
             2 => changed.significant_bits = 3,
-            3 => changed.inputs[0].rate += 1,
+            3 => changed.inputs[0].schedule = ChargeSchedule::Uniform(201),
             4 => {
                 changed.inputs[0].amount_commitment =
                     project_commit(10001, w.inputs[0].amount_blind, 0)

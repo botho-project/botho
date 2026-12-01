@@ -1,367 +1,209 @@
 #!/usr/bin/env bash
-#
-# Automated backup of Botho seed node ledger to S3
-#
-# Features:
-#   - LMDB safe copy using mdb_copy (or file-level copy when stopped)
-#   - Compression with zstd (fast, good compression ratio)
-#   - Upload to S3 with server-side encryption (SSE-S3)
-#   - 30-day retention via S3 lifecycle policy
-#   - Verification of backup integrity
-#   - CloudWatch custom metric for monitoring
-#
-# Prerequisites:
-#   - AWS CLI configured with appropriate permissions
-#   - lmdb-utils installed (for mdb_copy)
-#   - zstd installed for compression
-#
-# Usage:
-#   ./backup-ledger.sh [options]
-#
-# Options:
-#   --dry-run       Show what would be done without executing
-#   --verify-only   Only verify the latest backup, don't create new one
-#   --help          Show this help message
-#
-# Environment Variables:
-#   BOTHO_LEDGER_PATH   Path to ledger database (default: /var/lib/botho/ledger)
-#   BOTHO_BACKUP_BUCKET S3 bucket for backups (required)
-#   BOTHO_BACKUP_PREFIX S3 key prefix (default: ledger-backups)
-#   AWS_REGION          AWS region (default: us-east-1)
-#   BOTHO_INSTANCE_ID   Instance ID for CloudWatch metrics (optional)
-
+# Back up a live Botho ledger to S3 and reopen the downloaded copy.
 set -euo pipefail
+umask 077
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+usage() {
+    cat <<'HELP'
+Usage: backup-ledger.sh [--dry-run]
+       backup-ledger.sh (--verify-only | --restore-to FILE) [--key KEY [--version-id ID]] [--verify-hash HASH] [--dry-run]
+  --verify-only      Download and verify an archive. Defaults to the latest visible ledger backup.
+  --restore-to FILE  Write the verified data.mdb to a new file in an existing directory.
+  --key KEY          Select an exact object key in the configured bucket.
+  --version-id ID    Retrieve this version of the selected key.
+  --verify-hash HASH Require this checkpoint tip before publishing the restored data file.
+  --dry-run          Print the operation without contacting AWS or opening a ledger.
+Set BOTHO_BACKUP_BUCKET. Optional settings are documented in backup.env.example.
+HELP
+}
 
-# Logging functions
-log_info()  { echo -e "${GREEN}[INFO]${NC}  $(date '+%Y-%m-%d %H:%M:%S') $1"; }
-log_warn()  { echo -e "${YELLOW}[WARN]${NC}  $(date '+%Y-%m-%d %H:%M:%S') $1"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $(date '+%Y-%m-%d %H:%M:%S') $1"; }
-log_debug() { echo -e "${BLUE}[DEBUG]${NC} $(date '+%Y-%m-%d %H:%M:%S') $1"; }
-
-# Configuration with defaults
-LEDGER_PATH="${BOTHO_LEDGER_PATH:-/var/lib/botho/ledger}"
-S3_BUCKET="${BOTHO_BACKUP_BUCKET:-}"
-S3_PREFIX="${BOTHO_BACKUP_PREFIX:-ledger-backups}"
-AWS_REGION="${AWS_REGION:-us-east-1}"
-INSTANCE_ID="${BOTHO_INSTANCE_ID:-$(hostname)}"
-RETENTION_DAYS=30
-
-# Temp directory for backup staging
-BACKUP_STAGING="/tmp/botho-backup-$$"
-BACKUP_TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-BACKUP_FILENAME="ledger_${BACKUP_TIMESTAMP}.tar.zst"
-
-# Parse command line arguments
-DRY_RUN=false
-VERIFY_ONLY=false
-
-while [[ $# -gt 0 ]]; do
-    case $1 in
-        --dry-run)
-            DRY_RUN=true
-            shift
-            ;;
-        --verify-only)
-            VERIFY_ONLY=true
-            shift
-            ;;
-        --help)
-            head -35 "$0" | tail -33
-            exit 0
-            ;;
-        *)
-            log_error "Unknown option: $1"
-            exit 1
-            ;;
+dry_run=false
+verify_only=false
+key=''
+version_id=''
+restore_to=''
+verify_hash=''
+while (( $# )); do
+    case "$1" in
+        --dry-run) dry_run=true ;;
+        --verify-only) verify_only=true ;;
+        --key|--key=*|--version-id|--version-id=*|--restore-to|--restore-to=*|--verify-hash|--verify-hash=*)
+            option=${1%%=*}
+            if [[ "$1" == *=* ]]; then
+                value=${1#*=}
+            else
+                value=${2:-}
+                if [[ "$value" == --* ]]; then value=''; fi
+                shift
+            fi
+            if [[ -z "$value" ]]; then echo "$option requires a value" >&2; exit 2; fi
+            case "$option" in
+                --key) key=$value ;;
+                --version-id) version_id=$value ;;
+                --verify-hash) verify_hash=$value ;;
+                --restore-to) restore_to=$value; verify_only=true ;;
+            esac ;;
+        --help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
     esac
+    shift
+done
+if [[ -n "$version_id" && -z "$key" ]]; then
+    echo "--version-id requires --key" >&2
+    exit 2
+fi
+if [[ -n "$key" ]] && ! "$verify_only"; then
+    echo "--key requires --verify-only or --restore-to" >&2
+    exit 2
+fi
+
+if [[ -n "$verify_hash" ]] && { ! "$verify_only" || [[ ! "$verify_hash" =~ ^[0-9A-Fa-f]{64}$ ]]; }; then
+    echo "--verify-hash requires --verify-only or --restore-to and a 64-digit hexadecimal block hash" >&2
+    exit 2
+fi
+
+bucket=${BOTHO_BACKUP_BUCKET:?Set BOTHO_BACKUP_BUCKET}
+prefix=${BOTHO_BACKUP_PREFIX:-ledger-backups}
+prefix=${prefix%/}
+region=${AWS_REGION:-us-east-1}
+ledger=${BOTHO_LEDGER_PATH:-/var/lib/botho/ledger}
+botho=${BOTHO_BIN:-botho}
+network=${BOTHO_NETWORK:-testnet}
+instance=${BOTHO_INSTANCE_ID:-$(hostname)}
+case "$network" in testnet|mainnet) ;; *) echo "Expected BOTHO_NETWORK=testnet or mainnet" >&2; exit 2 ;; esac
+
+if "$dry_run"; then
+    if "$verify_only"; then
+        if [[ -n "$key" ]]; then
+            echo "Would download and verify s3://$bucket/$key${version_id:+ (version $version_id)} for $network"
+        else
+            echo "Would download and verify the latest $network ledger in s3://$bucket/$prefix/"
+        fi
+        if [[ -n "$verify_hash" ]]; then echo "Would require checkpoint tip $verify_hash"; fi
+        if [[ -n "$restore_to" ]]; then echo "Would write the verified ledger to $restore_to"; fi
+    else
+        echo "Would back up $ledger to s3://$bucket/$prefix/ and verify the downloaded $network ledger"
+    fi
+    exit 0
+fi
+
+metric() {
+    aws cloudwatch put-metric-data --region "$region" --namespace Botho/SeedNode \
+        --metric-name "$1" --value "$2" --unit "$3" --dimensions "InstanceId=$instance" \
+        || echo "Could not publish $1 to CloudWatch" >&2
+}
+
+stage_parent=${TMPDIR:-/tmp}
+if [[ -n "$restore_to" ]]; then
+    if [[ -e "$restore_to" || -L "$restore_to" ]]; then
+        echo "Restore destination already exists: $restore_to" >&2
+        exit 1
+    fi
+    # Publish the verified file on the destination filesystem.
+    stage_parent=$(dirname -- "$restore_to")
+fi
+stage=$(mktemp -d -- "$stage_parent/botho-backup.XXXXXXXXXX")
+start=$SECONDS
+finish() {
+    local rc=$?
+    if ! "$verify_only"; then
+        if (( rc == 0 )); then
+            metric BackupSuccess 1 Count
+        else
+            metric BackupSuccess 0 Count
+        fi
+        metric BackupDuration "$((SECONDS - start))" Seconds
+    fi
+    rm -rf -- "$stage"
+    exit "$rc"
+}
+trap finish EXIT
+
+for required in "$botho" aws tar zstd sha256sum python3; do
+    command -v "$required" > /dev/null || { echo "Missing required command: $required" >&2; exit 1; }
 done
 
-# Cleanup function
-cleanup() {
-    if [[ -d "$BACKUP_STAGING" ]]; then
-        log_debug "Cleaning up staging directory: $BACKUP_STAGING"
-        rm -rf "$BACKUP_STAGING"
-    fi
-}
-trap cleanup EXIT
-
-# Validate prerequisites
-validate_prerequisites() {
-    log_info "Validating prerequisites..."
-
-    # Check required commands
-    local missing_commands=()
-
-    for cmd in aws zstd tar; do
-        if ! command -v "$cmd" &> /dev/null; then
-            missing_commands+=("$cmd")
-        fi
-    done
-
-    if [[ ${#missing_commands[@]} -gt 0 ]]; then
-        log_error "Missing required commands: ${missing_commands[*]}"
-        log_error "Install with: sudo apt install awscli zstd (or equivalent)"
-        exit 1
-    fi
-
-    # Check S3 bucket is configured
-    if [[ -z "$S3_BUCKET" ]]; then
-        log_error "BOTHO_BACKUP_BUCKET environment variable is required"
-        exit 1
-    fi
-
-    # Check ledger path exists
-    if [[ ! -d "$LEDGER_PATH" ]]; then
-        log_error "Ledger path does not exist: $LEDGER_PATH"
-        exit 1
-    fi
-
-    # Check AWS credentials
-    if ! aws sts get-caller-identity --region "$AWS_REGION" &> /dev/null; then
-        log_error "AWS credentials not configured or invalid"
-        exit 1
-    fi
-
-    log_info "Prerequisites validated successfully"
+digest() {
+    sha256sum < "$1" | cut -d' ' -f1
 }
 
-# Create backup of ledger database
-create_backup() {
-    log_info "Creating backup of ledger database..."
+if "$verify_only" && [[ -z "$key" ]]; then
+    # JSON output lets the AWS CLI collect all pages before choosing a backup.
+    key=$(aws s3api list-objects-v2 --region "$region" --bucket "$bucket" \
+        --prefix "$prefix/ledger_" --output json --query 'Contents[].[LastModified,Key]' \
+        | python3 -c 'import json, sys
+objects = json.load(sys.stdin) or []
+latest = max((row for row in objects if row[1].endswith(".tar.zst")), default=None)
+if latest is None:
+    sys.exit("No ledger backups found")
+print(latest[1])')
+elif ! "$verify_only"; then
+    mkdir "$stage/ledger"
+    "$botho" "--$network" ledger backup --source "$ledger" --output "$stage/ledger/data.mdb"
+    key="$prefix/ledger_$(date -u +%Y%m%d_%H%M%S)_${stage##*.}.tar.zst"
+    tar -C "$stage" -cf - ledger/data.mdb | zstd -q -T0 -10 > "$stage/backup.tar.zst"
+    expected=$(digest "$stage/backup.tar.zst")
+    size=$(wc -c < "$stage/backup.tar.zst")
+    aws s3 cp "$stage/backup.tar.zst" "s3://$bucket/$key" --region "$region" \
+        --only-show-errors --sse AES256 --storage-class STANDARD_IA \
+        --metadata "created=$(date -u +%FT%TZ),instance=$instance,sha256=$expected"
+    rm -- "$stage/ledger/data.mdb" "$stage/backup.tar.zst"
+fi
 
-    mkdir -p "$BACKUP_STAGING/ledger"
+echo "Verifying s3://$bucket/$key"
+mkdir "$stage/restored"
+# One GetObject returns the bytes and the metadata from the same object version.
+version_args=()
+if [[ -n "$version_id" ]]; then version_args=("--version-id=$version_id"); fi
+receipt=$(aws s3api get-object --bucket "$bucket" --key="$key" --region "$region" "${version_args[@]}" \
+    --query '[Metadata.sha256,VersionId]' --output text "$stage/download.tar.zst")
+IFS=$'\t' read -r stored fetched_version <<< "$receipt"
+# An unversioned object has the null version and may omit the response header.
+if [[ -n "$version_id" && "$fetched_version" != "$version_id" ]] &&
+    [[ "$version_id" != null || "$fetched_version" != None ]]; then
+    echo "Downloaded version differs from the requested version" >&2
+    exit 1
+fi
+actual=$(digest "$stage/download.tar.zst")
+if ! "$verify_only" && [[ "$stored" != "$expected" || "$actual" != "$expected" ]]; then
+    echo "Downloaded backup differs from the local archive" >&2
+    exit 1
+fi
+# Old archives can predate SHA-256 metadata. Apply the same ledger checks to them.
+if [[ -n "$stored" && "$stored" != None && "$actual" != "$stored" ]]; then
+    echo "Downloaded backup SHA-256 differs from object metadata" >&2
+    exit 1
+fi
+zstd -qt "$stage/download.tar.zst"
+tar -I zstd -xOf "$stage/download.tar.zst" ledger/data.mdb > "$stage/restored/data.mdb"
+verify_args=()
+if [[ -n "$verify_hash" ]]; then verify_args=(--verify-hash "$verify_hash"); fi
+"$botho" "--$network" ledger verify --source "$stage/restored" "${verify_args[@]}"
+if [[ -n "$restore_to" ]]; then
+    python3 - "$stage/restored/data.mdb" "$restore_to" <<'PYTHON'
+import os
+import sys
 
-    # Check if mdb_copy is available for safe LMDB copy
-    if command -v mdb_copy &> /dev/null; then
-        log_info "Using mdb_copy for safe LMDB backup..."
-        if $DRY_RUN; then
-            log_info "[DRY RUN] Would run: mdb_copy $LEDGER_PATH $BACKUP_STAGING/ledger"
-        else
-            mdb_copy "$LEDGER_PATH" "$BACKUP_STAGING/ledger"
-        fi
-    else
-        # Fallback: direct file copy (safe if node is stopped or using read lock)
-        log_warn "mdb_copy not found, using direct file copy"
-        log_warn "For hot backups, install lmdb-utils: sudo apt install lmdb-utils"
-        if $DRY_RUN; then
-            log_info "[DRY RUN] Would copy: $LEDGER_PATH to $BACKUP_STAGING/ledger"
-        else
-            cp -r "$LEDGER_PATH"/* "$BACKUP_STAGING/ledger/"
-        fi
-    fi
-
-    # Create compressed tarball
-    local backup_path="$BACKUP_STAGING/$BACKUP_FILENAME"
-    log_info "Compressing backup with zstd..."
-
-    if $DRY_RUN; then
-        log_info "[DRY RUN] Would create: $backup_path"
-    else
-        tar -C "$BACKUP_STAGING" -cf - ledger | zstd -T0 -10 > "$backup_path"
-        local backup_size
-        backup_size=$(du -h "$backup_path" | cut -f1)
-        log_info "Created backup: $backup_path ($backup_size)"
-    fi
-
-    echo "$backup_path"
-}
-
-# Upload backup to S3
-upload_to_s3() {
-    local backup_path="$1"
-    local s3_key="${S3_PREFIX}/${BACKUP_FILENAME}"
-    local s3_uri="s3://${S3_BUCKET}/${s3_key}"
-
-    log_info "Uploading backup to S3..."
-    log_info "Destination: $s3_uri"
-
-    if $DRY_RUN; then
-        log_info "[DRY RUN] Would upload: $backup_path -> $s3_uri"
-    else
-        # Upload with SSE-S3 encryption
-        aws s3 cp "$backup_path" "$s3_uri" \
-            --region "$AWS_REGION" \
-            --sse AES256 \
-            --storage-class STANDARD_IA \
-            --metadata "created=$(date -Iseconds),instance=$INSTANCE_ID"
-
-        log_info "Upload complete: $s3_uri"
-    fi
-
-    echo "$s3_uri"
-}
-
-# Verify backup integrity
-verify_backup() {
-    local s3_uri="${1:-}"
-
-    if [[ -z "$s3_uri" ]]; then
-        # Find the latest backup
-        log_info "Finding latest backup for verification..."
-        s3_uri=$(aws s3 ls "s3://${S3_BUCKET}/${S3_PREFIX}/" \
-            --region "$AWS_REGION" \
-            | sort -r | head -1 | awk '{print "s3://'"${S3_BUCKET}"'/'"${S3_PREFIX}"'/"$4}')
-
-        if [[ -z "$s3_uri" ]]; then
-            log_error "No backups found in bucket"
-            return 1
-        fi
-    fi
-
-    log_info "Verifying backup: $s3_uri"
-
-    if $DRY_RUN; then
-        log_info "[DRY RUN] Would verify: $s3_uri"
-        return 0
-    fi
-
-    # Create temp directory for verification
-    local verify_dir="$BACKUP_STAGING/verify"
-    mkdir -p "$verify_dir"
-
-    # Download backup
-    log_info "Downloading backup for verification..."
-    local backup_file="$verify_dir/backup.tar.zst"
-    aws s3 cp "$s3_uri" "$backup_file" --region "$AWS_REGION"
-
-    # Verify archive integrity
-    log_info "Verifying archive integrity..."
-    if ! zstd -t "$backup_file" 2>/dev/null; then
-        log_error "Archive integrity check failed"
-        return 1
-    fi
-
-    # Extract and verify contents
-    log_info "Extracting and verifying contents..."
-    if ! tar -I zstd -tf "$backup_file" > /dev/null 2>&1; then
-        log_error "Archive extraction test failed"
-        return 1
-    fi
-
-    # Verify LMDB database files exist in archive
-    if ! tar -I zstd -tf "$backup_file" | grep -q "ledger/data.mdb"; then
-        log_error "Archive does not contain ledger/data.mdb"
-        return 1
-    fi
-
-    log_info "Backup verification successful"
-    return 0
-}
-
-# Send CloudWatch custom metric
-send_cloudwatch_metric() {
-    local metric_name="$1"
-    local value="$2"
-    local unit="${3:-Count}"
-
-    log_debug "Sending CloudWatch metric: $metric_name = $value"
-
-    if $DRY_RUN; then
-        log_info "[DRY RUN] Would send metric: Botho/SeedNode/$metric_name = $value"
-        return
-    fi
-
-    aws cloudwatch put-metric-data \
-        --region "$AWS_REGION" \
-        --namespace "Botho/SeedNode" \
-        --metric-name "$metric_name" \
-        --value "$value" \
-        --unit "$unit" \
-        --dimensions "InstanceId=$INSTANCE_ID" \
-        2>/dev/null || log_warn "Failed to send CloudWatch metric (non-fatal)"
-}
-
-# Main backup procedure
-run_backup() {
-    local start_time
-    start_time=$(date +%s)
-    local backup_success=0  # CloudWatch convention: 0 = failure, 1 = success
-
-    log_info "=========================================="
-    log_info "Botho Seed Node Ledger Backup"
-    log_info "=========================================="
-    log_info "Timestamp: $(date -Iseconds)"
-    log_info "Ledger Path: $LEDGER_PATH"
-    log_info "S3 Bucket: $S3_BUCKET"
-    log_info "S3 Prefix: $S3_PREFIX"
-    log_info "Instance: $INSTANCE_ID"
-    if $DRY_RUN; then
-        log_warn "DRY RUN MODE - No changes will be made"
-    fi
-    log_info "=========================================="
-
-    # Validate prerequisites
-    validate_prerequisites
-
-    # Create backup
-    local backup_path
-    backup_path=$(create_backup)
-
-    # Upload to S3
-    local s3_uri
-    s3_uri=$(upload_to_s3 "$backup_path")
-
-    # Verify backup
-    if verify_backup "$s3_uri"; then
-        backup_success=1  # Success = 1 for CloudWatch alarm (alarm triggers when < 1)
-    fi
-
-    # Calculate duration
-    local end_time
-    end_time=$(date +%s)
-    local duration=$((end_time - start_time))
-
-    # Send metrics
-    send_cloudwatch_metric "BackupSuccess" "$backup_success"
-    send_cloudwatch_metric "BackupDuration" "$duration" "Seconds"
-
-    # Calculate backup size
-    if [[ -f "$backup_path" ]]; then
-        local backup_size_bytes
-        backup_size_bytes=$(stat -f%z "$backup_path" 2>/dev/null || stat -c%s "$backup_path" 2>/dev/null || echo 0)
-        send_cloudwatch_metric "BackupSize" "$backup_size_bytes" "Bytes"
-    fi
-
-    log_info "=========================================="
-    if [[ $backup_success -eq 1 ]]; then
-        log_info "Backup completed successfully in ${duration}s"
-        log_info "=========================================="
-        return 0
-    else
-        log_error "Backup completed with errors in ${duration}s"
-        log_info "=========================================="
-        return 1
-    fi
-}
-
-# Verify-only mode
-run_verify_only() {
-    log_info "Running backup verification only..."
-    validate_prerequisites
-
-    if verify_backup; then
-        log_info "Latest backup is valid"
-        return 0
-    else
-        log_error "Latest backup verification failed"
-        return 1
-    fi
-}
-
-# Entry point
-main() {
-    if $VERIFY_ONLY; then
-        run_verify_only
-    else
-        run_backup
-    fi
-}
-
-main "$@"
+source, target = sys.argv[1:]
+with open(source, "rb") as data:
+    os.fsync(data.fileno())
+# link publishes the complete verified bytes and fails if another restore won.
+try:
+    os.link(source, target)
+except FileExistsError:
+    sys.exit(f"Restore destination already exists: {target}")
+directory = os.open(os.path.dirname(os.path.abspath(target)), os.O_RDONLY | os.O_DIRECTORY)
+try:
+    os.fsync(directory)
+finally:
+    os.close(directory)
+PYTHON
+    echo "Restored verified ledger to $restore_to"
+fi
+if [[ -n "$fetched_version" && "$fetched_version" != None ]]; then
+    echo "S3 object version $fetched_version for s3://$bucket/$key sha256=$actual"
+fi
+if ! "$verify_only"; then
+    metric BackupSize "$size" Bytes
+fi
+echo "Verified s3://$bucket/$key sha256=$actual"

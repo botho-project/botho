@@ -41,7 +41,7 @@ pub fn run(
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("No wallet configured. Run 'botho init' first."))?;
 
-    let wallet = Wallet::from_mnemonic(&wallet_config.mnemonic)?;
+    let wallet = Wallet::from_config(wallet_config)?;
 
     // Get the network type
     let network = config.network_type();

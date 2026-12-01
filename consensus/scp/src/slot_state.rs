@@ -2,9 +2,7 @@
 
 //! The state held by a single slot.
 //!
-//! Currently this duplicates the state inside `Slot` and is only used for
-//! debug/serialization purposes but a future change might embed a `SlotIndex`
-//! directly inside a `Slot`.
+//! Captured for diagnostics and authenticated local crash recovery.
 
 use crate::{
     ballot::Ballot,
@@ -14,7 +12,11 @@ use crate::{
 };
 use bth_common::{HashSet, NodeID};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fmt::Display};
+use std::{
+    collections::BTreeSet,
+    fmt::Display,
+    time::{Duration, Instant},
+};
 
 /// Serializable slot state used for debugging purposes.
 #[derive(Clone, Serialize, Deserialize)]
@@ -101,5 +103,94 @@ impl<V: Value, ValidationError: Display> From<&Slot<V, ValidationError>> for Slo
             nominate_round: src.nominate_round,
             valid_values: src.valid_values.clone(),
         }
+    }
+}
+
+/// Continuation state for one local SCP slot. Before deserializing this data
+/// the application must authenticate its origin and bind it to the durable
+/// signer, network, configuration, slot, parent and last published statement.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SlotCheckpoint<V: Value> {
+    state: SlotState<V>,
+    quorum: crate::QuorumSet,
+    nomination_remaining: Option<Duration>,
+    ballot_remaining: Option<Duration>,
+    round_interval: Duration,
+    ballot_interval: Duration,
+}
+impl<V: Value> SlotCheckpoint<V> {
+    pub(crate) fn capture<E: Display>(slot: &Slot<V, E>) -> Self {
+        let now = Instant::now();
+        Self {
+            state: slot.into(),
+            quorum: slot.quorum_set.clone(),
+            nomination_remaining: slot
+                .next_nominate_round_at
+                .map(|at| at.saturating_duration_since(now)),
+            ballot_remaining: slot
+                .next_ballot_at
+                .map(|at| at.saturating_duration_since(now)),
+            round_interval: slot.base_round_interval,
+            ballot_interval: slot.base_ballot_interval,
+        }
+    }
+
+    /// Values which must be independently validated against the restored
+    /// parent.
+    pub fn validated_values(&self) -> &BTreeSet<V> {
+        &self.state.valid_values
+    }
+
+    pub(crate) fn install<E: Display>(
+        self,
+        slot: &mut Slot<V, E>,
+        expected: &Msg<V>,
+    ) -> Result<(), String> {
+        let state = self.state;
+        if state.node_id != slot.node_id
+            || self.quorum != slot.quorum_set
+            || state.slot_index != slot.slot_index
+            || state.last_sent_msg.as_ref() != Some(expected)
+            || state.nominate_round == 0
+            || (state.phase == Phase::Externalize)
+                != matches!(expected.topic, Topic::Externalize(_))
+        {
+            return Err("checkpoint differs from local slot or signed statement".into());
+        }
+        let now = Instant::now();
+        let resume_timer = |delay: Option<Duration>| {
+            delay
+                .map(|d| {
+                    now.checked_add(d)
+                        .ok_or_else(|| "checkpoint timer exceeds clock range".to_owned())
+                })
+                .transpose()
+        };
+        slot.next_nominate_round_at = resume_timer(self.nomination_remaining)?;
+        slot.next_ballot_at = resume_timer(self.ballot_remaining)?;
+        slot.base_round_interval = self.round_interval;
+        slot.base_ballot_interval = self.ballot_interval;
+        for msg in state.M {
+            if msg.slot_index != slot.slot_index
+                || slot.M.insert(msg.sender_id.clone(), msg).is_some()
+            {
+                return Err("incorrect or duplicate peer in local checkpoint".into());
+            }
+        }
+        slot.W = state.W;
+        slot.X = state.X;
+        slot.Y = state.Y;
+        slot.Z = state.Z;
+        slot.B = state.B;
+        slot.P = state.P;
+        slot.PP = state.PP;
+        slot.C = state.C;
+        slot.H = state.H;
+        slot.phase = state.phase;
+        slot.last_sent_msg = state.last_sent_msg;
+        slot.max_priority_peers = state.max_priority_peers;
+        slot.nominate_round = state.nominate_round;
+        slot.valid_values = state.valid_values;
+        Ok(())
     }
 }

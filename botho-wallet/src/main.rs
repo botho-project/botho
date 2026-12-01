@@ -72,6 +72,9 @@ enum Commands {
         /// Amount to send in BTH
         amount: String,
 
+        #[command(flatten)]
+        fee_limit: commands::send::FeeLimit,
+
         /// Skip confirmation prompt
         #[arg(long)]
         yes: bool,
@@ -100,6 +103,29 @@ enum Commands {
         /// Maximum number of transactions to show
         #[arg(short, long, default_value = "20")]
         limit: usize,
+    },
+
+    /// Verify a first-epoch CT1 rehearsal archive and show this test wallet's
+    /// receipts
+    #[cfg(feature = "ct1-archive")]
+    Ct1History(commands::ct1_history::ArchiveArgs),
+
+    /// Pay a fixed BTH amount on an explicitly selected confidential committee
+    #[cfg(feature = "ct1-wallet")]
+    Ct1Send(commands::ct1_send::Args),
+
+    /// Recover the decision for a previously approved confidential payment
+    #[cfg(feature = "ct1-wallet")]
+    Ct1Status(commands::ct1_send::StatusArgs),
+
+    /// Write a private, read-only deposit scanner configuration to a new file.
+    #[cfg(feature = "pq")]
+    ExportScanner {
+        #[arg(long)]
+        output: std::path::PathBuf,
+        /// Monitor addresses issued by the historical Rust PQ helpers.
+        #[arg(long)]
+        historical_pq: bool,
     },
 
     /// Export wallet backup
@@ -154,10 +180,32 @@ async fn main() -> Result<()> {
             amount,
             yes,
             quantum_private,
-        } => commands::send::run(&wallet_path, &address, amount, yes, quantum_private).await,
+            fee_limit,
+        } => {
+            commands::send::run(
+                &wallet_path,
+                &address,
+                amount,
+                yes,
+                quantum_private,
+                fee_limit,
+            )
+            .await
+        }
         Commands::Status { tx_hash } => commands::status::run(&wallet_path, &tx_hash).await,
         Commands::Sync { full } => commands::sync::run(&wallet_path, full).await,
         Commands::History { limit } => commands::history::run(&wallet_path, limit).await,
+        #[cfg(feature = "ct1-archive")]
+        Commands::Ct1History(args) => commands::ct1_history::run(&wallet_path, args),
+        #[cfg(feature = "ct1-wallet")]
+        Commands::Ct1Send(args) => commands::ct1_send::run(&wallet_path, args).await,
+        #[cfg(feature = "ct1-wallet")]
+        Commands::Ct1Status(args) => commands::ct1_send::status(&wallet_path, args).await,
+        #[cfg(feature = "pq")]
+        Commands::ExportScanner {
+            output,
+            historical_pq,
+        } => commands::export::scanner(&wallet_path, &output, historical_pq),
         Commands::Export { output } => commands::export::run(&wallet_path, output).await,
         Commands::Nodes { discover } => commands::nodes::run(&wallet_path, discover).await,
     }

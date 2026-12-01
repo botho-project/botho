@@ -17,14 +17,37 @@ pub enum OutputMode {
     Database,
 }
 
+/// Delegated hybrid scan material exported by the standalone wallet.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct HybridScanConfig {
+    pub account_address: String,
+    pub kem_seed: String,
+}
+
+impl std::fmt::Debug for HybridScanConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HybridScanConfig([redacted])")
+    }
+}
+
+impl Drop for HybridScanConfig {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.kem_seed);
+    }
+}
+
 /// Scanner configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ScannerConfig {
     /// Canonical chain ID. New scans use mainnet when this is omitted.
     pub network: Option<String>,
 
     /// View private key (64-character hex string, 32 bytes)
     pub view_private_key: String,
+
+    /// Matching v2 address and dedicated ML-KEM subkey, for hybrid deposits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hybrid: Option<HybridScanConfig>,
 
     /// Spend public key (64-character hex string, 32 bytes)
     pub spend_public_key: String,
@@ -70,12 +93,21 @@ pub struct ScannerConfig {
     pub batch_size: u64,
 }
 
+impl std::fmt::Debug for ScannerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScannerConfig")
+            .field("subaddress_min", &self.subaddress_min)
+            .field("subaddress_max", &self.subaddress_max)
+            .finish_non_exhaustive()
+    }
+}
+
 fn default_rpc_endpoints() -> Vec<String> {
     vec!["http://localhost:7101".to_string()]
 }
 
 fn default_subaddress_max() -> u64 {
-    10_000
+    bth_account_keys::DEFAULT_CUSTOMER_SUBADDRESS_MAX
 }
 
 fn default_min_confirmations() -> u64 {
@@ -106,6 +138,7 @@ impl Default for ScannerConfig {
         Self {
             network: None,
             view_private_key: String::new(),
+            hybrid: None,
             spend_public_key: String::new(),
             rpc_endpoints: default_rpc_endpoints(),
             subaddress_min: 0,
@@ -124,10 +157,37 @@ impl Default for ScannerConfig {
 impl ScannerConfig {
     /// The chain selected by the operator, independent of RPC responses.
     pub fn expected_network(&self) -> anyhow::Result<Network> {
-        match self.network.as_deref() {
-            Some(id) => Network::from_chain_id(id)
-                .ok_or_else(|| anyhow::anyhow!("Unknown scanner network {id}")),
-            None => Ok(Network::Mainnet),
+        let configured = self
+            .network
+            .as_deref()
+            .map(|id| {
+                Network::from_chain_id(id)
+                    .ok_or_else(|| anyhow::anyhow!("Unknown scanner network {id}"))
+            })
+            .transpose()?;
+        let address_network = self
+            .hybrid
+            .as_ref()
+            .map(|keys| {
+                bth_address_codec::decode_address(&keys.account_address).map(|(_, network)| network)
+            })
+            .transpose()?;
+        if let (Some(selected), Some(encoded)) = (configured, address_network) {
+            anyhow::ensure!(
+                selected == encoded,
+                "Configured network differs from scanner account address"
+            );
+        }
+        Ok(configured.or(address_network).unwrap_or(Network::Mainnet))
+    }
+
+    /// Keep each receipt stream's progress even when both use the same
+    /// configuration.
+    pub fn checkpoint_path(&self, payouts_only: bool) -> PathBuf {
+        if payouts_only {
+            self.state_file.with_added_extension("lottery-v2")
+        } else {
+            self.state_file.clone()
         }
     }
 
@@ -139,8 +199,16 @@ impl ScannerConfig {
 
     /// Load configuration from a TOML file.
     pub fn from_file(path: &std::path::Path) -> anyhow::Result<Self> {
-        let content = std::fs::read_to_string(path)?;
-        let config: ScannerConfig = toml::from_str(&content)?;
+        let content = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
+        // TOML errors include source snippets, which may contain scan credentials.
+        let config: ScannerConfig = toml::from_str(&content).map_err(|e: toml::de::Error| {
+            let offset = e.span().map(|s| s.start).unwrap_or(0);
+            let line = 1 + content.as_bytes()[..offset.min(content.len())]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count();
+            anyhow::anyhow!("Invalid scanner configuration near line {line}")
+        })?;
         config.validate()?;
         Ok(config)
     }
@@ -174,7 +242,9 @@ impl ScannerConfig {
         }
 
         // Warn about large ranges
-        let range_size = self.subaddress_max - self.subaddress_min + 1;
+        let range_size = (self.subaddress_max - self.subaddress_min)
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("subaddress range is too large"))?;
         if range_size > 1_000_000 {
             tracing::warn!(
                 "Large subaddress range ({} addresses) may use significant memory",

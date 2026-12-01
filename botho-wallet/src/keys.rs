@@ -15,6 +15,7 @@
 use anyhow::{anyhow, Result};
 use bip39::{Language, Mnemonic};
 use bth_account_keys::{AccountKey, PublicAddress};
+#[cfg(not(feature = "pq"))]
 use bth_core::slip10::Slip10KeyGenerator;
 use bth_crypto_keys::RistrettoSignature;
 use zeroize::Zeroizing;
@@ -46,8 +47,12 @@ pub struct WalletKeys {
     /// Mnemonic phrase wrapped in Zeroizing for secure memory cleanup on drop.
     mnemonic_phrase: Zeroizing<String>,
 
-    /// The derived account key
+    #[cfg(not(feature = "pq"))]
     account_key: AccountKey,
+    #[cfg(feature = "pq")]
+    pq_account: QuantumSafeAccountKey,
+    #[cfg(feature = "pq")]
+    legacy_pq_classical: AccountKey,
 }
 
 impl Clone for WalletKeys {
@@ -59,7 +64,12 @@ impl Clone for WalletKeys {
         Self {
             _mnemonic_lock: Some(lock),
             mnemonic_phrase,
+            #[cfg(not(feature = "pq"))]
             account_key: self.account_key.clone(),
+            #[cfg(feature = "pq")]
+            pq_account: self.pq_account.clone(),
+            #[cfg(feature = "pq")]
+            legacy_pq_classical: self.legacy_pq_classical.clone(),
         }
     }
 }
@@ -86,32 +96,15 @@ impl WalletKeys {
         // SAFETY: The phrase we just created is valid for the lifetime of Self
         let lock = unsafe { lock_string(&phrase) };
 
-        // Derive the full BIP39 seed (with PBKDF2 key stretching) BEFORE the
-        // mnemonic is consumed by SLIP-0010 derivation. This is the seed the
-        // canonical PQ derivation (§4.2) requires.
-        #[cfg(feature = "pq")]
-        let bip39_seed = bip39::Seed::new(&mnemonic, "");
-
-        // Derive classical keys using SLIP-0010 (account index 0).
-        let slip10_key = mnemonic.derive_slip10_key(0);
-        let account_key = AccountKey::from(slip10_key);
-
-        // Attach the account-wide PQ public keys (ML-KEM-768 + ML-DSA-65)
-        // derived from the same BIP39 seed, so the wallet's emitted addresses
-        // publish them (whitepaper §4.2).
-        #[cfg(feature = "pq")]
-        let account_key = {
-            let seed_bytes: &[u8; bth_crypto_pq::BIP39_SEED_SIZE] = bip39_seed
-                .as_bytes()
-                .try_into()
-                .expect("BIP39 seed is always 64 bytes");
-            account_key.attach_pq_from_seed(seed_bytes)
-        };
-
         Ok(Self {
             _mnemonic_lock: Some(lock),
+            #[cfg(feature = "pq")]
+            legacy_pq_classical: QuantumSafeAccountKey::legacy_classical_from_mnemonic(&phrase),
+            #[cfg(feature = "pq")]
+            pq_account: QuantumSafeAccountKey::from_bip39(mnemonic, ""),
+            #[cfg(not(feature = "pq"))]
+            account_key: AccountKey::from(mnemonic.derive_slip10_key(0)),
             mnemonic_phrase: phrase,
-            account_key,
         })
     }
 
@@ -127,12 +120,29 @@ impl WalletKeys {
 
     /// Get the public address for receiving funds
     pub fn public_address(&self) -> PublicAddress {
-        self.account_key.default_subaddress()
+        self.account_key().default_subaddress()
     }
 
     /// Get the account key (for transaction signing)
     pub fn account_key(&self) -> &AccountKey {
-        &self.account_key
+        #[cfg(not(feature = "pq"))]
+        {
+            &self.account_key
+        }
+        #[cfg(feature = "pq")]
+        {
+            self.pq_account.classical()
+        }
+    }
+
+    #[cfg(feature = "pq")]
+    pub(crate) fn legacy_pq_classical(&self) -> &AccountKey {
+        &self.legacy_pq_classical
+    }
+
+    #[cfg(feature = "pq")]
+    pub(crate) fn kem_keypair(&self) -> &bth_crypto_pq::MlKem768KeyPair {
+        self.pq_account.pq_kem_keypair()
     }
 
     /// Get the view public key bytes
@@ -170,7 +180,7 @@ impl WalletKeys {
 
     /// Sign a message with the spend private key
     pub fn sign(&self, context: &[u8], message: &[u8]) -> Vec<u8> {
-        let spend_private = self.account_key.default_subaddress_spend_private();
+        let spend_private = self.account_key().default_subaddress_spend_private();
         let signature: RistrettoSignature = spend_private.sign_schnorrkel(context, message);
         let sig_bytes: &[u8] = signature.as_ref();
         sig_bytes.to_vec()
@@ -235,7 +245,7 @@ impl WalletKeys {
     /// determines both classical and quantum-safe keys.
     #[cfg(feature = "pq")]
     pub fn pq_account_key(&self) -> QuantumSafeAccountKey {
-        QuantumSafeAccountKey::from_mnemonic(&self.mnemonic_phrase)
+        self.pq_account.clone()
     }
 
     /// Get the quantum-safe public address for receiving funds
@@ -244,13 +254,9 @@ impl WalletKeys {
     /// which carries both classical Ristretto keys and the post-quantum
     /// ML-KEM-768 / ML-DSA-65 public keys, allowing senders to create
     /// quantum-resistant outputs.
-    ///
-    /// Note: the v2 base58 address-*string* encoding is introduced in a later
-    /// rollout sub-issue; the legacy `botho-pq://` string was retired together
-    /// with the parallel `QuantumSafePublicAddress` type.
     #[cfg(feature = "pq")]
     pub fn pq_public_address(&self) -> PublicAddress {
-        self.pq_account_key().default_subaddress()
+        self.public_address()
     }
 }
 
@@ -392,16 +398,15 @@ mod tests {
     }
 
     #[test]
-    fn known_test_phrase_validation_matches_the_build_profile() {
-        let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
-        assert_eq!(
-            keys.validate_not_test_mnemonic().is_ok(),
-            cfg!(debug_assertions)
-        );
-        assert!(WalletKeys::generate()
-            .unwrap()
-            .validate_not_test_mnemonic()
-            .is_ok());
+    fn test_known_recovery_phrases_are_rejected_for_release_use() {
+        let short = Mnemonic::from_entropy(&[0; 16], Language::English).unwrap();
+        for phrase in [short.phrase(), TEST_MNEMONIC] {
+            let keys = WalletKeys::from_mnemonic(phrase).unwrap();
+            assert_eq!(
+                keys.validate_not_test_mnemonic().is_ok(),
+                cfg!(debug_assertions)
+            );
+        }
     }
 
     #[test]
@@ -502,21 +507,26 @@ mod tests {
 
         #[test]
         fn test_plain_public_address_carries_derived_pq_keys() {
-            // The wallet's plain account key (not just the quantum-safe view)
-            // now emits addresses carrying the account-wide PQ keys derived from
-            // the same BIP39 seed. The plain and quantum-safe addresses must
-            // agree on the published PQ keys (single unified identity).
             let keys = WalletKeys::from_mnemonic(TEST_MNEMONIC).unwrap();
-
             let plain = keys.public_address();
-            assert!(
-                plain.has_pq_keys(),
-                "wallet's default address must publish PQ keys"
+            assert!(plain.has_pq_keys());
+            assert_eq!(plain, keys.pq_public_address());
+            let pq = QuantumSafeAccountKey::from_mnemonic(TEST_MNEMONIC);
+            assert_eq!(plain, pq.default_subaddress());
+            assert_eq!(keys.account_key().subaddress(7), pq.subaddress(7));
+            let encoded = keys
+                .public_address_string(bth_address_codec::Network::Testnet)
+                .unwrap();
+            assert_eq!(
+                plain,
+                bth_address_codec::decode_address(&encoded).unwrap().0
             );
-
-            let pq = keys.pq_public_address();
-            assert_eq!(plain.kem_public_key(), pq.kem_public_key());
-            assert_eq!(plain.dsa_public_key(), pq.dsa_public_key());
+            assert_ne!(
+                plain.spend_public_key(),
+                keys.legacy_pq_classical()
+                    .default_subaddress()
+                    .spend_public_key()
+            );
         }
 
         // End-to-end (issue #963 acceptance): a derived wallet address encodes

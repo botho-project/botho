@@ -55,9 +55,6 @@ struct Event {
     metric: i64,
     worker_active: bool,
     hashes: u64,
-    completed_hashes: u64,
-    #[serde(skip)]
-    health: crate::node::minter::MinterHealth,
     websocket: Vec<bool>,
     scan: Option<(u64, usize)>,
 }
@@ -115,8 +112,8 @@ impl Hooks {
         scan: Option<(u64, usize)>,
     ) {
         let health = state.minter_health.as_ref().unwrap().read().unwrap();
-        let health = health.as_ref().unwrap().clone();
-        let snapshot = health.snapshot();
+        let snapshot = health.as_ref().unwrap().snapshot();
+        drop(health);
         let mut websocket = Vec::new();
         while let Ok(event) = self.websocket.as_mut().unwrap().try_recv() {
             if let WsEvent::MintingStatus { active, .. } = event {
@@ -133,8 +130,6 @@ impl Hooks {
             metric: MINTING_ACTIVE.get(),
             worker_active: snapshot.active,
             hashes: snapshot.total_hashes,
-            completed_hashes: health.completed_hashes.load(Ordering::Relaxed),
-            health,
             websocket,
             scan,
         };
@@ -338,14 +333,11 @@ impl Harness {
 
     fn wait_for_hashing(&self, previous: &Event) {
         loop {
-            let completed = previous.health.completed_hashes.load(Ordering::Relaxed);
-            if completed > previous.completed_hashes {
-                let status = self.rpc("minting_getStatus");
+            let status = self.rpc("minting_getStatus");
+            if status["totalHashes"].as_u64().unwrap() > previous.hashes {
                 assert_eq!(status["active"], true);
-                println!(
-                    "MINT_WINDOW_RPC {}",
-                    serde_json::json!({"status":status,"completed_hashes_test_only":completed})
-                );
+                assert_eq!(status["stalled"], false);
+                println!("MINT_WINDOW_RPC {}", serde_json::json!({"status":status}));
                 return;
             }
             assert!(
@@ -440,7 +432,7 @@ fn baseline_attempt() {
     };
     assert_stopped(&stopped);
     assert!(stopped.websocket.contains(&false));
-    assert!(stopped.completed_hashes > 0);
+    assert!(stopped.hashes > 0);
     assert!(stopped.wall.unwrap() >= baseline.until);
     let scan = baseline.next("scanned");
     assert_eq!(scan.scan, Some((HIGH_BALANCE, 0)));
@@ -454,7 +446,7 @@ fn baseline_attempt() {
     assert_stopped(&drained);
     let stable = baseline.next("settled");
     assert_stopped(&stable);
-    assert_eq!(drained.completed_hashes, stable.completed_hashes);
+    assert_eq!(drained.hashes, stable.hashes);
     baseline.finish();
 }
 
@@ -474,7 +466,7 @@ fn controlled_attempt() {
         serde_json::json!({"delay_ms":delay_ms,"timely_expiry_claim":false})
     );
     assert_started(&running);
-    assert!(running.completed_hashes > 0);
+    assert!(running.hashes > 0);
     // Missing a scan here proves the continuous override still skips it.
     assert_eq!(
         controlled

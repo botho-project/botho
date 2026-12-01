@@ -12,8 +12,75 @@ use bth_crypto_pq::{MlKem768Ciphertext, MlKem768KeyPair};
 use bth_crypto_ring_signature::onetime_keys::{
     recover_public_subaddress_spend_key, recover_public_subaddress_spend_key_hybrid,
 };
+use bth_transaction_clsag::lottery_v2::OutputDerivation;
 
 use crate::{config::ScannerConfig, deposit::DetectedDeposit};
+
+/// Account material for deriving deposit addresses and recognizing their
+/// outputs.
+pub struct ScannerKeys {
+    account: ViewAccountKey,
+    network: Option<bth_address_codec::Network>,
+    kem: Option<MlKem768KeyPair>,
+}
+
+impl ScannerKeys {
+    pub fn from_config(config: &ScannerConfig) -> anyhow::Result<Self> {
+        let mut view_private_bytes = zeroize::Zeroizing::new([0u8; 32]);
+        hex::decode_to_slice(&config.view_private_key, view_private_bytes.as_mut_slice())
+            .map_err(|_| anyhow::anyhow!("view_private_key must encode 32 bytes"))?;
+        let view_private_key = RistrettoPrivate::try_from(&view_private_bytes[..])
+            .map_err(|e| anyhow::anyhow!("Invalid view private key: {:?}", e))?;
+
+        // Parse spend public key
+        let spend_public_bytes: [u8; 32] = hex::decode(&config.spend_public_key)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("spend_public_key must be 32 bytes"))?;
+
+        let spend_public_key = RistrettoPublic::try_from(&spend_public_bytes[..])
+            .map_err(|e| anyhow::anyhow!("Invalid spend public key: {:?}", e))?;
+
+        let account = ViewAccountKey::new(view_private_key, spend_public_key);
+        let Some(hybrid) = &config.hybrid else {
+            return Ok(Self {
+                account,
+                network: None,
+                kem: None,
+            });
+        };
+        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+        hex::decode_to_slice(&hybrid.kem_seed, seed.as_mut_slice())
+            .map_err(|_| anyhow::anyhow!("hybrid.kem_seed must encode 32 bytes"))?;
+        let kem = MlKem768KeyPair::from_seed(&seed);
+        let (address, network) = bth_address_codec::decode_address(&hybrid.account_address)?;
+        anyhow::ensure!(
+            address.kem_public_key() == kem.public_key().as_bytes(),
+            "ML-KEM key differs from account_address"
+        );
+        let account = account.with_pq_public_keys(
+            address.kem_public_key().to_vec(),
+            address.dsa_public_key().to_vec(),
+        );
+        anyhow::ensure!(
+            account.default_subaddress() == address,
+            "classical scan keys differ from account_address"
+        );
+        Ok(Self {
+            account,
+            network: Some(network),
+            kem: Some(kem),
+        })
+    }
+
+    pub fn address(&self, index: u64) -> anyhow::Result<crate::subaddress::DerivedSubaddress> {
+        let mut derived =
+            crate::subaddress::DerivedSubaddress::new(index, self.account.subaddress(index));
+        if let Some(network) = self.network {
+            derived.address_string = bth_address_codec::encode_address(&derived.address, network)?;
+        }
+        Ok(derived)
+    }
+}
 
 /// Exchange scanner with precomputed subaddress lookup table.
 ///
@@ -38,6 +105,7 @@ pub struct ExchangeScanner {
     /// recoverable only by decapsulation. A view-only scanner (no keypair)
     /// cannot see hybrid deposits and warns rather than silently missing them.
     kem_keypair: Option<MlKem768KeyPair>,
+    network: Option<bth_address_codec::Network>,
 }
 
 impl ExchangeScanner {
@@ -46,61 +114,40 @@ impl ExchangeScanner {
     /// This will precompute all subaddress spend keys, which may take a moment
     /// for large ranges.
     pub fn from_config(config: &ScannerConfig) -> anyhow::Result<Self> {
-        // Parse view private key
-        let view_private_bytes: [u8; 32] = hex::decode(&config.view_private_key)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("view_private_key must be 32 bytes"))?;
-
-        let view_private_key = RistrettoPrivate::try_from(&view_private_bytes[..])
-            .map_err(|e| anyhow::anyhow!("Invalid view private key: {:?}", e))?;
-
-        // Parse spend public key
-        let spend_public_bytes: [u8; 32] = hex::decode(&config.spend_public_key)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("spend_public_key must be 32 bytes"))?;
-
-        let spend_public_key = RistrettoPublic::try_from(&spend_public_bytes[..])
-            .map_err(|e| anyhow::anyhow!("Invalid spend public key: {:?}", e))?;
-
-        Self::new(
-            view_private_key,
-            spend_public_key,
+        Self::from_keys(
+            ScannerKeys::from_config(config)?,
             config.subaddress_min,
             config.subaddress_max,
         )
     }
 
-    /// Create a new scanner with the given view key and subaddress range.
-    ///
-    /// This will precompute all subaddress spend keys, which may take a moment
-    /// for large ranges (approximately 1ms per 1000 subaddresses).
+    /// Create a classical view-only scanner over the given range.
     pub fn new(
         view_private_key: RistrettoPrivate,
         spend_public_key: RistrettoPublic,
         min_index: u64,
         max_index: u64,
     ) -> anyhow::Result<Self> {
-        if max_index < min_index {
-            anyhow::bail!("max_index must be >= min_index");
-        }
+        let keys = ScannerKeys {
+            account: ViewAccountKey::new(view_private_key, spend_public_key),
+            network: None,
+            kem: None,
+        };
+        Self::from_keys(keys, min_index, max_index)
+    }
 
-        let range_size = max_index - min_index + 1;
-        tracing::info!(
-            "Precomputing {} subaddress keys (indices {} to {})",
-            range_size,
-            min_index,
-            max_index
-        );
-
-        let view_account_key = ViewAccountKey::new(view_private_key, spend_public_key);
-
+    fn from_keys(keys: ScannerKeys, min_index: u64, max_index: u64) -> anyhow::Result<Self> {
+        let range_size = max_index
+            .checked_sub(min_index)
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| anyhow::anyhow!("invalid subaddress range"))?;
+        let view_account_key = keys.account;
         // Precompute all subaddress spend keys for O(1) lookup
         let mut spend_key_lookup = HashMap::with_capacity(range_size as usize);
 
         let start = std::time::Instant::now();
         for index in min_index..=max_index {
-            let subaddress = view_account_key.subaddress(index);
-            let spend_bytes = subaddress.spend_public_key().to_bytes();
+            let spend_bytes = view_account_key.subaddress_spend_public(index).to_bytes();
             spend_key_lookup.insert(spend_bytes, index);
 
             // Log progress for large ranges
@@ -126,7 +173,8 @@ impl ExchangeScanner {
             spend_key_lookup,
             subaddress_min: min_index,
             subaddress_max: max_index,
-            kem_keypair: None,
+            kem_keypair: keys.kem,
+            network: keys.network,
         })
     }
 
@@ -136,6 +184,14 @@ impl ExchangeScanner {
     pub fn with_kem_keypair(mut self, kem_keypair: MlKem768KeyPair) -> Self {
         self.kem_keypair = Some(kem_keypair);
         self
+    }
+
+    pub fn network(&self) -> Option<bth_address_codec::Network> {
+        self.network
+    }
+
+    pub(crate) fn can_scan_hybrid(&self) -> bool {
+        self.kem_keypair.is_some()
     }
 
     /// Get the view account key.
@@ -232,6 +288,15 @@ impl ExchangeScanner {
             // classical output uses the pure view-key check. A hybrid output
             // seen without a configured KEM secret is warned about, never
             // silently missed.
+            let (scan_target, scan_index) = match &output.derivation {
+                OutputDerivation::LotteryV2 { context } => {
+                    match bth_transaction_clsag::lottery_v2::base_target(&target_key, context) {
+                        Ok(base) => (base, context.base_index),
+                        Err(_) => continue,
+                    }
+                }
+                OutputDerivation::Direct { index } => (target_key, *index),
+            };
             let ownership = match output
                 .kem_ciphertext
                 .as_ref()
@@ -247,9 +312,9 @@ impl ExchangeScanner {
                              KEM secret to scan hybrid deposits"
                         );
                     }
-                    self.check_ownership_hybrid(&target_key, &public_key, &ct, output.output_index)
+                    self.check_ownership_hybrid(&scan_target, &public_key, &ct, scan_index)
                 }
-                None => self.check_ownership(&target_key, &public_key),
+                None => self.check_ownership(&scan_target, &public_key),
             };
 
             // Check ownership
@@ -261,7 +326,7 @@ impl ExchangeScanner {
 
                 let confirmations = chain_height.saturating_sub(output.block_height) + 1;
 
-                deposits.push(DetectedDeposit::new(
+                let mut deposit = DetectedDeposit::new(
                     tx_hash,
                     output.output_index,
                     subaddress_index,
@@ -270,7 +335,10 @@ impl ExchangeScanner {
                     confirmations,
                     target_key,
                     public_key,
-                ));
+                );
+                deposit.lottery_payout =
+                    matches!(output.derivation, OutputDerivation::LotteryV2 { .. });
+                deposits.push(deposit);
             }
         }
 
@@ -337,6 +405,9 @@ pub struct RpcOutput {
     /// output, else `None` (classical). Emitted by the node as `kemCiphertext`
     /// (issue #970); required to detect hybrid deposits.
     pub kem_ciphertext: Option<String>,
+    /// Ownership derivation, separate from the outpoint reported to the
+    /// exchange.
+    pub derivation: OutputDerivation,
 }
 
 /// Parse a 32-byte key from hex string.
@@ -393,6 +464,54 @@ mod tests {
         assert!(scanner.get_subaddress(101).is_none());
     }
 
+    #[test]
+    fn configured_keys_match_wallet_subaddresses_and_network() {
+        use bth_account_keys::AccountKey;
+        use bth_address_codec::{encode_address, Network};
+        use bth_crypto_pq::{derive_pq_keys_from_seed, derive_scan_kem_seed};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(971);
+        let account = AccountKey::random(&mut rng);
+        let seed = [1; bth_crypto_pq::BIP39_SEED_SIZE];
+        let material = derive_pq_keys_from_seed(&seed);
+        let account = account.with_pq_public_keys(
+            material.kem_public_key_bytes().to_vec(),
+            material.sig_public_key_bytes().to_vec(),
+        );
+        for network in [Network::Testnet, Network::Mainnet] {
+            let mut config = ScannerConfig {
+                view_private_key: hex::encode(account.view_private_key().to_bytes()),
+                spend_public_key: hex::encode(
+                    RistrettoPublic::from(account.spend_private_key()).to_bytes(),
+                ),
+                hybrid: Some(crate::config::HybridScanConfig {
+                    account_address: encode_address(&account.default_subaddress(), network)
+                        .unwrap(),
+                    kem_seed: hex::encode(derive_scan_kem_seed(&seed).as_slice()),
+                }),
+                ..Default::default()
+            };
+            assert_eq!(config.expected_network().unwrap(), network);
+            let other = if network == Network::Mainnet {
+                Network::Testnet
+            } else {
+                Network::Mainnet
+            };
+            config.network = Some(other.chain_id().to_owned());
+            assert!(config.validate().is_err());
+            config.network = Some(network.chain_id().to_owned());
+            config.validate().unwrap();
+            let keys = ScannerKeys::from_config(&config).unwrap();
+            for i in [0, 3] {
+                assert_eq!(
+                    keys.address(i).unwrap().address_string,
+                    encode_address(&account.subaddress(i), network).unwrap()
+                );
+            }
+            config.hybrid.as_mut().unwrap().kem_seed = "00".repeat(32);
+            assert!(ScannerKeys::from_config(&config).is_err());
+        }
+    }
+
     /// A hybrid (ML-KEM) deposit is detected only when the scanner holds the
     /// matching ML-KEM secret; a view-only scanner (no secret) does not detect
     /// it (issue #970). This proves the exchange scanner does not silently miss
@@ -406,7 +525,7 @@ mod tests {
         let account = AccountKey::random(&mut rng);
         let kem = MlKem768KeyPair::from_seed(&[0x21u8; 32]);
 
-        let view_private = account.view_private_key().clone();
+        let view_private = *account.view_private_key();
         let spend_public = RistrettoPublic::from(account.spend_private_key());
 
         let idx = 2u64;
@@ -428,13 +547,18 @@ mod tests {
             public_key: hex::encode(out.public_key),
             amount: 1_000_000,
             block_height: 10,
+            derivation: OutputDerivation::Direct {
+                index: output_index,
+            },
             kem_ciphertext: out.kem_ciphertext.as_ref().map(hex::encode),
         };
 
         // View-only scanner (no KEM secret) cannot see the hybrid deposit.
-        let view_only = ExchangeScanner::new(view_private.clone(), spend_public, 0, 5).unwrap();
+        let view_only = ExchangeScanner::new(view_private, spend_public, 0, 5).unwrap();
         assert!(
-            view_only.scan_outputs(&[rpc.clone()], 12).is_empty(),
+            view_only
+                .scan_outputs(std::slice::from_ref(&rpc), 12)
+                .is_empty(),
             "hybrid output must be invisible without the ML-KEM secret",
         );
 

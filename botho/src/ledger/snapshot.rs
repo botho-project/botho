@@ -34,7 +34,11 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
 use thiserror::Error;
 
 use super::ChainState;
@@ -828,6 +832,11 @@ impl UtxoSnapshotV2 {
                 "snapshot commitment mismatch".into(),
             ));
         }
+        if self.chain_state.total_fees_burned > self.chain_state.total_mined {
+            return Err(SnapshotError::Invalid(
+                "burned fees exceed gross issuance".into(),
+            ));
+        }
         let contents = self.contents()?;
         contents.check_canonical()?;
         let counts = [
@@ -897,6 +906,66 @@ impl UtxoSnapshotV2 {
         writer.write_all(SNAPSHOT_MAGIC_V2)?;
         writer.write_all(&ser(self)?)?;
         Ok(())
+    }
+
+    /// Publish a complete snapshot in one rename. Readers that already opened
+    /// the previous snapshot can finish reading it during a replacement.
+    pub fn write_to_file(&self, path: &Path) -> Result<u64, SnapshotError> {
+        // Rename the target even when a preconfigured link points at a
+        // snapshot that has never been created.
+        let mut destination = path.to_owned();
+        let mut links = 0;
+        let previous = loop {
+            match fs::symlink_metadata(&destination) {
+                Ok(meta) if meta.is_symlink() => {
+                    if links == 40 {
+                        return Err(SnapshotError::Invalid(
+                            "too many snapshot output symlinks".into(),
+                        ));
+                    }
+                    let target = fs::read_link(&destination)?;
+                    destination.pop();
+                    destination.push(target);
+                    links += 1;
+                }
+                Ok(meta) if meta.is_file() => {
+                    // Honor the existing file's write access before replacing it.
+                    fs::OpenOptions::new().write(true).open(&destination)?;
+                    break Some(meta);
+                }
+                Ok(_) => {
+                    return Err(SnapshotError::Invalid(
+                        "output must be a regular file".into(),
+                    ))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break None,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".botho-snapshot-");
+        #[cfg(unix)]
+        if previous.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666)); // subject to the caller's umask
+        }
+        let mut staged = builder.tempfile_in(parent)?;
+        self.write_to(staged.as_file_mut())?;
+        if let Some(meta) = previous {
+            staged.as_file().set_permissions(meta.permissions())?;
+        }
+        staged.as_file().sync_all()?;
+        let size = staged.as_file().metadata()?.len();
+        #[cfg(unix)]
+        let directory = fs::File::open(parent)?;
+        staged.persist(&destination).map_err(|e| e.error)?;
+        #[cfg(unix)]
+        directory.sync_all()?;
+        Ok(size)
     }
 
     /// Read a V2 snapshot. A V1 file (`BTHSNAP\x01`) is reported as

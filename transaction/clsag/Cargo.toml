@@ -24,6 +24,7 @@ test-utils = []
 aes = { workspace = true }
 ctr = { workspace = true }
 hkdf = { workspace = true }
+hex = { workspace = true }
 sha2 = { version = "0.10" }
 rand_core = { workspace = true }
 serde = { version = "1", features = ["derive"] }

@@ -119,8 +119,15 @@ impl Slip10KeyGenerator for Mnemonic {
         // We explicitly do not support passphrases for BIP-39 mnemonics, please
         // see the Botho Key Derivation design specification, v1.0.0, for
         // design rationale.
-        let seed = bip39::Seed::new(&self, "");
+        bip39::Seed::new(&self, "").derive_slip10_key(account_index)
+    }
+}
 
+#[cfg(feature = "bip39")]
+impl Slip10KeyGenerator for &bip39::Seed {
+    /// Derive from a seed already stretched by the wallet with its empty BIP39
+    /// passphrase.
+    fn derive_slip10_key(self, account_index: u32) -> Slip10Key {
         // This is constructing an `m/44/866/<idx>` BIP32 path for use by SLIP-0010.
         let path = wallet_path(account_index);
 
@@ -132,7 +139,7 @@ impl Slip10KeyGenerator for Mnemonic {
         //
         // This will also transform any "unhardened" path components into their
         // "hardened" version.
-        let key = slip10_ed25519::derive_ed25519_private_key(seed.as_bytes(), &path);
+        let key = slip10_ed25519::derive_ed25519_private_key(self.as_bytes(), &path);
 
         Slip10Key(key)
     }

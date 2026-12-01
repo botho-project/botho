@@ -88,7 +88,7 @@ fn create_wallet(seed: u32) -> Wallet {
         "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless",
     ];
     let idx = (seed as usize) % mnemonics.len();
-    Wallet::from_mnemonic(mnemonics[idx]).expect("Failed to create wallet from mnemonic")
+    common::test_wallet_from_mnemonic(mnemonics[idx])
 }
 
 /// Create a minting transaction for testing with trivial PoW.
@@ -291,8 +291,7 @@ fn test_address(seed: u8) -> String {
     let entropy: [u8; 32] = std::array::from_fn(|i| seed.wrapping_add(i as u8).wrapping_mul(31));
     let mnemonic = bip39::Mnemonic::from_entropy(&entropy, bip39::Language::English)
         .expect("Failed to build mnemonic from entropy");
-    let wallet =
-        Wallet::from_mnemonic(mnemonic.phrase()).expect("Failed to create wallet from mnemonic");
+    let wallet = common::test_wallet_from_mnemonic(mnemonic.phrase());
     Address::classical(wallet.default_address(), Network::Testnet)
         .to_address_string()
         .expect("wallet address should encode as a v2 address string")

@@ -50,6 +50,10 @@ threads = 0  # 0 = auto-detect CPU count
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `mnemonic` | string | (generated) | BIP39 24-word mnemonic phrase |
+| `subaddress_min` | integer | 0 | First assigned customer subaddress scanned by the node wallet |
+| `subaddress_max` | integer | 10000 | Last assigned customer subaddress, inclusive |
+
+Balance, wallet RPC and sending use this range. The wallet always checks its default and change addresses. Operators who issue customer addresses outside the default range must retain the assigned bounds with the recovery instructions.
 
 **Security:** The mnemonic is stored in plain text. Ensure the config file has restrictive permissions (mode 0600).
 

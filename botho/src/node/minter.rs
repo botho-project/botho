@@ -234,10 +234,6 @@ pub struct MinterHealth {
     active: Arc<AtomicBool>,
     /// The worker threads' cumulative hash counter (shared with [`Minter`]).
     total_hashes: Arc<AtomicU64>,
-    /// Test-only completed-hash observation: production publishes in batches
-    /// of 10,000, too coarse for the bounded expiry regression (#1958).
-    #[cfg(test)]
-    pub(crate) completed_hashes: Arc<AtomicU64>,
     /// When the miner started, for uptime/hashrate.
     start_time: Instant,
     /// `total_hashes` value observed at the last progress check.
@@ -274,8 +270,6 @@ impl MinterHealth {
         Self {
             active: Arc::new(AtomicBool::new(false)),
             total_hashes,
-            #[cfg(test)]
-            completed_hashes: Arc::new(AtomicU64::new(0)),
             start_time,
             last_observed_hashes: Arc::new(AtomicU64::new(0)),
             last_progress_secs: Arc::new(AtomicU64::new(0)),
@@ -461,6 +455,8 @@ pub fn minting_timestamp(now: u64, min_timestamp: u64) -> u64 {
     now.max(min_timestamp)
 }
 
+pub(super) type SharedDataset = Arc<Mutex<Option<FastDataset>>>;
+
 /// The minter manages minting threads
 pub struct Minter {
     threads: usize,
@@ -496,7 +492,7 @@ pub struct Minter {
     /// [`pow::SEED_ROTATION_INTERVAL`] blocks). The `Mutex` serializes the
     /// expensive build so two threads never race to allocate two datasets
     /// for the same epoch.
-    fast_dataset: Arc<Mutex<Option<FastDataset>>>,
+    fast_dataset: SharedDataset,
 }
 
 /// Decrements the live-worker count when a mint worker thread exits, and flips
@@ -534,6 +530,14 @@ impl Minter {
     /// active but never mines (see issue #388, the pause→resume cycle from
     /// #386/#387).
     pub fn new(threads: usize, address: PublicAddress) -> Self {
+        Self::with_dataset(threads, address, SharedDataset::default())
+    }
+
+    pub(super) fn with_dataset(
+        threads: usize,
+        address: PublicAddress,
+        fast_dataset: SharedDataset,
+    ) -> Self {
         let (tx_sender, tx_receiver) = channel();
 
         // Initialize with default work (will be updated before minting starts)
@@ -572,8 +576,12 @@ impl Minter {
             work_version: Arc::new(AtomicU64::new(0)),
             health,
             live_workers: Arc::new(AtomicUsize::new(0)),
-            fast_dataset: Arc::new(Mutex::new(None)),
+            fast_dataset,
         }
+    }
+
+    pub(super) fn dataset(&self) -> SharedDataset {
+        Arc::clone(&self.fast_dataset)
     }
 
     /// Take the minting tx receiver (can only be called once)
@@ -612,8 +620,6 @@ impl Minter {
             let live_workers = self.live_workers.clone();
             let health = self.health.clone();
             let fast_dataset = self.fast_dataset.clone();
-            #[cfg(test)]
-            let completed_hashes = self.health.completed_hashes.clone();
 
             let handle = thread::spawn(move || {
                 // The exit guard fires on EVERY way this worker can terminate —
@@ -635,8 +641,6 @@ impl Minter {
                     current_work,
                     work_version,
                     fast_dataset,
-                    #[cfg(test)]
-                    completed_hashes,
                 );
             });
 
@@ -663,12 +667,17 @@ impl Minter {
     /// and health transition are still immediate; only the worker joins move
     /// to this dedicated thread.
     pub fn stop_async(self) -> thread::JoinHandle<()> {
+        self.stop_async_then(|| {})
+    }
+
+    pub(super) fn stop_async_then(self, joined: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
         self.health.set_active(false);
         self.shutdown.store(true, Ordering::SeqCst);
         thread::spawn(move || {
             for handle in self.handles {
                 let _ = handle.join();
             }
+            joined();
         })
     }
 
@@ -706,16 +715,12 @@ fn mint_loop(
     tx_sender: Sender<MintedMintingTx>,
     current_work: Arc<std::sync::RwLock<MintingWork>>,
     work_version: Arc<AtomicU64>,
-    fast_dataset: Arc<Mutex<Option<FastDataset>>>,
-    #[cfg(test)] completed_hashes: Arc<AtomicU64>,
+    fast_dataset: SharedDataset,
 ) {
     // Each thread starts at a different nonce to avoid overlap
     let mut nonce: u64 = (thread_id as u64) << 56;
-    let mut local_hashes: u64 = 0;
     let mut last_work_version = 0u64;
     let mut cached_work: Option<MintingWork> = None;
-
-    const BATCH_SIZE: u64 = 10000;
 
     // Minter keys (constant for this session) - bound into the PoW preimage.
     let minter_view_key = address.view_public_key().to_bytes();
@@ -795,8 +800,7 @@ fn mint_loop(
                 info!(
                     thread = thread_id,
                     height = work.height,
-                    "Building RandomX mining hasher for new seed epoch (fast-mode \
-                     dataset build takes a few seconds)"
+                    "Preparing RandomX mining VM"
                 );
                 // Drop this thread's previous-epoch hasher BEFORE building the
                 // next one. Its VM holds an `Arc` clone of the old shared
@@ -835,8 +839,9 @@ fn mint_loop(
             &minter_spend_key,
         );
         let hash = hasher.hash(&preimage);
-        #[cfg(test)]
-        completed_hashes.fetch_add(1, Ordering::Relaxed);
+        // The stall timer observes this counter. Publish each completed hash
+        // even when a slow worker takes minutes to reach 10,000 attempts.
+        total_hashes.fetch_add(1, Ordering::Relaxed);
 
         // Check if hash meets difficulty target
         let hash_value = pow::pow_value(&hash);
@@ -906,18 +911,6 @@ fn mint_loop(
         }
 
         nonce = nonce.wrapping_add(1);
-        local_hashes += 1;
-
-        // Periodically update global counter
-        if local_hashes >= BATCH_SIZE {
-            total_hashes.fetch_add(local_hashes, Ordering::Relaxed);
-            local_hashes = 0;
-        }
-    }
-
-    // Flush remaining hashes
-    if local_hashes > 0 {
-        total_hashes.fetch_add(local_hashes, Ordering::Relaxed);
     }
 }
 
@@ -950,6 +943,7 @@ fn obtain_shared_fast_hasher(
         // Free the stale (previous-epoch) dataset BEFORE allocating the new one
         // so the cell holds at most one ~2 GB buffer at a time.
         *guard = None;
+        info!("Building shared RandomX mining dataset");
         *guard = Some(FastDataset::new(seed_key)?);
     }
     guard

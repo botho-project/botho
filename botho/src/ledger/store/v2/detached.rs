@@ -748,40 +748,8 @@ impl Ledger {
                     .map_err(db_op("witness block"))?
                     .ok_or_else(|| LedgerError::InconsistentRecord("missing block".into()))?,
             )?;
-            let hash = block.hash();
-            let mut records = Vec::with_capacity(block.lottery_outputs.len());
-            for (ordinal, o) in block.lottery_outputs.iter().enumerate() {
-                let id = UtxoId::new(hash, ordinal as u32 + 1);
-                let context = match read_context(self, &txn, &id)?.1 {
-                    StoredContext::Lottery {
-                        ordinal: stored,
-                        context,
-                        ..
-                    } if stored as usize == ordinal => context,
-                    _ => {
-                        return Err(LedgerError::InconsistentRecord(
-                            "payout without its lottery context".into(),
-                        ))
-                    }
-                };
-                records.push(Record {
-                    ordinal: ordinal as u32,
-                    winner: Outpoint {
-                        hash: o.winner_tx_hash,
-                        index: o.winner_output_index,
-                    },
-                    amount: o.payout,
-                    target: o.target_key,
-                    public_key: o.public_key,
-                    ciphertext: o.kem_ciphertext.clone(),
-                    context,
-                });
-            }
-            if h > 0 && lottery_v2::root(&block, &records)? != block.header.tx_root {
-                return Err(LedgerError::InconsistentRecord(
-                    "stored payouts/contexts do not reproduce the body root".into(),
-                ));
-            }
+            let records =
+                lottery_v2::stored_records(&block, |id| Ok(read_context(self, &txn, &id)?.1))?;
             entries.push(UnverifiedEntry::from_block(&block, records));
         }
         encode(&entries).map_err(|e| bound(format!("{e:?}")))

@@ -116,6 +116,25 @@ For detailed backup procedures, see [docs/backup.md](backup.md).
 
 ---
 
+## Restoring a Botho V2 state snapshot
+
+On the source node, `botho snapshot create` prints the tip block hash and
+the V2 state commitment for the file it publishes. Retain both values in
+the operator's signed checkpoint record. On the recovery host, verify that
+record using the operator's trusted key. Select the same network and a
+fresh ledger directory, then supply both values from the verified record.
+
+```sh
+botho --config "$RECOVERY_CONFIG" snapshot load --input "$SNAPSHOT" \
+  --verify-hash "$CHECKPOINT_BLOCK_HASH" \
+  --verify-commitment "$CHECKPOINT_STATE_COMMITMENT"
+```
+
+The block hash identifies the tip. The state commitment also covers the
+exported state and its table roots. Restoring a V2 snapshot retains genesis
+and the tip block. Use an archival node for wallet scans and historical
+receipts below the snapshot height.
+
 ## DR Testing Schedule
 
 Regular testing ensures procedures work when needed:

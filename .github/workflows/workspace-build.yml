@@ -244,6 +244,7 @@ jobs:
             --test chain_sync_catchup_integration \
             --test issue_998_fresh_genesis_liveness \
             --test ledger_consistency_integration \
+            --test snapshot_info \
             --test tx_lifecycle_integration \
             --test rpc_integration \
             --test hybrid_coinbase_rpc \
