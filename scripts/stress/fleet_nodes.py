@@ -35,7 +35,6 @@ import re
 import stat
 import sys
 import time
-import tomllib
 
 import fleet_provision as fp
 from observer import node_config
@@ -350,6 +349,8 @@ def byzantine_tolerance(config, self_peer):
 
 def check_config(role, text, inventory, identities, profile):
     """Parse a rendered config and refuse any deviation from the reviewed shape."""
+    import tomllib
+
     _role(role)
     run = validate_profile(profile)['run_id']
     ips = validate_inventory(inventory, run)
