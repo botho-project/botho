@@ -992,7 +992,7 @@ pub(in crate::ledger) trait ValidationReads {
         // This is the sole enforcement of the demurrage stock-level term of the
         // Gini mechanism (a miner could otherwise include own/under-fee txs and
         // evade demurrage entirely). The floor is CONGESTION-FREE: the mempool's
-        // node-local dynamic fee base (f64 EMA, restart-reset) is deliberately
+        // node-local dynamic fee base (f64 EMA) is deliberately
         // excluded, so a node with a hot vs. cold congestion EMA accepts the
         // SAME set of blocks (design #574 Q1/Q2, audit cycle 6 M1). Runs after
         // C3 (ring resolution) and C6 (tag inheritance), reusing the same

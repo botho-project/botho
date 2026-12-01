@@ -494,6 +494,19 @@ pub struct MempoolFeeMetrics {
     pub max_fee_shortfall: u64,
 }
 
+/// Maximum suffix replayed when a relay opens its ledger.
+pub(crate) const FEE_HISTORY_BLOCKS: usize = 512;
+
+/// Last committed activity sample incorporated into the current relay rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FeeRateContext {
+    pub height: u64,
+    pub block_hash: [u8; 32],
+    pub slot_seconds: u64,
+    /// Consecutive committed blocks available in the replay window.
+    pub history_blocks: usize,
+}
+
 /// Transaction mempool
 pub struct Mempool {
     /// Pending transactions by hash
@@ -508,6 +521,7 @@ pub struct Mempool {
     fee_config: FeeConfig,
     /// Dynamic fee base for congestion control
     dynamic_fee: DynamicFeeBase,
+    fee_rate_context: Option<FeeRateContext>,
     /// Whether we're at minimum block time (triggers dynamic fee adjustment)
     at_min_block_time: bool,
     /// Whether to enforce minimum fee requirements (can be disabled for
@@ -525,6 +539,7 @@ impl Mempool {
             spent_key_images: HashMap::new(),
             fee_config: FeeConfig::default(),
             dynamic_fee: DynamicFeeBase::default(),
+            fee_rate_context: None,
             at_min_block_time: false,
             enforce_minimum_fee: true,
             fee_metrics: MempoolFeeMetrics::default(),
@@ -538,6 +553,7 @@ impl Mempool {
             spent_key_images: HashMap::new(),
             fee_config,
             dynamic_fee: DynamicFeeBase::default(),
+            fee_rate_context: None,
             at_min_block_time: false,
             enforce_minimum_fee: true,
             fee_metrics: MempoolFeeMetrics::default(),
@@ -551,6 +567,7 @@ impl Mempool {
             spent_key_images: HashMap::new(),
             fee_config,
             dynamic_fee,
+            fee_rate_context: None,
             at_min_block_time: false,
             enforce_minimum_fee: true,
             fee_metrics: MempoolFeeMetrics::default(),
@@ -568,6 +585,7 @@ impl Mempool {
             spent_key_images: HashMap::new(),
             fee_config,
             dynamic_fee: DynamicFeeBase::default(),
+            fee_rate_context: None,
             at_min_block_time: false,
             enforce_minimum_fee: false,
             fee_metrics: MempoolFeeMetrics::default(),
@@ -644,9 +662,40 @@ impl Mempool {
         max_tx_count: usize,
         at_min_block_time: bool,
     ) -> u64 {
+        self.fee_rate_context = None;
         self.at_min_block_time = at_min_block_time;
         self.dynamic_fee
             .update(tx_count, max_tx_count, at_min_block_time)
+    }
+
+    pub(crate) fn record_committed_fee(
+        &mut self,
+        header: &crate::block::BlockHeader,
+        slot_seconds: u64,
+        tx_count: usize,
+        max_tx_count: usize,
+        at_min_block_time: bool,
+    ) {
+        let history_blocks = self
+            .fee_rate_context
+            .filter(|previous| {
+                previous.height.checked_add(1) == Some(header.height)
+                    && previous.block_hash == header.prev_block_hash
+            })
+            .map_or(1, |previous| {
+                (previous.history_blocks + 1).min(FEE_HISTORY_BLOCKS)
+            });
+        self.update_dynamic_fee(tx_count, max_tx_count, at_min_block_time);
+        self.fee_rate_context = Some(FeeRateContext {
+            height: header.height,
+            block_hash: header.hash(),
+            slot_seconds,
+            history_blocks,
+        });
+    }
+
+    pub(crate) fn fee_rate_context(&self) -> Option<FeeRateContext> {
+        self.fee_rate_context
     }
 
     /// Get the current dynamic fee base (in picocredits per byte)
@@ -921,8 +970,8 @@ impl Mempool {
 
         // Get the current dynamic fee base (adjusts based on congestion).
         //
-        // RELAY-ONLY policy: `DynamicFeeBase` carries a node-local f64 EMA (reset
-        // on restart) and a wall-clock `at_min_block_time` flag, so its output is
+        // RELAY-ONLY policy: `DynamicFeeBase` carries a node-local f64 EMA
+        // and a locally configured `at_min_block_time` flag, so its output is
         // NOT deterministic across nodes. It must NEVER enter consensus — see the
         // type docs on `bth_cluster_tax::DynamicFeeBase` and the consensus floor
         // `Ledger::consensus_fee_floor` (which deliberately pins the base to the
@@ -1672,6 +1721,29 @@ mod tests {
     use super::*;
     use crate::transaction::{ClsagRingInput, RingMember, TxOutput, MIN_RING_SIZE, MIN_TX_FEE};
     use bth_transaction_types::ClusterTagVector;
+
+    #[test]
+    fn fee_context_tracks_the_committed_sample_only() {
+        let mut pool = Mempool::new();
+        assert_eq!(pool.fee_rate_context(), None);
+        let mut header = crate::block::BlockHeader::genesis();
+        header.height = 42;
+        for n in 1..=FEE_HISTORY_BLOCKS + 1 {
+            pool.record_committed_fee(&header, 3, 99, 100, true);
+            let context = pool.fee_rate_context().unwrap();
+            assert_eq!(context.block_hash, header.hash());
+            assert_eq!(context.height, header.height);
+            assert_eq!(context.slot_seconds, 3);
+            assert_eq!(context.history_blocks, n.min(FEE_HISTORY_BLOCKS));
+            header.prev_block_hash = header.hash();
+            header.height += 1;
+        }
+        header.prev_block_hash = [7; 32];
+        pool.record_committed_fee(&header, 3, 99, 100, true);
+        assert_eq!(pool.fee_rate_context().unwrap().history_blocks, 1);
+        pool.update_dynamic_fee(0, 100, false);
+        assert_eq!(pool.fee_rate_context(), None);
+    }
 
     /// Helper to create a test output with raw bytes
     fn test_output(amount: u64, id: u8) -> TxOutput {

@@ -440,10 +440,9 @@ pub fn wrap_eligible(output: &TxOutput, producing_tx: &BothoTransaction) -> bool
 ///
 /// The mempool floor multiplies the size fee by a *dynamic* base
 /// (`DynamicFeeBase::compute_base`) that reflects local congestion. That base
-/// carries an f64 EMA that is node-local and reset on restart
-/// (`dynamic_fee.rs:79-80`), so it MUST NOT enter consensus (a node with a hot
-/// vs. cold congestion EMA would otherwise accept a different set of blocks —
-/// audit cycle 6 M1). This constant is the neutral, no-congestion value:
+/// carries a node-local f64 EMA, so it MUST NOT enter consensus (a node with a
+/// hot vs. cold congestion EMA would otherwise accept a different set of blocks
+/// — audit cycle 6 M1). This constant is the neutral, no-congestion value:
 /// `DynamicFeeBase::default().base_min` (the fee-per-byte floor the dynamic
 /// controller returns whenever the network is uncongested — i.e. not at
 /// minimum block time, or below the target fullness; see
@@ -1103,6 +1102,50 @@ impl Ledger {
         bincode::deserialize(bytes).map_err(|e| LedgerError::Serialization(e.to_string()))
     }
 
+    /// Recent committed headers and transfer counts, oldest first.
+    /// Genesis never enters the live activity window. A snapshot supplies its
+    /// base block and later blocks, even when earlier bodies are unavailable.
+    pub(crate) fn recent_block_activity(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(crate::block::BlockHeader, usize)>, LedgerError> {
+        let txn = self
+            .env
+            .read_txn()
+            .map_err(|e| LedgerError::Database(e.to_string()))?;
+        let tip = self.chain_state_in(&txn)?.height;
+        let base = self.snapshot_base_in(&txn)?.unwrap_or(1).max(1);
+        let mut samples = Vec::new();
+        for height in (base..=tip).rev().take(limit) {
+            let bytes = self
+                .blocks_db
+                .get(&txn, &height)
+                .map_err(|e| LedgerError::Database(e.to_string()))?
+                .ok_or(LedgerError::BlockNotFound(height))?;
+            // The stored Block starts with its header, minting transaction,
+            // and the fixint u64 length of the transfer Vec. Reading this
+            // prefix avoids loading every ring signature and lottery payout.
+            let (header, _, count): (crate::block::BlockHeader, crate::block::MintingTx, u64) =
+                bincode::deserialize(bytes).map_err(|e| {
+                    LedgerError::StorageEncoding(format!("block {height} activity: {e}"))
+                })?;
+            if header.height != height {
+                return Err(LedgerError::InconsistentRecord(format!(
+                    "block {height} activity header height"
+                )));
+            }
+            if count > bytes.len() as u64 {
+                return Err(LedgerError::StorageEncoding(format!(
+                    "block {height} transfer count exceeds row size"
+                )));
+            }
+            let count = count as usize;
+            samples.push((header, count));
+        }
+        samples.reverse();
+        Ok(samples)
+    }
+
     /// Get the tip (latest) block
     pub fn get_tip(&self) -> Result<Block, LedgerError> {
         let state = self.get_chain_state()?;
@@ -1760,8 +1803,8 @@ impl Ledger {
     /// - `tx_size`/`num_outputs`/`num_memos`/`output_sum` come straight off the
     ///   transaction.
     /// - The fee base is the fixed [`CONSENSUS_FEE_BASE`] constant, NOT the
-    ///   mempool's `DynamicFeeBase` (whose f64 restart-reset EMA must never
-    ///   reach consensus — audit cycle 6 M1). Congestion pricing stays a
+    ///   mempool's `DynamicFeeBase` (whose node-local f64 EMA must never reach
+    ///   consensus — audit cycle 6 M1). Congestion pricing stays a
     ///   mempool-relay-only policy that can only make a node stricter.
     /// - `cluster_wealth` is resolved from the committed per-cluster wealth
     ///   state via [`Ledger::get_cluster_wealth`], fail-closed (a DB error

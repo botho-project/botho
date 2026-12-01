@@ -1916,6 +1916,8 @@ async fn handle_estimate_fee(id: Value, params: &Value, state: &RpcState) -> Jso
 /// - `congestion`: Network congestion level (0.0 to 1.0)
 /// - `adjustmentActive`: Whether dynamic adjustment is active
 /// - `blocksToRecovery`: Estimated blocks until fees return to minimum
+/// - `pricingContext`: Committed height, block hash and effective slot seconds
+///   used by relay pricing. Null before a committed sample is available.
 async fn handle_get_fee_rate(id: Value, state: &RpcState) -> JsonRpcResponse {
     let mempool = read_lock!(state.mempool, id.clone());
 
@@ -1934,6 +1936,12 @@ async fn handle_get_fee_rate(id: Value, state: &RpcState) -> JsonRpcResponse {
             "targetFullness": fee_state.target_fullness,
             "adjustmentActive": fee_state.adjustment_active,
             "blocksToRecovery": dynamic_fee.blocks_to_recovery(),
+            "pricingContext": mempool.fee_rate_context().map(|context| json!({
+                "height": context.height,
+                "blockHash": hex::encode(context.block_hash),
+                "slotSeconds": context.slot_seconds,
+                "historyBlocks": context.history_blocks,
+            })),
         }),
     )
 }

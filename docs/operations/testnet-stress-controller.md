@@ -1517,6 +1517,21 @@ These are separate claims:
   active adjustment, and a quote above its floor.
 - Quote recovery requires a later block on the **same node**, reduced fullness,
   and the baseline quote. One hot node and a different cold node cannot pass it.
+- Nodes with committed pricing context return the height, block hash and effective
+  slot duration in `fee_getRate.pricingContext`. These fields describe the
+  commit that updated the quoted rate. The controller records them alongside
+  the quote. A null context means the node has yet to process a pricing sample.
+  New nodes also report `historyBlocks`, the number of consecutive committed
+  blocks used in the relay's 512-block replay window. After a UTXO snapshot
+  restore, the node can have just the snapshot's tip block. Until it has
+  `min(height, 512)` samples, the controller counts those observations in
+  `partial_history_samples` and excludes them from fee activation and recovery.
+  To resume a fee campaign immediately at a busy tip, restore a consistent full
+  ledger backup with the recent block bodies.
+  Reports list the hosts that activated and recovered with committed context.
+  Older journals retain their status-poll evidence. Recovery requires two
+  observations of the same kind and the same baseline rate.
+
 - Priority remains **not exercised** without a trace proving that competing
   transactions were available in the same proposal opportunity. Different fees
   or different confirmation latencies do not establish priority.

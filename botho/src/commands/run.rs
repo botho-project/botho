@@ -62,6 +62,27 @@ use crate::{
     wallet::Wallet,
 };
 
+/// Apply the same ordered activity sample at startup and after a live commit.
+fn record_committed_activity(
+    node: &Node,
+    consensus: &mut ConsensusService,
+    config: &ConsensusConfig,
+    header: &crate::block::BlockHeader,
+    transfers: usize,
+) {
+    consensus.record_block(header.timestamp, transfers);
+    let duration = consensus.current_slot_duration();
+    if let Ok(mut pool) = node.shared_mempool().write() {
+        pool.record_committed_fee(
+            header,
+            duration.as_secs(),
+            transfers,
+            config.max_txs_per_slot,
+            config.is_at_min_block_time(duration),
+        );
+    }
+}
+
 /// Timeout for initial peer discovery (seconds)
 const DISCOVERY_TIMEOUT_SECS: u64 = 30;
 
@@ -1032,16 +1053,6 @@ async fn run_async_with_shutdown(
 
     let rpc_state = Arc::new(rpc_state);
 
-    // Spawn RPC server task
-    let rpc_state_clone = rpc_state.clone();
-    let rpc_task = tokio::spawn(async move {
-        if let Err(e) = start_rpc_server(rpc_addr, rpc_state_clone).await {
-            error!("RPC server error: {}", e);
-        }
-    });
-
-    info!("RPC server listening on {}", rpc_addr);
-
     // Initialize and start Prometheus metrics server
     let metrics_updater = MetricsUpdater::new();
     // The binary starts one node. Unit tests exercise several isolated node
@@ -1166,8 +1177,12 @@ async fn run_async_with_shutdown(
         .unwrap_or_else(consensus_config_from_env);
     #[cfg(not(test))]
     let consensus_config = consensus_config_from_env();
-    let mut consensus =
-        ConsensusService::new(node_id, scp_quorum_set, consensus_config, chain_state);
+    let mut consensus = ConsensusService::new(
+        node_id,
+        scp_quorum_set,
+        consensus_config.clone(),
+        chain_state,
+    );
     // #1920: a transfer is a valid SCP value for a slot only if the block
     // built on the slot's recorded parent (height parent + 1, not the slot
     // index) accepts it, fee floor at that height included.
@@ -1232,6 +1247,32 @@ async fn run_async_with_shutdown(
     // `ConsensusService::set_initial_sync_complete`).
     let mut initial_sync_complete = min_peers_to_wait == 0;
     consensus.set_initial_sync_complete(initial_sync_complete);
+
+    // Reconstruct pricing and timing before the first RPC read or admission.
+    // With the relay EMA's default alpha of 1/8, the weight of an omitted
+    // prefix after 512 samples is (7/8)^512 < 3e-30. A recent snapshot
+    // warms from its available suffix. Neither value feeds block validation.
+    let activity = ledger
+        .read()
+        .map_err(|_| anyhow::anyhow!("Ledger lock poisoned"))?
+        .recent_block_activity(crate::mempool::FEE_HISTORY_BLOCKS)
+        .context("restore recent block activity")?;
+    for (header, transfers) in activity {
+        record_committed_activity(&node, &mut consensus, &consensus_config, &header, transfers);
+    }
+    *scp_slot_status
+        .write()
+        .map_err(|_| anyhow::anyhow!("SCP status lock poisoned"))? = Some(consensus.slot_status());
+
+    // Spawn RPC server task
+    let rpc_state_clone = rpc_state.clone();
+    let rpc_task = tokio::spawn(async move {
+        if let Err(e) = start_rpc_server(rpc_addr, rpc_state_clone).await {
+            error!("RPC server error: {}", e);
+        }
+    });
+
+    info!("RPC server listening on {}", rpc_addr);
 
     // Track minting state - can change as peers connect/disconnect
     let mut minting_enabled = false;
@@ -2151,12 +2192,36 @@ async fn run_async_with_shutdown(
             // `Consensus` job this is the ONLY place the consensus slot is
             // advanced: externalize -> apply -> `advance_slot`, strictly
             // ordered, exactly once per surfaced decision, never after a
-            // terminal failure. Every other origin runs the post-commit hooks
-            // of its former inline site here, on the loop, in the same order.
+            // terminal failure. Run post-commit hooks on the loop before
+            // updating the slot or sync state for the completed job.
             outcome = join_in_flight(&mut apply_queue), if apply_queue.has_in_flight() => {
                 let InFlight { origin, top_height, .. } = apply_queue
                     .take_in_flight()
                     .expect("completion arm is guarded by has_in_flight()");
+                // Only successfully committed blocks feed timing and relay fees, in
+                // commit order, including the valid prefix of a partial sync batch.
+                if let Ok(applied) = &outcome {
+                    for (block, difficulty) in &applied.committed {
+                        node.after_block_commit(block, *difficulty);
+                        count_won_block(&minter_health, block);
+                        let transfers = block.transactions.len();
+                        record_committed_activity(&node, &mut consensus, &consensus_config, &block.header, transfers);
+                        if let ApplyOrigin::Gossip { received_at } = &origin {
+                            metrics_updater.observe_block_processing(received_at.elapsed().as_secs_f64());
+                            metrics_updater.inc_blocks_processed();
+                            metrics_updater.add_transactions_processed(transfers as u64);
+                        }
+                        if !origin.is_sync() {
+                            ws_broadcaster.new_block(
+                                block.height(),
+                                &block.hash(),
+                                block.header.timestamp,
+                                transfers,
+                                block.header.difficulty,
+                            );
+                        }
+                    }
+                }
                 if let ApplyOrigin::Consensus { slot_index, values } = origin {
                     let block_height = top_height.unwrap_or_default();
                     let single = match outcome {
@@ -2260,27 +2325,7 @@ async fn run_async_with_shutdown(
                                 break 'node_loop;
                             }
                         }
-                        Ok(new_difficulty) => {
-                            // Post-commit step on the loop: mempool purge against
-                            // the new tip, then minter work.
-                            node.after_block_commit(&block, new_difficulty);
-
-                            // Count toward blocksFound if this node
-                            // won the slot (its coinbase) (#543).
-                            count_won_block(&minter_health, &block);
-
-                            // Record for dynamic timing
-                            consensus.record_block(block.header.timestamp, block.transactions.len());
-
-                            // Broadcast to WebSocket clients
-                            ws_broadcaster.new_block(
-                                block.height(),
-                                &block.hash(),
-                                block.header.timestamp,
-                                block.transactions.len(),
-                                block.header.difficulty,
-                            );
-
+                        Ok(_) => {
                             // Update consensus chain state
                             if let Ok(ledger) = node.shared_ledger().read() {
                                 if let Ok(state) = ledger.get_chain_state() {
@@ -2331,7 +2376,7 @@ async fn run_async_with_shutdown(
                             // apply fails closed.
                             error!(source = origin.label(), height = ?top_height, error = %join_error,
                                 "Off-loop block apply aborted");
-                            if let ApplyOrigin::Sync { peer, .. } = &origin {
+                            if let ApplyOrigin::Sync { peer } = &origin {
                                 // A panic while applying a peer's batch is
                                 // charged to the batch (#1832): the block's
                                 // content is what triggered it. Later applies
@@ -2345,53 +2390,6 @@ async fn run_async_with_shutdown(
                             continue;
                         }
                     };
-                    let max_txs = ConsensusConfig::default().max_txs_per_slot;
-                    // Read AFTER `record_block`, as the inline paths did: the
-                    // dynamic slot timing it feeds decides `at_min_time`.
-                    let at_min_block_time = |consensus: &ConsensusService| {
-                        ConsensusConfig::is_at_min_block_time(
-                            &ConsensusConfig::default(),
-                            consensus.current_slot_duration(),
-                        )
-                    };
-
-                    // Per committed block, in commit order.
-                    for (block, new_difficulty) in &outcome.committed {
-                        // Post-commit step: mempool purge against the new
-                        // tip, then minter work. `remove_confirmed` needs
-                        // every block's txs.
-                        node.after_block_commit(block, *new_difficulty);
-                        // Count toward blocksFound if this node's coinbase
-                        // won, e.g. the block came back via gossip before
-                        // our own externalize landed it, or a re-sync of our
-                        // own past blocks (#543).
-                        count_won_block(&minter_health, block);
-                        if let ApplyOrigin::Gossip { received_at } = &origin {
-                            // Receive-to-commit time, including queue wait.
-                            metrics_updater.observe_block_processing(received_at.elapsed().as_secs_f64());
-                            metrics_updater.inc_blocks_processed();
-                            metrics_updater.add_transactions_processed(block.transactions.len() as u64);
-                        }
-                        // Record for dynamic timing
-                        consensus.record_block(block.header.timestamp, block.transactions.len());
-                        if !origin.is_sync() {
-                            // Update dynamic fee based on congestion
-                            node.update_dynamic_fee_after_block(
-                                block.transactions.len(),
-                                max_txs,
-                                at_min_block_time(&consensus),
-                            );
-                            // Broadcast to WebSocket clients
-                            ws_broadcaster.new_block(
-                                block.height(),
-                                &block.hash(),
-                                block.header.timestamp,
-                                block.transactions.len(),
-                                block.header.difficulty,
-                            );
-                        }
-                    }
-
                     // The first failure (the job stopped there). Never terminal.
                     if let Some((block, e)) = &outcome.failure {
                         // #1535: a full LMDB map is a LOCAL storage fault. The
@@ -2405,7 +2403,7 @@ async fn run_async_with_shutdown(
                         }
                         match &origin {
                             _ if storage_full => {
-                                if let ApplyOrigin::Sync { peer, .. } = &origin {
+                                if let ApplyOrigin::Sync { peer } = &origin {
                                     // Back off the sync state machine without a
                                     // reputation hit against the peer.
                                     sync_manager.on_blocks_applied(
@@ -2420,7 +2418,7 @@ async fn run_async_with_shutdown(
                                 "Failed to add reconstructed block: {} (catch-up handles non-contiguous gaps)",
                                 e
                             ),
-                            ApplyOrigin::Sync { peer, .. } => {
+                            ApplyOrigin::Sync { peer } => {
                                 // #1832: charge the peer only for a block that
                                 // failed validation, not for a local fault.
                                 let outcome =
@@ -2441,20 +2439,13 @@ async fn run_async_with_shutdown(
                     let applied_any = !outcome.committed.is_empty();
                     let zero_progress = !applied_any && outcome.failure.is_none();
                     match &origin {
-                        ApplyOrigin::Sync { peer, last_tx_count } => {
+                        ApplyOrigin::Sync { peer } => {
                             if applied_any && outcome.failure.is_none() {
                                 // The whole batch validated and applied: only
                                 // now does the response earn reputation (#1832).
                                 sync_manager.on_blocks_applied(peer, BatchApplyOutcome::Applied);
                             }
                             if applied_any {
-                                // Update dynamic fee after syncing (use the
-                                // batch's last block's tx count)
-                                node.update_dynamic_fee_after_block(
-                                    *last_tx_count,
-                                    max_txs,
-                                    at_min_block_time(&consensus),
-                                );
                                 // Update consensus chain state and inform the
                                 // sync manager of our new height so it can tell
                                 // whether we have caught up to the target.
