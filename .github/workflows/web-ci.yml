@@ -148,6 +148,17 @@ jobs:
       - name: Build wasm-signer web artifact (V2 lottery WASM vectors)
         run: pnpm --filter @botho/wasm-signer build:wasm
 
+      - name: Check the packaged browser and bundler signers
+        working-directory: web/packages/wasm-signer
+        run: |
+          package_dir=$(mktemp -d)
+          pnpm pack --pack-destination "$package_dir"
+          tar -xzf "$package_dir"/*.tgz -C "$package_dir"
+          for target in pkg pkg-bundler; do
+            cmp "$target/bth_wasm_signer_bg.wasm" "$package_dir/package/$target/bth_wasm_signer_bg.wasm"
+            diff -r -x .gitignore -x .npmignore "$target" "$package_dir/package/$target"
+          done
+
       - name: Run V2 lottery WASM vector + orchestration tests
         env:
           BOTHO_REQUIRE_WASM: '1'

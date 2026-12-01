@@ -1,0 +1,1 @@
+# Include the generated signer assets in the parent package despite wasm-pack's .gitignore.
