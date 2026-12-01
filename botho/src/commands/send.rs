@@ -4,7 +4,7 @@ use super::format_bth;
 use anyhow::{Context, Result};
 use bth_account_keys::PublicAddress;
 use bth_cluster_tax::{FeeConfig, TransactionType};
-use std::{fs, path::Path};
+use std::{collections::HashSet, path::Path};
 
 use bth_transaction_types::ClusterTagVector;
 
@@ -16,8 +16,8 @@ use crate::{
     wallet::Wallet,
 };
 
-/// Pending transactions file name
-const PENDING_TXS_FILE: &str = "pending_txs.bin";
+use super::pending;
+pub use pending::{clear_pending_txs, load_pending_txs};
 
 /// Send BTH to an address
 ///
@@ -69,13 +69,20 @@ pub fn run(
     println!();
     println!("Creating private transaction with CLSAG ring signatures...");
 
+    let pending_path = config_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(pending::FILE_NAME);
+
+    let reserved = pending::reserved_inputs(&load_pending_txs(&pending_path)?);
     let PreparedSend {
         tx,
         fee,
         change,
         fee_config,
-    } = prepare(&ledger, &wallet, &recipient, amount, memo)?;
+    } = prepare(&ledger, &wallet, &recipient, amount, memo, &reserved)?;
 
+    pending::save_pending_tx(&pending_path, &tx)?;
     let tx_hash = tx.hash();
     let num_inputs = tx.inputs.len();
     let tx_type_str = "Private";
@@ -112,14 +119,6 @@ pub fn run(
     println!("Inputs: {}", num_inputs);
     println!("Outputs: {}", tx.outputs.len());
 
-    // Save transaction to pending file
-    let pending_path = config_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(PENDING_TXS_FILE);
-
-    save_pending_tx(&pending_path, &tx)?;
-
     println!();
     println!("Transaction saved to pending queue.");
     println!("Start the node with 'botho run' to broadcast it.");
@@ -152,6 +151,7 @@ pub(crate) fn prepare(
     recipient: &PublicAddress,
     amount: u64,
     memo: Option<&str>,
+    reserved: &HashSet<[u8; 32]>,
 ) -> Result<PreparedSend> {
     // Get chain state
     let state = ledger
@@ -163,6 +163,7 @@ pub(crate) fn prepare(
         .unspent_wallet_outputs(wallet)
         .map_err(|e| anyhow::anyhow!("Failed to scan wallet UTXOs: {}", e))?
         .into_iter()
+        .filter(|owned| !reserved.contains(&owned.key_image))
         .map(|owned| owned.utxo)
         .collect();
 
@@ -370,49 +371,6 @@ fn sign(
 
     let tx = wallet.create_private_transaction(&selected_utxos, outputs, fee, height, ledger)?;
     Ok((tx, change))
-}
-
-/// Save a transaction to the pending transactions file
-fn save_pending_tx(path: &Path, tx: &Transaction) -> Result<()> {
-    // Load existing pending transactions
-    let mut pending: Vec<Transaction> = load_pending_txs(path).unwrap_or_default();
-
-    // Check if already exists
-    let tx_hash = tx.hash();
-    if pending.iter().any(|t| t.hash() == tx_hash) {
-        return Err(anyhow::anyhow!("Transaction already in pending queue"));
-    }
-
-    // Add new transaction
-    pending.push(tx.clone());
-
-    // Save back
-    let bytes = bincode::serialize(&pending).context("Failed to serialize pending transactions")?;
-    fs::write(path, bytes).context("Failed to save pending transactions")?;
-
-    Ok(())
-}
-
-/// Load pending transactions from file
-pub fn load_pending_txs(path: &Path) -> Result<Vec<Transaction>> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-
-    let bytes = fs::read(path).context("Failed to read pending transactions")?;
-
-    let pending: Vec<Transaction> =
-        bincode::deserialize(&bytes).context("Failed to deserialize pending transactions")?;
-
-    Ok(pending)
-}
-
-/// Clear pending transactions file
-pub fn clear_pending_txs(path: &Path) -> Result<()> {
-    if path.exists() {
-        fs::remove_file(path).context("Failed to remove pending transactions file")?;
-    }
-    Ok(())
 }
 
 /// Parse an amount string (in credits) to picocredits

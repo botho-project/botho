@@ -5,6 +5,7 @@ mod map_full_tests;
 
 use anyhow::Result;
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{mpsc::Receiver, Arc, Mutex, OnceLock, RwLock},
     thread::JoinHandle,
@@ -14,7 +15,7 @@ use tracing::{info, warn};
 
 use crate::{
     block::{calculate_block_reward, difficulty::EmissionController},
-    commands::send::{clear_pending_txs, load_pending_txs},
+    commands::pending,
     config::{ledger_db_path_from_config, Config},
     ledger::Ledger,
     mempool::{Mempool, MempoolError},
@@ -42,9 +43,6 @@ pub type SharedMempool = Arc<RwLock<Mempool>>;
 /// emission/difficulty state that skipped a committed block's `record_block`
 /// (a #558-class persisted-difficulty divergence).
 pub type ApplyState = Arc<Mutex<EmissionController>>;
-
-/// Pending transactions file name
-const PENDING_TXS_FILE: &str = "pending_txs.bin";
 
 pub use minter::{MintedMintingTx, Minter, MinterHealth, MintingWork};
 
@@ -82,6 +80,7 @@ pub struct Node {
     minting_tx_receiver: Option<Receiver<MintedMintingTx>>,
     /// Directory containing config file (for finding pending_txs.bin)
     config_dir: PathBuf,
+    queued_wallet_hashes: Mutex<HashSet<[u8; 32]>>,
     /// Emission controller for tx-based monetary policy, owned by the
     /// block-apply mutex (#1565). See [`ApplyState`].
     apply_state: ApplyState,
@@ -136,6 +135,7 @@ impl Node {
             minter_health: Arc::new(RwLock::new(None)),
             minting_tx_receiver: None,
             config_dir,
+            queued_wallet_hashes: Mutex::new(HashSet::new()),
             apply_state: Arc::new(Mutex::new(emission_controller)),
         })
     }
@@ -389,6 +389,10 @@ impl Node {
             }
         }
 
+        if let Err(err) = self.acknowledge_queued_transactions(&block.transactions) {
+            warn!("Failed to acknowledge confirmed wallet transactions: {err:#}");
+        }
+
         // Note: Dynamic fee update is handled by the caller who has access to
         // consensus timing information. See update_dynamic_fee_after_block().
 
@@ -530,62 +534,73 @@ impl Node {
             .map(|mempool| mempool.dynamic_fee_state())
     }
 
-    /// Load pending transactions from file (created by `botho send`)
-    /// Returns the transactions that were loaded for broadcasting
-    pub fn load_pending_transactions(&self) -> Result<Vec<Transaction>> {
-        self.load_pending_transactions_from_file()
+    fn acknowledge_queued_transactions(&self, transactions: &[Transaction]) -> Result<()> {
+        if transactions.is_empty() {
+            return Ok(());
+        }
+        let mut tracked = self
+            .queued_wallet_hashes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if tracked.is_empty() {
+            return Ok(());
+        }
+        let confirmed = transactions
+            .iter()
+            .map(Transaction::hash)
+            .filter(|hash| tracked.contains(hash))
+            .collect();
+        pending::remove_hashes(
+            &self.config_dir.join(pending::FILE_NAME),
+            &confirmed,
+            pending::LockMode::Try,
+        )?;
+        for hash in confirmed {
+            tracked.remove(&hash);
+        }
+        Ok(())
     }
 
-    /// Load pending transactions from file (created by `botho send`)
-    fn load_pending_transactions_from_file(&self) -> Result<Vec<Transaction>> {
-        let pending_path = self.config_dir.join(PENDING_TXS_FILE);
-
-        match load_pending_txs(&pending_path) {
-            Ok(txs) if txs.is_empty() => {
-                // No pending transactions
-                Ok(Vec::new())
+    /// Restore locally queued payments. Mempool admission is volatile, so the
+    /// disk copy is acknowledged only after a successful ledger commit.
+    pub fn load_pending_transactions(&self) -> Result<Vec<Transaction>> {
+        let path = self.config_dir.join(pending::FILE_NAME);
+        let transactions = pending::load_pending_txs(&path)?;
+        if transactions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tracked = self
+            .queued_wallet_hashes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut confirmed = HashSet::new();
+        let mut loaded = Vec::new();
+        for tx in transactions {
+            let hash = tx.hash();
+            if self
+                .ledger
+                .read()
+                .map_err(|_| anyhow::anyhow!("ledger lock poisoned"))?
+                .get_transaction_location(&hash)?
+                .is_some()
+            {
+                confirmed.insert(hash);
+                continue;
             }
-            Ok(txs) => {
-                info!("Loading {} pending transactions from file", txs.len());
-
-                let mut loaded_txs = Vec::new();
-                let mut failed = 0;
-
-                for tx in txs {
-                    let tx_clone = tx.clone();
-                    match self.submit_transaction(tx) {
-                        Ok(hash) => {
-                            info!("Loaded pending tx: {}", hex::encode(&hash[0..8]));
-                            loaded_txs.push(tx_clone);
-                        }
-                        Err(e) => {
-                            warn!("Failed to load pending tx: {}", e);
-                            failed += 1;
-                        }
-                    }
-                }
-
-                info!(
-                    "Loaded {} pending transactions ({} failed)",
-                    loaded_txs.len(),
-                    failed
-                );
-
-                // Clear the pending file since we've loaded them
-                if let Err(e) = clear_pending_txs(&pending_path) {
-                    warn!("Failed to clear pending transactions file: {}", e);
-                }
-
-                Ok(loaded_txs)
-            }
-            Err(e) => {
-                // File might not exist, which is fine
-                if pending_path.exists() {
-                    warn!("Failed to load pending transactions: {}", e);
-                }
-                Ok(Vec::new())
+            tracked.insert(hash);
+            match self.submit_transaction(tx.clone()) {
+                Ok(_) => loaded.push(tx),
+                Err(err) => warn!(
+                    "Queued transaction {} remains on disk: {err:#}",
+                    hex::encode(hash)
+                ),
             }
         }
+        // Covers a crash after the ledger committed but before queue cleanup.
+        if let Err(err) = pending::remove_hashes(&path, &confirmed, pending::LockMode::Try) {
+            warn!("Failed to acknowledge already-confirmed wallet transactions: {err:#}");
+        }
+        Ok(loaded)
     }
 }
 

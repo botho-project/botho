@@ -351,96 +351,34 @@ asyncio.run(monitor_deposits())
 7. Mark withdrawal complete
 ```
 
-### Creating Withdrawals
+### Creating withdrawals with the node wallet
 
-Botho transactions are built and signed by the node's integrated wallet:
-
-```python
-def process_withdrawal(user_address, amount_bth):
-    """
-    Process a withdrawal request.
-    Amount is in BTH, converted to picocredits internally.
-    """
-    amount_picocredits = int(amount_bth * 1e12)
-
-    # 1. Estimate fee
-    fee_response = rpc('estimateFee', {
-        'amount': amount_picocredits,
-        'private': True
-    })
-    fee = fee_response['recommendedFee']
-
-    # 2. Check balance
-    balance = rpc('wallet_getBalance')
-    if balance['confirmed'] < amount_picocredits + fee:
-        raise InsufficientFundsError()
-
-    # 3. Build and submit transaction
-    # Note: This requires the node to support tx building via RPC
-    # Currently, use the CLI or Rust crates for transaction building
-    result = execute_withdrawal_cli(user_address, amount_picocredits)
-
-    return {
-        'tx_hash': result['txHash'],
-        'fee': fee,
-        'amount': amount_picocredits
-    }
-
-def execute_withdrawal_cli(address, amount):
-    """Execute withdrawal using CLI"""
-    import subprocess
-    result = subprocess.run([
-        'botho', 'send', address, str(amount)
-    ], capture_output=True, text=True)
-
-    if result.returncode != 0:
-        raise WithdrawalError(result.stderr)
-
-    # Parse tx hash from output
-    return {'txHash': parse_tx_hash(result.stdout)}
-```
-
-### Fee Calculation
+The exchange account should store amounts as integer picocredits. The positional amount in `botho send ADDRESS AMOUNT` is **decimal BTH**. One BTH equals 1,000,000,000,000 picocredits. Convert the integer directly to decimal text exactly once.
 
 ```python
-def calculate_withdrawal_fee(amount):
-    """Calculate fee for withdrawal"""
-    fee_info = rpc('estimateFee', {
-        'amount': amount,
-        'private': True,
-        'memos': 0
-    })
-
-    return {
-        'minimum': fee_info['minimumFee'],
-        'recommended': fee_info['recommendedFee'],
-        'high_priority': fee_info['highPriorityFee'],
-        'rate_bps': fee_info['feeRateBps']
-    }
+def withdrawal_command(network, config, address, amount_picocredits):
+    if network not in ("testnet", "mainnet"):
+        raise ValueError("Select the wallet network")
+    if type(amount_picocredits) is not int or amount_picocredits <= 0:
+        raise ValueError("Expected a positive integer amount in picocredits")
+    whole, fraction = divmod(amount_picocredits, 10**12)
+    return [
+        "botho", f"--{network}", "--config", str(config),
+        "send", address, f"{whole}.{fraction:012d}",
+    ]
 ```
 
-### Batch Withdrawals
+For example, a withdrawal of `234567890123` picocredits passes `0.234567890123` to the CLI. Run the command after approving the withdrawal. Check its exit status and record the full transaction hash, the recipient, the amount and the total fee against the exchange withdrawal ID. Keep a separate node configuration directory for each network.
 
-For efficiency, batch multiple withdrawals into fewer transactions:
+A successful `botho send` saves a signed payment to `pending_txs.bin` beside the configuration file. Start `botho run` with that same configuration to submit it. Each queued payment reserves its inputs until confirmation or explicit removal. Multiple withdrawals can use distinct inputs. Change becomes available after its transaction confirms.
 
-```python
-def batch_withdrawals(pending_withdrawals):
-    """
-    Batch multiple withdrawals into one transaction.
-    Reduces fees and blockchain bloat.
-    """
-    total_amount = sum(w['amount'] for w in pending_withdrawals)
+### Tracking settlement and fees
 
-    # Estimate combined fee
-    fee = rpc('estimateFee', {
-        'amount': total_amount,
-        'private': True
-    })['recommendedFee']
+The displayed total fee belongs to the signed payment. A preliminary `estimateFee` response can change with the selected inputs and network conditions. Reconcile the fee to the confirmed transaction using the same full hash.
 
-    # Build transaction with multiple outputs
-    # Implementation requires transaction builder
-    pass
-```
+Query the wallet's verified node with `tx_get` and parameters `{"tx_hash": "<64-character hash>"}`. Record the block height and fee once the result reports `status: "confirmed"` and reaches the exchange's required confirmation count. After a timeout or restart, look up the original transaction before signing another withdrawal for the same request.
+
+Use `botho pending list` with the same network and configuration to see the hashes in the local queue. Startup retries unconfirmed payments and reconciles entries already in the ledger. A rejected payment stays available for inspection. After reconciling an entry, `botho pending forget HASH` removes just that local retry. A copy previously broadcast to another node can still confirm.
 
 ---
 
@@ -663,20 +601,9 @@ def test_deposit_detection():
     # 5. Verify deposit detected
     assert any(d['tx_hash'] == tx_hash for d in deposits)
 
-def test_withdrawal_execution():
-    """Test withdrawal works correctly"""
-    # 1. Get initial balance
-    initial = get_hot_wallet_balance()
-
-    # 2. Execute withdrawal
-    result = process_withdrawal(TEST_ADDRESS, 1.0)
-
-    # 3. Wait for confirmation
-    wait_for_confirmations(result['tx_hash'], 1)
-
-    # 4. Verify balance decreased
-    final = get_hot_wallet_balance()
-    assert final < initial
+def test_withdrawal_command_uses_exact_bth():
+    args = withdrawal_command("testnet", "testnet/config.toml", TEST_ADDRESS, 9007199254740993)
+    assert args[-1] == "9007.199254740993"
 ```
 
 ---
