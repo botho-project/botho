@@ -9,6 +9,7 @@ pub mod balance;
 mod consensus_failure;
 pub mod init;
 pub mod operator;
+pub mod pending;
 pub mod run;
 pub mod send;
 pub mod snapshot;

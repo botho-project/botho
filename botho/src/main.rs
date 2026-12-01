@@ -76,6 +76,12 @@ enum Commands {
         metrics_port: Option<u16>,
     },
 
+    /// Manage signed withdrawals waiting for ledger confirmation
+    Pending {
+        #[command(subcommand)]
+        action: commands::pending::Action,
+    },
+
     /// Show node and wallet status
     Status,
 
@@ -268,6 +274,7 @@ fn main() -> Result<()> {
             metrics_port,
             testnet_mint_until,
         ),
+        Commands::Pending { action } => commands::pending::run(&config_path, action),
         Commands::Status => commands::status::run(&config_path),
         Commands::Balance => commands::balance::run(&config_path),
         Commands::Address { save } => commands::address::run(&config_path, save.as_deref()),
