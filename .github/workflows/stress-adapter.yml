@@ -2,7 +2,10 @@ name: Stress wallet adapter
 on:
   pull_request:
     paths:
+      - 'botho/src/mempool.rs'
+      - 'botho/src/rpc/mod.rs'
       - 'botho-wallet/src/stress.rs'
+      - 'botho-wallet/src/transaction.rs'
       - 'botho-wallet/src/bin/botho-stress-wallet.rs'
       - 'botho-wallet/tests/stress_node.rs'
       - '.github/workflows/stress-adapter.yml'
