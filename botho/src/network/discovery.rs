@@ -531,6 +531,8 @@ pub enum NetworkEvent {
         request_id: OutboundRequestId,
         response: SyncResponse,
     },
+    /// The local sync codec reached its byte limit reading this response.
+    SyncResponseTooLarge { request_id: OutboundRequestId },
     /// An upgrade announcement was received from the network.
     /// Node operators should take action based on the announcement.
     UpgradeAnnouncement(UpgradeAnnouncement),
@@ -1798,6 +1800,11 @@ impl NetworkDiscovery {
                     ..
                 },
             )) => {
+                if matches!(&error, request_response::OutboundFailure::Io(e)
+                    if e.get_ref().is_some_and(|cause| cause.is::<super::sync::ResponseTooLarge>()))
+                {
+                    return Some(NetworkEvent::SyncResponseTooLarge { request_id });
+                }
                 warn!(%peer, ?request_id, %error, "Sync request failed");
                 Some(NetworkEvent::SyncResponse {
                     peer,
