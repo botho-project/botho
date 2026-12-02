@@ -211,12 +211,12 @@ impl Statement {
 }
 
 fn validate_block_ballots(topic: &Topic<Hash>) -> Result<()> {
-    let check_active = |ballot: &Ballot<Hash>| {
+    let check_active = |ballot: &Ballot<Hash>| -> Result<()> {
         ensure!(
             ballot.N > 0 && ballot.X.len() == 1,
             "active SCP ballot requires a positive counter and one block"
         );
-        Ok::<_, anyhow::Error>(())
+        Ok(())
     };
     match topic {
         Topic::Nominate(_) => (),
@@ -236,7 +236,10 @@ fn validate_block_ballots(topic: &Topic<Hash>) -> Result<()> {
                 );
             }
         }
-        Topic::Commit(p) => check_active(&p.B)?,
+        Topic::Commit(p) => {
+            check_active(&p.B)?;
+            ensure!(p.CN > 0, "commit interval must start at a positive counter");
+        }
         Topic::Externalize(p) => {
             check_active(&p.C)?;
             ensure!(p.HN >= p.C.N, "invalid externalize interval");
@@ -304,6 +307,14 @@ mod tests {
             CN: 0,
         });
         assert!(validate_block_ballots(&topic).is_ok());
+
+        let no_commit = Topic::Commit(CommitPayload {
+            B: active.clone(),
+            PN: 1,
+            HN: 1,
+            CN: 0,
+        });
+        assert!(validate_block_ballots(&no_commit).is_err());
 
         for (ballot, valid) in [(prepared, false), (active, true)] {
             let commit = Topic::Commit(CommitPayload {

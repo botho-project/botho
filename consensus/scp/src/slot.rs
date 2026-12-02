@@ -943,7 +943,8 @@ impl<V: Value, ValidationError: Display> Slot<V, ValidationError> {
 
         if let (None, Some(h)) = (&self.C, &self.H) {
             // C may never have been set before, or may have been cleared in step (1).
-            if self.B <= *h {
+            // Prepared counter zero may select the next value. Commit votes start at one.
+            if h.N > 0 && self.B <= *h {
                 // "If p is greater-than-and-incompatible with h"
                 let p_aborts_h = self.P.as_ref().is_some_and(|p| p > h && p.X != h.X);
 
@@ -962,7 +963,7 @@ impl<V: Value, ValidationError: Display> Slot<V, ValidationError> {
                     // greater-than-or-equal-to B.
 
                     let mut c = if h.X >= self.B.X {
-                        Ballot::new(self.B.N, &h.X)
+                        Ballot::new(self.B.N.max(1), &h.X)
                     } else {
                         Ballot::new(self.B.N + 1, &h.X)
                     };
