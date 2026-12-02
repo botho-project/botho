@@ -3,7 +3,7 @@
   "description": "Phase-0 feasibility spike: Botho wallet signing inside the MetaMask Snaps runtime (issue #815). NOT for distribution.",
   "proposedName": "Botho Snap Spike",
   "source": {
-    "shasum": "4XSbOdf9JJGP11Uz4pjiOfZR3ey+dsigeLr46a46ksg=",
+    "shasum": "5VwOdJPcmmilTS6TtpWOwOD6JqFvc3rFK6tJX4Rx/Og=",
     "location": {
       "npm": {
         "filePath": "dist/bundle.js",

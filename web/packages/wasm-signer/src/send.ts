@@ -26,7 +26,7 @@ import {
   type SpendInput,
   type WasmSigner,
 } from './index'
-import { outputAge, selectDecoysForInput } from './decoys'
+import { MIN_DECOY_AGE_BLOCKS, outputAge, selectDecoysForInput } from './decoys'
 
 /** The account private keys the caller derived from the mnemonic. */
 export interface SignerKeys {
@@ -717,17 +717,17 @@ function toBigInt(v: bigint | number): bigint {
  * Greedily select the fewest owned outputs whose total covers `target`,
  * largest-first. Returns null if the wallet cannot cover the target.
  */
-function selectInputs(owned: OwnedOutput[], target: bigint): OwnedOutput[] | null {
+function selectInputs(owned: OwnedOutput[], target: bigint) {
   const sorted = [...owned].sort((a, b) => {
     const d = toBigInt(b.amount) - toBigInt(a.amount)
     return d > 0n ? 1 : d < 0n ? -1 : 0
   })
-  const chosen: OwnedOutput[] = []
   let total = 0n
-  for (const o of sorted) {
-    chosen.push(o)
-    total += toBigInt(o.amount)
-    if (total >= target) return chosen
+  for (const [index, output] of sorted.entries()) {
+    total += toBigInt(output.amount)
+    if (total >= target) {
+      return { inputs: sorted.slice(0, index + 1), next: sorted[index + 1] }
+    }
   }
   return null
 }
@@ -830,8 +830,8 @@ export async function buildSendTransaction(
   const prepareInputs = (target: bigint) => {
     if (inputTotal >= target) return
     const available = supported.filter((o) => !usedTargets.has(o.targetKey))
-    const additional = selectInputs(available, target - inputTotal)
-    if (!additional) {
+    const selection = selectInputs(available, target - inputTotal)
+    if (!selection) {
       if (supported.length !== spendable.length) {
         throw new Error('Legacy lottery payouts cannot be spent independently yet')
       }
@@ -840,6 +840,7 @@ export async function buildSendTransaction(
         `Insufficient funds: need ${target} picocredits (amount + fee), have ${have}`,
       )
     }
+    const additional = selection.inputs
     inputs.push(...additional)
     inputTotal += additional.reduce((sum, o) => sum + toBigInt(o.amount), 0n)
 
@@ -855,13 +856,22 @@ export async function buildSendTransaction(
     // the native wallet's initial V2 policy (#1642).
     const inputKeys = new Set(inputs.map((o) => o.targetKey))
     const isZeroKey = (k: string) => /^0+$/.test(k)
-    const decoyPool = [...canonical.values()].filter(
+    let decoyPool = [...canonical.values()].filter(
       (c) =>
         c.lottery !== true &&
         !isV2LotteryPayout(c) &&
         !inputKeys.has(c.targetKey) &&
         !isZeroKey(c.targetKey),
     )
+    // A fixed payment may need another input after pricing. Keep the next
+    // spendable coin out of the quoted rings when other confirmed decoys suffice.
+    if (pricing && !params.subtractFeeFromAmount && selection.next) {
+      const reserveKey = selection.next.targetKey
+      const otherDecoys = decoyPool.filter(
+        (c) => c.targetKey !== reserveKey && outputAge(c, height) >= MIN_DECOY_AGE_BLOCKS,
+      )
+      if (otherDecoys.length >= decoysPerInput) decoyPool = otherDecoys
+    }
     // Per-input decoy selection (#1693, #1692): confirmed (>= 10 blocks), drawn
     // uniformly with a CSPRNG from one random-offset ±5% age window that holds
     // the real input's age at a uniform position, nearest-age fill when the
