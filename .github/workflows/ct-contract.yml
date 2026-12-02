@@ -56,7 +56,7 @@ jobs:
         run: |
           cargo test --locked -p bth-ct-opening-reference
           cargo test --locked -p botho-wallet --features ct1-wallet --bin botho-wallet ct1_
-          cargo test --locked -p botho-wallet --features ct1-wallet --test ct1_receiving
+          cargo test --locked -p botho-wallet --features ct1-wallet --test ct1_receiving --test ct1_settlement
           cargo test --locked -p bth-bridge-service --lib ct1_receiving
       - name: Test confidential ledger and peer synchronization
         run: |
