@@ -170,7 +170,7 @@ OpenSSL development headers. Run this from the release checkout.
 
 ```bash
 docker run --rm --platform linux/amd64 -v "$PWD:/workspace" -w /workspace \
-  "$BUILDER_IMAGE" bash -ec 'rustup show active-toolchain
+  "$BUILDER_IMAGE" env -u RUSTUP_TOOLCHAIN bash -ec 'rustup show active-toolchain
     ./scripts/build-release.sh --target x86_64-unknown-linux-gnu'
 ```
 
