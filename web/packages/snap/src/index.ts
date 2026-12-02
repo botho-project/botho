@@ -372,7 +372,7 @@ export const onRpcRequest: OnRpcRequestHandler = async ({ request }) => {
         result: { txHex },
       } = await buildWithFeeConsent({
         approvedFee: fee,
-        build: (approved) =>
+        build: (approved, approveFee) =>
           buildSendTransaction({
             keys: wallet.keys,
             recipient,
@@ -380,6 +380,7 @@ export const onRpcRequest: OnRpcRequestHandler = async ({ request }) => {
             amount,
             fee: approved,
             maxFee: approved,
+            approveFee,
             rpc,
           }),
         reconfirm: (required, approved) =>
@@ -455,7 +456,7 @@ export const onRpcRequest: OnRpcRequestHandler = async ({ request }) => {
         result: { txHex, scan: sweptScan },
       } = await buildWithFeeConsent({
         approvedFee: scan.feePicocredits,
-        build: (approved) => buildSweep(mnemonic, wallet.address, rpc, approved),
+        build: (approved, approveFee) => buildSweep(mnemonic, wallet.address, rpc, approved, approveFee),
         reconfirm: (required, approved) =>
           confirm(
             feeRaisedContent(

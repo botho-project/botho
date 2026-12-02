@@ -101,7 +101,7 @@ export async function buildAndSubmitSend(
   const senderKemPublicKey = await deriveKemPublicKey(senderMnemonic)
 
   // Never signed above the approved fee; a higher node quote re-asks (#2001).
-  const build = (fee: bigint) => buildSendTransaction({
+  const build = (fee: bigint, approveFee: (required: bigint) => Promise<void>) => buildSendTransaction({
     keys: {
       spendPrivateKey: toHex(kp.spendPrivate),
       viewPrivateKey: toHex(kp.viewPrivate),
@@ -116,6 +116,7 @@ export async function buildAndSubmitSend(
     amount,
     fee,
     maxFee: fee,
+    approveFee,
     rpc: rpcFromAdapter(adapter),
   })
   const { result: { txHex } } = await buildWithFeeConsent({
@@ -206,7 +207,7 @@ export async function sweepEphemeral(
   // Sweep the whole balance at no more than the approved fee: a node floor
   // above it stops the build before signing and re-asks the user, showing
   // the reduced net (#2001). Nothing above the confirmed fee is submitted.
-  const build = (sweepFee: bigint) => buildSendTransaction({
+  const build = (sweepFee: bigint, approveFee: (required: bigint) => Promise<void>) => buildSendTransaction({
     keys: {
       spendPrivateKey: toHex(kp.spendPrivate),
       viewPrivateKey: toHex(kp.viewPrivate),
@@ -221,14 +222,15 @@ export async function sweepEphemeral(
     amount: gross - sweepFee,
     fee: sweepFee,
     maxFee: sweepFee,
+    approveFee,
     subtractFeeFromAmount: true,
     rpc: rpcFromAdapter(adapter),
   })
   const { result: swept } = await buildWithFeeConsent({
     approvedFee: fee,
-    build: (f) => {
+    build: (f, approveFee) => {
       if (f >= gross) throw new Error('The funded amount does not cover the sweep fee')
-      return build(f)
+      return build(f, approveFee)
     },
     reconfirm: consent.confirmFee ?? (async () => false),
     onReject: consent.onReject ?? rejectedFee,

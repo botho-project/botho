@@ -30,6 +30,8 @@ import type { RemoteNodeAdapter } from '@botho/adapters'
 function fakeSigner(): WasmSigner {
   return {
     buildAndSign: () => 'deadbeef',
+    createPaymentPricing() { return { buildCappedTransfer: this.buildCappedTransfer, free() {} } },
+    buildCappedTransfer: (r) => ({ status: 'signed', fee: BigInt(r.fee), txHex: 'deadbeef', quoteHex: '0000' }),
     ringSize: () => 3,
     minFee: () => MIN_TX_FEE,
     // Placeholder v2-length PQ keys so `deriveKemPublicKey` (used by the sweep

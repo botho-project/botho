@@ -23,6 +23,8 @@ async function loadSignerNode(): Promise<WasmSigner> {
   const mod = (await import(/* @vite-ignore */ wasmGlue)) as {
     default: (init: { module_or_path: BufferSource }) => Promise<unknown>
     buildAndSign: (request: unknown) => string
+    PaymentPricing: new (sweep: boolean) => ReturnType<NonNullable<WasmSigner['createPaymentPricing']>>
+    buildCappedTransfer: WasmSigner['buildCappedTransfer']
     scanOwnedOutputs: (request: unknown) => unknown
     computeOwnedOutputKeyImages: (request: unknown) => unknown
     ringSize: () => number
@@ -31,6 +33,8 @@ async function loadSignerNode(): Promise<WasmSigner> {
   const bytes = readFileSync(wasmBin)
   await mod.default({ module_or_path: bytes })
   return {
+    createPaymentPricing: (sweep) => new mod.PaymentPricing(sweep),
+    buildCappedTransfer: (request, maxFee) => mod.buildCappedTransfer(request, maxFee),
     buildAndSign: (request: SignRequest) => mod.buildAndSign(request),
     scanOwnedOutputs: (request) => mod.scanOwnedOutputs(request) as ReturnType<WasmSigner['scanOwnedOutputs']>,
     computeOwnedOutputKeyImages: (request) =>

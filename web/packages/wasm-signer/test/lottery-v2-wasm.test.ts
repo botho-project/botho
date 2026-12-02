@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   buildOwnedHistory,
+  buildWithFeeConsent,
   buildSendTransaction,
   resetSigner,
   setSigner,
@@ -69,6 +70,8 @@ async function loadSignerNode(): Promise<WasmSigner> {
   const mod = (await import(/* @vite-ignore */ wasmGlue)) as {
     default: (init: { module_or_path: BufferSource }) => Promise<unknown>
     buildAndSign: (request: unknown) => string
+    PaymentPricing: new (sweep: boolean) => ReturnType<NonNullable<WasmSigner['createPaymentPricing']>>
+    buildCappedTransfer: WasmSigner['buildCappedTransfer']
     scanOwnedOutputs: (request: unknown) => unknown
     computeOwnedOutputKeyImages: (request: unknown) => unknown
     ringSize: () => number
@@ -77,6 +80,8 @@ async function loadSignerNode(): Promise<WasmSigner> {
   await mod.default({ module_or_path: readFileSync(wasmBin) })
   return {
     buildAndSign: (request) => mod.buildAndSign(request),
+    createPaymentPricing: (sweep) => new mod.PaymentPricing(sweep),
+    buildCappedTransfer: (request, maxFee) => mod.buildCappedTransfer(request, maxFee),
     scanOwnedOutputs: (request) =>
       mod.scanOwnedOutputs(request) as ReturnType<WasmSigner['scanOwnedOutputs']>,
     computeOwnedOutputKeyImages: (request) =>
@@ -114,6 +119,74 @@ const maybe = wasmBuilt ? describe : describe.skip
 
 maybe('V2 lottery payouts in the compiled WASM signer (#1645)', () => {
   afterEach(() => resetSigner())
+
+  it.each([false, true])('keeps the quoted input ring when the fee rises (reconfirm %s)', async (reconfirm) => {
+    const signer = await loadSignerNode()
+    setSigner(signer)
+    const minimum = signer.minFee()
+    const finalFee = minimum * 2n
+    const quoted: string[] = []
+    const prompts: bigint[] = []
+    const { result } = await buildWithFeeConsent({
+      approvedFee: reconfirm ? minimum : finalFee,
+      build: (cap, approveFee) => buildSendTransaction({
+        keys, recipient: vector.recipient, senderKemPublicKey: vector.senderKemPublicKey,
+        amount: BigInt(vector.payout.amount) / 2n, fee: minimum, maxFee: cap, approveFee,
+        rpc: {
+          ...rpc([vector.source, vector.payout, ...vector.decoys]),
+          quoteDraftFee: async (hex) => {
+            quoted.push(hex)
+            return { minimumFee: minimum, consensusFeeFloor: minimum, relayFeeFloor: minimum,
+              settleFee: finalFee, resignFee: finalFee }
+          },
+        },
+      }),
+      reconfirm: async (ask) => { prompts.push(ask); return true },
+      onReject: () => new Error('declined'),
+    })
+    expect(prompts).toEqual(reconfirm ? [finalFee] : [])
+    expect(quoted).toHaveLength(2)
+    expect(result.fee).toBe(finalFee)
+    // Bincode encodes this fixture's one input count and its 20 RingMembers
+    // (three 32-byte fields each) ahead of the masked authorization.
+    const ringEnd = (8 + 8 + 20 * 96) * 2
+    const orderedRing = quoted[0].slice(0, ringEnd)
+    expect(quoted[1].slice(0, ringEnd)).toBe(orderedRing)
+    expect(result.txHex.slice(0, ringEnd)).toBe(orderedRing)
+  })
+
+  it('requires consent for dust and quotes only the pricing copy of the approved payout', async () => {
+    const signer = await loadSignerNode()
+    setSigner(signer)
+    const minimum = signer.minFee()
+    const required = minimum + 123n
+    const quotes: string[] = []
+    const params = {
+      keys,
+      recipient: vector.recipient,
+      senderKemPublicKey: vector.senderKemPublicKey,
+      amount: BigInt(vector.payout.amount) - required,
+      fee: minimum,
+      rpc: {
+        ...rpc([vector.source, vector.payout, ...vector.decoys]),
+        quoteDraftFee: async (hex: string) => {
+          quotes.push(hex)
+          return { minimumFee: minimum, consensusFeeFloor: minimum, relayFeeFloor: minimum,
+            settleFee: required, resignFee: required + 1n }
+        },
+      },
+    }
+    await expect(buildSendTransaction({ ...params, maxFee: minimum })).rejects.toMatchObject({
+      code: 'FEE_ABOVE_APPROVED', requiredFee: required, approvedFee: minimum,
+    })
+    expect(quotes).toHaveLength(0)
+    const result = await buildSendTransaction({ ...params, maxFee: required })
+    expect(result.fee).toBe(required)
+    expect(quotes).toHaveLength(1)
+    expect(quotes[0]).toHaveLength(result.txHex.length)
+    expect(quotes[0]).not.toContain(vector.expected.payoutKeyImage)
+    expect(result.txHex).toContain(vector.expected.payoutKeyImage)
+  })
 
   it('discovers the payout and derives the same key image as native recovery', async () => {
     const signer = await loadSignerNode()

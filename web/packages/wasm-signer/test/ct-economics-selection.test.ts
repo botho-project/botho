@@ -56,7 +56,10 @@ describe('CT economics actual web selection route', () => {
           minFee: () => 0n,
           scanOwnedOutputs: () => owned,
           computeOwnedOutputKeyImages: () => owned.map((o, i) => ({ ...o, keyImage: key(30_000 + i) })),
-          buildAndSign: (request: SignRequest) => { captured = request; return 'deadbeef' },
+          buildCappedTransfer: (request: SignRequest) => {
+            captured = request
+            return { status: 'signed', fee: BigInt(request.fee), txHex: 'deadbeef', quoteHex: '0000' }
+          },
         } as unknown as WasmSigner)
         const outputs = pools[scenario.name].map(([i, age]) => ({ targetKey: key(i), publicKey: key(i + 40_000), amount: 1_000_000_000_000n, height: config.height - age }))
         try {

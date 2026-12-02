@@ -34,23 +34,26 @@ const MIN_TX_FEE = 100_000_000n
 // The stress_node 10.0.0 case: a ~2e9 floor against a MIN_TX_FEE estimate.
 const FLOOR = 2_000_000_074n
 
-function fakeSigner(): { signer: WasmSigner; requests: SignRequest[] } {
+function fakeSigner(ownedKeys = [INPUT_KEY]): { signer: WasmSigner; requests: SignRequest[] } {
   const requests: SignRequest[] = []
-  const owned = {
-    targetKey: INPUT_KEY,
+  const owned = ownedKeys.map((targetKey) => ({
+    targetKey,
     publicKey: PUB_KEY,
     amount: 1_000_000_000_000n,
     subaddressIndex: 0n,
-  }
+  }))
   const signer = {
+    createPaymentPricing: () => ({ buildCappedTransfer: signer.buildCappedTransfer, free() {} }),
     ringSize: () => 2,
     minFee: () => MIN_TX_FEE,
-    scanOwnedOutputs: () => [owned],
-    computeOwnedOutputKeyImages: () => [{ ...owned, keyImage: 'ff'.repeat(32) }],
+    scanOwnedOutputs: () => owned,
+    computeOwnedOutputKeyImages: () => owned.map((output) => ({ ...output, keyImage: output.targetKey })),
     // The tx hex encodes the signed fee so the fake node can read it back.
-    buildAndSign: (request: SignRequest) => {
+    buildCappedTransfer: (request: SignRequest) => {
       requests.push(request)
-      return BigInt(request.fee).toString(16).padStart(16, '0')
+      const fee = BigInt(request.fee)
+      const txHex = fee.toString(16).padStart(16, '0')
+      return { status: 'signed', fee, txHex, quoteHex: '00' + txHex }
     },
     derivePqPublicKeysFromSeed: () => ({ kemPublicKey: '', dsaPublicKey: '' }),
     deriveAddressFromSeed: () => '',
@@ -78,6 +81,7 @@ function fakeNode(floor: bigint) {
   const quoteDraftFee = quoteDraftFeeVia(async (method, params) => {
     expect(method).toBe('estimateFee')
     const txHex = params.tx_hex as string
+    expect(txHex).toHaveLength(18)
     quoted.push(BigInt('0x' + txHex))
     return nodeQuote(txHex, floor)
   })
@@ -150,6 +154,36 @@ describe('buildSendTransaction prices against the node fee floor (#2001)', () =>
     expect(priced.fee).toBe(MIN_TX_FEE)
   })
 
+  it('can add a spare input after the first quote even when its age makes it a preferred decoy', async () => {
+    const spareKey = 'd'.repeat(64)
+    const { signer, requests } = fakeSigner([INPUT_KEY, spareKey])
+    setSigner(signer)
+    const node = fakeNode(FLOOR)
+    const payment = params(node.quoteDraftFee)
+    const [first, foreign] = await payment.rpc.getOutputs(0, 100)
+    payment.rpc.getOutputs = async () => [first, { ...first, targetKey: spareKey }, { ...foreign, height: 1 }]
+    payment.amount = BigInt(first.amount) - MIN_TX_FEE
+    const approved: bigint[] = []
+    payment.approveFee = async (fee) => { approved.push(fee) }
+
+    const result = await buildSendTransaction(payment)
+    expect(approved).toEqual([result.fee])
+    expect(requests.map((req) => req.inputs.length)).toEqual([1, 2])
+    expect(requests[0].inputs[0].decoys.map((d) => d.target_key)).toEqual([DECOY_KEY])
+    expect(requests[1].inputs[0]).toEqual(requests[0].inputs[0])
+    expect(requests[1].inputs[1].target_key).toBe(spareKey)
+    expect(result.amount).toBe(payment.amount)
+  })
+
+  it('can quote a payment when the spare input is the only eligible decoy', async () => {
+    const { signer, requests } = fakeSigner([INPUT_KEY, DECOY_KEY])
+    setSigner(signer)
+    const node = fakeNode(MIN_TX_FEE / 2n)
+    await buildSendTransaction(params(node.quoteDraftFee))
+    expect(requests).toHaveLength(1)
+    expect(requests[0].inputs[0].decoys.map((d) => d.target_key)).toEqual([DECOY_KEY])
+  })
+
   it('gives up after MAX_FEE_PASSES when the floor keeps rising', async () => {
     const { signer, requests } = fakeSigner()
     setSigner(signer)
@@ -217,7 +251,7 @@ describe('buildSendTransaction never signs above the approved fee (#2001)', () =
     const asked: Array<[bigint, bigint]> = []
     const { result, fee } = await buildWithFeeConsent({
       approvedFee: MIN_TX_FEE,
-      build: (f) => buildSendTransaction({ ...params(node.quoteDraftFee), fee: f, maxFee: f }),
+      build: (f, approveFee) => buildSendTransaction({ ...params(node.quoteDraftFee), fee: f, maxFee: f, approveFee }),
       reconfirm: async (required, approved) => {
         asked.push([required, approved])
         return true
@@ -233,6 +267,34 @@ describe('buildSendTransaction never signs above the approved fee (#2001)', () =
     expect(node.submit(result.txHex)).toBe('accepted')
   })
 
+  it('stops a caller that would rebuild an already quoted payment from scratch', async () => {
+    const { signer, requests } = fakeSigner()
+    setSigner(signer)
+    const node = fakeNode(FLOOR)
+    let prompts = 0
+    await expect(buildWithFeeConsent({
+      approvedFee: MIN_TX_FEE,
+      build: (fee) => buildSendTransaction({ ...params(node.quoteDraftFee), fee, maxFee: fee }),
+      reconfirm: async () => { prompts++; return true },
+      onReject: () => new Error('rejected'),
+    })).rejects.toMatchObject({ code: 'FEE_ABOVE_APPROVED', draftQuoted: true })
+    expect(prompts).toBe(0)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('releases the payment handle when a quote fails', async () => {
+    const { signer } = fakeSigner()
+    let released = 0
+    signer.createPaymentPricing = () => ({
+      buildCappedTransfer: signer.buildCappedTransfer,
+      free: () => { released++ },
+    })
+    setSigner(signer)
+    await expect(buildSendTransaction(params(async () => { throw new Error('offline') })))
+      .rejects.toThrow('offline')
+    expect(released).toBe(1)
+  })
+
   it('a declined re-confirmation throws the rejection and returns nothing', async () => {
     const { signer, requests } = fakeSigner()
     setSigner(signer)
@@ -240,7 +302,7 @@ describe('buildSendTransaction never signs above the approved fee (#2001)', () =
     await expect(
       buildWithFeeConsent({
         approvedFee: MIN_TX_FEE,
-        build: (f) => buildSendTransaction({ ...params(node.quoteDraftFee), fee: f, maxFee: f }),
+        build: (f, approveFee) => buildSendTransaction({ ...params(node.quoteDraftFee), fee: f, maxFee: f, approveFee }),
         reconfirm: async () => false,
         onReject: () => new Error('User rejected the higher fee'),
       }),

@@ -29,6 +29,7 @@ import {
 /** A fake signer: "owns" any output whose targetKey starts with "owned". */
 function fakeSigner(): WasmSigner {
   return {
+    buildCappedTransfer: () => { throw new Error('not used') },
     buildAndSign: () => {
       throw new Error('not used')
     },

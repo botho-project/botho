@@ -28,6 +28,8 @@ import * as wasm from '@botho/wasm-signer/pkg-bundler/bth_wasm_signer.js';
  */
 function makeSigner(): WasmSigner {
   return {
+    createPaymentPricing: (sweep) => new wasm.PaymentPricing(sweep),
+    buildCappedTransfer: (request, maxFee) => wasm.buildCappedTransfer(request, maxFee),
     buildAndSign: (request) => wasm.buildAndSign(request),
     scanOwnedOutputs: (request) =>
       wasm.scanOwnedOutputs(request) as ReturnType<WasmSigner['scanOwnedOutputs']>,

@@ -537,14 +537,9 @@ fn ring_member_from_parts(
     Ok(RingMember::from_output(&output))
 }
 
-/// Build and CLSAG-sign a transaction using a caller-supplied RNG.
-///
-/// Separated from [`build_and_sign_inner`] so tests can pass a deterministic
-/// RNG for reproducible vectors.
-pub fn build_and_sign_with_rng<R: CryptoRng>(
-    req: &SignRequest,
-    rng: &mut R,
-) -> Result<Transaction, String> {
+/// The fee and spendable change that will actually appear in the signed
+/// transfer.
+fn fee_and_change(req: &SignRequest) -> Result<(u64, u64), String> {
     if req.inputs.is_empty() {
         return Err("at least one input is required".to_string());
     }
@@ -561,6 +556,114 @@ pub fn build_and_sign_with_rng<R: CryptoRng>(
         return Err(format!("fee {} is below minimum {}", req.fee, MIN_TX_FEE));
     }
 
+    let mut input_total: u64 = 0;
+    for input in &req.inputs {
+        input_total = input_total
+            .checked_add(input.amount)
+            .ok_or("input amount sum overflow")?;
+    }
+    let spent = req
+        .amount
+        .checked_add(req.fee)
+        .ok_or("amount + fee overflow")?;
+    let change = input_total
+        .checked_sub(spent)
+        .ok_or("insufficient funds: inputs do not cover amount + fee")?;
+
+    if change < DUST_THRESHOLD {
+        Ok((req.fee + change, 0))
+    } else {
+        Ok((req.fee, change))
+    }
+}
+
+/// Outcome of building a payment under an explicit fee ceiling.
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CappedTransfer {
+    /// The actual fee, including dust, needs approval before the wallet signs.
+    RequiresApproval { fee: u64 },
+    /// The signed payment stays local until submission. Only quote_hex goes to
+    /// pricing.
+    Signed {
+        fee: u64,
+        tx_hex: String,
+        quote_hex: String,
+    },
+}
+
+/// Public transaction data retained locally for the lifetime of one payment.
+struct QuotedPayment {
+    sender: PublicAddress,
+    recipient: PublicAddress,
+    memo: Option<String>,
+    height: u64,
+    value: u64,
+    real_inputs: Vec<RingMember>,
+    rings: Vec<Vec<RingMember>>,
+    outputs: Vec<TxOutput>,
+}
+
+/// Reuse the destinations and ordered rings of a payment while negotiating its
+/// fee. A sweep holds the gross value fixed. Other payments hold the recipient
+/// amount fixed.
+#[derive(Default)]
+pub struct TransferPricing {
+    sweep: bool,
+    previous: Option<QuotedPayment>,
+}
+
+impl TransferPricing {
+    pub fn new(sweep: bool) -> Self {
+        Self {
+            sweep,
+            previous: None,
+        }
+    }
+
+    pub fn build(&mut self, req: &SignRequest, max_fee: u64) -> Result<CappedTransfer, String> {
+        let (fee, change) = fee_and_change(req)?;
+        if fee > max_fee {
+            return Ok(CappedTransfer::RequiresApproval { fee });
+        }
+        let tx = sign_transfer(req, fee, change, &mut bth_util_from_random::OsRng, self)?;
+        Ok(CappedTransfer::Signed {
+            fee,
+            tx_hex: encode_transaction(&tx)?,
+            quote_hex: encode_transaction(&tx.into_fee_quote())?,
+        })
+    }
+}
+
+/// Build a single draft with the user's actual fee limit applied before
+/// signing.
+pub fn build_capped_transfer(req: &SignRequest, max_fee: u64) -> Result<CappedTransfer, String> {
+    TransferPricing::default().build(req, max_fee)
+}
+
+/// Build and CLSAG-sign a transaction using a caller-supplied RNG.
+///
+/// Separated from [`build_and_sign_inner`] so tests can pass a deterministic
+/// RNG for reproducible vectors.
+pub fn build_and_sign_with_rng<R: CryptoRng>(
+    req: &SignRequest,
+    rng: &mut R,
+) -> Result<Transaction, String> {
+    let (fee, change) = fee_and_change(req)?;
+    sign_transfer(req, fee, change, rng, &mut TransferPricing::default())
+}
+
+fn sign_transfer<R: CryptoRng>(
+    req: &SignRequest,
+    actual_fee: u64,
+    change: u64,
+    rng: &mut R,
+    pricing: &mut TransferPricing,
+) -> Result<Transaction, String> {
     // Reconstruct the spending account from the client-side private keys.
     let spend_private = parse_private("spendPrivateKey", &req.spend_private_key)?;
     let view_private = parse_private("viewPrivateKey", &req.view_private_key)?;
@@ -589,21 +692,6 @@ pub fn build_and_sign_with_rng<R: CryptoRng>(
         Vec::new(),
     );
 
-    // Sum inputs and validate the balance equation up front.
-    let mut input_total: u64 = 0;
-    for input in &req.inputs {
-        input_total = input_total
-            .checked_add(input.amount)
-            .ok_or("input amount sum overflow")?;
-    }
-    let spent = req
-        .amount
-        .checked_add(req.fee)
-        .ok_or("amount + fee overflow")?;
-    let change = input_total
-        .checked_sub(spent)
-        .ok_or("insufficient funds: inputs do not cover amount + fee")?;
-
     // Build outputs: recipient (index 0) + (optional) change (index 1) back to
     // our own address. Sub-dust change is folded into the fee so we never create
     // an unspendable output and the balance equation still holds exactly.
@@ -627,24 +715,53 @@ pub fn build_and_sign_with_rng<R: CryptoRng>(
     // lineage), as the node wallet does. Consensus 10.0.0 requires at least
     // 95% retention per spend (#1687); the 5% decay meets it exactly.
     let inherited_tags = inherited_cluster_tags(&req.inputs)?;
-    let recipient_output = TxOutput::new_hybrid_to_address(
-        req.amount,
-        &recipient,
-        0,
-        recipient_memo,
-        inherited_tags.clone(),
-    )
-    .map_err(|e| format!("recipient address is not post-quantum (v2): {e}"))?;
-    let mut outputs = vec![recipient_output];
-    let actual_fee = if change >= DUST_THRESHOLD {
-        let change_output =
-            TxOutput::new_hybrid_to_address(change, &sender_address, 1, None, inherited_tags)
-                .map_err(|e| format!("sender address is not post-quantum (v2): {e}"))?;
-        outputs.push(change_output);
-        req.fee
+    let value = if pricing.sweep {
+        req.amount
+            .checked_add(req.fee)
+            .ok_or("sweep value overflow")?
     } else {
-        req.fee + change
+        req.amount
     };
+    let previous = pricing.previous.as_ref();
+    if let Some(prior) = previous {
+        if prior.sender != sender_address
+            || prior.recipient != recipient
+            || prior.memo != req.bridge_deposit_memo
+            || prior.height != req.created_at_height
+            || prior.value != value
+            || prior.rings.len() > req.inputs.len()
+        {
+            return Err("fee retry changed the payment intent or removed an input".into());
+        }
+    }
+    let mut envelopes = match previous {
+        Some(prior) => prior.outputs.clone(),
+        None => vec![TxOutput::new_hybrid_to_address(
+            req.amount,
+            &recipient,
+            0,
+            recipient_memo,
+            inherited_tags.clone(),
+        )
+        .map_err(|e| format!("recipient address is not post-quantum (v2): {e}"))?],
+    };
+    if change > 0 && envelopes.len() == 1 {
+        envelopes.push(
+            TxOutput::new_hybrid_to_address(
+                change,
+                &sender_address,
+                1,
+                None,
+                inherited_tags.clone(),
+            )
+            .map_err(|e| format!("sender address is not post-quantum (v2): {e}"))?,
+        );
+    }
+    let mut outputs = envelopes[..if change > 0 { 2 } else { 1 }].to_vec();
+    for (output, amount) in outputs.iter_mut().zip([req.amount, change]) {
+        output.amount = amount;
+        output.cluster_tags = inherited_tags.clone();
+    }
 
     // Preliminary (input-less) tx to compute the signing hash the ring
     // signatures commit to. The signing hash only depends on outputs, fee, and
@@ -664,7 +781,20 @@ pub fn build_and_sign_with_rng<R: CryptoRng>(
 
     // Build one CLSAG ring input per spent output.
     let mut ring_inputs = Vec::with_capacity(req.inputs.len());
-    for input in &req.inputs {
+    let mut real_inputs = Vec::with_capacity(req.inputs.len());
+    let selected_targets = req
+        .inputs
+        .iter()
+        .map(|i| parse_hex_32("input.target_key", &i.target_key))
+        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+    if selected_targets.len() != req.inputs.len() {
+        return Err("duplicate selected input".into());
+    }
+    let published_targets: std::collections::HashSet<_> = previous
+        .into_iter()
+        .flat_map(|p| p.rings.iter().flatten().map(|m| m.target_key))
+        .collect();
+    for (index, input) in req.inputs.iter().enumerate() {
         let needed = DEFAULT_RING_SIZE - 1;
         if input.decoys.len() < needed {
             return Err(format!(
@@ -706,16 +836,29 @@ pub fn build_and_sign_with_rng<R: CryptoRng>(
         // so the real input's position is hidden.
         let real_member = RingMember::from_output(&real_output);
         let real_target = real_member.target_key;
-        let mut ring: Vec<RingMember> = Vec::with_capacity(DEFAULT_RING_SIZE);
-        ring.push(real_member);
-        for decoy in input.decoys.iter().take(needed) {
-            ring.push(ring_member_from_parts(
-                &decoy.target_key,
-                &decoy.public_key,
-                decoy.amount,
-            )?);
-        }
-        shuffle(&mut ring, rng);
+        let ring = if let Some(prior) = previous.filter(|p| index < p.rings.len()) {
+            if prior.real_inputs[index] != real_member {
+                return Err("fee retry replaced a previously quoted input".into());
+            }
+            prior.rings[index].clone()
+        } else {
+            if published_targets.contains(&real_target) {
+                return Err("additional input already belongs to a quoted ring".into());
+            }
+            let mut ring = Vec::with_capacity(DEFAULT_RING_SIZE);
+            ring.push(real_member.clone());
+            for decoy in input.decoys.iter().take(needed) {
+                let member =
+                    ring_member_from_parts(&decoy.target_key, &decoy.public_key, decoy.amount)?;
+                if selected_targets.contains(&member.target_key) {
+                    return Err("selected input also appears as a decoy".into());
+                }
+                ring.push(member);
+            }
+            shuffle(&mut ring, rng);
+            ring
+        };
+        real_inputs.push(real_member);
         let real_index = ring
             .iter()
             .position(|m| m.target_key == real_target)
@@ -743,6 +886,16 @@ pub fn build_and_sign_with_rng<R: CryptoRng>(
     tx.verify_ring_signatures()
         .map_err(|e| format!("produced a transaction that fails verification: {e}"))?;
 
+    pricing.previous = Some(QuotedPayment {
+        sender: sender_address,
+        recipient,
+        memo: req.bridge_deposit_memo.clone(),
+        height: req.created_at_height,
+        value,
+        real_inputs,
+        outputs: envelopes,
+        rings: tx.inputs.clsag().iter().map(|i| i.ring.clone()).collect(),
+    });
     Ok(tx)
 }
 
@@ -1150,8 +1303,13 @@ pub fn compute_owned_output_key_images_inner(
 pub fn build_and_sign_inner(req: &SignRequest) -> Result<String, String> {
     let mut rng = bth_util_from_random::OsRng;
     let tx = build_and_sign_with_rng(req, &mut rng)?;
-    let bytes = bincode::serialize(&tx).map_err(|e| format!("serialization failed: {e}"))?;
-    Ok(hex::encode(bytes))
+    encode_transaction(&tx)
+}
+
+fn encode_transaction(tx: &Transaction) -> Result<String, String> {
+    bincode::serialize(tx)
+        .map(hex::encode)
+        .map_err(|e| format!("serialization failed: {e}"))
 }
 
 /// Fisher-Yates shuffle using the provided RNG (avoids pulling in `rand`'s
@@ -1297,6 +1455,65 @@ mod tests {
         let out_total: u64 = tx.outputs.iter().map(|o| o.amount).sum();
         assert_eq!(out_total + tx.fee, owned_amount);
         assert_eq!(tx.inputs.clsag()[0].ring.len(), DEFAULT_RING_SIZE);
+    }
+
+    #[test]
+    fn fee_retry_adds_an_input_and_preserves_previously_quoted_rings_and_outputs() {
+        let mut rng = StdRng::from_seed([29; 32]);
+        let sender = AccountKey::random(&mut rng);
+        let coin = 10_000_000_000;
+        let mut request = make_request(&sender, coin, coin - MIN_TX_FEE, MIN_TX_FEE, &mut rng);
+        let mut pricing = TransferPricing::new(false);
+        let mut sign = |request: &SignRequest| {
+            let CappedTransfer::Signed {
+                tx_hex,
+                quote_hex,
+                fee,
+            } = pricing.build(request, request.fee).unwrap()
+            else {
+                panic!("expected the payment to fit its approved fee");
+            };
+            let tx: Transaction = bincode::deserialize(&hex::decode(tx_hex).unwrap()).unwrap();
+            tx.verify_ring_signatures().unwrap();
+            assert_eq!(fee, request.fee);
+            assert_eq!(tx.fee, fee);
+            assert_eq!(
+                quote_hex,
+                encode_transaction(&tx.clone().into_fee_quote()).unwrap()
+            );
+            tx
+        };
+
+        let first = sign(&request);
+        assert_eq!(first.outputs.len(), 1);
+        let extra = make_request(&sender, coin, request.amount, request.fee, &mut rng);
+        request.inputs.extend(extra.inputs);
+        request.fee += MIN_TX_FEE;
+        let second = sign(&request);
+        assert_eq!(second.inputs.len(), 2);
+        assert_eq!(first.inputs.clsag()[0].ring, second.inputs.clsag()[0].ring);
+        assert_eq!(first.outputs[0], second.outputs[0]);
+        assert_eq!(second.outputs.len(), 2);
+
+        request.fee += MIN_TX_FEE;
+        let third = sign(&request);
+        assert_eq!(third.inputs.len(), 2);
+        for (prior, current) in second.inputs.clsag().iter().zip(third.inputs.clsag()) {
+            assert_eq!(prior.ring, current.ring);
+        }
+        assert_eq!(first.outputs[0], third.outputs[0]);
+        let mut expected_change = second.outputs[1].clone();
+        expected_change.amount -= MIN_TX_FEE;
+        assert_eq!(third.outputs[1], expected_change);
+        assert_eq!(
+            third
+                .outputs
+                .iter()
+                .map(|output| output.amount)
+                .sum::<u64>()
+                + third.fee,
+            2 * coin
+        );
     }
 
     /// Protocol 10.0.0 (#1687): the outputs inherit the input's cluster tags,
@@ -1454,6 +1671,120 @@ mod tests {
         let kis = compute_owned_output_key_images_inner(&ki_req).unwrap();
         assert_eq!(kis.len(), 1);
         assert_eq!(kis[0].amount, 1_000_000_000);
+    }
+
+    #[test]
+    fn capped_transfer_checks_dust_before_signing_and_separates_the_quote() {
+        let mut rng = StdRng::from_seed([42; 32]);
+        let sender = AccountKey::random(&mut rng);
+        let owned = 10_000_000_000;
+        let mut req = make_request(&sender, owned, owned - MIN_TX_FEE, MIN_TX_FEE, &mut rng);
+        let second = make_request(&sender, owned, owned - MIN_TX_FEE, MIN_TX_FEE, &mut rng);
+        req.inputs.extend(second.inputs);
+        for change in [0, 1, DUST_THRESHOLD - 1, DUST_THRESHOLD, DUST_THRESHOLD + 1] {
+            req.amount = 2 * owned - MIN_TX_FEE - change;
+            let expected_fee = MIN_TX_FEE + if change < DUST_THRESHOLD { change } else { 0 };
+            if expected_fee > MIN_TX_FEE {
+                assert!(matches!(build_capped_transfer(&req, MIN_TX_FEE).unwrap(),
+                    CappedTransfer::RequiresApproval { fee } if fee == expected_fee));
+            }
+            let CappedTransfer::Signed {
+                fee,
+                tx_hex,
+                quote_hex,
+            } = build_capped_transfer(&req, expected_fee).unwrap()
+            else {
+                panic!("a covered fee should sign");
+            };
+            let decode =
+                |s: String| bincode::deserialize::<Transaction>(&hex::decode(s).unwrap()).unwrap();
+            assert_eq!(tx_hex.len(), quote_hex.len());
+            let signed = decode(tx_hex);
+            let mut quote = decode(quote_hex);
+            assert_eq!(fee, expected_fee);
+            assert_eq!(signed.fee, fee);
+            assert_eq!(
+                signed.outputs.len(),
+                if change < DUST_THRESHOLD { 1 } else { 2 }
+            );
+            assert!(signed.verify_ring_signatures().is_ok());
+            assert!(quote.check_consensus_structure().is_ok());
+            assert!(quote.verify_ring_signatures().is_err());
+            assert_eq!(quote.inputs.0.len(), 2);
+            for (masked, original) in quote.inputs.0.iter_mut().zip(signed.inputs.clsag()) {
+                assert_eq!(masked.key_image, [0; 32]);
+                assert_eq!(masked.commitment_key_image, [0; 32]);
+                assert_eq!(
+                    masked.clsag_signature,
+                    vec![0; original.clsag_signature.len()]
+                );
+                masked.key_image = original.key_image;
+                masked.commitment_key_image = original.commitment_key_image;
+                masked.clsag_signature.clone_from(&original.clsag_signature);
+            }
+            assert_eq!(
+                encode_transaction(&quote).unwrap(),
+                encode_transaction(&signed).unwrap()
+            );
+        }
+    }
+
+    fn approved_quote(pricing: &mut TransferPricing, req: &SignRequest) -> Transaction {
+        let CappedTransfer::Signed { quote_hex, .. } = pricing.build(req, req.fee).unwrap() else {
+            panic!("expected an approved draft");
+        };
+        bincode::deserialize(&hex::decode(quote_hex).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn fee_retry_retains_ordered_rings_and_payment_outputs_through_top_up() {
+        let mut rng = StdRng::from_seed([48; 32]);
+        let sender = AccountKey::random(&mut rng);
+        let owned = 10_000_000_000;
+        let mut req = make_request(&sender, owned, owned - 3 * MIN_TX_FEE, MIN_TX_FEE, &mut rng);
+        req.bridge_deposit_memo = Some("ab".repeat(64));
+        let mut pricing = TransferPricing::default();
+        let first = approved_quote(&mut pricing, &req);
+        req.fee = 2 * MIN_TX_FEE;
+        let second = approved_quote(&mut pricing, &req);
+        assert_eq!(first.inputs.clsag()[0].ring, second.inputs.clsag()[0].ring);
+        assert_eq!(first.outputs[0], second.outputs[0]);
+        let mut change = first.outputs[1].clone();
+        change.amount -= MIN_TX_FEE;
+        assert_eq!(change, second.outputs[1]);
+
+        req.fee = 3 * MIN_TX_FEE;
+        let no_change = approved_quote(&mut pricing, &req);
+        assert_eq!(no_change.outputs, vec![first.outputs[0].clone()]);
+        req.fee += MIN_TX_FEE;
+        req.inputs
+            .extend(make_request(&sender, owned, req.amount, req.fee, &mut rng).inputs);
+        let funded = approved_quote(&mut pricing, &req);
+        assert_eq!(funded.inputs.len(), 2);
+        assert_eq!(first.inputs.clsag()[0].ring, funded.inputs.clsag()[0].ring);
+        assert_eq!(funded.inputs.clsag()[1].ring.len(), DEFAULT_RING_SIZE);
+        assert_eq!(first.outputs[0], funded.outputs[0]);
+        change.amount = 2 * owned - req.fee - req.amount;
+        assert_eq!(change, funded.outputs[1]);
+        req.created_at_height += 1;
+        assert!(pricing.build(&req, req.fee).is_err());
+    }
+
+    #[test]
+    fn sweep_retry_preserves_gross_and_destination() {
+        let mut rng = StdRng::from_seed([49; 32]);
+        let sender = AccountKey::random(&mut rng);
+        let owned = 10_000_000_000;
+        let mut req = make_request(&sender, owned, owned - MIN_TX_FEE, MIN_TX_FEE, &mut rng);
+        let mut pricing = TransferPricing::new(true);
+        let first = approved_quote(&mut pricing, &req);
+        req.fee += MIN_TX_FEE;
+        req.amount -= MIN_TX_FEE;
+        let second = approved_quote(&mut pricing, &req);
+        assert_eq!(first.inputs.clsag()[0].ring, second.inputs.clsag()[0].ring);
+        let mut output = first.outputs[0].clone();
+        output.amount = req.amount;
+        assert_eq!(second.outputs, vec![output]);
     }
 
     #[test]
