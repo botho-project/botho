@@ -137,7 +137,8 @@ when binding the proof to the current parent. Automatic discovery requires
 complete block history on the selected validator.
 
 The CLI checks the network genesis, prepares the recipient and change outputs,
-then displays the parent, exact amount, fee and change. An optional
+then displays the parent, exact amount, fee and change. It generates and verifies
+the local proof while the customer reviews those terms. An optional
 `--max-fee <BTH>` applies to the initial payment and every repriced attempt.
 An over-limit attempt stops before approval or submission. A parent change during
 review discards the old approval. The wallet requires a fresh confirmation

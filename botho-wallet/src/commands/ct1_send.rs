@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use botho::ledger::WalletCommittee;
-use bth_ct1_archive::{LedgerAnchor, SettledRecord, WalletPayment};
+use bth_ct1_archive::{LedgerAnchor, SettledRecord};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -267,7 +267,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             "funding committee changed during payment review"
         );
         let (anchor, records, inputs) = context.recover(parent, network, &plan, &keys, &scanner)?;
-        let WalletPayment { wire, fee, change } = bth_ct1_archive::sign_wallet_payment(
+        let prepared = bth_ct1_archive::prepare_wallet_payment(
             anchor,
             &records,
             inputs,
@@ -277,19 +277,26 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
         )
         .map_err(|e| anyhow!(e))?;
         if node.tip().await? != parent {
-            println!("The chain advanced during signing. Repricing the payment.");
+            println!("The chain advanced during preparation. Repricing the payment.");
             continue;
         }
-        args.fee_limit.check(fee)?;
+        args.fee_limit.check(prepared.fee())?;
         println!("Parent: {} ({})", hex::encode(parent), anchor.height);
         println!("Recipient: {}", args.address);
         println!("Amount: {}", format_amount(amount));
-        println!("Fee: {}", format_amount(fee));
-        println!("Change: {}", format_amount(change));
-        if !prompt_confirm("Send this confidential payment?")? {
+        println!("Fee: {}", format_amount(prepared.fee()));
+        println!("Change: {}", format_amount(prepared.change()));
+        let proof = tokio::task::spawn_blocking(move || prepared.sign());
+        let confirmation = prompt_confirm("Send this confidential payment?");
+        let payment = proof.await;
+        if !confirmation? {
             println!("Aborted.");
             return Ok(());
         }
+        let wire = payment
+            .context("payment proof worker stopped")?
+            .map_err(|e| anyhow!(e))?
+            .wire;
         if node.tip().await? != parent {
             println!("The chain advanced during review. Review the new payment before submitting.");
             continue;
