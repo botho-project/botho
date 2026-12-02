@@ -1142,7 +1142,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     //    higher quote stops before signing and re-asks the user, so nothing
     //    above the user-confirmed fee is ever submitted.
     const senderKemPublicKey = await deriveKemPublicKey(mnemonic)
-    const buildAt = (approved: bigint) => buildSendTransaction({
+    const buildAt = (approved: bigint, approveFee: (required: bigint) => Promise<void>) => buildSendTransaction({
       keys: {
         spendPrivateKey: toHex(kp.spendPrivate),
         viewPrivateKey: toHex(kp.viewPrivate),
@@ -1158,6 +1158,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       amount,
       fee: approved,
       maxFee: approved,
+      approveFee,
       // Bridge deposit order memo: for a BTH→wBTH bridge deposit this is the
       // mint order memo (64-byte hex), embedded on-chain so the bridge watcher
       // can match the deposit to its order (#1037). Undefined for an ordinary

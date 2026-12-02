@@ -94,6 +94,7 @@ function leHexToBigInt(hex: string): bigint {
 }
 
 interface WasmMod extends WasmSigner {
+  PaymentPricing: new (sweep: boolean) => ReturnType<NonNullable<WasmSigner['createPaymentPricing']>>
   default: (init: { module_or_path: BufferSource }) => Promise<unknown>
 }
 
@@ -102,6 +103,8 @@ async function loadWasmNode(): Promise<WasmSigner> {
   await mod.default({ module_or_path: readFileSync(wasmBin) })
   return {
     buildAndSign: (request) => mod.buildAndSign(request),
+    createPaymentPricing: (sweep) => new mod.PaymentPricing(sweep),
+    buildCappedTransfer: (request, maxFee) => mod.buildCappedTransfer(request, maxFee),
     scanOwnedOutputs: (request) => mod.scanOwnedOutputs(request),
     computeOwnedOutputKeyImages: (request) => mod.computeOwnedOutputKeyImages(request),
     ringSize: () => mod.ringSize(),

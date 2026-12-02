@@ -42,9 +42,10 @@ mod ct1_history;
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use crate::core::{
-        build_and_sign_inner, compute_owned_output_key_images_inner, decode_address_to_dto,
-        derive_address_from_seed, derive_pq_public_keys_from_seed, encode_address_from_hex,
-        scan_owned_outputs_inner, KeyImageRequest, ScanRequest, SignRequest,
+        build_and_sign_inner, compute_owned_output_key_images_inner,
+        decode_address_to_dto, derive_address_from_seed, derive_pq_public_keys_from_seed,
+        encode_address_from_hex, scan_owned_outputs_inner, KeyImageRequest, ScanRequest,
+        SignRequest,
     };
     use wasm_bindgen::prelude::*;
 
@@ -62,6 +63,39 @@ mod wasm {
         let req: SignRequest = serde_wasm_bindgen::from_value(request)
             .map_err(|e| JsError::new(&format!("invalid request: {e}")))?;
         build_and_sign_inner(&req).map_err(|e| JsError::new(&e))
+    }
+
+    /// Build under the approved fee ceiling, with separate pricing and
+    /// submission encodings.
+    #[wasm_bindgen(js_name = buildCappedTransfer)]
+    pub fn capped_transfer(request: JsValue, max_fee: u64) -> Result<JsValue, JsError> {
+        PaymentPricing::new(false).build(request, max_fee)
+    }
+
+    /// One local payment's ordered rings and destination envelopes.
+    #[wasm_bindgen]
+    pub struct PaymentPricing(crate::core::TransferPricing);
+
+    #[wasm_bindgen]
+    impl PaymentPricing {
+        #[wasm_bindgen(constructor)]
+        pub fn new(sweep: bool) -> Self {
+            Self(crate::core::TransferPricing::new(sweep))
+        }
+
+        #[wasm_bindgen(js_name = buildCappedTransfer)]
+        pub fn build(&mut self, request: JsValue, max_fee: u64) -> Result<JsValue, JsError> {
+            use serde::Serialize;
+            let req = serde_wasm_bindgen::from_value(request)
+                .map_err(|e| JsError::new(&format!("invalid request: {e}")))?;
+            let result = self.0.build(&req, max_fee).map_err(|e| JsError::new(&e))?;
+            result
+                .serialize(
+                    &serde_wasm_bindgen::Serializer::new()
+                        .serialize_large_number_types_as_bigints(true),
+                )
+                .map_err(|e| JsError::new(&format!("failed to serialize pricing result: {e}")))
+        }
     }
 
     /// Identify which of the supplied chain outputs belong to the account.

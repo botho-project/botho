@@ -84,12 +84,15 @@ interface RawOutput {
 }
 
 interface WasmMod extends WasmSigner {
+  PaymentPricing: new (sweep: boolean) => ReturnType<NonNullable<WasmSigner['createPaymentPricing']>>
   default: (init: { module_or_path: BufferSource }) => Promise<unknown>
 }
 async function loadWasmNode(): Promise<WasmSigner> {
   const mod = (await import(/* @vite-ignore */ wasmGlue)) as unknown as WasmMod
   await mod.default({ module_or_path: readFileSync(wasmBin) })
   return {
+    createPaymentPricing: (sweep) => new mod.PaymentPricing(sweep),
+    buildCappedTransfer: (request, maxFee) => mod.buildCappedTransfer(request, maxFee),
     buildAndSign: (r) => mod.buildAndSign(r),
     scanOwnedOutputs: (r) => mod.scanOwnedOutputs(r),
     computeOwnedOutputKeyImages: (r) => mod.computeOwnedOutputKeyImages(r),

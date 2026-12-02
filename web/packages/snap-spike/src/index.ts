@@ -124,9 +124,22 @@ function resetTimings(): void {
  */
 function makeInstrumentedSigner(): WasmSigner {
   return {
-    buildAndSign: (request) => {
+    buildAndSign: (request) => wasm.buildAndSign(request),
+    createPaymentPricing: (sweep) => {
+      const pricing = new wasm.PaymentPricing(sweep);
+      return {
+        buildCappedTransfer(request, maxFee) {
+          const t0 = now();
+          const result = pricing.buildCappedTransfer(request, maxFee);
+          timings.signMs.push(now() - t0);
+          return result;
+        },
+        free: () => pricing.free(),
+      };
+    },
+    buildCappedTransfer: (request, maxFee) => {
       const t0 = now();
-      const result = wasm.buildAndSign(request);
+      const result = wasm.buildCappedTransfer(request, maxFee);
       timings.signMs.push(now() - t0);
       return result;
     },

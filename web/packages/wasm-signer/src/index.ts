@@ -381,6 +381,17 @@ export interface Ct1HistoryReader {
   free(): void
 }
 
+/** A capped payment either needs more consent or has separate encodings for pricing and submission. */
+export type CappedTransfer =
+  | { status: 'requiresApproval'; fee: bigint }
+  | { status: 'signed'; fee: bigint; txHex: string; quoteHex: string }
+
+/** One local payment's retained rings and destination keys. */
+export interface PaymentPricing {
+  buildCappedTransfer(request: SignRequest, maxFee: bigint): CappedTransfer
+  free(): void
+}
+
 /** The wasm module's exported surface. */
 export interface WasmSigner {
   /** Present in ct1-history builds. Obtain both checkpoint hashes independently of the archive. */
@@ -390,12 +401,16 @@ export interface WasmSigner {
     fundingRoot: string,
     expectedTip: string,
   ): Ct1HistoryReader
+  /** Scoped to one payment across fee negotiation and user confirmation. */
+  createPaymentPricing?(sweep: boolean): PaymentPricing
   /**
    * Build and CLSAG-sign a transaction. Returns the hex-encoded bincode bytes
    * of the signed transaction, ready to submit via `tx_submit`.
    * Throws on any failure (bad keys, insufficient decoys, balance mismatch).
    */
   buildAndSign(request: SignRequest): string
+  /** High-level sends use this method to enforce the actual fee before signing. */
+  buildCappedTransfer(request: SignRequest, maxFee: bigint): CappedTransfer
   /**
    * Identify which of `request.outputs` belong to the account, using the
    * node-identical stealth-address ownership check. Returns the owned outputs
@@ -475,6 +490,8 @@ export async function loadSigner(): Promise<WasmSigner> {
       default: (init?: unknown) => Promise<unknown>
       openCt1History?: WasmSigner['openCt1History']
       buildAndSign: (request: unknown) => string
+      PaymentPricing: new (sweep: boolean) => ReturnType<NonNullable<WasmSigner['createPaymentPricing']>>
+      buildCappedTransfer: WasmSigner['buildCappedTransfer']
       scanOwnedOutputs: (request: unknown) => unknown
       computeOwnedOutputKeyImages: (request: unknown) => unknown
       derivePqPublicKeysFromSeed: (seedHex: string) => unknown
@@ -513,6 +530,8 @@ export async function loadSigner(): Promise<WasmSigner> {
     return {
       ...(mod.openCt1History && { openCt1History: mod.openCt1History }),
       buildAndSign: (request: SignRequest) => mod.buildAndSign(request),
+      createPaymentPricing: (sweep) => new mod.PaymentPricing(sweep),
+      buildCappedTransfer: (request, maxFee) => mod.buildCappedTransfer(request, maxFee),
       scanOwnedOutputs: (request: ScanRequest) =>
         mod.scanOwnedOutputs(request) as OwnedOutput[],
       computeOwnedOutputKeyImages: (request: KeyImageRequest) =>

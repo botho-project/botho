@@ -17,6 +17,7 @@ const wasmGlue = join(pkgDir, 'bth_wasm_signer.js')
 const wasmBin = join(pkgDir, 'bth_wasm_signer_bg.wasm')
 
 interface WasmMod extends WasmSigner {
+  PaymentPricing: new (sweep: boolean) => ReturnType<NonNullable<WasmSigner['createPaymentPricing']>>
   default: (init: { module_or_path: BufferSource }) => Promise<unknown>
 }
 
@@ -31,6 +32,8 @@ export async function loadSignerNode(): Promise<WasmSigner> {
   await mod.default({ module_or_path: readFileSync(wasmBin) })
   return {
     buildAndSign: (request) => mod.buildAndSign(request),
+    createPaymentPricing: (sweep) => new mod.PaymentPricing(sweep),
+    buildCappedTransfer: (request, maxFee) => mod.buildCappedTransfer(request, maxFee),
     scanOwnedOutputs: (request) => mod.scanOwnedOutputs(request),
     ringSize: () => mod.ringSize(),
     minFee: () => mod.minFee(),

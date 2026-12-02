@@ -41,9 +41,9 @@ function fakeSigner(): { signer: WasmSigner; lastRequest: () => SignRequest | nu
     minFee: () => 100_000_000n,
     scanOwnedOutputs: () => [owned],
     computeOwnedOutputKeyImages: () => [{ ...owned, keyImage: 'ff'.repeat(32) }],
-    buildAndSign: (request: SignRequest) => {
+    buildCappedTransfer: (request: SignRequest) => {
       captured = request
-      return 'deadbeef'
+      return { status: 'signed', fee: BigInt(request.fee), txHex: 'deadbeef', quoteHex: '0000' }
     },
     derivePqPublicKeysFromSeed: () => ({ kemPublicKey: '', dsaPublicKey: '' }),
     deriveAddressFromSeed: () => '',

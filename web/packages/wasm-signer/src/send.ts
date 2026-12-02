@@ -68,7 +68,7 @@ export interface SendRpc {
    */
   areKeyImagesSpent(keyImages: string[]): Promise<KeyImageSpentStatus[]>
   /**
-   * Quote a signed draft (`txHex`, as for `tx_submit`) with the node's
+   * Quote a pricing copy with signatures and key images cleared using the node's
    * `estimateFee` RPC (`tx_hex` form, #2001). The node prices it with its own
    * consensus fee floor (`Ledger::consensus_fee_floor`) and relay floor, which
    * include the demurrage, the class-exit charge (#1685) and the import floor
@@ -85,7 +85,7 @@ export interface SendRpc {
 }
 
 /**
- * The node's quote for a signed draft: `estimateFee` with `tx_hex` (#2001).
+ * The node's quote for a pricing copy: `estimateFee` with `tx_hex` (#2001).
  * Mirrors `botho_wallet::fee_estimation::DraftFeeQuote`.
  */
 export interface DraftFeeQuote {
@@ -114,7 +114,7 @@ export const FEE_ABOVE_APPROVED = 'FEE_ABOVE_APPROVED'
  * (`maxFee`), so {@link buildSendTransaction} stopped BEFORE signing at it
  * (#2001). Nothing above `approvedFee` was signed, quoted or submitted. The UI
  * must show `requiredFee` (and, for a sweep, the reduced amount) and ask the
- * user again; on approval it rebuilds with `fee = maxFee = requiredFee`.
+ * user again. The approval callback resumes the original payment.
  */
 export class FeeAboveApprovedError extends Error {
   readonly code = FEE_ABOVE_APPROVED
@@ -123,6 +123,8 @@ export class FeeAboveApprovedError extends Error {
     readonly requiredFee: bigint,
     /** The fee the user approved (`maxFee`). */
     readonly approvedFee: bigint,
+    /** A quote was sent. Only the original payment may resume. */
+    readonly draftQuoted = false,
   ) {
     super(
       `The node's fee floor requires ${requiredFee} picocredits, above the approved ` +
@@ -149,30 +151,34 @@ export function isFeeAboveApprovedError(e: unknown): e is FeeAboveApprovedError 
 export const MAX_FEE_RECONFIRMS = 3
 
 /**
- * Run a priced build under user fee consent (#2001). `build(fee)` must call
- * {@link buildSendTransaction} with `fee` AND `maxFee` both set to `fee`, so
- * nothing above the approved fee is ever signed. When the node requires more,
- * `reconfirm(requiredFee, approvedFee)` asks the user; on approval the build
- * reruns at exactly `requiredFee`, on refusal `onReject()` is thrown. The
- * caller submits only the returned result, whose fee is the last approved fee.
+ * Pass the approval callback through to buildSendTransaction so one payment
+ * retains its quoted rings while the user considers a higher fee.
  */
 export async function buildWithFeeConsent<T>(opts: {
   /** The fee the user already approved. */
   approvedFee: bigint
-  build: (fee: bigint) => Promise<T>
+  build: (fee: bigint, approveFee: (required: bigint) => Promise<void>) => Promise<T>
   reconfirm: (requiredFee: bigint, approvedFee: bigint) => Promise<boolean>
   onReject: () => Error
   maxReconfirms?: number
 }): Promise<{ result: T; fee: bigint }> {
   const limit = opts.maxReconfirms ?? MAX_FEE_RECONFIRMS
   let fee = opts.approvedFee
-  for (let attempt = 0; ; attempt++) {
+  let reconfirms = 0
+  const approveFee = async (required: bigint) => {
+    if (reconfirms >= limit) throw new FeeAboveApprovedError(required, fee, true)
+    reconfirms++
+    if (!(await opts.reconfirm(required, fee))) throw opts.onReject()
+    fee = required
+  }
+  for (;;) {
     try {
-      return { result: await opts.build(fee), fee }
+      const result = await opts.build(fee, approveFee)
+      return { result, fee }
     } catch (e) {
-      if (!isFeeAboveApprovedError(e) || attempt >= limit) throw e
-      if (!(await opts.reconfirm(e.requiredFee, fee))) throw opts.onReject()
-      fee = e.requiredFee
+      // Builders may also stop locally before a draft has reached the node.
+      if (!isFeeAboveApprovedError(e) || e.draftQuoted || reconfirms >= limit) throw e
+      await approveFee(e.requiredFee)
     }
   }
 }
@@ -663,6 +669,8 @@ export interface BuildSendParams {
    * shows `fee` for confirmation pays exactly what it showed.
    */
   maxFee?: bigint
+  /** Request an explicit increase while retaining this payment's pricing state. */
+  approveFee?: (required: bigint) => Promise<void>
   /**
    * Sweep mode: keep `amount + fee` fixed, so a re-sign at a higher quoted fee
    * lowers the amount sent instead of needing more inputs (#2001). A claim
@@ -735,7 +743,7 @@ export async function buildSendTransaction(
   const { keys, recipient, senderKemPublicKey, amount, fee, bridgeDepositMemo, rpc } =
     params
   const spendTotal = amount + fee
-  const maxFee = params.maxFee ?? fee
+  let maxFee = params.maxFee ?? fee
 
   if (amount <= 0n) throw new Error('Amount must be greater than 0')
   if (fee > maxFee) throw new FeeAboveApprovedError(fee, maxFee)
@@ -803,25 +811,37 @@ export async function buildSendTransaction(
     seenInputs.add(input.targetKey)
     return true
   })
-  const signAt = (
-    fee: bigint,
-  ): { txHex: string; inputs: OwnedOutput[]; inputTotal: bigint; amount: bigint } => {
-    const amount = params.subtractFeeFromAmount ? spendTotal - fee : params.amount
-    if (amount <= 0n) {
-      throw new Error(`The amount does not cover the node's fee floor (fee ${fee} picocredits)`)
-    }
-    const target = amount + fee
-    const inputs = selectInputs(supported, target)
-    if (!inputs) {
+  const pricing = rpc.quoteDraftFee
+    ? signer.createPaymentPricing?.(params.subtractFeeFromAmount ?? false)
+    : undefined
+  if (rpc.quoteDraftFee && !pricing) {
+    throw new Error('Draft fee quotes require a signer with payment pricing support')
+  }
+  const inputs: OwnedOutput[] = []
+  const spendInputs: SpendInput[] = []
+  const usedTargets = new Set<string>()
+  let inputTotal = 0n
+  let draftQuoted = false
+  const approve = async (required: bigint) => {
+    if (!params.approveFee) throw new FeeAboveApprovedError(required, maxFee, draftQuoted)
+    await params.approveFee(required)
+    maxFee = required
+  }
+  const prepareInputs = (target: bigint) => {
+    if (inputTotal >= target) return
+    const available = supported.filter((o) => !usedTargets.has(o.targetKey))
+    const additional = selectInputs(available, target - inputTotal)
+    if (!additional) {
       if (supported.length !== spendable.length) {
         throw new Error('Legacy lottery payouts cannot be spent independently yet')
       }
-      const have = supported.reduce((s, o) => s + toBigInt(o.amount), 0n)
+      const have = available.reduce((s, o) => s + toBigInt(o.amount), inputTotal)
       throw new Error(
         `Insufficient funds: need ${target} picocredits (amount + fee), have ${have}`,
       )
     }
-    const inputTotal = inputs.reduce((s, o) => s + toBigInt(o.amount), 0n)
+    inputs.push(...additional)
+    inputTotal += additional.reduce((sum, o) => sum + toBigInt(o.amount), 0n)
 
     // 3. Gather decoys. A decoy ring member only needs to be a valid on-chain
     // output that is NOT one of the real inputs being spent — the node's own
@@ -830,6 +850,7 @@ export async function buildSendTransaction(
     // the real inputs). In particular decoys MAY be the wallet's own other
     // outputs; requiring foreign-only decoys would make a solo-mined / low-
     // traffic chain unspendable. We still drop the all-zero genesis placeholder.
+    // Later fee passes may append inputs only from outside the quoted rings.
     // Lottery payouts (legacy AND V2) stay out of the decoy set for now, matching
     // the native wallet's initial V2 policy (#1642).
     const inputKeys = new Set(inputs.map((o) => o.targetKey))
@@ -849,12 +870,14 @@ export async function buildSendTransaction(
     // former chain-ordered `pool[(i*k + j) % len]` window that gave every ring
     // the same oldest outputs. Heights are mandatory: a missing height fails the
     // send closed rather than silently reverting to chain order.
-    const spendInputs: SpendInput[] = inputs.map((input) => {
+    for (const input of additional) {
       const original = canonical.get(input.targetKey)
       if (!original) throw new Error('Selected input is missing from the chain scan')
       const realAge = outputAge(original, height)
       const decoys = selectDecoysForInput(decoyPool, decoysPerInput, realAge, height)
-      return {
+      usedTargets.add(input.targetKey)
+      for (const d of decoys) usedTargets.add(d.targetKey)
+      spendInputs.push({
         target_key: input.targetKey,
         public_key: input.publicKey,
         amount: toBigInt(input.amount),
@@ -876,16 +899,23 @@ export async function buildSendTransaction(
           public_key: d.publicKey,
           amount: toBigInt(d.amount),
         })),
-      }
-    })
+      })
+    }
+  }
 
+  const signAt = async (fee: bigint) => {
+    const amount = params.subtractFeeFromAmount ? spendTotal - fee : params.amount
+    if (amount <= 0n) {
+      throw new Error(`The amount does not cover the node's fee floor (fee ${fee} picocredits)`)
+    }
+    prepareInputs(amount + fee)
     const request: SignRequest = {
       spendPrivateKey: keys.spendPrivateKey,
       viewPrivateKey: keys.viewPrivateKey,
       // The wallet seed (when supplied) enables hybrid spend-key recovery for
       // 6.0.0 outputs inside the signer (#988).
       seed: keys.seed ?? '',
-      inputs: spendInputs,
+      inputs: [...spendInputs],
       recipient,
       senderKemPublicKey,
       amount,
@@ -901,29 +931,37 @@ export async function buildSendTransaction(
     // 4. Build + CLSAG-sign inside wasm. The signer self-verifies the produced tx
     // against the node's verifier before returning, so a returned hex is a tx the
     // node should accept (subject to mempool policy like double-spend checks).
-    const txHex = signer.buildAndSign(request)
-
-    return { txHex, inputs, inputTotal, amount }
+    const builder = pricing ?? signer
+    let transfer = builder.buildCappedTransfer(request, maxFee)
+    if (transfer.status === 'requiresApproval') {
+      await approve(transfer.fee)
+      transfer = builder.buildCappedTransfer(request, maxFee)
+      if (transfer.status === 'requiresApproval') {
+        throw new FeeAboveApprovedError(transfer.fee, maxFee, draftQuoted)
+      }
+    }
+    return {
+      result: { txHex: transfer.txHex, fee: transfer.fee, inputs, inputTotal, amount },
+      quoteHex: transfer.quoteHex,
+    }
   }
 
-  // 5. Price against the node's own fee floor (#2001): sign, quote the draft,
-  // re-sign at the quote until the fee settles. Each pass reselects inputs
-  // for the new amount + fee and draws a fresh ring. The node is not trusted
-  // with the fee: every pass signs at most `maxFee` (the user-approved fee),
-  // so a quote above it stops the loop with a typed error BEFORE signing at
-  // it, and inputs are never selected for more than `amount + maxFee`. The
-  // paid fee is the fee this wallet signed, never the node's `txFee` echo.
-  let passFee = fee
-  for (let pass = 0; pass < MAX_FEE_PASSES; pass++) {
-    const signed = signAt(passFee)
-    if (!rpc.quoteDraftFee) return { ...signed, fee: passFee }
-    const quote = await rpc.quoteDraftFee(signed.txHex)
-    if (passFee >= quote.settleFee) return { ...signed, fee: passFee }
-    const next = quote.resignFee > passFee ? quote.resignFee : passFee + 1n
-    if (next > maxFee) throw new FeeAboveApprovedError(next, maxFee)
-    passFee = next
+  try {
+    let passFee = fee
+    for (let pass = 0; pass < MAX_FEE_PASSES; pass++) {
+      const { result, quoteHex } = await signAt(passFee)
+      if (!rpc.quoteDraftFee) return result
+      draftQuoted = true
+      const quote = await rpc.quoteDraftFee(quoteHex)
+      if (result.fee >= quote.settleFee) return result
+      const next = quote.resignFee > result.fee ? quote.resignFee : result.fee + 1n
+      if (next > maxFee) await approve(next)
+      passFee = next
+    }
+    throw new Error(
+      `Could not settle a fee meeting the node's fee floor after ${MAX_FEE_PASSES} passes`,
+    )
+  } finally {
+    pricing?.free()
   }
-  throw new Error(
-    `Could not settle a fee meeting the node's fee floor after ${MAX_FEE_PASSES} passes`,
-  )
 }

@@ -43,14 +43,17 @@ function fakeSigner(): { signer: WasmSigner; requests: SignRequest[] } {
     subaddressIndex: 0n,
   }
   const signer = {
+    createPaymentPricing: () => ({ buildCappedTransfer: signer.buildCappedTransfer, free() {} }),
     ringSize: () => 2,
     minFee: () => MIN_TX_FEE,
     scanOwnedOutputs: () => [owned],
     computeOwnedOutputKeyImages: () => [{ ...owned, keyImage: 'ff'.repeat(32) }],
     // The tx hex encodes the signed fee so the fake node can read it back.
-    buildAndSign: (request: SignRequest) => {
+    buildCappedTransfer: (request: SignRequest) => {
       requests.push(request)
-      return BigInt(request.fee).toString(16).padStart(16, '0')
+      const fee = BigInt(request.fee)
+      const txHex = fee.toString(16).padStart(16, '0')
+      return { status: 'signed', fee, txHex, quoteHex: '00' + txHex }
     },
     derivePqPublicKeysFromSeed: () => ({ kemPublicKey: '', dsaPublicKey: '' }),
     deriveAddressFromSeed: () => '',
@@ -78,6 +81,7 @@ function fakeNode(floor: bigint) {
   const quoteDraftFee = quoteDraftFeeVia(async (method, params) => {
     expect(method).toBe('estimateFee')
     const txHex = params.tx_hex as string
+    expect(txHex).toHaveLength(18)
     quoted.push(BigInt('0x' + txHex))
     return nodeQuote(txHex, floor)
   })
@@ -217,7 +221,7 @@ describe('buildSendTransaction never signs above the approved fee (#2001)', () =
     const asked: Array<[bigint, bigint]> = []
     const { result, fee } = await buildWithFeeConsent({
       approvedFee: MIN_TX_FEE,
-      build: (f) => buildSendTransaction({ ...params(node.quoteDraftFee), fee: f, maxFee: f }),
+      build: (f, approveFee) => buildSendTransaction({ ...params(node.quoteDraftFee), fee: f, maxFee: f, approveFee }),
       reconfirm: async (required, approved) => {
         asked.push([required, approved])
         return true
@@ -233,6 +237,34 @@ describe('buildSendTransaction never signs above the approved fee (#2001)', () =
     expect(node.submit(result.txHex)).toBe('accepted')
   })
 
+  it('stops a caller that would rebuild an already quoted payment from scratch', async () => {
+    const { signer, requests } = fakeSigner()
+    setSigner(signer)
+    const node = fakeNode(FLOOR)
+    let prompts = 0
+    await expect(buildWithFeeConsent({
+      approvedFee: MIN_TX_FEE,
+      build: (fee) => buildSendTransaction({ ...params(node.quoteDraftFee), fee, maxFee: fee }),
+      reconfirm: async () => { prompts++; return true },
+      onReject: () => new Error('rejected'),
+    })).rejects.toMatchObject({ code: 'FEE_ABOVE_APPROVED', draftQuoted: true })
+    expect(prompts).toBe(0)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('releases the payment handle when a quote fails', async () => {
+    const { signer } = fakeSigner()
+    let released = 0
+    signer.createPaymentPricing = () => ({
+      buildCappedTransfer: signer.buildCappedTransfer,
+      free: () => { released++ },
+    })
+    setSigner(signer)
+    await expect(buildSendTransaction(params(async () => { throw new Error('offline') })))
+      .rejects.toThrow('offline')
+    expect(released).toBe(1)
+  })
+
   it('a declined re-confirmation throws the rejection and returns nothing', async () => {
     const { signer, requests } = fakeSigner()
     setSigner(signer)
@@ -240,7 +272,7 @@ describe('buildSendTransaction never signs above the approved fee (#2001)', () =
     await expect(
       buildWithFeeConsent({
         approvedFee: MIN_TX_FEE,
-        build: (f) => buildSendTransaction({ ...params(node.quoteDraftFee), fee: f, maxFee: f }),
+        build: (f, approveFee) => buildSendTransaction({ ...params(node.quoteDraftFee), fee: f, maxFee: f, approveFee }),
         reconfirm: async () => false,
         onReject: () => new Error('User rejected the higher fee'),
       }),

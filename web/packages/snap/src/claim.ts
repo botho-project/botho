@@ -127,6 +127,7 @@ export async function buildSweep(
   destinationAddress: string,
   rpc: SendRpc,
   approvedFee?: bigint,
+  approveFee?: (required: bigint) => Promise<void>,
 ): Promise<{ txHex: string; scan: ClaimScan }> {
   const scanned = await scanClaimLink(mnemonic, rpc);
   // The fee the user approved (the confirmed scan), else this re-scan's.
@@ -159,6 +160,7 @@ export async function buildSweep(
     amount: scan.netPicocredits,
     fee: scan.feePicocredits,
     maxFee: scan.feePicocredits,
+    approveFee,
     subtractFeeFromAmount: true,
     rpc,
   });
