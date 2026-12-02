@@ -100,14 +100,15 @@ trusted checkpoint. The directory contains `funding.bin` and numbered
 ```sh
 cargo build --locked --release -p botho-wallet --bin botho-wallet --features ct1-archive
 botho-wallet --wallet sender.wallet ct1-history ./blocks \
-  --funding-root "$FUNDING_ROOT" --tip "$BLOCK_ID" --subaddress 7
+  --funding-root "$FUNDING_ROOT" --tip "$BLOCK_ID"
 ```
 
 The command verifies the funding snapshot and each block through the selected
 tip before prompting for the wallet password. It checks parent linkage, ring
-ownership, the combined economic proof and spent key images. It scans default
-and change addresses in both previously issued wallet key families. Repeat
-`--subaddress` for additional issued indices. The JSON receipt lists the
+ownership, the combined economic proof and spent key images. It scans the default address, change address, and the wallet's configured
+customer range for both wallet key families. A phrase-only restore uses customer
+indices 0 through 10,000 inclusive. Repeat `--subaddress` to add indices
+outside that range. The JSON receipt lists the
 transaction, output index, creation height, subaddress, amount and spent
 status. Amounts and subaddress indices are decimal strings. The unspent total
 is measured at the selected tip and includes immature outputs.

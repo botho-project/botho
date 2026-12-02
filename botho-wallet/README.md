@@ -57,7 +57,9 @@ the wallet. For a wallet named `wallet.dat`, the file is
 
 Keep a copy of custom bounds with the wallet backup. The default address and
 reserved change address are always included. `export-scanner` includes custom
-bounds in its configuration.
+bounds in its configuration. The opt-in commands `ct1-history` and `ct1-send`
+use the same range after recovery. Pass `--subaddress INDEX` to either command
+to include an additional address for that invocation.
 
 The standalone wallet also scans these indices for deposits sent to addresses
 created by earlier versions of the Rust `pq_public_address()` and

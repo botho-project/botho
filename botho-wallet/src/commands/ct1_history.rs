@@ -20,8 +20,8 @@ pub struct ArchiveArgs {
     /// Trusted block ID at which to report balances
     #[arg(long, value_parser = checkpoint)]
     pub tip: [u8; 32],
-    /// Additional issued subaddress to scan (repeatable). Default and change
-    /// are always included.
+    /// Additional issued subaddress outside the wallet's customer range
+    /// (repeatable)
     #[arg(long)]
     pub subaddress: Vec<u64>,
 }
@@ -79,8 +79,9 @@ pub fn run(wallet_path: &Path, args: ArchiveArgs) -> Result<()> {
     );
     let keys = WalletKeys::from_mnemonic(&mnemonic)?;
     let accounts = scan_accounts(&keys);
+    let indices = crate::storage::ct1_subaddresses(wallet_path, &args.subaddress)?;
     let history = archive
-        .wallet_history(&accounts, keys.kem_keypair(), &args.subaddress)
+        .wallet_history(&accounts, keys.kem_keypair(), &indices)
         .map_err(anyhow::Error::msg)?;
     println!("{}", serde_json::to_string_pretty(&history)?);
     Ok(())

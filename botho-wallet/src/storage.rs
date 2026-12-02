@@ -248,6 +248,25 @@ pub fn customer_subaddresses(wallet_path: &Path) -> Result<std::ops::RangeInclus
     Ok(range.subaddress_min..=range.subaddress_max)
 }
 
+/// Issued customer addresses and any extra indices requested for this CT1 scan.
+/// Both CT1 scanners already include the default and reserved change addresses.
+#[cfg(feature = "ct1-archive")]
+pub(crate) fn ct1_subaddresses(wallet_path: &Path, extra: &[u64]) -> Result<Vec<u64>> {
+    let range = customer_subaddresses(wallet_path)?;
+    let count = range
+        .size_hint()
+        .1
+        .and_then(|n| n.checked_add(extra.len()))
+        .ok_or_else(|| anyhow::anyhow!("invalid customer subaddress range"))?;
+    let mut indices = Vec::new();
+    indices.try_reserve_exact(count)?;
+    indices.extend(range);
+    indices.extend_from_slice(extra);
+    indices.sort_unstable();
+    indices.dedup();
+    Ok(indices)
+}
+
 /// Encrypted wallet file structure
 #[derive(Serialize, Deserialize)]
 pub struct EncryptedWallet {
