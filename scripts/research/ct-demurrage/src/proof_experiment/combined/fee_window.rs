@@ -9,7 +9,15 @@ use bth_cluster_tax::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+mod envelope;
 mod tests;
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+enum Method {
+    #[default]
+    Exact,
+    Bounded,
+}
 
 const EPOCH: u64 = ownership::wallet_transfer::archive::ORIGIN_EPOCH_BLOCKS;
 const BASE: u64 = 250_000_000_000;
@@ -221,7 +229,17 @@ fn constrain<CS: ConstraintSystem>(
     amounts: &[LinearCombination],
     outputs: &[LinearCombination],
     witnesses: Option<&[CombinedWitness]>,
+    method: Method,
 ) -> Result<(), String> {
+    if method == Method::Bounded {
+        return envelope::Bounds::new(rows)?.constrain(
+            cs,
+            &rows[0],
+            amounts,
+            outputs,
+            witnesses.map(|w| &w[0]),
+        );
+    }
     for index in checked_rows(rows) {
         let mut arithmetic = rows[index].clone();
         for input in &mut arithmetic.inputs {
@@ -256,11 +274,15 @@ fn verify(
     payment: &Payment,
     bytes: &[u8],
     bp: &BulletproofGens,
+    method: Method,
 ) -> Result<Metrics, String> {
     let rows = anchor.statements(payment)?;
     rows[0].group_balance()?;
     let gens = rows[0].inputs[0].gens();
     let mut transcript = anchor.transcript(payment, &rows);
+    if method == Method::Bounded {
+        transcript.append_message(b"fee-relation", b"interval-coefficient-envelope-v1");
+    }
     let mut verifier = Verifier::new(&mut transcript);
     let mut register = |points: &[[u8; 32]]| {
         points
@@ -270,7 +292,7 @@ fn verify(
     };
     let amounts = register(&payment.amounts);
     let outputs = register(&payment.outputs);
-    constrain(&mut verifier, &rows, &amounts, &outputs, None)?;
+    constrain(&mut verifier, &rows, &amounts, &outputs, None, method)?;
     let proof = R1CSProof::from_bytes(bytes).map_err(|e| e.to_string())?;
     let metrics = verifier.metrics();
     verifier

@@ -193,6 +193,8 @@ fn gens() -> &'static BulletproofGens {
 
 #[derive(Serialize, Deserialize)]
 struct PublicCase {
+    #[serde(default)]
+    method: Method,
     anchor: Anchor,
     payment: Payment,
 }
@@ -307,10 +309,14 @@ fn prove(
     p: &Payment,
     w: &[CombinedWitness],
     bp: &BulletproofGens,
+    method: Method,
 ) -> (Vec<u8>, Metrics) {
     let rows = a.statements(p).unwrap();
     let generators = rows[0].inputs[0].gens();
     let mut t = a.transcript(p, &rows);
+    if method == Method::Bounded {
+        t.append_message(b"fee-relation", b"interval-coefficient-envelope-v1");
+    }
     let mut prover = Prover::new(&generators, &mut t);
     let amounts = w[0]
         .inputs
@@ -332,12 +338,13 @@ fn prove(
             v.into()
         })
         .collect::<Vec<_>>();
-    constrain(&mut prover, &rows, &amounts, &outputs, Some(w)).unwrap();
+    constrain(&mut prover, &rows, &amounts, &outputs, Some(w), method).unwrap();
     let metrics = prover.metrics();
     (prover.prove(bp).unwrap().to_bytes(), metrics)
 }
 
 fn exercise(c: &Case, destination: Option<&Path>) -> bool {
+    let prep = Instant::now();
     let (p, sums, w) = build_case(c);
     let rows = c.anchor.statements(&p).unwrap();
     let selected = checked_rows(&rows);
@@ -364,11 +371,20 @@ fn exercise(c: &Case, destination: Option<&Path>) -> bool {
         "checkedOffsets":selected,"eligible":w.is_some()});
     if let Some(witnesses) = w {
         let bp = gens();
+        let method = if std::env::var_os("CT_WINDOW_BOUND").is_some()
+            && envelope::Bounds::new(&rows).is_ok_and(|b| b.admits(&witnesses[0]))
+        {
+            Method::Bounded
+        } else {
+            Method::Exact
+        };
+        result["bounded"] = serde_json::Value::Bool(method == Method::Bounded);
+        result["setupAndWitnessMs"] = u64::try_from(prep.elapsed().as_millis()).unwrap().into();
         let start = Instant::now();
-        let (bytes, metrics) = prove(&c.anchor, &p, &witnesses, bp);
+        let (bytes, metrics) = prove(&c.anchor, &p, &witnesses, bp, method);
         result["proveMs"] = u64::try_from(start.elapsed().as_millis()).unwrap().into();
         let start = Instant::now();
-        let verified = verify(&c.anchor, &p, &bytes, bp).unwrap();
+        let verified = verify(&c.anchor, &p, &bytes, bp, method).unwrap();
         assert_eq!(
             (metrics.multipliers, metrics.constraints),
             (verified.multipliers, verified.constraints)
@@ -382,6 +398,7 @@ fn exercise(c: &Case, destination: Option<&Path>) -> bool {
             fs::write(
                 directory.join(format!("{}.json", c.name)),
                 serde_json::to_vec(&PublicCase {
+                    method,
                     anchor: c.anchor.clone(),
                     payment: p,
                 })
@@ -402,8 +419,8 @@ fn endpoint_fee_relation_preserves_later_era_quote() {
     let rows = c.anchor.statements(&p).unwrap();
     assert_eq!(checked_rows(&rows), [0, 3]);
     let bp = BulletproofGens::new(2048, 1);
-    let (bytes, _) = prove(&c.anchor, &p, &w.unwrap(), &bp);
-    verify(&c.anchor, &p, &bytes, &bp).unwrap();
+    let (bytes, _) = prove(&c.anchor, &p, &w.unwrap(), &bp, Method::Exact);
+    verify(&c.anchor, &p, &bytes, &bp, Method::Exact).unwrap();
 }
 
 #[test]
@@ -424,6 +441,7 @@ fn measure_interval_fee_proofs() {
                 &public.payment,
                 &fs::read(&file).unwrap(),
                 gens(),
+                public.method,
             )
             .unwrap();
             println!(
@@ -441,6 +459,7 @@ fn measure_interval_fee_proofs() {
     if let Some(path) = dest {
         fs::create_dir_all(path).unwrap();
     }
+    let _ = gens();
     for c in examples() {
         let eligible = exercise(&c, dest);
         if matches!(
@@ -592,4 +611,36 @@ fn dominant_exit_matches_integer_charge_across_value_and_cap_boundaries() {
     s.elapsed = 11;
     s.horizon = u64::MAX;
     assert!(!exit_covers_holding(&s));
+}
+
+#[test]
+fn bucket_margin_chooses_between_bounded_and_exact_proofs() {
+    let mut c = case("fee-margin", YEAR + 1000, 0, 301, &[950_000], 2, 4);
+    let (p, _, w) = build_case(&c);
+    let rows = c.anchor.statements(&p).unwrap();
+    let w = w.unwrap();
+    assert!(envelope::Bounds::new(&rows).unwrap().admits(&w[0]));
+    let bp = BulletproofGens::new(2048, 1);
+    let (bytes, _) = prove(&c.anchor, &p, &w, &bp, Method::Bounded);
+    verify(&c.anchor, &p, &bytes, &bp, Method::Bounded).unwrap();
+
+    // The exact final floor reaches the upper bucket edge; its ceiling is one
+    // pico larger. All four actual fees agree and the full proof still works.
+    let final_input = &rows.last().unwrap().inputs[0];
+    let coefficient = u128::from(final_input.schedule.rates().0)
+        * u128::from(final_input.input_factor - 1000)
+        * u128::from(final_input.elapsed);
+    let d = u128::from(K) * u128::from(final_input.year);
+    c.values = vec![((1_u128 << 36) * d)
+        .div_ceil(coefficient)
+        .try_into()
+        .unwrap()];
+    let (p, sums, w) = build_case(&c);
+    assert_eq!(sums[3], 1 << 36);
+    let w = w.unwrap();
+    assert!(!envelope::Bounds::new(&c.anchor.statements(&p).unwrap())
+        .unwrap()
+        .admits(&w[0]));
+    let (bytes, _) = prove(&c.anchor, &p, &w, &bp, Method::Exact);
+    verify(&c.anchor, &p, &bytes, &bp, Method::Exact).unwrap();
 }
