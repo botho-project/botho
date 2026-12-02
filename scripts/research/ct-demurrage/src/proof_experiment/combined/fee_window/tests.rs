@@ -549,3 +549,47 @@ fn selected_heights_cover_independent_integer_extrema() {
     }
     assert_eq!(coverage, [true; 3]);
 }
+
+#[test]
+fn dominant_exit_matches_integer_charge_across_value_and_cap_boundaries() {
+    let c = case("public-capitals", YEAR + 500, 0, 301, &[1_000_000], 2, 1);
+    let p = Payment {
+        body_digest: [0; 32],
+        expiry: c.anchor.height + 1,
+        fee: 0,
+        amounts: vec![[0; 32]],
+        outputs: vec![[0; 32]; 2],
+    };
+    let mut s = c.anchor.statements(&p).unwrap().remove(0).inputs.remove(0);
+    let mut hits = 0;
+    for factor in [1000, 1001, 1500, 3000, 6000] {
+        for output in [1000, 1001, 1475, 3000, 6000] {
+            for age in [
+                11,
+                YEAR / 100,
+                YEAR / 4,
+                YEAR,
+                SETTLEMENT_HORIZON_BLOCKS,
+                u64::MAX,
+            ] {
+                s.input_factor = factor;
+                s.output_factor = output;
+                s.elapsed = age;
+                if exit_covers_holding(&s) {
+                    hits += 1;
+                    let mut reduced = s.clone();
+                    reduced.elapsed = 0;
+                    for v in [0, 1, 201, 9999, COIN - 1, 50 * COIN, u64::MAX - 1, u64::MAX] {
+                        assert_eq!(exact(&s, v), exact(&reduced, v));
+                    }
+                }
+            }
+        }
+    }
+    assert!(hits > 0);
+    s.input_factor = 6000;
+    s.output_factor = 1000;
+    s.elapsed = 11;
+    s.horizon = u64::MAX;
+    assert!(!exit_covers_holding(&s));
+}

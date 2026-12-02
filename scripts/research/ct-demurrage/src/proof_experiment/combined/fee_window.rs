@@ -136,7 +136,7 @@ impl Anchor {
     }
 
     fn transcript(&self, payment: &Payment, rows: &[Statement]) -> Transcript {
-        let mut t = Transcript::new(b"botho/inactive/domestic-fee-window-v1");
+        let mut t = Transcript::new(b"botho/inactive/domestic-fee-window-dominant-exit-v2");
         t.append_message(
             b"chain",
             b"botho/mainnet/34ccd72482b8bc48d294951a1644062e96f67db9f726ebe63b59f08f910cb09b",
@@ -200,6 +200,21 @@ fn checked_rows(rows: &[Statement]) -> Vec<usize> {
         .collect()
 }
 
+// Select the existing exact difference-of-floors gadget when both capital
+// terms fit u64 even at the largest input. For any nonnegative value v,
+// floor(v I/D) - floor(v O/D) >= floor(v (I-O)/D) >= floor(v H/D).
+// This reduction applies only to the auxiliary circuit. The signed statement
+// and height comparisons retain the resolved age and both original rates.
+fn exit_covers_holding(s: &PublicStatement) -> bool {
+    let (holding, exit) = s.schedule.rates();
+    let capital =
+        |factor: u64| u128::from(exit) * u128::from(factor - 1000) * u128::from(s.horizon);
+    let input = capital(s.input_factor);
+    let output = capital(s.output_factor);
+    let accrued = u128::from(holding) * u128::from(s.input_factor - 1000) * u128::from(s.elapsed);
+    input > output && input <= u128::from(K) * u128::from(s.year) && accrued <= input - output
+}
+
 fn constrain<CS: ConstraintSystem>(
     cs: &mut CS,
     rows: &[Statement],
@@ -208,7 +223,12 @@ fn constrain<CS: ConstraintSystem>(
     witnesses: Option<&[CombinedWitness]>,
 ) -> Result<(), String> {
     for index in checked_rows(rows) {
-        let row = &rows[index];
+        let mut arithmetic = rows[index].clone();
+        for input in &mut arithmetic.inputs {
+            if exit_covers_holding(input) {
+                input.elapsed = 0;
+            }
+        }
         let witness = witnesses.map(|w| &w[index]);
         let charges = (0..amounts.len())
             .map(|i| {
@@ -220,7 +240,7 @@ fn constrain<CS: ConstraintSystem>(
         // Each copy consumes the very same committed input and output variables.
         allocate(
             cs,
-            row,
+            &arithmetic,
             amounts,
             &charges,
             outputs,
