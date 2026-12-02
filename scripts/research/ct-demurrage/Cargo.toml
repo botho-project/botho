@@ -20,6 +20,8 @@ path = "tests/wallet_browser.rs"
 harness = false
 
 [dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 bth-ct-opening-reference = { path = "../ct-opening" }
 bth-account-keys = { workspace = true }
 bth-crypto-pq = { workspace = true }
