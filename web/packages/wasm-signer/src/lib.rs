@@ -42,10 +42,9 @@ mod ct1_history;
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use crate::core::{
-        build_and_sign_inner, compute_owned_output_key_images_inner,
-        decode_address_to_dto, derive_address_from_seed, derive_pq_public_keys_from_seed,
-        encode_address_from_hex, scan_owned_outputs_inner, KeyImageRequest, ScanRequest,
-        SignRequest,
+        build_and_sign_inner, compute_owned_output_key_images_inner, decode_address_to_dto,
+        derive_address_from_seed, derive_pq_public_keys_from_seed, encode_address_from_hex,
+        scan_owned_outputs_inner, KeyImageRequest, ScanRequest, SignRequest,
     };
     use wasm_bindgen::prelude::*;
 
