@@ -20,7 +20,7 @@ manual selectors; adding a schedule does not silently enable them. The
 consensus-integration job (consensus, network and progressive-fee suites) also
 runs nightly, because manual-only gating hid fee-suite failures on main (#1573).
 
-The job pins `nightly-2025-12-03`, compiles the four targets together with a
+The job uses the repository’s pinned nightly, compiles the four targets together with a
 30-minute limit, and gives execution a separate 15-minute limit. This isolates
 execution failures from cold-build costs without compiling the desktop workspace.
 Its cache is shared across these four targets. Original 30-second per-block

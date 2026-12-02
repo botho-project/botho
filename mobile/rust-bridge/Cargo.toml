@@ -4,7 +4,7 @@ version = "0.6.0"
 edition = "2021"
 description = "Mobile FFI bindings for Botho wallet"
 license = "Apache-2.0"
-rust-version = "1.75"
+rust-version.workspace = true
 
 [lib]
 # `rlib` is needed so native integration tests (and the gated live-testnet e2e)

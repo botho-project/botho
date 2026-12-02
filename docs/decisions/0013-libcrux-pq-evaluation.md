@@ -244,8 +244,8 @@ libcrux adds about 23 KB gzipped to the wallet bundle.
   workspace declares 1.89.0. In practice the floor is 1.85, set by `rand`
   0.10. The probe builds with **1.85.0**, 1.89.0, 1.96.0, and the pinned
   nightly-2026-06-09. This is the same floor as the current `ml-dsa` 0.1.1,
-  which also needs 1.85. Botho's declared workspace `rust-version = "1.83.0"`
-  is already unenforceable for `bth-crypto-pq`.
+  which also needs 1.85. When this probe ran, Botho declared a workspace
+  minimum of 1.83.0, below the requirement for `bth-crypto-pq`.
 
 ## 5. Performance
 

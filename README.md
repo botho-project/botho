@@ -150,10 +150,9 @@ from source and verify the checksums match.
 
 ### Build from source
 
-Building requires the pinned Rust toolchain in
-[`rust-toolchain`](./rust-toolchain) (`nightly-2025-12-03`, selected
-automatically by rustup) plus `cmake` and `pkg-config` (see the
-[`Brewfile`](./Brewfile)).
+Release builds use the Rust compiler selected by rustup from the checked-out
+revision. Install `cmake` and `pkg-config` before building.
+[Build requirements](./BUILD.md) · [macOS dependencies](./Brewfile)
 
 ```bash
 git clone https://github.com/botho-project/botho.git
