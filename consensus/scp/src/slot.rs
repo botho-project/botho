@@ -1542,40 +1542,12 @@ impl<V: Value, ValidationError: Display> Slot<V, ValidationError> {
     /// Calculate the message to send to the network based on our current state.
     /// Any duplicate messages are suppressed.
     fn out_msg(&mut self) -> Option<Msg<V>> {
-        // Prepared is " the highest accepted prepared ballot not exceeding the "ballot"
-        // field... if "ballot = <n, x>" and the highest prepared ballot is "<n,
-        // y>" where "x < y", then the "prepared" field in sent messages must be
-        // set to "<n-1, y>" instead of "<n, y>"" See p.15 of the [IETF draft](https://tools.ietf.org/pdf/draft-mazieres-dinrg-scp-04.pdf).
-
-        let mut clamped_P: Option<Ballot<V>> = None;
-        if let Some(P) = &self.P {
-            if *P > self.B {
-                if P.X > self.B.X {
-                    clamped_P = Some(Ballot::new(self.B.N - 1, &P.X));
-                } else {
-                    clamped_P = Some(Ballot::new(self.B.N, &P.X));
-                }
-            } else {
-                clamped_P = Some(P.clone())
-            }
-        }
-
-        let mut clamped_PP: Option<Ballot<V>> = None;
-        if let (Some(clamped_P), Some(PP)) = (&clamped_P, &self.PP) {
-            if PP > clamped_P {
-                if PP.N > 0 {
-                    if PP.X > clamped_P.X {
-                        clamped_PP = Some(Ballot::new(clamped_P.N - 1, &PP.X))
-                    } else {
-                        clamped_PP = Some(Ballot::new(clamped_P.N, &PP.X))
-                    }
-                } else {
-                    clamped_PP = None;
-                }
-            } else {
-                clamped_PP = Some(PP.clone())
-            }
-        }
+        // SCP draft §3.6 permits a prepared counter of zero. Omit a prepared
+        // field only if no counter for its value fits below the upper bound.
+        let clamped_P = self.P.as_ref().and_then(|p| p.highest_at_or_below(&self.B));
+        let clamped_PP = clamped_P
+            .as_ref()
+            .and_then(|p| self.PP.as_ref().and_then(|pp| pp.highest_at_or_below(p)));
 
         let topic_opt = match self.phase {
             Phase::NominatePrepare => {

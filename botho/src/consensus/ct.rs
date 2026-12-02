@@ -199,27 +199,7 @@ impl Statement {
             "invalid validator signature"
         );
         let topic: Topic<Hash> = decode(&self.topic, MAX_STATEMENT)?;
-        let check = |b: &Ballot<Hash>, zero: bool| -> Result<()> {
-            ensure!(
-                (zero && b.is_zero() && b.X.is_empty()) || (b.N > 0 && b.X.len() == 1),
-                "SCP ballot must select exactly one block"
-            );
-            Ok(())
-        };
-        match &topic {
-            Topic::Nominate(_) => (),
-            Topic::NominatePrepare(_, p) | Topic::Prepare(p) => {
-                check(&p.B, true)?;
-                for b in [&p.P, &p.PP].into_iter().flatten() {
-                    check(b, false)?;
-                }
-            }
-            Topic::Commit(p) => check(&p.B, false)?,
-            Topic::Externalize(p) => {
-                check(&p.C, false)?;
-                ensure!(p.HN >= p.C.N, "invalid externalize interval");
-            }
-        }
+        validate_block_ballots(&topic)?;
         let msg = Msg::new(member.id.clone(), c.quorum.clone(), height, topic);
         msg.validate().map_err(|e| anyhow!(e))?;
         ensure!(
@@ -229,6 +209,42 @@ impl Statement {
         Ok(msg)
     }
 }
+
+fn validate_block_ballots(topic: &Topic<Hash>) -> Result<()> {
+    let check_active = |ballot: &Ballot<Hash>| {
+        ensure!(
+            ballot.N > 0 && ballot.X.len() == 1,
+            "active SCP ballot requires a positive counter and one block"
+        );
+        Ok::<_, anyhow::Error>(())
+    };
+    match topic {
+        Topic::Nominate(_) => (),
+        Topic::NominatePrepare(_, p) | Topic::Prepare(p) => {
+            if !p.B.is_zero() {
+                check_active(&p.B)?;
+            }
+            // SCP draft §3.6 permits a zero prepared counter; each prepared
+            // ballot still names a single block.
+            for ballot in [&p.P, &p.PP].into_iter().flatten() {
+                ensure!(ballot.X.len() == 1, "prepared ballot must name one block");
+            }
+            if let Some(prime) = &p.PP {
+                ensure!(
+                    p.P.as_ref().is_some_and(|prepared| prepared.X != prime.X),
+                    "prepared-prime ballot requires an incompatible prepared ballot"
+                );
+            }
+        }
+        Topic::Commit(p) => check_active(&p.B)?,
+        Topic::Externalize(p) => {
+            check_active(&p.C)?;
+            ensure!(p.HN >= p.C.N, "invalid externalize interval");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn externalized(msg: &Msg<Hash>) -> Option<Hash> {
     if let Topic::Externalize(p) = &msg.topic {
         if let [hash] = p.C.X.as_slice() {
@@ -273,7 +289,34 @@ impl VerifiedCertificate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bth_consensus_scp::msg::ExternalizePayload;
+    use bth_consensus_scp::msg::{CommitPayload, ExternalizePayload, PreparePayload};
+
+    #[test]
+    fn prepared_counters_can_start_at_zero_before_commit() {
+        let active = Ballot::new(1, &[[1; 32]]);
+        let prepared = Ballot::new(0, &[[3; 32]]);
+        let prime = Ballot::new(0, &[[2; 32]]);
+        let topic = Topic::Prepare(PreparePayload {
+            B: active.clone(),
+            P: Some(prepared.clone()),
+            PP: Some(prime),
+            HN: 0,
+            CN: 0,
+        });
+        assert!(validate_block_ballots(&topic).is_ok());
+
+        for (ballot, valid) in [(prepared, false), (active, true)] {
+            let commit = Topic::Commit(CommitPayload {
+                B: ballot.clone(),
+                PN: 1,
+                HN: 1,
+                CN: 1,
+            });
+            let externalize = Topic::Externalize(ExternalizePayload { C: ballot, HN: 1 });
+            assert_eq!(validate_block_ballots(&commit).is_ok(), valid);
+            assert_eq!(validate_block_ballots(&externalize).is_ok(), valid);
+        }
+    }
 
     #[test]
     fn certificate_requires_distinct_externalizations_for_the_exact_slot_and_parent() {
