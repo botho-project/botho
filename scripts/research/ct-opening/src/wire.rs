@@ -38,6 +38,11 @@ impl Output {
         }
     }
 
+    /// Public encapsulation used by the hybrid subaddress ownership check.
+    pub fn kem_ciphertext(&self) -> &[u8; ML_KEM_768_CIPHERTEXT_BYTES] {
+        &self.kem
+    }
+
     /// The public origin weights in their canonical wire order.
     pub fn tags(&self) -> &[Tag] {
         &self.tags

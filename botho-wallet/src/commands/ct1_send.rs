@@ -3,7 +3,7 @@
 use super::{decrypt_wallet_with_rate_limiting, prompt_confirm};
 use crate::{
     keys::WalletKeys,
-    transaction::{format_amount, parse_amount},
+    transaction::{format_amount, parse_amount, WalletScanner},
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use botho::ledger::WalletCommittee;
@@ -45,7 +45,8 @@ pub struct Args {
     /// Override automatic local discovery with an explicit funding ring file
     #[arg(long)]
     rings: Option<PathBuf>,
-    /// Additional owned subaddress indexes to check when recovering inputs
+    /// Additional owned subaddress outside the wallet's customer range
+    /// (repeatable)
     #[arg(long)]
     subaddress: Vec<u64>,
 }
@@ -230,9 +231,11 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
         .transpose()?;
     let recipient = super::send::parse_address(&args.address, network)?;
     let keys = WalletKeys::from_mnemonic(&phrase)?;
+    let indices = crate::storage::ct1_subaddresses(path, &args.subaddress)?;
+    let scanner = WalletScanner::new(&keys).with_indices(indices.iter().copied())?;
     let plan = match explicit {
         Some(plan) => plan,
-        None => discovery::discover(&node, network, &keys, &args.subaddress, amount).await?,
+        None => discovery::discover(&node, network, &keys, &scanner, amount).await?,
     };
     let mut selected_committee = None;
     for _ in 0..8 {
@@ -263,8 +266,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             *selected_committee.get_or_insert(committee) == committee,
             "funding committee changed during payment review"
         );
-        let (anchor, records, inputs) =
-            context.recover(parent, network, &plan, &keys, &args.subaddress)?;
+        let (anchor, records, inputs) = context.recover(parent, network, &plan, &keys, &scanner)?;
         let WalletPayment { wire, fee, change } = bth_ct1_archive::sign_wallet_payment(
             anchor,
             &records,

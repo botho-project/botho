@@ -48,7 +48,7 @@ pub(super) async fn discover(
     node: &Node,
     network: bth_address_codec::Network,
     keys: &WalletKeys,
-    extra: &[u64],
+    scanner: &WalletScanner<'_>,
     amount: u64,
 ) -> Result<Plan> {
     #[derive(Deserialize)]
@@ -61,7 +61,6 @@ pub(super) async fn discover(
     let magic = funding::network_magic(network);
     let mut previous = genesis;
     let mut history = History::default();
-    let indices = funding::scan_indices(extra);
     let mut height = 1u64;
     let mut block_id = None;
     let mut offset = 0;
@@ -113,7 +112,7 @@ pub(super) async fn discover(
                 };
                 let epoch_members = &mut history.epochs.entry(epoch).or_default().members;
                 if let Some((opening, key)) =
-                    funding::recover_owned(&record, kem, magic, genesis, keys, &indices)?
+                    funding::recover_owned(&record, kem, magic, genesis, keys, scanner)?
                 {
                     let image = *KeyImage::from(&key).as_bytes();
                     ensure!(

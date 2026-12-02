@@ -820,19 +820,22 @@ impl<'a> WalletScanner<'a> {
 
     /// Additionally scan a custody account's inclusive range of issued customer
     /// addresses.
-    pub fn with_customer_subaddresses(
+    pub fn with_customer_subaddresses(self, range: std::ops::RangeInclusive<u64>) -> Result<Self> {
+        anyhow::ensure!(!range.is_empty(), "invalid customer subaddress range");
+        self.with_indices(range)
+    }
+
+    pub(crate) fn with_indices(
         mut self,
-        range: std::ops::RangeInclusive<u64>,
+        indices: impl Iterator<Item = u64> + Clone,
     ) -> Result<Self> {
-        let count = range
-            .end()
-            .checked_sub(*range.start())
-            .and_then(|n| n.checked_add(1))
-            .and_then(|n| usize::try_from(n).ok())
+        let count = indices
+            .size_hint()
+            .1
             .ok_or_else(|| anyhow!("invalid customer subaddress range"))?;
         for entry in &mut self.accounts {
             entry.spend_public_keys.try_reserve(count)?;
-            entry.add_indices(range.clone());
+            entry.add_indices(indices.clone());
         }
         Ok(self)
     }
@@ -929,7 +932,7 @@ impl<'a> WalletScanner<'a> {
     /// DH stealth check followed by a lookup in the wallet’s spend-key table. A
     /// `None` ciphertext falls through to the classical view-key check on
     /// the same path. Returns `Some(subaddress_index)` on a match.
-    fn check_ownership(
+    pub(crate) fn check_ownership(
         &self,
         target_key: &[u8; 32],
         public_key: &[u8; 32],
