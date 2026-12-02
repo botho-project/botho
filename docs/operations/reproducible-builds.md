@@ -164,15 +164,14 @@ locally on a non-ARM host, use a cross-linker (e.g. `cross` or
 
 ## Docker Reference Build
 
-For maximum reproducibility, use Docker:
+For a Linux x86-64 comparison, set `BUILDER_IMAGE` to the image used for
+both builds. It needs rustup, a C/C++ compiler, CMake, pkg-config and the
+OpenSSL development headers. Run this from the release checkout.
 
 ```bash
-docker run --rm -v $(pwd):/workspace -w /workspace \
-  rust:1.83-bookworm \
-  bash -c "
-    rustup show active-toolchain && \
-    ./scripts/build-release.sh --target x86_64-unknown-linux-gnu
-  "
+docker run --rm --platform linux/amd64 -v "$PWD:/workspace" -w /workspace \
+  "$BUILDER_IMAGE" env -u RUSTUP_TOOLCHAIN bash -ec 'rustup show active-toolchain
+    ./scripts/build-release.sh --target x86_64-unknown-linux-gnu'
 ```
 
 Native compilers and system libraries in the image can differ from those on the release runner.

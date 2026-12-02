@@ -174,7 +174,7 @@ pub fn run_m2(params: &M2Params) -> M2Report {
             sim.current_block += 1;
             sim.simulate_transaction_immediate(250, 2, TransactionModel::ValueWeighted);
             sim.distribute_to_winners(1600, 4);
-            if params.gamed && sim.current_block % churn_interval == 0 {
+            if params.gamed && sim.current_block.is_multiple_of(churn_interval) {
                 sim.churn_owner(strat_id);
             }
         }

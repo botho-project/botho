@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Rust (pinned nightly toolchain `nightly-2025-12-03`; see `rust-toolchain` — rustup selects it automatically)
+- Rust installed with rustup. The repository selects the release compiler from [rust-toolchain](rust-toolchain).
 - Cargo
 - `cmake` (builds the vendored RandomX C++ library)
 - `pkg-config` (Tauri desktop crate native dependencies)
@@ -12,6 +12,18 @@
 ```bash
 cargo build --release
 ```
+
+## Minimum Rust version
+
+The locked workspace supports Rust 1.93.1. To check every workspace crate,
+including its test, example and benchmark targets on your platform, use the following commands.
+
+```bash
+rustup toolchain install 1.93.1 --profile minimal
+cargo +1.93.1 check --locked --workspace --all-targets
+```
+
+Use the nightly pinned in the release checkout when rebuilding release artifacts.
 
 ## Testing
 

@@ -416,7 +416,7 @@ impl PopulationModel {
 }
 
 fn fmt_bps(bps: u32) -> String {
-    if bps % 100 == 0 {
+    if bps.is_multiple_of(100) {
         format!("{}", bps / 100)
     } else {
         format!("{:.1}", bps as f64 / 100.0)

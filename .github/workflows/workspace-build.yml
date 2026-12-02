@@ -24,6 +24,8 @@ on:
       - '**.rs'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
+      - '.cargo/config.toml'
+      - 'rust-toolchain'
       - 'crypto/**'
       - 'web/packages/desktop/**'
       - '.github/workflows/workspace-build.yml'
@@ -60,7 +62,7 @@ jobs:
       # Package set matches Tauri v2 Linux prerequisites for ubuntu-latest
       # (webkit2gtk 4.1).
       - name: Install GTK/glib system deps (Tauri desktop crate)
-        run: |
+        run: &install_desktop_dependencies |
           sudo apt-get update
           sudo apt-get install -y \
             libglib2.0-dev \
@@ -446,3 +448,28 @@ jobs:
         run: >-
           cargo test --locked --release -p bth-transaction-core --all-features
           --config 'profile.release.package.curve25519-dalek.overflow-checks=true'
+
+  minimum-rust:
+    name: Check workspace at its minimum Rust version (Linux)
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the minimum Rust version from Cargo.toml
+        run: |
+          minimum=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')
+          rustup toolchain install "$minimum" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$minimum" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: workspace-minimum-rust-linux
+
+      - name: Install desktop dependencies
+        run: *install_desktop_dependencies
+
+      - name: Check all workspace targets
+        run: cargo check --locked --workspace --all-targets

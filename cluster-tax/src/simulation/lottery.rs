@@ -1880,7 +1880,14 @@ impl LotterySimulation {
             }
 
             // Run drawing if at interval
-            if self.current_block % self.config.drawing_interval == 0 {
+            assert_ne!(
+                self.config.drawing_interval, 0,
+                "drawing interval must be positive"
+            );
+            if self
+                .current_block
+                .is_multiple_of(self.config.drawing_interval)
+            {
                 self.run_drawing();
             }
         }

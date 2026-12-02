@@ -24,7 +24,8 @@
     },
     {
       "path": "cluster-tax/src/fee_curve.rs",
-      "sha256": "d8b649fac7999cb175a23e13b10f167c742b00584452e844ee25452d492591b8",
+      "sha256": "31a865661aa1ba8641b5ebd5a0ccf304e3b03db1c627c99a31a12c7aaf8e1e13",
+      "reviewed_change": "#1992 updated FeeConfig::validate to test divisibility by the constant scale 1000 with u32::is_multiple_of. The check accepts the same whole-number exponents. The output fee calculation retains its existing integer arithmetic.",
       "symbols": [
         "pub fn factor(",
         "const fn log2_fp(",

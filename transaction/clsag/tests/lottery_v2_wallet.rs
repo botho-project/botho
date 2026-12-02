@@ -27,7 +27,7 @@ use serde_json::Value;
 const VECTOR: &str = include_str!("fixtures/lottery-v2-wallet.json");
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
     (0..s.len())

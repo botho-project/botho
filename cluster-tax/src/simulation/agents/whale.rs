@@ -149,7 +149,7 @@ impl Agent for WhaleAgent {
 
             WhaleStrategy::WashTrading => {
                 // Every 10 rounds, attempt wash trading
-                if state.round % 10 == 0 {
+                if state.round.is_multiple_of(10) {
                     let amount = (self.account.balance as f64 * 0.1) as u64;
                     if amount > 1000 {
                         return Some(Action::WashTrade {
@@ -177,7 +177,7 @@ impl Agent for WhaleAgent {
 
             WhaleStrategy::UseMixers => {
                 // Use mixer if available, every 5 rounds
-                if state.round % 5 == 0 {
+                if state.round.is_multiple_of(5) {
                     if let Some(mixer_id) = state.mixer_ids.first() {
                         let amount = (self.account.balance as f64 * 0.05) as u64;
                         if amount > 1000 {

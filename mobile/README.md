@@ -41,7 +41,7 @@ mobile/
 
 - Node.js 22 (CI pins `node-version: 22`)
 - pnpm 11
-- Rust (pinned nightly toolchain `nightly-2025-12-03`; see `rust-toolchain` — rustup selects it automatically)
+- Rust installed with rustup, which selects the nightly in the repository’s [rust-toolchain](../rust-toolchain).
 - Xcode 15+ (for iOS)
 - iOS Simulator or device
 

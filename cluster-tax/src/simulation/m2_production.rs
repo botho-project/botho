@@ -691,7 +691,7 @@ fn multinomial(rng: &mut ChaCha8Rng, n: u64, weights: &[f64]) -> Vec<u64> {
 
 impl World {
     fn new(p: ProdParams) -> Self {
-        assert!(p.step_blocks >= 1 && PROD_BLOCKS_PER_YEAR % p.step_blocks == 0);
+        assert!(p.step_blocks >= 1 && PROD_BLOCKS_PER_YEAR.is_multiple_of(p.step_blocks));
         assert!(p.tx_scale > 0.0, "tx_scale must be positive");
         let policy = mainnet_monetary_policy();
         let mut fee_params = ConsensusFeeParams::from_policy(&policy, p.fee_mode);
