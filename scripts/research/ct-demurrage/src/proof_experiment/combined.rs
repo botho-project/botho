@@ -1,6 +1,8 @@
 //! Inactive arithmetic core, with a private synthetic ownership experiment.
 //! Neither is a transaction codec or production verifier.
 use super::*;
+#[cfg(test)]
+mod fee_window;
 pub(crate) mod ownership;
 mod public_ratio;
 use public_ratio::InputPlan;
