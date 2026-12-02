@@ -246,7 +246,10 @@ impl FeeConfig {
     /// offending field rather than silently clamping, so config loaders can
     /// reject it up front.
     pub fn validate(&self) -> Result<(), String> {
-        if self.output_fee_exponent_scaled % OUTPUT_FEE_EXPONENT_SCALE != 0 {
+        if !self
+            .output_fee_exponent_scaled
+            .is_multiple_of(OUTPUT_FEE_EXPONENT_SCALE)
+        {
             return Err(format!(
                 "output_fee_exponent_scaled ({}) must be a multiple of \
                  OUTPUT_FEE_EXPONENT_SCALE ({}); fractional fee exponents are \

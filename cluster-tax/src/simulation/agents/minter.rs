@@ -96,7 +96,7 @@ impl MinterAgent {
 
     /// Check if this round is a minting round.
     pub fn is_minting_round(&self, round: u64) -> bool {
-        round % self.minting_interval == 0
+        round.is_multiple_of(self.minting_interval)
     }
 
     /// Get block reward amount.

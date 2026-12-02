@@ -1124,7 +1124,7 @@ mod aeneas_refactor_drt {
             };
             let current = g.edge_u64();
             // Half the cases put age and value right at the bounds.
-            let (creation, value) = if g.next() % 2 == 0 {
+            let (creation, value) = if g.next().is_multiple_of(2) {
                 let age = match g.next() % 2 {
                     0 => g.near(config.min_utxo_age),
                     _ => g.near(config.circulation_window),
@@ -1182,7 +1182,7 @@ mod aeneas_refactor_drt {
 
         let mut g = Gen(0x1820_0003);
         for _ in 0..5_000 {
-            let config = if g.next() % 3 == 0 {
+            let config = if g.next().is_multiple_of(3) {
                 LotteryDrawConfig::default()
             } else {
                 LotteryDrawConfig {

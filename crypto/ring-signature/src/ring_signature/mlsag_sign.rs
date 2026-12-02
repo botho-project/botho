@@ -263,14 +263,16 @@ impl<R: AsRef<[CurveScalar]> + AsMut<[CurveScalar]>> MlsagSignCtx<R> {
         // challenge, which can't be cached at step i because this might not yet be
         // generated...
 
+        let next_index = (i + 1) % ring_size;
+
         // If the next entry is the real entry, store the challenge for balance checking
-        if (i + 1) % ring_size == *real_index {
+        if next_index == *real_index {
             // Cache real challenge
             self.real_challenge = Some(c);
         }
 
         // If the next entry is the zeroth entry, store c_zero
-        if (i + 1) % ring_size == 0 {
+        if next_index == 0 {
             self.zeroth_challenge = Some(c);
         }
 
