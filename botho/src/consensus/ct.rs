@@ -292,21 +292,64 @@ impl VerifiedCertificate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bth_consensus_scp::msg::{CommitPayload, ExternalizePayload, PreparePayload};
+    use bth_consensus_scp::msg::{
+        CommitPayload, ExternalizePayload, NominatePayload, PreparePayload,
+    };
+
+    fn test_committee() -> (Committee, Vec<identity::Keypair>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("committee.json");
+        let keys: Vec<_> = (0..5)
+            .map(|_| identity::Keypair::generate_ed25519())
+            .collect();
+        let addresses: Vec<_> = keys
+            .iter()
+            .map(|k| format!("/ip4/127.0.0.1/tcp/7100/p2p/{}", k.public().to_peer_id()))
+            .collect();
+        let anchor = [1; 32];
+        let config = serde_json::json!({
+            "anchor_height": 10,
+            "anchor_hash": hex::encode(anchor),
+            "threshold": 4,
+            "members": addresses,
+        });
+        fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let c = Committee::load(&path, Network::Mainnet).unwrap();
+        (c, keys)
+    }
 
     #[test]
     fn prepared_counters_can_start_at_zero_before_commit() {
         let active = Ballot::new(1, &[[1; 32]]);
         let prepared = Ballot::new(0, &[[3; 32]]);
         let prime = Ballot::new(0, &[[2; 32]]);
-        let topic = Topic::Prepare(PreparePayload {
+        let payload = PreparePayload {
             B: active.clone(),
             P: Some(prepared.clone()),
             PP: Some(prime),
             HN: 0,
             CN: 0,
-        });
-        assert!(validate_block_ballots(&topic).is_ok());
+        };
+        let (committee, keys) = test_committee();
+        let key = &keys[0];
+        let id = key.public().try_into_ed25519().unwrap().to_bytes();
+        let sender = committee.members[&id].id.clone();
+        let height = committee.anchor_height + 1;
+        let nomination = NominatePayload {
+            X: BTreeSet::new(),
+            Y: BTreeSet::from([[1; 32]]),
+        };
+        for topic in [
+            Topic::NominatePrepare(nomination, payload.clone()),
+            Topic::Prepare(payload),
+        ] {
+            let msg = Msg::new(sender.clone(), committee.quorum.clone(), height, topic);
+            let signed = Statement::sign(key, &committee, committee.anchor, &msg).unwrap();
+            assert_eq!(
+                signed.verify(&committee, height, committee.anchor).unwrap(),
+                msg
+            );
+        }
 
         let no_commit = Topic::Commit(CommitPayload {
             B: active.clone(),
@@ -331,19 +374,9 @@ mod tests {
 
     #[test]
     fn certificate_requires_distinct_externalizations_for_the_exact_slot_and_parent() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("committee.json");
-        let keys: Vec<_> = (0..5)
-            .map(|_| identity::Keypair::generate_ed25519())
-            .collect();
-        let addresses: Vec<_> = keys
-            .iter()
-            .map(|k| format!("/ip4/127.0.0.1/tcp/7100/p2p/{}", k.public().to_peer_id()))
-            .collect();
-        let anchor = [1; 32];
+        let (c, keys) = test_committee();
+        let anchor = c.anchor;
         let hash = [2; 32];
-        fs::write(&path,serde_json::to_vec(&serde_json::json!({"anchor_height":10,"anchor_hash":hex::encode(anchor),"threshold":4,"members":addresses})).unwrap()).unwrap();
-        let c = Committee::load(&path, Network::Mainnet).unwrap();
         let mut statements = Vec::new();
         for k in &keys[..4] {
             let id = k.public().try_into_ed25519().unwrap().to_bytes();

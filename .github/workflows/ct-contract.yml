@@ -15,6 +15,7 @@ on:
       - 'botho/src/network/ct_sync*'
       - 'botho/src/network/ct_sync/**'
       - 'botho/src/consensus/ct.rs'
+      - 'consensus/scp/src/**'
       - 'botho/Cargo.toml'
       - 'Cargo.lock'
       - 'docs/design/ct-transaction-contract.md'
@@ -61,4 +62,6 @@ jobs:
       - name: Test confidential ledger and peer synchronization
         run: |
           cargo test --locked -p botho --features ct1 --lib ct_origin::
+          cargo test --locked -p bth-consensus-scp --lib
+          cargo test --locked -p botho --features ct1 --lib consensus::ct::
           cargo test --locked -p botho --features ct1 --lib ct_sync::
