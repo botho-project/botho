@@ -39,7 +39,8 @@ pub(super) struct MiningOptions {
     payout: Option<PublicAddress>,
     threads: usize,
 }
-// Local producer experiment for the exact-parent wallet inclusion rehearsal.
+// Allow an exact-parent payment to reach an otherwise empty proposal. Mining
+// proceeds during the wait; a funded proposal can be assembled immediately.
 const EMPTY_PROPOSAL_WINDOW: Duration = Duration::from_secs(2);
 
 pub(super) struct Producer {
@@ -47,7 +48,7 @@ pub(super) struct Producer {
     results: Receiver<MintedMintingTx>,
     parent: Hash,
     proposed: bool,
-    empty_after: Instant,
+    propose_empty_at: Instant,
     ready: Option<MintedMintingTx>,
 }
 impl Producer {
@@ -78,7 +79,7 @@ impl Producer {
             results,
             parent,
             proposed: false,
-            empty_after: Instant::now() + EMPTY_PROPOSAL_WINDOW,
+            propose_empty_at: Instant::now() + EMPTY_PROPOSAL_WINDOW,
             ready: None,
         }))
     }
@@ -88,7 +89,7 @@ impl Producer {
             worker.update_work(Self::work(l)?);
             self.parent = r.parent;
             self.proposed = false;
-            self.empty_after = Instant::now() + EMPTY_PROPOSAL_WINDOW;
+            self.propose_empty_at = Instant::now() + EMPTY_PROPOSAL_WINDOW;
             self.ready = None;
         }
         for found in self.results.try_iter() {
@@ -102,7 +103,7 @@ impl Producer {
             }
         }
         if self.ready.is_some()
-            && Instant::now() < self.empty_after
+            && Instant::now() < self.propose_empty_at
             && l.pool_ids(r.parent)?.is_empty()
             && l.native_ids(r.parent)?.is_empty()
         {
