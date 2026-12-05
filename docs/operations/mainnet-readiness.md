@@ -1817,6 +1817,13 @@ across the public protocol 10 rule and three possible confidential rules.
 Maintainers still need to select the aggregation and disclosure rules and
 validate the proof cost. [Integer examples and reproduction command](../research/ct-mixed-input-fees.md)
 
+The fee-incidence decision also depends on who can receive the lottery proceeds.
+With 5 BTH purchases, changing only the initial funding denomination reversed
+which household group bore the larger net fee as a share of opening wealth.
+The confidential candidate sends fees to a draw over native output records.
+Qualifying confidential receipts and their public links to awards remain open
+design decisions. [Funded simulations and ledger measurements](../research/ct-fee-beneficiaries.md)
+
 | Gate and requirement | Current evidence/status | Evidence needed to close; owner/action |
 |---|---|---|
 | CT economics specification ([#902](https://github.com/botho-project/botho/issues/902)) | **Incomplete.** Merged [#1311](https://github.com/botho-project/botho/pull/1311) closes the specification checkpoint [#1301](https://github.com/botho-project/botho/issues/1301), publishing the [proposed, inactive CT1 contract](../design/ct-transaction-contract.md). D2/EpochOrigin is ratified; [ADR 0009](../decisions/0009-confidential-amounts-economics.md) remains Proposed. D1 fee buckets, D3 circulation policy and base-fee decisions are not complete acceptance. | Maintainer/protocol owners: resolve the remaining policy choices and independent construction review. [#1306](https://github.com/botho-project/botho/issues/1306) measures origin/decoy economics; [#1307](https://github.com/botho-project/botho/issues/1307) covers combined proofs. A merged candidate document does not activate CT or close #902/#904. |
