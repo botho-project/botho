@@ -1,7 +1,7 @@
 # Mainnet readiness: requirements and evidence
 
 **Mainnet launch is blocked.** The full checklist review below is dated
-2026-09-20. The November update covers the isolated endurance candidate, wallet payments and operator monitoring.
+2026-09-20. The December update covers confidential wallet approvals. The November update covers the isolated endurance candidate, wallet payments and operator monitoring.
 The September review compared baseline `65687275d394eec0265dc7f2a59566d47ca2bd87`
 (2026-09-19) with merged source at
 [`4ef0af75603ec6c6fb58ec06031a8c38823bccad`](https://github.com/botho-project/botho/tree/4ef0af75603ec6c6fb58ec06031a8c38823bccad)
@@ -25,6 +25,59 @@ retain reproducible evidence against an exact release candidate. Firm
 selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
+
+## December 5 confidential payment rehearsal
+
+The launch target for an ordinary confidential payment is one approval, with
+time to read the fee. The standalone wallet candidate displays the recipient,
+amount, fee, change and last permissible spend height. With a locally pinned
+committee, it can sign again for the same inputs and terms on a certified
+descendant. After submission it must verify exclusion from the signed block
+before replacing the transaction. The candidate grants eight spend heights
+from the quote and limits a send to eight attempts.
+
+Each run below used five local validators, two proof-of-work producers and a
+nonproducing wallet relay. Each of the thirty payments prompted once. The
+short schedule tested one and sixteen inputs with 1, 3 and 10 seconds to read
+the fee. The longer schedule tested one, three, eight and sixteen inputs with
+15 or 30 seconds to read. An updated producer waits up to two seconds after a
+parent change before proposing an empty block. Mining continues during that
+interval, and a ready producer can propose a funded block as soon as it has
+the payment.
+
+| Run | Producers with the wait | Confirmed | Accepted submissions excluded | Median block interval |
+| --- | ---: | ---: | ---: | ---: |
+| Wallet candidate, short schedule | 0 of 2 | 3/6 | 25 of 28 | 4.21 s |
+| Wallet candidate, short schedule | 1 of 2 | 5/6 | 16 of 21 | 4.02 s |
+| Wallet candidate, short schedule | 2 of 2 | 6/6 | 7 of 13 | 5.56 s |
+| Combined build, short schedule | 2 of 2 | 6/6 | 4 of 10 | 5.94 s |
+| Combined build, longer schedule | 2 of 2 | 6/6 | 4 of 10 | 5.26 s |
+
+In the mixed run the sixteen-input payment expired after ten seconds of
+review and four accepted submissions. The producer using the immediate
+schedule won all four blocks and each certified block excluded the payment.
+Both producers used the updated schedule in the combined build at
+`35b08c36`. Across its twelve cases every confirmed payment preserved the
+recipient amount, fee and change. One eight-input payment confirmed at the
+last height authorized by the customer.
+
+Across all five runs, an independent reader opened all 84 submitted signed
+transactions, including the two that returned a parent-change response.
+Every wire preserved both output amounts, the fee and the selected input set.
+The five closed-ledger copies per run agreed across 186 certified heights.
+Separate decline, fee-cap, expiry and unpinned-wallet checks produced zero
+submissions and zero new receipts. The retained packet is
+`ct-wallet-single-approval-35b08c36-20261205`.
+[Per-payment outcomes, timing and exact revisions](testnet-stress-evidence/2026-12-05-ct-wallet-approval.json)
+
+These were loopback committees on one ARM64 Mac. The observed mixed-version
+miss and the block intervals above the five-second target keep short-block
+delivery open. Measure ordinary payments and actual approval prompts across
+the intended network and wallet platforms on the reviewed candidate before
+freeze. The separate protocol review evaluates multi-height proof validity.
+[Short-block delivery](https://github.com/botho-project/botho/issues/2070) ·
+[Validity decision](https://github.com/botho-project/botho/issues/2072) ·
+[Release-candidate acceptance](https://github.com/botho-project/botho/issues/1310)
 
 ## November 23–26 endurance result
 
