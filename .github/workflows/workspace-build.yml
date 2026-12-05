@@ -147,7 +147,7 @@ jobs:
           python3 scripts/research/ct-economics/workload_summary.py
 
       - name: Check private household funding and award ownership
-        run: cargo test --locked -p botho --test ct_household_beneficiaries private_starting_funds_change_draw_ownership -- --exact
+        run: cargo test --locked -p botho --test ct_household_beneficiaries
 
       - name: Upload CT1 economics evidence
         if: always()

@@ -24,6 +24,10 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "common/payout_enrollment.rs"]
+mod payout_enrollment;
+use payout_enrollment::Registry;
+
 const PER_TIER: usize = 20;
 const MINER: usize = 2 * PER_TIER;
 const ROUNDS: u64 = 6;
@@ -220,6 +224,17 @@ fn simulate(
     seed: u64,
     rule: FeeRule,
 ) -> Outcome {
+    simulate_with_registry(funding, proportional, admit_private, seed, rule, None)
+}
+
+fn simulate_with_registry(
+    funding: Funding,
+    proportional: bool,
+    admit_private: bool,
+    seed: u64,
+    rule: FeeRule,
+    mut registry: Option<&mut Registry>,
+) -> Outcome {
     let mut books = Books::new(funding);
     let cfg = LotteryFeeConfig {
         pool_fraction_permille: 800,
@@ -281,17 +296,27 @@ fn simulate(
             if !admit_private {
                 candidates.retain(|c| books.source[&c.id].native());
             }
+            if let Some(registry) = registry.as_deref_mut() {
+                registry.enroll_for_draw(&books, h, &draw_seed, &cfg.draw_config, &mut candidates);
+            }
             let cap = reward_cap(&candidates, h, reward, &cfg);
             let acct = compute_pool_accounting(fee, emission, u128::from(o.reserve), cap, &cfg);
             let draw = draw_lottery_winners_seeded(&candidates, fee, &acct, h, &draw_seed, &cfg);
             let paid = draw.winners.iter().map(|w| w.payout).sum::<u64>();
+            if let Some(registry) = registry.as_deref_mut() {
+                registry.record_pool(paid);
+            }
             o.reserve = acct.carryover_after(paid).try_into().unwrap();
             o.burn += acct.fee_burn;
             books.ledger.serial = 1_000_000 + h * 16 + 3;
             for w in draw.winners {
-                let owner = books.ledger.coins[&w.utxo_id].owner;
+                let source_id = match registry.as_deref_mut() {
+                    Some(registry) => registry.credit(w.utxo_id, w.payout),
+                    None => w.utxo_id,
+                };
+                let owner = books.ledger.coins[&source_id].owner;
                 o.awards[tier(owner)] += w.payout;
-                let k = match books.source[&w.utxo_id] {
+                let k = match books.source[&source_id] {
                     Source::NativeFunding | Source::PrivateFunding => 0,
                     Source::Purchase => 1,
                     Source::Change => 2,
@@ -299,8 +324,8 @@ fn simulate(
                     Source::Award => 4,
                 };
                 o.winning_sources[k] += 1;
-                if !books.source[&w.utxo_id].native() {
-                    named_private.insert(w.utxo_id);
+                if registry.is_none() && !books.source[&source_id].native() {
+                    named_private.insert(source_id);
                 }
                 books.add(owner, w.payout, h, Source::Award, 1000);
             }

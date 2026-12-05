@@ -201,3 +201,84 @@ fn certified_fee_beneficiaries() -> Result<()> {
     )?;
     Ok(())
 }
+
+/// Count all confidential transfers in the closed interval. The fixture roster
+/// must exhaust the signed batches before those transfers can serve as privacy
+/// cohorts.
+#[test]
+#[ignore = "requires the signed household-beneficiary packet"]
+fn certified_registration_traffic() -> Result<()> {
+    let packet = std::path::PathBuf::from(env::var("BOTHO_REGISTRATION_PACKET")?);
+    let ledger = ConfidentialLedger::open(
+        Path::new(&env::var("BOTHO_BENEFICIARY_LEDGER")?),
+        Network::Mainnet,
+    )?;
+    let committee_path = packet.join("verified/committee.json");
+    let cfg: serde_json::Value = serde_json::from_slice(&fs::read(&committee_path)?)?;
+    let anchor = cfg["anchor_height"]
+        .as_u64()
+        .context("missing committee anchor")?;
+    let mut previous = cfg["anchor_hash"]
+        .as_str()
+        .context("missing anchor hash")?
+        .to_owned();
+    let committee = WalletCommittee::load(&committee_path, Network::Mainnet)?;
+    let approved: Vec<Reviewed> =
+        serde_json::from_slice(&fs::read(packet.join("verified/quotes.json"))?)?;
+    let expected: BTreeMap<_, _> = approved.iter().map(|r| (r.tx.as_str(), r.height)).collect();
+    ensure!(expected.len() == approved.len());
+    let tip = ledger.state()?;
+    let mut records = Vec::new();
+    let mut public_bytes = ledger.block(0)?.hash().to_vec();
+    let mut seen = BTreeSet::new();
+    for h in anchor + 1..=tip.height {
+        let block = ledger.block(h)?;
+        ensure!(hex::encode(block.header.prev_block_hash) == previous);
+        let body = ledger.candidate_block(h, block.hash())?;
+        let DecisionProof::Finalized(proof) =
+            ledger.wallet_decision_proof(block.header.prev_block_hash, h - 1)?
+        else {
+            anyhow::bail!("missing decision at {h}");
+        };
+        let signed = committee.verify(proof, block.header.prev_block_hash, h - 1)?;
+        ensure!(signed.hash() == block.hash());
+        let txn = ledger.inner.env.read_txn()?;
+        let batch = ledger
+            .inner
+            .meta_db
+            .get(&txn, &batch_key(h))?
+            .context("missing signed batch")?;
+        let offsets = wire::receipt_offsets(batch)?;
+        ensure!(body.transfers.len() == offsets.len());
+        for (wire, at) in body.transfers.iter().zip(offsets) {
+            let mut entry = &batch[at..];
+            ensure!(blob(&mut entry, MAX_TX)? == wire);
+            let outputs = uint(&mut entry)?;
+            let id = transaction_id(wire);
+            ensure!(signed.contains(batch, id)?);
+            let tx = hex::encode(id);
+            ensure!(
+                expected.get(tx.as_str()) == Some(&h) && seen.insert(tx.clone()),
+                "unaccounted transfer"
+            );
+            for index in 0..outputs {
+                let record = blob(&mut entry, MAX_TX)?;
+                public_bytes.extend(id);
+                public_bytes.extend(u32::try_from(index)?.to_le_bytes());
+                public_bytes.extend(u32::try_from(record.len())?.to_le_bytes());
+                public_bytes.extend(record);
+            }
+            records.push(json!({"height":h,"transaction":tx,"outputs":outputs}));
+        }
+        previous = hex::encode(block.hash());
+    }
+    ensure!(previous == hex::encode(tip.tip_hash) && seen.len() == expected.len());
+    fs::write(env::var("BOTHO_REGISTRATION_PUBLIC")?, &public_bytes)?;
+    let traffic = json!({"firstHeight":anchor+1,"lastHeight":tip.height,"tipHash":previous,
+        "signedBlocks":tip.height-anchor,"committee":hex::encode(committee.digest()),"transfers":records});
+    fs::write(
+        env::var("BOTHO_REGISTRATION_TRAFFIC")?,
+        serde_json::to_vec_pretty(&traffic)?,
+    )?;
+    Ok(())
+}
