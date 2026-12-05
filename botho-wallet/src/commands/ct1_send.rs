@@ -19,6 +19,7 @@ use std::{
     time::Duration,
 };
 
+mod approval;
 mod discovery;
 mod funding;
 mod receipt;
@@ -238,7 +239,8 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
         None => discovery::discover(&node, network, &keys, &scanner, amount).await?,
     };
     let mut selected_committee = None;
-    for _ in 0..8 {
+    let mut approval: Option<approval::Approval> = None;
+    for _ in 0..approval::MAX_ATTEMPTS {
         let parent = node.tip().await?;
         let context: funding::Context = match node
             .call(
@@ -280,25 +282,37 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             println!("The chain advanced during preparation. Repricing the payment.");
             continue;
         }
-        args.fee_limit.check(prepared.fee())?;
-        println!("Parent: {} ({})", hex::encode(parent), anchor.height);
-        println!("Recipient: {}", args.address);
-        println!("Amount: {}", format_amount(amount));
-        println!("Fee: {}", format_amount(prepared.fee()));
-        println!("Change: {}", format_amount(prepared.change()));
-        let proof = tokio::task::spawn_blocking(move || prepared.sign());
-        let confirmation = prompt_confirm("Send this confidential payment?");
-        let payment = proof.await;
-        if !confirmation? {
-            println!("Aborted.");
-            return Ok(());
+        let fee = prepared.fee();
+        let change = prepared.change();
+        args.fee_limit.check(fee)?;
+        let wire = if let (Some(approved), Some(trust)) = (&mut approval, trust.as_ref()) {
+            approved.verify_parent(&node, trust, anchor, fee, change).await?;
+            tokio::task::spawn_blocking(move || prepared.sign()).await
+        } else {
+            let scope = trust.as_ref().map(|_| approval::Approval::new(anchor, fee, change)).transpose()?;
+            println!("Parent: {} ({})", hex::encode(parent), anchor.height);
+            println!("Recipient: {}", args.address);
+            println!("Amount: {}", format_amount(amount));
+            println!("Fee: {}", format_amount(fee));
+            println!("Change: {}", format_amount(change));
+            if let Some(approved) = &scope {
+                println!("One payment with these exact amounts, using the selected inputs. The wallet may retry on certified descendants through block {}.", approved.last_spend_height());
+            }
+            let proof = tokio::task::spawn_blocking(move || prepared.sign());
+            let confirmation = prompt_confirm("Send this confidential payment?");
+            let result = proof.await;
+            if !confirmation? {
+                println!("Aborted.");
+                return Ok(());
+            }
+            approval = scope;
+            result
         }
-        let wire = payment
-            .context("payment proof worker stopped")?
-            .map_err(|e| anyhow!(e))?
-            .wire;
+        .context("payment proof worker stopped")?
+        .map_err(|e| anyhow!(e))?
+        .wire;
         if node.tip().await? != parent {
-            println!("The chain advanced during review. Review the new payment before submitting.");
+            println!("The chain advanced. Checking the new payment terms.");
             continue;
         }
         let expected = hex::encode(bth_ct1_archive::transaction_id(&wire));
@@ -341,9 +355,9 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             println!("Transaction confirmed: {expected}");
             return Ok(());
         }
-        println!("The certified block excluded {expected}. Review the replacement payment before submitting.");
+        println!("The block excluded {expected}. Checking the next payment opportunity.");
     }
-    bail!("The payment could not settle within eight reviews. Check the reported transaction IDs.")
+    bail!("The payment could not settle within eight attempts. Check the reported transaction IDs.")
 }
 
 async fn inclusion(
