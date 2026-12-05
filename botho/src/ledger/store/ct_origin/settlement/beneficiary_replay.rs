@@ -91,6 +91,14 @@ fn certified_fee_beneficiaries() -> Result<()> {
     let tip = ledger.state()?;
     let cfg = lottery_v2::canonical_config();
     let outputs = confirmed_outputs(&ledger, &committee, &reviewed)?;
+    let mut native_awards = Vec::new();
+    for payment in &reviewed {
+        let block = ledger.block(payment.height)?;
+        for (i, award) in block.lottery_outputs.iter().enumerate() {
+            let id = UtxoId::new(block.hash(), u32::try_from(i)? + 1).to_bytes();
+            native_awards.push((payment.height, id, award.payout));
+        }
+    }
     // Reconstruct each pre-draw reserve from the measured terminal balance and
     // every committed intervening credit and award, including empty blocks that
     // distribute carryover.
@@ -158,17 +166,22 @@ fn certified_fee_beneficiaries() -> Result<()> {
             winners
                 .push(json!({"source":hex::encode(id.to_bytes()),"kind":kind,"pico":award.payout}));
         }
+        let meets_age_and_value = |birth, value| {
+            h.checked_sub(birth).is_some_and(|age| {
+                (cfg.draw_config.min_utxo_age..=cfg.draw_config.circulation_window).contains(&age)
+            }) && value >= cfg.draw_config.min_utxo_value
+        };
         let mature: Vec<_> = outputs
             .iter()
-            .filter(|(birth, _, value, _)| {
-                h.checked_sub(*birth).is_some_and(|age| {
-                    (cfg.draw_config.min_utxo_age..=cfg.draw_config.circulation_window)
-                        .contains(&age)
-                }) && *value >= cfg.draw_config.min_utxo_value
-            })
+            .filter(|(birth, _, value, _)| meets_age_and_value(*birth, *value))
+            .collect();
+        let control: Vec<_> = native_awards
+            .iter()
+            .filter(|(birth, _, value)| meets_age_and_value(*birth, *value))
             .collect();
         let members: BTreeSet<_> = candidates.iter().map(|c| c.id).collect();
         rows.push(json!({"height":h,"hash":hex::encode(b.hash()),"candidates":candidates.len(),"candidateSources":candidate_sources,
+            "sameBlockMatureAwards":control.len(),"sameBlockAwardsInDraw":control.iter().filter(|r|members.contains(&r.1)).count(),
             "reviewedMatureAboveDust":mature.len(),"matureInDraw":mature.iter().filter(|r|members.contains(&r.1)).count(),
             "matureInNativeTable":mature.iter().filter(|r|r.3).count(),"fees":fees,"poolCredit":credit,"emission":emission,
             "burn":burn,"paid":paid,"winners":winners}));

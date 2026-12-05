@@ -35,6 +35,10 @@ A named outpoint would disclose which committed output qualified and received an
 
 A five-validator local committee running integrated candidate `7f3c6309` on the mainnet network ID confirmed six ordinary wallet payments from heights 17,013 through 17,050. The six signed fees totaled 18.452495638528 test BTH. At each draw the strict node selector returned 9,281 coinbase records. Replaying the parent PoW seed, fee split, cap and draw reproduced all 24 committed winner outpoints and amounts. These first six draws occurred before their own payment and change outputs reached maturity. [Offline replay](../../botho/src/ledger/store/ct_origin/settlement/beneficiary_replay.rs)
 
+The same five replicas advanced to height 17,775, beyond the 720-block minimum age of all 12 earlier payment and change outputs. Eight further payments settled at heights 17,778 through 17,802. Every draw contained 9,281 coinbase records and all 24 native awards created in the same six blocks as the confidential outputs. All 12 earlier confidential outputs were absent from the native table and from each draw, despite their verified values exceeding the dust threshold. The draw was below the 10,000-record cap. All 32 winning outpoints came from coinbases. Of 5.649267441664 test BTH in fees, winners received 4.519413953328 and the protocol burned 1.129853488336. Lottery emission and the closing reserve were zero. [Replayed blocks and all winning outpoints](generated/ct-beneficiary-certified.json)
+
+Each of the eight later payments required one approval. The six brief-review payments each retried one excluded submission under the original approval. Two additional payments allowed 15.01 and 30.01 seconds to read the fee. The latter settled seven blocks after its quote. All five closed ledgers and an independently compiled Linux ARM64 reader produced identical draw records. The fixture's miner also owned prior native records. The unit of observation for eligibility is the output.
+
 The replay authenticates the transfer ID and encrypted outputs against the quorum-signed body, then checks each observed output ID directly in the native output table. This distinguishes exclusion from losing a uniform draw. The committee uses a four-of-five threshold. A separate reader verified each submitted wire and used the receiving and change wallets to open the certified outputs. The opened values matched the approved quotes. The production selector uses ages 720 through 10,000 and a minimum of 1,000,000 picocredits. Closing ledger snapshots preserve old native records after spending, and the age filter removes future records at each historical draw. The canonical uniform draw uses unit weight for each qualifying record. [Ledger scan](../../botho/src/ledger/store/validation.rs) · [Confidential settlement](../../botho/src/ledger/store/ct_origin/settlement.rs)
 
 ## Measurement details
@@ -52,4 +56,19 @@ ARM64 macOS and Linux produced identical raw JSON (SHA-256 `8d2397cb1a56a7973452
 BOTHO_HOUSEHOLD_RESULT=/tmp/botho-household-draws.json cargo test --locked --release -p botho --test ct_household_beneficiaries -- --include-ignored
 python3 scripts/research/ct-economics/beneficiaries.py /tmp/botho-household-draws.json /tmp/botho-household-draws.csv
 diff -u docs/research/generated/ct-beneficiary-households.csv /tmp/botho-household-draws.csv
+```
+
+## Reproduce the certified draws
+
+The signed `ct-fee-beneficiaries-49b3aa75-20261205` evidence packet contains the closed fixture database, committee, verified quotes and certified payment wires. From a checkout of this PR, unpack the database into a temporary directory and run the ignored offline replay. Here `packet` is the absolute path to the retained packet and `workdir` is a new temporary directory.
+
+```sh
+mkdir "$workdir/ledger"
+zstd -qdc "$packet/data.mdb.zst" > "$workdir/ledger/data.mdb"
+export BOTHO_BENEFICIARY_LEDGER="$workdir/ledger"
+export BOTHO_BENEFICIARY_COMMITTEE="$packet/verified/committee.json"
+export BOTHO_BENEFICIARY_QUOTES="$packet/verified/quotes.json"
+export BOTHO_BENEFICIARY_RESULT="$workdir/draws.json"
+cargo test --locked --release -p botho --features ct1 --lib beneficiary_replay::certified_fee_beneficiaries -- --ignored
+cmp docs/research/generated/ct-beneficiary-certified.json "$workdir/draws.json"
 ```

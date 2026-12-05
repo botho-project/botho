@@ -1820,7 +1820,8 @@ validate the proof cost. [Integer examples and reproduction command](../research
 The fee-incidence decision also depends on who can receive the lottery proceeds.
 With 5 BTH purchases, changing only the initial funding denomination reversed
 which household group bore the larger net fee as a share of opening wealth.
-The confidential candidate sends fees to a draw over native output records.
+Eight certified draws included zero of twelve mature confidential receipts and change
+outputs. Each draw included 24 native awards from those same payment blocks.
 Qualifying confidential receipts and their public links to awards remain open
 design decisions. [Funded simulations and ledger measurements](../research/ct-fee-beneficiaries.md)
 
