@@ -40,6 +40,18 @@ A second calculation starts with an empty batch at height 17,003 and seals it af
 
 For the eight-transaction rule, the earliest receipt arrived at 17,013. The batch sealed at 17,781 and could first enter a draw at 18,501, beyond the observed tip. Only the first four-transaction batch reached eligibility during the interval. Even many distinct transactions can belong to one wallet.
 
+## What changes at higher traffic
+
+Botho’s 72-hour protocol 10 endurance run provides a measured payment schedule with 21,880 campaign transfers in 6,600 occupied blocks. For every transfer the archived controller recorded the same transaction and inclusion height from all five validators. The separate 360 rehearsal transfers are excluded. The payments used the public protocol. For this sensitivity test, either all campaign transfers supply private sources or a seeded sample of 10% or 1% does. The two lower rates pool 16 matched samples. [Archived campaign and ledger evidence](../operations/testnet-stress-evidence/2026-11-26-x2-endurance.json) · [Block arrival counts](generated/ct-enrollment-campaign-counts.json)
+
+| Assumed private use | Median potential source transactions in a 64-block batch | Transactions alone in a full 64-block batch | Wait for a 16-transaction batch to seal, median / 95th percentile |
+|---:|---:|---:|---:|
+| 100% | 173 | 0 of 21,625 | 2 / 5 blocks |
+| 10% | 22 | 0 of 34,376 | 20 / 59 blocks |
+| 1% | 3 | 452 of 3,479 (13.0%) | 200 / 645 blocks |
+
+A fixed-window count weights each observed source transaction once and excludes both partial observation windows. The adaptive rule starts empty at the first campaign payment. Its wait is measured for each transaction in a sealed batch and excludes the 720-block maturity delay. At 1% adoption, 134 of 3,526 sampled transactions were still pending at the end of their respective runs. Participants in an actual launch may use the private path in correlated groups. This replay measures timing under independent sampling and counts transactions, which can share an owner. [Complete results, including pending counts](generated/ct-enrollment-campaign.json)
+
 ## What the minimum-value proof costs
 
 Each of the 28 authenticated output commitments supported a separate 64-bit Bulletproof that its amount was at least 1,000,000 picocredits. The verifier subtracts the floor using Botho’s asset-zero value generator and verifies a range proof on the adjusted commitment. The original payment must already establish a valid unsigned 64-bit amount. The transcript binds the network, genesis, source transaction, output index, original commitment and threshold. Each proof was **672 bytes**, or **1,344 bytes** for a two-output payment before framing. The ARM64 macOS release build took a median 6.48 ms to generate and 0.95 ms to verify each proof in one 28-output run. Generator initialization and wallet recovery are outside those timings. [Public records, proofs and verifier](../../scripts/research/ct-demurrage/tests/ticket_floor.rs)
@@ -59,6 +71,13 @@ python3 scripts/research/ct-economics/payout_enrollment.py "$workdir/runs.json" 
   docs/research/generated/ct-enrollment-traffic.json "$workdir/households.csv" "$workdir/summary.json"
 cmp "$workdir/households.csv" docs/research/generated/ct-enrollment-households.csv
 cmp "$workdir/summary.json" docs/research/generated/ct-enrollment-traffic.json
+```
+
+The historical-traffic sensitivity runs from the checked-in block counts. To re-extract them, pass `--extract-journal /path/to/journal.sqlite` to the same script with a scratch path for its first argument. The journal comes from the controller archive identified in the endurance evidence.
+
+```sh
+python3 scripts/research/ct-economics/enrollment_traffic.py docs/research/generated/ct-enrollment-campaign-counts.json "$workdir/campaign.json"
+cmp "$workdir/campaign.json" docs/research/generated/ct-enrollment-campaign.json
 ```
 
 To verify the traffic input independently, unpack the previous signed rehearsal packet into the scratch directory. Set `packet` to the prior packet’s absolute path. The replay authenticates all 800 blocks, checks the roster against the reviewed payments and extracts the public records used by the floor verifier. [Ledger unpacking instructions](ct-fee-beneficiaries.md#reproduce-the-certified-draws)

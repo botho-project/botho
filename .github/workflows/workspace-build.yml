@@ -147,7 +147,10 @@ jobs:
           python3 scripts/research/ct-economics/workload_summary.py
 
       - name: Check private household funding and award ownership
-        run: cargo test --locked -p botho --test ct_household_beneficiaries
+        run: |
+          cargo test --locked -p botho --test ct_household_beneficiaries
+          python3 scripts/research/ct-economics/enrollment_traffic.py docs/research/generated/ct-enrollment-campaign-counts.json "$RUNNER_TEMP/enrollment-campaign.json"
+          cmp "$RUNNER_TEMP/enrollment-campaign.json" docs/research/generated/ct-enrollment-campaign.json
 
       - name: Upload CT1 economics evidence
         if: always()
