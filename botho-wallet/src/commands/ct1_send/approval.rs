@@ -95,4 +95,75 @@ mod tests {
             assert!(approval.check_terms(parent, fee, change).is_err());
         }
     }
+
+    // Two consecutive quorum decisions observed while the sender read the fee
+    // for the sixteen-input, ten-second case in the 35b08c36 rehearsal.
+    #[tokio::test]
+    async fn approval_follows_the_pinned_chain_from_the_reviewed_parent() {
+        const REVIEWED: &str = "8d64f146138031f96e0705091c8d220dc9a07e7a57bac7b79d7d308b9e7786cd";
+        const NEXT: &str = "8100b475a466c5cbfdf44306ffb286f97a2a1b04c5e3c623f9549cb6f4fcf978";
+        const LAST: &str = "724df7c976044ab35ec4db1df1f6bb4e93ba35d31a7fbc95860753a8de70c91e";
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ct1-approval");
+        let trust = WalletCommittee::load(
+            &dir.join("committee.json"),
+            bth_transaction_types::Network::Mainnet,
+        )
+        .unwrap();
+        let proofs: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(dir.join("decisions.json")).unwrap()).unwrap();
+        let committee = hex::encode(trust.digest());
+        let url = crate::rpc_pool::tests::rpc_fixture(move |request| {
+            let params = &request["params"];
+            assert_eq!(request["method"], "wallet_getDecisionProof");
+            assert_eq!(params["committee"], committee);
+            match (params["parentHeight"].as_u64(), params["parent"].as_str()) {
+                (Some(17_009), Some(REVIEWED)) => proofs[0].clone(),
+                (Some(17_010), Some(NEXT)) => proofs[1].clone(),
+                _ => json!({"status": "pending"}),
+            }
+        })
+        .await;
+        let node = Node {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            url: reqwest::Url::parse(&url).unwrap(),
+        };
+        let original = LedgerAnchor {
+            network: u32::from_le_bytes(*b"BTHM"),
+            genesis: decode(bth_address_codec::Network::Mainnet.genesis_hash()).unwrap(),
+            tip: decode(REVIEWED).unwrap(),
+            height: 17_009,
+            epoch: 0,
+            gross_issuance: 850_450_000_000_000_000,
+        };
+        let agreed = LedgerAnchor {
+            height: 17_011,
+            tip: decode(LAST).unwrap(),
+            ..original
+        };
+        let fee = 7_298_534_883_328;
+        let change = 18_701_465_116_671;
+        let mut approval = Approval::new(original, fee, change).unwrap();
+        approval
+            .verify_parent(&node, &trust, agreed, fee, change)
+            .await
+            .unwrap();
+        assert_eq!(approval.verified_parent, agreed.tip);
+        let conflicting = LedgerAnchor {
+            tip: original.tip,
+            ..agreed
+        };
+        assert!(approval
+            .verify_parent(&node, &trust, conflicting, fee, change)
+            .await
+            .is_err());
+        let pending = LedgerAnchor {
+            height: agreed.height + 1,
+            ..agreed
+        };
+        assert!(approval
+            .verify_parent(&node, &trust, pending, fee, change)
+            .await
+            .is_err());
+        assert_eq!(approval.verified_height, agreed.height);
+    }
 }
