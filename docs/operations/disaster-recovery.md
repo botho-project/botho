@@ -237,6 +237,42 @@ curl -s -X POST http://localhost:7101/ \
 mdb_stat -ef ~/.botho/mainnet/ledger/data.mdb
 ```
 
+### Recovering an enrolled confidential validator
+
+For an unexpected exit, record the executable revision, committee digest,
+slot, parent and terminal error. Compare the surviving validators at a common
+certified height. An older build can report “SCP ballot must select exactly
+one block” before it writes its next local statement. Its last stored vote
+describes an earlier step. The newer diagnostic includes the ballot phase,
+counters and sizes. [Validator incident](https://github.com/botho-project/botho/issues/2071)
+
+1. Stop the signer and its automatic restarts. Preserve the closed
+   `--ct-ledger` directory, the `--ct-key` file, the signed checkpoint at
+   `<ct-key>.ct1-vote`, and the enrolled committee file together. Protect the
+   key backup with the same access controls as the running signer.
+2. Start one instance with the approved replacement binary, the same key,
+   ledger, checkpoint, committee and operator configuration. The journal
+   checks the file against the ledger. If it reports conflicting state,
+   keep the signer stopped and retain both records for investigation.
+3. Compare the new start record's slot and committee with the saved records.
+   When resuming a vote from the interrupted slot, check
+   `replaying_persisted_vote` and `resumed_scp_state`. Follow the survivors
+   through the next certified height. Verify subsequent participation by the
+   returning signer and recheck a known payment receipt.
+4. On a closed ledger copy, use the candidate ledger utility to verify the
+   certificate at a shared height. For a mainnet-genesis rehearsal:
+
+   ```sh
+   botho-ct1-ledger --network mainnet --ledger "$ledger_copy" certificate --committee "$committee" "$height"
+   ```
+
+In the December 5 private rehearsal, copies of the original five ledgers and
+signer journals resumed at the interrupted height, 17,003. All five certified
+the same block. During a later one-validator outage, the four survivors
+advanced eight heights and confirmed a payment. The returning validator
+recovered its receipt and signed seven later heights. Mixed-version rollout
+remains open. [Recovery evidence](https://github.com/botho-project/botho/pull/2074)
+
 ### Wallet
 
 **Key Derivation:**

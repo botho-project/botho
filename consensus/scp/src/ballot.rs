@@ -36,6 +36,20 @@ impl<V: Value> Ballot<V> {
         }
     }
 
+    /// Highest ballot with these values that is at most both this ballot and
+    /// the statement's upper bound. Prepared counters can reach zero.
+    pub(crate) fn highest_at_or_below(&self, upper: &Self) -> Option<Self> {
+        if self <= upper {
+            return Some(self.clone());
+        }
+        let counter = if self.X > upper.X {
+            upper.N.checked_sub(1)?
+        } else {
+            upper.N
+        };
+        Some(Self::new(counter, &self.X))
+    }
+
     /// Check whether the ballot's counter is 0 and values are empty.
     pub fn is_zero(&self) -> bool {
         self.N == 0 && self.X.is_empty()
@@ -105,6 +119,23 @@ mod tests {
                 X: vec![1000, 2001],
             };
             assert!(high_ballot > low_ballot);
+        }
+    }
+
+    #[test]
+    fn prepared_ballot_is_the_highest_representable_under_the_bound() {
+        for accepted_counter in 0..=2 {
+            for upper_counter in 0..=2 {
+                for accepted_value in [1, 2, 3] {
+                    let accepted = Ballot::new(accepted_counter, &[accepted_value]);
+                    let upper = Ballot::new(upper_counter, &[2]);
+                    let expected = (0..=accepted_counter)
+                        .map(|counter| Ballot::new(counter, &[accepted_value]))
+                        .filter(|candidate| candidate <= &upper)
+                        .max();
+                    assert_eq!(accepted.highest_at_or_below(&upper), expected);
+                }
+            }
         }
     }
 

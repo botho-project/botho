@@ -199,27 +199,7 @@ impl Statement {
             "invalid validator signature"
         );
         let topic: Topic<Hash> = decode(&self.topic, MAX_STATEMENT)?;
-        let check = |b: &Ballot<Hash>, zero: bool| -> Result<()> {
-            ensure!(
-                (zero && b.is_zero() && b.X.is_empty()) || (b.N > 0 && b.X.len() == 1),
-                "SCP ballot must select exactly one block"
-            );
-            Ok(())
-        };
-        match &topic {
-            Topic::Nominate(_) => (),
-            Topic::NominatePrepare(_, p) | Topic::Prepare(p) => {
-                check(&p.B, true)?;
-                for b in [&p.P, &p.PP].into_iter().flatten() {
-                    check(b, false)?;
-                }
-            }
-            Topic::Commit(p) => check(&p.B, false)?,
-            Topic::Externalize(p) => {
-                check(&p.C, false)?;
-                ensure!(p.HN >= p.C.N, "invalid externalize interval");
-            }
-        }
+        validate_block_ballots(&topic)?;
         let msg = Msg::new(member.id.clone(), c.quorum.clone(), height, topic);
         msg.validate().map_err(|e| anyhow!(e))?;
         ensure!(
@@ -229,6 +209,45 @@ impl Statement {
         Ok(msg)
     }
 }
+
+fn validate_block_ballots(topic: &Topic<Hash>) -> Result<()> {
+    let check_active = |ballot: &Ballot<Hash>| -> Result<()> {
+        ensure!(
+            ballot.N > 0 && ballot.X.len() == 1,
+            "active SCP ballot requires a positive counter and one block"
+        );
+        Ok(())
+    };
+    match topic {
+        Topic::Nominate(_) => (),
+        Topic::NominatePrepare(_, p) | Topic::Prepare(p) => {
+            if !p.B.is_zero() {
+                check_active(&p.B)?;
+            }
+            // SCP draft §3.6 permits a zero prepared counter; each prepared
+            // ballot still names a single block.
+            for ballot in [&p.P, &p.PP].into_iter().flatten() {
+                ensure!(ballot.X.len() == 1, "prepared ballot must name one block");
+            }
+            if let Some(prime) = &p.PP {
+                ensure!(
+                    p.P.as_ref().is_some_and(|prepared| prepared.X != prime.X),
+                    "prepared-prime ballot requires an incompatible prepared ballot"
+                );
+            }
+        }
+        Topic::Commit(p) => {
+            check_active(&p.B)?;
+            ensure!(p.CN > 0, "commit interval must start at a positive counter");
+        }
+        Topic::Externalize(p) => {
+            check_active(&p.C)?;
+            ensure!(p.HN >= p.C.N, "invalid externalize interval");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn externalized(msg: &Msg<Hash>) -> Option<Hash> {
     if let Topic::Externalize(p) = &msg.topic {
         if let [hash] = p.C.X.as_slice() {
@@ -273,10 +292,11 @@ impl VerifiedCertificate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bth_consensus_scp::msg::ExternalizePayload;
+    use bth_consensus_scp::msg::{
+        CommitPayload, ExternalizePayload, NominatePayload, PreparePayload,
+    };
 
-    #[test]
-    fn certificate_requires_distinct_externalizations_for_the_exact_slot_and_parent() {
+    fn test_committee() -> (Committee, Vec<identity::Keypair>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("committee.json");
         let keys: Vec<_> = (0..5)
@@ -287,9 +307,76 @@ mod tests {
             .map(|k| format!("/ip4/127.0.0.1/tcp/7100/p2p/{}", k.public().to_peer_id()))
             .collect();
         let anchor = [1; 32];
-        let hash = [2; 32];
-        fs::write(&path,serde_json::to_vec(&serde_json::json!({"anchor_height":10,"anchor_hash":hex::encode(anchor),"threshold":4,"members":addresses})).unwrap()).unwrap();
+        let config = serde_json::json!({
+            "anchor_height": 10,
+            "anchor_hash": hex::encode(anchor),
+            "threshold": 4,
+            "members": addresses,
+        });
+        fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
         let c = Committee::load(&path, Network::Mainnet).unwrap();
+        (c, keys)
+    }
+
+    #[test]
+    fn prepared_counters_can_start_at_zero_before_commit() {
+        let active = Ballot::new(1, &[[1; 32]]);
+        let prepared = Ballot::new(0, &[[3; 32]]);
+        let prime = Ballot::new(0, &[[2; 32]]);
+        let payload = PreparePayload {
+            B: active.clone(),
+            P: Some(prepared.clone()),
+            PP: Some(prime),
+            HN: 0,
+            CN: 0,
+        };
+        let (committee, keys) = test_committee();
+        let key = &keys[0];
+        let id = key.public().try_into_ed25519().unwrap().to_bytes();
+        let sender = committee.members[&id].id.clone();
+        let height = committee.anchor_height + 1;
+        let nomination = NominatePayload {
+            X: BTreeSet::new(),
+            Y: BTreeSet::from([[1; 32]]),
+        };
+        for topic in [
+            Topic::NominatePrepare(nomination, payload.clone()),
+            Topic::Prepare(payload),
+        ] {
+            let msg = Msg::new(sender.clone(), committee.quorum.clone(), height, topic);
+            let signed = Statement::sign(key, &committee, committee.anchor, &msg).unwrap();
+            assert_eq!(
+                signed.verify(&committee, height, committee.anchor).unwrap(),
+                msg
+            );
+        }
+
+        let no_commit = Topic::Commit(CommitPayload {
+            B: active.clone(),
+            PN: 1,
+            HN: 1,
+            CN: 0,
+        });
+        assert!(validate_block_ballots(&no_commit).is_err());
+
+        for (ballot, valid) in [(prepared, false), (active, true)] {
+            let commit = Topic::Commit(CommitPayload {
+                B: ballot.clone(),
+                PN: 1,
+                HN: 1,
+                CN: 1,
+            });
+            let externalize = Topic::Externalize(ExternalizePayload { C: ballot, HN: 1 });
+            assert_eq!(validate_block_ballots(&commit).is_ok(), valid);
+            assert_eq!(validate_block_ballots(&externalize).is_ok(), valid);
+        }
+    }
+
+    #[test]
+    fn certificate_requires_distinct_externalizations_for_the_exact_slot_and_parent() {
+        let (c, keys) = test_committee();
+        let anchor = c.anchor;
+        let hash = [2; 32];
         let mut statements = Vec::new();
         for k in &keys[..4] {
             let id = k.public().try_into_ed25519().unwrap().to_bytes();
