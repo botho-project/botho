@@ -1815,7 +1815,12 @@ pending engineering readiness.
 The mixed-input fee comparison for #2052 holds output value and age constant
 across the public protocol 10 rule and three possible confidential rules.
 Maintainers still need to select the aggregation and disclosure rules and
-validate the proof cost. [Integer examples and reproduction command](../research/ct-mixed-input-fees.md)
+validate the proof cost. In the December 5 household simulations the estimated
+fee gradient changed sign with spending size and with the association between
+wealth and coin origin. The public fee also conveyed information about the mix.
+None of twelve paired native-fee runs cleared the 0.05 Gini-reduction benchmark
+at both ten and twenty years. The confidential fee-policy decision remains open. [Integer examples](../research/ct-mixed-input-fees.md) ·
+[Household incidence and privacy simulations](../research/ct-privacy-progressivity.md)
 
 | Gate and requirement | Current evidence/status | Evidence needed to close; owner/action |
 |---|---|---|
