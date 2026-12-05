@@ -12,6 +12,10 @@ Twenty households start with 100 BTH each and twenty with 1,000 BTH each. A sepa
 | Native outputs worth 10 BTH each | 5.24% | 50.86% | 43.90% | 4.40% | 0.25% |
 | Ten confidential outputs per household | 0.00% | 0.00% | 100.00% | 4.92% | 5.84% |
 
+![Net fee cost for smaller and larger wallets under three funding patterns.](generated/ct-beneficiary-net-cost.png)
+
+Points show the mean across 16 draw seeds. The horizontal bars span the observed seed range.
+
 Households with ten native funding outputs had an equal initial ticket count. Larger households funded the same 5 BTH purchases from 100 BTH inputs, and the reset fee applies to the input principal. Their fee exceeded the purchase amount on 84 of 120 payments in each seed. Giving both groups 10 BTH denominations lowered fees for these buyers and gave each larger household ten times as many initial tickets.
 
 
@@ -21,15 +25,17 @@ A second workload sets each purchase to 5% of opening wealth, or 5 and 50 BTH. W
 
 ## Privacy cost of admitting confidential outputs
 
+When all household funding arrives privately and the miner is a separate owner, every eligible native record begins with the miner. Each award goes to the owner of a winning record, so every subsequent award in that workload also belongs to the miner. An individual who owns a confidential receipt can still win through a separate native record.
+
 The counterfactual admits a confidential output when its owner-known fixture value and public age meet the current thresholds. With all initial funds delivered confidentially, this raises the household groups' shares of payouts to 14.32% and 14.03%. The separate miner receives 71.65%. Every payout in the current V2 format names the winning transaction hash and output index. Reusing that format in this counterfactual would publicly associate 3,166 of 12,800 qualifying confidential output observations with at least one award (24.73%). Each outpoint is counted once per seed. [Wire fields](../../botho/src/block.rs) · [Payout derivation](../../botho/src/ledger/lottery_v2.rs)
 
 A named outpoint would disclose which committed output qualified and received an award. The model's recipient labels and exact output values are private fixture inputs. The measurement covers the source-to-award association. Extending eligibility requires a verifier for the minimum value, a payout the owner can recover, and a decision about whether the public source reference is acceptable. Fee rounding alone addresses a different disclosure. [Fee and hidden-share sensitivity](https://github.com/botho-project/botho/pull/2077)
 
 ## Certified ledger replay
 
-A five-validator local committee on the mainnet network ID confirmed six ordinary wallet payments from heights 17,013 through 17,050. The six signed fees totaled 18.452495638528 test BTH. At each draw the strict node selector returned 9,281 coinbase records. Replaying the parent PoW seed, fee split, cap and draw reproduced all 24 committed winner outpoints and amounts. These first six draws occurred before their own payment and change outputs reached maturity. [Offline replay](../../botho/src/ledger/store/ct_origin/settlement/beneficiary_replay.rs)
+A five-validator local committee running integrated candidate `7f3c6309` on the mainnet network ID confirmed six ordinary wallet payments from heights 17,013 through 17,050. The six signed fees totaled 18.452495638528 test BTH. At each draw the strict node selector returned 9,281 coinbase records. Replaying the parent PoW seed, fee split, cap and draw reproduced all 24 committed winner outpoints and amounts. These first six draws occurred before their own payment and change outputs reached maturity. [Offline replay](../../botho/src/ledger/store/ct_origin/settlement/beneficiary_replay.rs)
 
-The replay authenticates the transfer ID and encrypted outputs against the quorum-signed body, then checks each observed output ID directly in the native output table. This distinguishes exclusion from losing a uniform draw. The committee uses a four-of-five threshold. Amounts for the payment and change come from the fixture wallet's approved quote. The production selector uses ages 720 through 10,000 and a minimum of 1,000,000 picocredits. Closing ledger snapshots preserve old native records after spending, and the age filter removes future records at each historical draw. The canonical uniform draw uses unit weight for each qualifying record. [Ledger scan](../../botho/src/ledger/store/validation.rs) · [Confidential settlement](../../botho/src/ledger/store/ct_origin/settlement.rs)
+The replay authenticates the transfer ID and encrypted outputs against the quorum-signed body, then checks each observed output ID directly in the native output table. This distinguishes exclusion from losing a uniform draw. The committee uses a four-of-five threshold. A separate reader verified each submitted wire and used the receiving and change wallets to open the certified outputs. The opened values matched the approved quotes. The production selector uses ages 720 through 10,000 and a minimum of 1,000,000 picocredits. Closing ledger snapshots preserve old native records after spending, and the age filter removes future records at each historical draw. The canonical uniform draw uses unit weight for each qualifying record. [Ledger scan](../../botho/src/ledger/store/validation.rs) · [Confidential settlement](../../botho/src/ledger/store/ct_origin/settlement.rs)
 
 ## Measurement details
 
@@ -40,7 +46,7 @@ The replay authenticates the transfer ID and encrypted outputs against the quoru
 
 ## Reproduce the household runs
 
-From the repository root, run the following with the pinned Rust toolchain and Python 3. The CSV records fee burdens, seed ranges, transfer counts and the fraction of private outpoints named by a payout.
+ARM64 macOS and Linux produced identical raw JSON (SHA-256 `8d2397cb1a56a79734526a7a9c233fff339fa6beddb544038409bc5e4771490a`). From the repository root, run the following with the pinned Rust toolchain and Python 3. The CSV records fee burdens, seed ranges, transfer counts and the fraction of private outpoints named by a payout. Add `--plot /tmp/botho-net-cost.png` to the Python command to recreate the figure with matplotlib.
 
 ```sh
 BOTHO_HOUSEHOLD_RESULT=/tmp/botho-household-draws.json cargo test --locked --release -p botho --test ct_household_beneficiaries -- --include-ignored

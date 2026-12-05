@@ -64,16 +64,57 @@ def summarize(rows):
         }
 
 
+
+def plot_costs(rows, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter
+
+    profiles = ["EqualCountNative", "EqualValueNative", "EqualCountPrivate"]
+    labels = ["Ten native outputs per wallet", "Native outputs of 10 BTH each",
+              "Ten confidential outputs per wallet"]
+    colors = ["#11675a", "#904312"]
+    fig, ax = plt.subplots(figsize=(8.5, 3.7), layout="constrained")
+    for tier, (label, color) in enumerate(zip(["100 BTH wallets", "1,000 BTH wallets"], colors)):
+        for j, profile in enumerate(profiles):
+            samples = [r["current"] for r in rows if r["funding"] == profile
+                       and r["rule"] == "PerInput" and not r["fractional"]]
+            costs = [100 * (s["fees"][tier] - s["awards"][tier]) / INITIAL[tier] for s in samples]
+            mean = sum(costs) / len(costs)
+            y = 2 - j + (0.12 if tier == 0 else -0.12)
+            ax.errorbar(mean, y, xerr=[[mean - min(costs)], [max(costs) - mean]],
+                        fmt="o" if tier == 0 else "s", color=color, capsize=3,
+                        label=label if j == 0 else None, markersize=6)
+    ax.set_yticks([2, 1, 0], labels)
+    ax.set_ylim(-0.5, 2.6)
+    ax.axvline(0, color="#555555", linewidth=1.1)
+    ax.grid(axis="x", color="#e5e5e5")
+    ax.set_axisbelow(True)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}%"))
+    ax.set_xlabel("Fees minus awards as a share of opening wealth")
+    ax.set_title("Net cost of six 5 BTH purchases per wallet", loc="left", fontweight="bold")
+    ax.legend(loc="upper left", ncol=2, frameon=False, fontsize=9)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+    fig.savefig(path, dpi=180, facecolor="white")
+    plt.close(fig)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path)
     parser.add_argument("summary", type=Path)
+    parser.add_argument("--plot", type=Path, help="optional PNG (requires matplotlib)")
     args = parser.parse_args()
-    rows = list(summarize(json.loads(args.results.read_bytes())))
+    raw = json.loads(args.results.read_bytes())
+    rows = list(summarize(raw))
     with args.summary.open("w", newline="") as output:
         writer = csv.DictWriter(output, fieldnames=rows[0], lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
+    if args.plot:
+        plot_costs(raw, args.plot)
 
 
 if __name__ == "__main__":
