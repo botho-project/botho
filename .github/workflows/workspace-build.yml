@@ -130,6 +130,9 @@ jobs:
         timeout-minutes: 15
         run: cargo test --locked -p botho --lib --test ct_economics_simulation --test ct_economics_marginal --test ct_economics_workload --no-run
 
+      - name: Test historical block sync and archive batch limits
+        run: cargo test --locked -p botho --lib "network::sync::"
+
       - name: Run inactive CT1 economics and ledger adapter checks
         timeout-minutes: 3
         run: |
