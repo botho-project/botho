@@ -1,0 +1,581 @@
+{
+  "closingReserve": "0",
+  "committeeDigest": "b0dbddc5a5b1287b99eb3ba4cc40606fe9e87dd81358d86fee611f262b70b188",
+  "confirmedOutputs": 28,
+  "confirmedTransfers": 14,
+  "draws": [
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281
+      },
+      "candidates": 9281,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "7068f5538c07c2cb77c2c42ec921e5b929d2f64151bd2bd5eabacf8d2767be8d",
+      "height": 17013,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 0,
+      "sameBlockAwardsInDraw": 0,
+      "sameBlockMatureAwards": 0,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "a255977caa2482487809e42bc46bc4d7ca06cec7ada587f875175e84bdb6110000000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "8136aabd1f9010a39b07d554f878dd2f49d946531b68b464e954fcd88e68690900000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "9b2d8e6cd0040b045f0b87cebe492b1b25fa334742198d31398e57e544953c9c00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "dfccf5c2e44fcfcd80c197888cc5358c55ebe42b05b10a3f442f9f95e6f2b76300000000"
+        }
+      ]
+    },
+    {
+      "burn": 314926744167,
+      "candidateSources": {
+        "coinbase": 9281
+      },
+      "candidates": 9281,
+      "emission": 0,
+      "fees": 1574633720832,
+      "hash": "cdf866d079f50af3cf63dc25190c24859dcbe0af0a26e949c21c0f26c5bbe93c",
+      "height": 17019,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 1259706976665,
+      "poolCredit": 1259706976665,
+      "reviewedMatureAboveDust": 0,
+      "sameBlockAwardsInDraw": 0,
+      "sameBlockMatureAwards": 0,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 314926744166,
+          "source": "c71c37f0d8b402531e74c70f8ec6c22b5bd92e8166020d57373132d7566f062a00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 314926744166,
+          "source": "43d77bb6e1ac1dbea19f31c910244814ec8de0aad5635e0cd47431882d1e2df700000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 314926744166,
+          "source": "18500ac7d85e93d9b902047239ae235a4af027352abcc0c14572dcca3abc922900000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 314926744167,
+          "source": "f27892d23068efc38b0f847ba41d24b76ce155bc15fcf764a955c002ee3f167500000000"
+        }
+      ]
+    },
+    {
+      "burn": 729853488333,
+      "candidateSources": {
+        "coinbase": 9281
+      },
+      "candidates": 9281,
+      "emission": 0,
+      "fees": 3649267441664,
+      "hash": "aa4094b0d88790f8a0363a2a8a726d8065c7bc3e790776d33ef43ed22ae57172",
+      "height": 17025,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 2919413953331,
+      "poolCredit": 2919413953331,
+      "reviewedMatureAboveDust": 0,
+      "sameBlockAwardsInDraw": 0,
+      "sameBlockMatureAwards": 0,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 729853488332,
+          "source": "f85afeb51a7f216e3fcf4baf489f58f10654e369caabc3b64b601df81e5fd7f300000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 729853488332,
+          "source": "e8a9f0d4cf25a1f5be196f560987b00bc4fc66e59d549e51603231fd5fbe87bc00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 729853488332,
+          "source": "57134d7d48fb6f285bb725b18ba7e66ff0fecc174556be91875cc8c40edc6b3d00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 729853488335,
+          "source": "4a5e4dce9ec1b8769f4c5c11bd612a2f7bbc941bb0919fea8454269929b229d900000000"
+        }
+      ]
+    },
+    {
+      "burn": 1459706976666,
+      "candidateSources": {
+        "coinbase": 9281
+      },
+      "candidates": 9281,
+      "emission": 0,
+      "fees": 7298534883328,
+      "hash": "b82cd4ed837c86f8ad8e48d5b79000dfba370402f51349f35d8990454667fd97",
+      "height": 17033,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 5838827906662,
+      "poolCredit": 5838827906662,
+      "reviewedMatureAboveDust": 0,
+      "sameBlockAwardsInDraw": 0,
+      "sameBlockMatureAwards": 0,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 1459706976665,
+          "source": "2944a8df675e85695ab939ef41164cae5d6aef525fcd987ec7d47ad2a1644e0000000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 1459706976665,
+          "source": "bcd5c74b249ee8ebbc9b28196b731e54417afa7138a0fa25809c619080095b4300000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 1459706976665,
+          "source": "cb485b37a70f9b012ee71fea776e0a490d50c307075dad2d59fcab6f77ba96fc00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 1459706976667,
+          "source": "e9ba3143efc98692a0f90aa1fd06acc255e7d235bca8850cf668fabe29545e2800000000"
+        }
+      ]
+    },
+    {
+      "burn": 314926744167,
+      "candidateSources": {
+        "coinbase": 9281
+      },
+      "candidates": 9281,
+      "emission": 0,
+      "fees": 1574633720832,
+      "hash": "970ea06aed34411e6caec36fd7f9d347f1cfd18b43f29f490b3fb301d520efe5",
+      "height": 17041,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 1259706976665,
+      "poolCredit": 1259706976665,
+      "reviewedMatureAboveDust": 0,
+      "sameBlockAwardsInDraw": 0,
+      "sameBlockMatureAwards": 0,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 314926744166,
+          "source": "20f7f7cc7b873719a6c09cde9e288c6f04183bb2ca0245302651a02c09c2150e00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 314926744166,
+          "source": "8334de6fa47a031c6bcbe4dc67a6dd64b2f29ed07f6bb4da85067e4c8c2f180f00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 314926744166,
+          "source": "18c4066719a518f9c6bd3cf755827bfafcb31d7f2a5c2bde23ac27948330f7b400000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 314926744167,
+          "source": "6cd9f08714616b5bf444265339419ceb04951b6997c5ba70a2b71d0882e0fa9500000000"
+        }
+      ]
+    },
+    {
+      "burn": 729853488333,
+      "candidateSources": {
+        "coinbase": 9281
+      },
+      "candidates": 9281,
+      "emission": 0,
+      "fees": 3649267441664,
+      "hash": "e68bd31ebc06bd37e4d181837bb01ae7829d4861b050bb2e48ae20c399c2cdfc",
+      "height": 17050,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 2919413953331,
+      "poolCredit": 2919413953331,
+      "reviewedMatureAboveDust": 0,
+      "sameBlockAwardsInDraw": 0,
+      "sameBlockMatureAwards": 0,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 729853488332,
+          "source": "1e28e5203f1d542ddaa158ab86b10ebb15c8abab7225db649fb5a5ec53d8cfec00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 729853488332,
+          "source": "3255291fef6ec4f20de72ff2a6c79974c43989b9202bd6759d0aff80333a826400000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 729853488332,
+          "source": "c1817c3daae08694f790e714c6a16102441eabd231ae6bebc164b00909e6222400000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 729853488335,
+          "source": "37f3e1a71c1b88377104b1adc9151efe854edf4eeac965bcd34abbb495c40b6100000000"
+        }
+      ]
+    },
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281,
+        "priorAward": 24
+      },
+      "candidates": 9305,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "0cb2d8343465b559387baeecd1000b085d49c4d2efc6ca07faae9c9877076d89",
+      "height": 17778,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 12,
+      "sameBlockAwardsInDraw": 24,
+      "sameBlockMatureAwards": 24,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "d14a44bffca316c332403496fee5643b1a6996efa115695ed372224a501535f900000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "af90e0bdc5c3d238d0379f082440ca8e76f29a9989d3d6e78c37f4afb89d156900000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "356be3b9d3ab85bd619ac5ea0d2b39ae0169d21a9f59b2152ec2f14e8842d4f200000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "6b00432562f23a564477dd077da3a2c0ad4b6c33c3eef43fdb1e5c2ec4570aa500000000"
+        }
+      ]
+    },
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281,
+        "priorAward": 24
+      },
+      "candidates": 9305,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "9536ffd163dfb1c8736b11311aca46329491b07bf2f9de5cefe87d2de0d9c581",
+      "height": 17781,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 12,
+      "sameBlockAwardsInDraw": 24,
+      "sameBlockMatureAwards": 24,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "3defa0eb793b0f6fc9a2299fde093735cbd6f8b8c451017a288126d3d85d951900000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "4787a4a7e957974822326133ac3845107ffad117ed5ebca8fd8611ce9774406500000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "25483771dab2b4fa294e03d8d0b73b1be64dc2ec9f09c929a6a7b7235f7fbc6e00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "2cc5be3852b4a5920d2e32ba6f986146abcf357d4d4fafafb7534c5b2be7fc0400000000"
+        }
+      ]
+    },
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281,
+        "priorAward": 24
+      },
+      "candidates": 9305,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "7afb0197f37d6a4c305166e43f22e2fe7f1c1b01ca3e04d9903c6659dbb32fb1",
+      "height": 17784,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 12,
+      "sameBlockAwardsInDraw": 24,
+      "sameBlockMatureAwards": 24,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "06791e49935c96666a128bfb732224f2940ab718c56f4081cadc9e81a1ea1ecc00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "13fa585b03f0a536bb12ca7f0c1f0343ca2548c3ba6583135889fe6354fa131800000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "b5e9f4c3353cc59a0e9430fcd386ac05f1f052a6dcb71ac8083a3ef99b955a4300000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "665f44cf97151704421e977e869a939287a96d81e1c9b7b40147dcb37c54406400000000"
+        }
+      ]
+    },
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281,
+        "priorAward": 24
+      },
+      "candidates": 9305,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "e4bad7bb600569197d8c24d646ed7ed7dc3d029677ba98c66ccd0b0e17a755cd",
+      "height": 17787,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 12,
+      "sameBlockAwardsInDraw": 24,
+      "sameBlockMatureAwards": 24,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "7280611271463de482b893007014d88ed84f396e7be99ae6384fb73a934701fd00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "7365a3c6d19009a71f7bc7dda1180b0495a65dda5eef78191368725448f04a4500000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "c5ea2ea2a5b6fb445eabadedb0949d6f5c325c9d056ade582242d2b4559cee7c00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "ccdeed021485f04c0c9a5ba258ad7b0a3c28e393f73596a928af5fd98839584f00000000"
+        }
+      ]
+    },
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281,
+        "priorAward": 24
+      },
+      "candidates": 9305,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "43ed3014f1e8ee8f39061cda3522718aed172ee83a41ec12bc29a07e4c895fdf",
+      "height": 17790,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 12,
+      "sameBlockAwardsInDraw": 24,
+      "sameBlockMatureAwards": 24,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "6fe65b41f27ee50b8e7616e98ff9e5f7402ac125fe93c6d76090a581e326a91500000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "412f5205c2e4e5da3b8089ae9dffb42e07f52eca10672540a4e17f54c51f444500000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "973ea628a0119a73cfaa06df2d4cd856c6f9506c854c104a1591c72b00465a8000000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "7d281d5ce8880958999f6c7b7c6299507ba109884e01580e3bdb58164d5801d000000000"
+        }
+      ]
+    },
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281,
+        "priorAward": 24
+      },
+      "candidates": 9305,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "7ddde2e7fc14f3aa9565f91167f6d0899401750f49f0324add2ab75c6427d02c",
+      "height": 17793,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 12,
+      "sameBlockAwardsInDraw": 24,
+      "sameBlockMatureAwards": 24,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "bc120064e95fe407519a8e70e2fa6c98ad731f61c2d61ac5d6f77d916904b46b00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "3f0ab1ea19db1f7c253a91467ccdbe70ad0037e7ccc4c598eb39ac518cf4fea300000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "0e6339e7220da1563e192bf25e82cad9cdf77cdb094ade4634cecb16c496081900000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "8759f7fa099ce336853d1d95fc59d142be4172d2860d16ba6cc4f6940fe5436e00000000"
+        }
+      ]
+    },
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281,
+        "priorAward": 24
+      },
+      "candidates": 9305,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "2528eded925b2247d5d6dae7ae4048ea62871c8bb78363bbe2d8297d09334451",
+      "height": 17794,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 12,
+      "sameBlockAwardsInDraw": 24,
+      "sameBlockMatureAwards": 24,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "20adb47b796b53dd7790d6bd84e59a4dd7138553755ce93fae5c5a8418331b8600000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "63d4f30848038693642469f1162960f81e6a1052632abcd25e3c6386e433254b00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "114d2306b3e47aa9d7c59be97f3652833e9aa4010e09c03f94a652d751b5227200000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "497478a9e262a7a8d20118047c5886455032e146b5c29b0315b2ca59090def9a00000000"
+        }
+      ]
+    },
+    {
+      "burn": 141231686042,
+      "candidateSources": {
+        "coinbase": 9281,
+        "priorAward": 24
+      },
+      "candidates": 9305,
+      "emission": 0,
+      "fees": 706158430208,
+      "hash": "c3129e85c9647d857ef1576ae7a02a32fec60d06c1ddbe58193db99e819b25f3",
+      "height": 17802,
+      "matureInDraw": 0,
+      "matureInNativeTable": 0,
+      "paid": 564926744166,
+      "poolCredit": 564926744166,
+      "reviewedMatureAboveDust": 12,
+      "sameBlockAwardsInDraw": 24,
+      "sameBlockMatureAwards": 24,
+      "winners": [
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "de75fa0a63cc6744ac25ded322aa0ba0abf0b3f1244646361f482da5c677c15500000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "5fac596ed5173c70b77679212adf721061a1fc08af8f1e779b95de212cc13eda00000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686041,
+          "source": "f4229aa864ed0a32fe7c31d6dd386d16362bedaac1ddff6b53f803ac59d330f900000000"
+        },
+        {
+          "kind": "coinbase",
+          "pico": 141231686043,
+          "source": "f8442552727b3b30b3b512803cb592154864b9200205155784a92c5723b2946700000000"
+        }
+      ]
+    }
+  ],
+  "minimumAge": 720,
+  "minimumValuePico": 1000000,
+  "openingReserve": "0",
+  "tipHash": "c3129e85c9647d857ef1576ae7a02a32fec60d06c1ddbe58193db99e819b25f3",
+  "tipHeight": 17802
+}
