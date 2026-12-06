@@ -104,3 +104,84 @@ async fn one_review_signs_once_after_a_certified_block() {
     assert!(!wire.is_empty());
     assert!(wallet.approve_ct1_payment(id).await.is_err());
 }
+
+#[tokio::test]
+async fn pending_attempt_survives_uncertainty_and_retry_needs_certified_absence() {
+    let mut case: Value = serde_json::from_str(include_str!(
+        "../../../web/packages/wasm-signer/test/fixtures/ct1-payment-reward.json"
+    ))
+    .unwrap();
+    let ring = &case["request"]["rings"][0];
+    case["request"]["rings"][0]["spend"] = ring["ring"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| **o != ring["spend"])
+        .unwrap()
+        .clone();
+    let decision =
+        include_str!("../../../botho-wallet/tests/fixtures/ct1-portable/browser-decision.json");
+    let committee =
+        include_str!("../../../botho-wallet/tests/fixtures/ct1-portable/committee.json");
+    let batch =
+        include_bytes!("../../../botho-wallet/tests/fixtures/ct1-portable/browser-batch.bin");
+    let reply = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{decision}}}"#);
+    let wallet = MobileWallet::new();
+    wallet
+        .unlock_with_mnemonic(format!("{}art", "abandon ".repeat(23)))
+        .await
+        .unwrap();
+    let q = case["request"].to_string();
+    let c = case["context"].to_string();
+    let review: Value = serde_json::from_str(
+        &wallet
+            .prepare_ct1_payment(q.clone(), c.clone(), vec![])
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let id = review["approvalId"].as_str().unwrap().to_owned();
+    wallet.authorize_ct1_payment(id.clone()).await.unwrap();
+    let first = wallet
+        .sign_ct1_attempt(
+            id.clone(),
+            q.clone(),
+            c.clone(),
+            vec![],
+            committee.into(),
+            vec![],
+        )
+        .await
+        .unwrap();
+    assert!(!first.is_empty());
+    assert!(wallet.cancel_ct1_payment(id.clone()).await.is_err());
+    assert!(wallet.prepare_ct1_payment(q, c, vec![]).await.is_err());
+    assert!(wallet
+        .settle_ct1_attempt(id.clone(), committee.into(), reply.clone(), vec![0; 4])
+        .await
+        .is_err());
+    assert!(!wallet
+        .settle_ct1_attempt(id.clone(), committee.into(), reply.clone(), batch.to_vec())
+        .await
+        .unwrap());
+    let parent = "3c01b34b25908ef8cca870470e27e91c1cbb91426d1f35a861aa2187e950efbb";
+    case["request"]["parent"] = parent.into();
+    case["request"]["height"] = "36".into();
+    case["context"]["parent"] = parent.into();
+    case["context"]["height"] = 36.into();
+    case["context"]["grossIssuance"] = "1800000000000000".into();
+    let sign = || {
+        wallet.sign_ct1_attempt(
+            id.clone(),
+            case["request"].to_string(),
+            case["context"].to_string(),
+            vec![],
+            committee.into(),
+            vec![reply.clone()],
+        )
+    };
+    let (a, b) = tokio::join!(sign(), sign());
+    assert!(
+        matches!((a,b),(Ok(wire),Err(_))|(Err(_),Ok(wire)) if !wire.is_empty() && wire != first)
+    );
+}

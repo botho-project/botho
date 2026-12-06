@@ -42,9 +42,17 @@ pub struct Terms {
     committee: String,
 }
 
+mod settlement;
+pub use settlement::Authorization;
+
 pub struct Payment {
-    terms: Terms,
+    scope: Scope,
     body: PreparedWalletPayment,
+}
+
+struct Scope {
+    terms: Terms,
+    funding: [u8; 32],
     network: Network,
     plan: Plan,
     change_address: PublicAddress,
@@ -137,20 +145,23 @@ impl Payment {
                 .to_string(),
             committee: request.committee,
         };
-        Ok(Self {
+        let scope = Scope {
             terms,
-            body,
+            funding: body
+                .funding_commitment()
+                .context("missing funding commitment")?,
             network,
             plan,
             change_address,
             height,
             parent,
             committee,
-        })
+        };
+        Ok(Self { scope, body })
     }
 
     pub fn terms(&self) -> &Terms {
-        &self.terms
+        &self.scope.terms
     }
 
     /// Consume both local preparations. Each supplied certificate signs its
@@ -162,78 +173,15 @@ impl Payment {
         committee_json: &str,
         decision_responses: Vec<String>,
     ) -> Result<Vec<u8>> {
-        use bth_ct_certificate::{Committee, MAX_CERT};
-        let steps = next
-            .height
-            .checked_sub(self.height)
-            .context("payment parent precedes review")?;
-        ensure!(steps < REVIEW_BLOCKS, "payment review expired");
-        ensure!(
-            self.network == next.network && self.committee == next.committee,
-            "wallet network or committee changed"
-        );
-        ensure!(
-            self.terms.recipient == next.terms.recipient
-                && self.terms.amount_picocredits == next.terms.amount_picocredits
-                && self.body.fee() == next.body.fee()
-                && self.body.change() == next.body.change()
-                && self.change_address == next.change_address,
-            "reviewed payment terms changed"
-        );
-        ensure!(
-            self.plan == next.plan && self.body.same_funding_records(&next.body),
-            "reviewed funding changed"
-        );
-        ensure!(
-            committee_json.len() <= 64 * 1024,
-            "committee exceeds wallet limit"
-        );
-        ensure!(
-            decision_responses.len() == steps as usize,
-            "expected one finalized decision per block"
-        );
-        let committee =
-            Committee::from_json(committee_json.as_bytes(), chain_network(self.network))?;
-        ensure!(
-            committee.digest == self.committee
-                && (self.height > committee.anchor_height
-                    || (self.height == committee.anchor_height && self.parent == committee.anchor)),
-            "review outside pinned committee"
-        );
-        #[derive(Deserialize)]
-        #[serde(tag = "status", rename_all = "camelCase")]
-        enum Decision<'a> {
-            Finalized {
-                header: bth_ct_certificate::DecisionHeader,
-                certificate: &'a str,
-            },
-        }
-        #[derive(Deserialize)]
-        struct RpcReply<'a> {
-            #[serde(borrow)]
-            result: Decision<'a>,
-        }
-        let mut parent = self.parent;
-        for (i, response) in decision_responses.iter().enumerate() {
-            ensure!(
-                response.len() <= 2 * MAX_CERT + 4096,
-                "payment decision exceeds limit"
-            );
-            // JavaScript Number cannot represent every nonce. Read the untouched JSON-RPC
-            // body.
-            let reply: RpcReply = serde_json::from_str(response)?;
-            let Decision::Finalized {
-                header,
-                certificate,
-            } = reply.result;
-            parent =
-                committee.verify_child(parent, self.height + i as u64, &header, certificate)?;
-        }
-        ensure!(
-            parent == next.parent,
-            "payment parent differs from certified chain"
-        );
-        next.approve().map_err(anyhow::Error::msg)
+        self.authorize()
+            .sign_at(next, committee_json, decision_responses)
+    }
+
+    /// Retain the terms of the customer's single approval. The original signing
+    /// witness is discarded and each new attempt requires a freshly prepared
+    /// body.
+    pub fn authorize(self) -> Authorization {
+        Authorization::new(self.scope)
     }
 
     /// Consumes exactly the payment whose terms were displayed.
@@ -343,7 +291,41 @@ mod wasm {
     }
 
     #[wasm_bindgen]
+    pub struct Ct1PaymentAuthorization(Authorization);
+
+    #[wasm_bindgen]
+    impl Ct1PaymentAuthorization {
+        #[wasm_bindgen(js_name = signAt)]
+        pub fn sign_at(
+            &mut self,
+            next: Ct1PreparedPayment,
+            committee: &str,
+            decisions: Vec<String>,
+        ) -> Result<Vec<u8>, JsError> {
+            self.0
+                .sign_at(next.0, committee, decisions)
+                .map_err(|e| JsError::new(&e.to_string()))
+        }
+
+        /// Returns true for certified inclusion, false for certified exclusion.
+        pub fn settle(
+            &mut self,
+            committee: &str,
+            decision: &str,
+            batch: &[u8],
+        ) -> Result<bool, JsError> {
+            self.0
+                .settle(committee, decision, batch)
+                .map_err(|e| JsError::new(&e.to_string()))
+        }
+    }
+
+    #[wasm_bindgen]
     impl Ct1PreparedPayment {
+        pub fn authorize(self) -> Ct1PaymentAuthorization {
+            Ct1PaymentAuthorization(self.0.authorize())
+        }
+
         pub fn terms(&self) -> Result<JsValue, JsError> {
             serde_wasm_bindgen::to_value(self.0.terms()).map_err(|e| JsError::new(&e.to_string()))
         }

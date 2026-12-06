@@ -406,7 +406,16 @@ export interface Ct1PreparedPayment {
   }
   /** Consumes both handles. Supply the pinned committee and ordered, untouched wallet_getDecisionProof response bodies. */
   approveAt(refreshed: Ct1PreparedPayment, committeeJson: string, decisionResponses: string[]): Uint8Array
+  /** One approval held in memory through certification of this payment's attempts. */
+  authorize(): Ct1PaymentAuthorization
   approve(): Uint8Array
+  free(): void
+}
+
+export interface Ct1PaymentAuthorization {
+  signAt(refreshed: Ct1PreparedPayment, committeeJson: string, decisionResponses: string[]): Uint8Array
+  /** Certify the pending attempt from the raw RPC reply and complete binary decision batch. */
+  settle(committeeJson: string, decisionResponse: string, batch: Uint8Array): boolean
   free(): void
 }
 

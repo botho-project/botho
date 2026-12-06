@@ -7,51 +7,14 @@ pub struct CandidateBlock {
     pub transfers: Vec<Vec<u8>>,
 }
 
-pub(super) fn take<'a>(input: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
-    let (a, b) = input
-        .split_at_checked(n)
-        .context("truncated confidential block")?;
-    *input = b;
-    Ok(a)
-}
-pub(super) fn uint(input: &mut &[u8]) -> Result<usize> {
-    Ok(u32::from_le_bytes(take(input, 4)?.try_into()?) as usize)
-}
-pub(super) fn blob<'a>(input: &mut &'a [u8], max: usize) -> Result<&'a [u8]> {
-    let size = uint(input)?;
-    ensure!(size <= max, "confidential block field exceeds bound");
-    take(input, size)
-}
+pub(super) use bth_ct_certificate::batch::{blob, receipt_offsets, take, uint};
 pub(super) fn append_blob(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
     buf.extend(u32::try_from(bytes.len())?.to_le_bytes());
     buf.extend(bytes);
     Ok(())
 }
-pub(super) fn receipt_offsets(stored: &[u8]) -> Result<Vec<usize>> {
-    let mut body = stored;
-    let count = uint(&mut body)?;
-    ensure!(count <= 256, "invalid stored transfer count");
-    let mut offsets = Vec::with_capacity(count);
-    for _ in 0..count {
-        offsets.push(stored.len() - body.len());
-        blob(&mut body, MAX_TX)?;
-        let outputs = uint(&mut body)?;
-        ensure!((1..=16).contains(&outputs), "invalid stored output count");
-        for _ in 0..outputs {
-            blob(&mut body, MAX_TX)?;
-        }
-    }
-    ensure!(body.is_empty(), "trailing stored batch data");
-    Ok(offsets)
-}
-
 pub(super) fn batch_contains(stored: &[u8], id: Hash) -> Result<bool> {
-    for offset in receipt_offsets(stored)? {
-        if transaction_id(blob(&mut &stored[offset..], MAX_TX)?) == id {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    bth_ct_certificate::batch::batch_contains(stored, id, transaction_id)
 }
 
 impl CandidateBlock {

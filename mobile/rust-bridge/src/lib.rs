@@ -156,6 +156,8 @@ pub struct SessionStatus {
 struct WalletSession {
     #[cfg(feature = "ct1-payment")]
     payment: Option<(String, bth_wasm_signer::ct1_payment::Payment)>,
+    #[cfg(feature = "ct1-payment")]
+    authorization: Option<(String, bth_wasm_signer::ct1_payment::Authorization)>,
     /// Decrypted mnemonic (zeroized on drop)
     #[allow(dead_code)]
     mnemonic: Zeroizing<String>,
@@ -257,6 +259,8 @@ impl MobileWallet {
         let session = WalletSession {
             #[cfg(feature = "ct1-payment")]
             payment: None,
+            #[cfg(feature = "ct1-payment")]
+            authorization: None,
             mnemonic: Zeroizing::new(mnemonic),
             address: address.clone(),
             last_activity: std::time::Instant::now(),
