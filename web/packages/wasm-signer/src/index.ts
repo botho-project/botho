@@ -392,8 +392,31 @@ export interface PaymentPricing {
   free(): void
 }
 
+/** An exact, parent-bound confidential payment. Discard an unapproved handle with free(). */
+export interface Ct1PreparedPayment {
+  terms(): {
+    recipient: string
+    amountPicocredits: string
+    feePicocredits: string
+    changePicocredits: string
+    parent: string
+    height: string
+    committee: string
+  }
+  approve(): Uint8Array
+  free(): void
+}
+
 /** The wasm module's exported surface. */
 export interface WasmSigner {
+  /** Available in ct1-payment builds. The wallet supplies its own network, pins and selection. */
+  prepareCt1Payment?(
+    network: 'botho-mainnet' | 'botho-testnet',
+    phrase: string,
+    requestJson: string,
+    fundingContextJson: string,
+    subaddresses: BigUint64Array,
+  ): Ct1PreparedPayment
   /** Present in ct1-history builds. Obtain both checkpoint hashes independently of the archive. */
   openCt1History?(
     network: 'testnet',
@@ -488,6 +511,7 @@ export async function loadSigner(): Promise<WasmSigner> {
   cached = (async () => {
     let mod: {
       default: (init?: unknown) => Promise<unknown>
+      prepareCt1Payment?: WasmSigner['prepareCt1Payment']
       openCt1History?: WasmSigner['openCt1History']
       buildAndSign: (request: unknown) => string
       PaymentPricing: new (sweep: boolean) => ReturnType<NonNullable<WasmSigner['createPaymentPricing']>>
@@ -528,6 +552,7 @@ export async function loadSigner(): Promise<WasmSigner> {
     // `default` is the wasm init function; awaiting it instantiates the module.
     await mod.default()
     return {
+      ...(mod.prepareCt1Payment && { prepareCt1Payment: mod.prepareCt1Payment }),
       ...(mod.openCt1History && { openCt1History: mod.openCt1History }),
       buildAndSign: (request: SignRequest) => mod.buildAndSign(request),
       createPaymentPricing: (sweep) => new mod.PaymentPricing(sweep),

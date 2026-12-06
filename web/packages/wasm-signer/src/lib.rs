@@ -33,6 +33,9 @@
 
 pub mod core;
 
+#[cfg(feature = "ct1-payment")]
+pub mod ct1_payment;
+
 #[cfg(feature = "ct1-history")]
 pub mod ct1_receipts;
 

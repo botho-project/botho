@@ -67,7 +67,7 @@ fn history(notes: &[u64], extra_payments: u32) -> (History, BTreeMap<Id, u64>) {
 fn price(plan: &Plan, at: LedgerAnchor, values: &BTreeMap<Id, u64>, amount: u64) -> (u64, u64) {
     let mut principal = 0u128;
     let mut charges = 0u128;
-    for ring in &plan.rings {
+    for ring in plan.rings() {
         let value = values[&ring.spend.binary().unwrap()];
         let members = ring
             .ring
@@ -87,12 +87,12 @@ fn price(plan: &Plan, at: LedgerAnchor, values: &BTreeMap<Id, u64>, amount: u64)
         charges += u128::from(wallet_input_charge(at, value, weight, oldest).unwrap());
         principal += u128::from(value);
     }
-    let (fee, change) = wallet_quote(principal, amount, plan.rings.len(), charges).unwrap();
+    let (fee, change) = wallet_quote(principal, amount, plan.rings().len(), charges).unwrap();
     assert_eq!(
         principal,
         u128::from(amount) + u128::from(change) + u128::from(fee)
     );
-    assert_eq!(plan.public.len(), plan.rings.len() * 20);
+    assert_eq!(plan.public().len(), plan.rings().len() * 20);
     (fee, change)
 }
 
@@ -142,7 +142,7 @@ fn capped_wallet_inventories() {
                                 .ok()
                                 .map(|plan| {
                                     let (fee, change) = price(&plan, at, &values, amount);
-                                    (plan.rings.len(), fee, change)
+                                    (plan.rings().len(), fee, change)
                                 })
                         };
                         let original = select(None);

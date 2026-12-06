@@ -75,6 +75,7 @@ uniffi = { version = "0.32", features = ["build"] }
 default = []
 # Offline, checkpoint-pinned first-epoch testnet receipts.
 ct1-history = ["bth-wasm-signer/ct1-history"]
+ct1-payment = ["bth-wasm-signer/ct1-payment"]
 # Enable for iOS builds
 ios = []
 # Enable for Android builds
