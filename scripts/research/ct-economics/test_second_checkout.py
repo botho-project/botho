@@ -15,9 +15,46 @@ from second_checkout import (
     ring_mix,
 )
 from second_checkout_traffic import chance, enough, minimum_share, opportunities
+from second_checkout_incidence import per_purchase_credit, wallet_day
 
 
 class SecondCheckout(unittest.TestCase):
+    def test_second_offer_uses_unspent_principal_after_first_refusal(self):
+        windows = []
+
+        def mix(created, parent, outputs):
+            windows.append((created, parent, outputs))
+            return 0.0, 1.0
+
+        def run(first, second, minute=1, reserve=False):
+            return wallet_day(
+                [(0, first), (minute, second)],
+                100,
+                reserve,
+                100,
+                120,
+                400,
+                mix,
+                (1000, 1000),
+                False,
+                (1, 2),
+            )
+
+        self.assertEqual(run(110, 90), (0, 0, 1, 2, 1))
+        self.assertEqual(windows.pop(), (100, 402, 0))
+        self.assertEqual(run(30, 90), (1, 2, 0, 0, 0))
+        self.assertEqual(windows.pop(), (400, 402, 2))
+        self.assertEqual(run(49, 49, reserve=True), (1, 1, 1, 1, 0))
+        self.assertEqual(windows.pop(), (120, 402, 1))
+        self.assertEqual(run(30, 30, minute=0), (1, 2, 0, 0, 0))
+        self.assertEqual(windows, [])
+
+    def test_equal_credit_per_completed_checkout(self):
+        self.assertEqual(per_purchase_credit([2, 5], [1, 1]), 0)
+        self.assertEqual(per_purchase_credit([3, 4], [2, 1]), 2 / 3)
+        self.assertIsNone(per_purchase_credit([3, 4], [1, 2]))
+        self.assertIsNone(per_purchase_credit([6, 2], [1, 1]))
+
     def test_payment_sibling_is_a_decoy_and_the_real_is_excluded(self):
         # Enumerate the native member count in every possible one-input ring.
         for native in range(4):

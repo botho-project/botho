@@ -69,8 +69,34 @@ def ring_mix(birth, last_reward, payments, age):
     return without_reward, max(0.0, feasible / draws - without_reward)
 
 
-def accepted(note, invoice, factor, output_factor, limit):
-    quoted = price(note, invoice, UNIT, factor, output_factor)
+INSTALLED_FLOORS = (UNIT, 2 * UNIT)
+
+
+@cache
+def tariffs():
+    # Settlement verification of older change inputs was priced at two endpoints:
+    # zero cache misses and all misses. The sponsoring input was in its active epoch.
+    rows = json.loads((DATA / "ct-closed-issuance-incidence.json").read_bytes())[
+        "scenarios"
+    ]
+    options = {"installed": (INSTALLED_FLOORS, 2 * UNIT)}
+    for row in rows:
+        if (
+            row["schedule"] == "ledger_linux_low"
+            and row["unit_pico"] == BTH // 400
+            and row["miss_percent"] in (0, 100)
+        ):
+            p = row["floors_pico"]
+            case = (p["single_exact"], p["older_change"]), p["single_change"]
+            assert options.setdefault(f"linux_low_{row['miss_percent']}", case) == case
+    assert len(options) == 3
+    return options
+
+
+def accepted(note, invoice, factor, output_factor, limit, floors=INSTALLED_FLOORS):
+    quoted = price(
+        note, invoice, floors[0], factor, output_factor, change_floor=floors[1]
+    )
     if quoted and (not limit or 10 * quoted[0] <= invoice):
         return quoted
     return None
@@ -96,7 +122,7 @@ def credit_budget(fees, delivery):
     )
 
 
-def outcomes(days, gaps, factors, limit, reserve, delivery):
+def outcomes(days, gaps, factors, limit, reserve, delivery, floors=INSTALLED_FLOORS):
     native, payment = factors
     first_notes = [v // 2 for v in PRINCIPALS] if reserve else PRINCIPALS
     total_weight = covered_first = rings = paid_together = 0.0
@@ -109,7 +135,9 @@ def outcomes(days, gaps, factors, limit, reserve, delivery):
         (t0, first), (t1, second) = day.timed[:2]
         weight = float(day.weight)
         total_weight += weight
-        initial = [accepted(v, first, native, payment, limit) for v in first_notes]
+        initial = [
+            accepted(v, first, native, payment, limit, floors) for v in first_notes
+        ]
         if not all(q and q[1] for q in initial):
             continue
         first_count += 1
@@ -122,7 +150,8 @@ def outcomes(days, gaps, factors, limit, reserve, delivery):
             mass = weight * probability
             available = first_notes if reserve else [change for _, change in initial]
             quotes = [
-                accepted(value, second, factor, payment, limit) for value in available
+                accepted(value, second, factor, payment, limit, floors)
+                for value in available
             ]
             for i, quote in enumerate(quotes):
                 if quote:
@@ -176,8 +205,8 @@ def wallet_cases(evidence, samples):
     for days, _ in samples:
         for day in days:
             if len(day.timed) >= 2:
-                for value in faces:
-                    q = accepted(value, day.timed[0][1], native, payment, False)
+                for value, (floors, _) in product(faces, tariffs().values()):
+                    q = accepted(value, day.timed[0][1], native, payment, False, floors)
                     if q and q[1]:
                         values.add(q[1])
     return "".join(
@@ -232,54 +261,61 @@ def study(evidence, samples):
                     else:
                         by_age[age] = ring_mix(birth, last_reward, supply, age)
                 gaps[minute] = by_age[age]
-            for panel in (0, 1):
-                for limit in (False, True):
-                    key = dict(
-                        traffic=traffic,
-                        holding="equal_halves" if reserve else "one_principal",
-                        review_seconds=review,
-                        seconds_per_block=seconds,
-                        invoice_panel=("lower", "higher")[panel],
-                        fee_limit="ten_percent" if limit else "none",
+            prices = (
+                tariffs()
+                if (seconds, review) == (5, 45)
+                else {"installed": tariffs()["installed"]}
+            )
+            for panel, limit, tariff in product((0, 1), (False, True), prices):
+                floors, sponsor_floor = prices[tariff]
+                key = dict(
+                    tariff=tariff,
+                    traffic=traffic,
+                    holding="equal_halves" if reserve else "one_principal",
+                    review_seconds=review,
+                    seconds_per_block=seconds,
+                    invoice_panel=("lower", "higher")[panel],
+                    fee_limit="ten_percent" if limit else "none",
+                )
+                signals = []
+                for year, days in zip(YEARS, cohorts, strict=True):
+                    result, signal = outcomes(
+                        [d for d in days if d.group == panel],
+                        gaps,
+                        (native, payment),
+                        limit,
+                        reserve,
+                        delivery + 2 * (sponsor_floor - 2 * UNIT),
+                        floors,
                     )
-                    signals = []
-                    for year, days in zip(YEARS, cohorts, strict=True):
-                        result, signal = outcomes(
-                            [d for d in days if d.group == panel],
-                            gaps,
-                            (native, payment),
-                            limit,
-                            reserve,
-                            delivery,
-                        )
-                        rows.append(dict(**key, year=year, **result))
-                        signals.append(signal)
-                    score = held_out(signals[:2], signals[2])
-                    # The first charge is fixed per opening receipt on this stock.
-                    # If both checkouts are observable together the group can already
-                    # be read from the first charge, even when the second fees coincide.
-                    first_signals = [
-                        [
-                            {row[k]: 1} if row[k] != "" else {}
-                            for k in ("first_fee_small_pico", "first_fee_large_pico")
-                        ]
-                        for row in rows[-len(YEARS) :]
+                    rows.append(dict(**key, year=year, **result))
+                    signals.append(signal)
+                score = held_out(signals[:2], signals[2])
+                # The first charge is fixed per opening receipt on this stock.
+                # If both checkouts are observable together the group can already
+                # be read from the first charge, even when the second fees coincide.
+                first_signals = [
+                    [
+                        {row[k]: 1} if row[k] != "" else {}
+                        for k in ("first_fee_small_pico", "first_fee_large_pico")
                     ]
-                    linked = held_out(first_signals[:2], first_signals[2])
+                    for row in rows[-len(YEARS) :]
+                ]
+                linked = held_out(first_signals[:2], first_signals[2])
 
-                    privacy.append(
-                        dict(
-                            **key,
-                            balanced_accuracy_2025=""
-                            if score is None
-                            else f"{float(score):.9f}",
-                            linked_first_fee_accuracy_2025=""
-                            if linked is None
-                            else f"{float(linked):.9f}",
-                            small_fee_levels=len(signals[2][0]),
-                            large_fee_levels=len(signals[2][1]),
-                        )
+                privacy.append(
+                    dict(
+                        **key,
+                        balanced_accuracy_2025=""
+                        if score is None
+                        else f"{float(score):.9f}",
+                        linked_first_fee_accuracy_2025=""
+                        if linked is None
+                        else f"{float(linked):.9f}",
+                        small_fee_levels=len(signals[2][0]),
+                        large_fee_levels=len(signals[2][1]),
                     )
+                )
     return rows, privacy
 
 

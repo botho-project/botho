@@ -212,6 +212,7 @@ jobs:
           python3 scripts/research/ct-economics/matched_return_use.py --diaries "$RUNNER_TEMP/surveys" --check
           export BOTHO_CT_SECOND_FEES="$RUNNER_TEMP/second-checkout-amounts.csv"
           python3 scripts/research/ct-economics/second_checkout.py "$RUNNER_TEMP/surveys" --check --wallet-cases "$BOTHO_CT_SECOND_FEES"
+          python3 scripts/research/ct-economics/second_checkout_incidence.py "$RUNNER_TEMP/surveys" --check
           cargo test --release --locked -p botho-wallet --features ct1-wallet --test ct1_settlement second_checkout_price_on_reward_and_payment_rings
           python3 scripts/research/ct-economics/verification_incidence.py "$RUNNER_TEMP/surveys" --check
           python3 scripts/research/ct-economics/closed_issuance.py --check "$RUNNER_TEMP/surveys"
