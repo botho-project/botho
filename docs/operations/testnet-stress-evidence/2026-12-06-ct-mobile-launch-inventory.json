@@ -1,0 +1,700 @@
+{
+  "trialsPerPortfolio": 128,
+  "sampledHeights": 10,
+  "invoicePicocredits": "4000000000000",
+  "rewardPicocredits": "50000000000000",
+  "ringMembers": 20,
+  "reviewSteps": [
+    2,
+    6
+  ],
+  "seedRange": [
+    0,
+    127
+  ],
+  "closedEpochFirstHeight": 17280,
+  "fixedRingOldestMemberHeight": 1,
+  "boundaryScanParents": [
+    201,
+    2000
+  ],
+  "boundaries": [
+    {
+      "parentBefore": 230,
+      "feeBefore": "551539607552",
+      "feeAfter": "568719476736"
+    },
+    {
+      "parentBefore": 359,
+      "feeBefore": "568719476736",
+      "feeAfter": "603079215104"
+    },
+    {
+      "parentBefore": 1056,
+      "feeBefore": "603079215104",
+      "feeAfter": "637438953472"
+    }
+  ],
+  "portfolios": [
+    {
+      "height": 110,
+      "portfolio": "all",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 110,
+      "portfolio": "first_only",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 110,
+      "portfolio": "half",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 110,
+      "portfolio": "middle_only",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 110,
+      "portfolio": "one_in_ten",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 110,
+      "portfolio": "one_in_twenty",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 200,
+      "portfolio": "all",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 200,
+      "portfolio": "first_only",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 200,
+      "portfolio": "half",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 200,
+      "portfolio": "middle_only",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 200,
+      "portfolio": "one_in_ten",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 200,
+      "portfolio": "one_in_twenty",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 201,
+      "portfolio": "all",
+      "quoted": 10,
+      "sameFeeAfterTwo": 10,
+      "sameFeeAfterSix": 10,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 10,
+      "sumLargestHolderMembers": 200
+    },
+    {
+      "height": 201,
+      "portfolio": "first_only",
+      "quoted": 10,
+      "sameFeeAfterTwo": 10,
+      "sameFeeAfterSix": 10,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 20,
+      "sumLargestHolderMembers": 190
+    },
+    {
+      "height": 201,
+      "portfolio": "half",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 201,
+      "portfolio": "middle_only",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 201,
+      "portfolio": "one_in_ten",
+      "quoted": 10,
+      "sameFeeAfterTwo": 10,
+      "sameFeeAfterSix": 10,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 100,
+      "sumLargestHolderMembers": 27
+    },
+    {
+      "height": 201,
+      "portfolio": "one_in_twenty",
+      "quoted": 10,
+      "sameFeeAfterTwo": 10,
+      "sameFeeAfterSix": 10,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 104,
+      "sumLargestHolderMembers": 99
+    },
+    {
+      "height": 210,
+      "portfolio": "all",
+      "quoted": 124,
+      "sameFeeAfterTwo": 124,
+      "sameFeeAfterSix": 124,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 124,
+      "sumLargestHolderMembers": 2480
+    },
+    {
+      "height": 210,
+      "portfolio": "first_only",
+      "quoted": 10,
+      "sameFeeAfterTwo": 10,
+      "sameFeeAfterSix": 10,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 20,
+      "sumLargestHolderMembers": 190
+    },
+    {
+      "height": 210,
+      "portfolio": "half",
+      "quoted": 107,
+      "sameFeeAfterTwo": 107,
+      "sameFeeAfterSix": 107,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 1142,
+      "sumLargestHolderMembers": 1068
+    },
+    {
+      "height": 210,
+      "portfolio": "middle_only",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 210,
+      "portfolio": "one_in_ten",
+      "quoted": 10,
+      "sameFeeAfterTwo": 10,
+      "sameFeeAfterSix": 10,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 100,
+      "sumLargestHolderMembers": 27
+    },
+    {
+      "height": 210,
+      "portfolio": "one_in_twenty",
+      "quoted": 10,
+      "sameFeeAfterTwo": 10,
+      "sameFeeAfterSix": 10,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 104,
+      "sumLargestHolderMembers": 99
+    },
+    {
+      "height": 230,
+      "portfolio": "all",
+      "quoted": 128,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 128,
+      "sumLargestHolderMembers": 2560
+    },
+    {
+      "height": 230,
+      "portfolio": "first_only",
+      "quoted": 18,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 36,
+      "sumLargestHolderMembers": 342
+    },
+    {
+      "height": 230,
+      "portfolio": "half",
+      "quoted": 128,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 1285,
+      "sumLargestHolderMembers": 1294
+    },
+    {
+      "height": 230,
+      "portfolio": "middle_only",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 230,
+      "portfolio": "one_in_ten",
+      "quoted": 128,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 1279,
+      "sumLargestHolderMembers": 363
+    },
+    {
+      "height": 230,
+      "portfolio": "one_in_twenty",
+      "quoted": 128,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": "551539607552",
+      "maximumFeePicocredits": "551539607552",
+      "sumDistinctHolders": 1345,
+      "sumLargestHolderMembers": 1274
+    },
+    {
+      "height": 250,
+      "portfolio": "all",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "568719476736",
+      "maximumFeePicocredits": "568719476736",
+      "sumDistinctHolders": 128,
+      "sumLargestHolderMembers": 2560
+    },
+    {
+      "height": 250,
+      "portfolio": "first_only",
+      "quoted": 21,
+      "sameFeeAfterTwo": 21,
+      "sameFeeAfterSix": 21,
+      "minimumFeePicocredits": "568719476736",
+      "maximumFeePicocredits": "568719476736",
+      "sumDistinctHolders": 42,
+      "sumLargestHolderMembers": 399
+    },
+    {
+      "height": 250,
+      "portfolio": "half",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "568719476736",
+      "maximumFeePicocredits": "568719476736",
+      "sumDistinctHolders": 1261,
+      "sumLargestHolderMembers": 1283
+    },
+    {
+      "height": 250,
+      "portfolio": "middle_only",
+      "quoted": 0,
+      "sameFeeAfterTwo": 0,
+      "sameFeeAfterSix": 0,
+      "minimumFeePicocredits": null,
+      "maximumFeePicocredits": null,
+      "sumDistinctHolders": 0,
+      "sumLargestHolderMembers": 0
+    },
+    {
+      "height": 250,
+      "portfolio": "one_in_ten",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "568719476736",
+      "maximumFeePicocredits": "568719476736",
+      "sumDistinctHolders": 1274,
+      "sumLargestHolderMembers": 374
+    },
+    {
+      "height": 250,
+      "portfolio": "one_in_twenty",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "568719476736",
+      "maximumFeePicocredits": "568719476736",
+      "sumDistinctHolders": 1266,
+      "sumLargestHolderMembers": 1273
+    },
+    {
+      "height": 500,
+      "portfolio": "all",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 128,
+      "sumLargestHolderMembers": 2560
+    },
+    {
+      "height": 500,
+      "portfolio": "first_only",
+      "quoted": 71,
+      "sameFeeAfterTwo": 71,
+      "sameFeeAfterSix": 71,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 142,
+      "sumLargestHolderMembers": 1349
+    },
+    {
+      "height": 500,
+      "portfolio": "half",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 1140,
+      "sumLargestHolderMembers": 1299
+    },
+    {
+      "height": 500,
+      "portfolio": "middle_only",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 256,
+      "sumLargestHolderMembers": 2432
+    },
+    {
+      "height": 500,
+      "portfolio": "one_in_ten",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 1229,
+      "sumLargestHolderMembers": 429
+    },
+    {
+      "height": 500,
+      "portfolio": "one_in_twenty",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 1124,
+      "sumLargestHolderMembers": 1257
+    },
+    {
+      "height": 1000,
+      "portfolio": "all",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 128,
+      "sumLargestHolderMembers": 2560
+    },
+    {
+      "height": 1000,
+      "portfolio": "first_only",
+      "quoted": 109,
+      "sameFeeAfterTwo": 109,
+      "sameFeeAfterSix": 109,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 218,
+      "sumLargestHolderMembers": 2071
+    },
+    {
+      "height": 1000,
+      "portfolio": "half",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 1068,
+      "sumLargestHolderMembers": 1280
+    },
+    {
+      "height": 1000,
+      "portfolio": "middle_only",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 256,
+      "sumLargestHolderMembers": 2432
+    },
+    {
+      "height": 1000,
+      "portfolio": "one_in_ten",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 1190,
+      "sumLargestHolderMembers": 461
+    },
+    {
+      "height": 1000,
+      "portfolio": "one_in_twenty",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "603079215104",
+      "maximumFeePicocredits": "603079215104",
+      "sumDistinctHolders": 1095,
+      "sumLargestHolderMembers": 1222
+    },
+    {
+      "height": 5000,
+      "portfolio": "all",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 128,
+      "sumLargestHolderMembers": 2560
+    },
+    {
+      "height": 5000,
+      "portfolio": "first_only",
+      "quoted": 122,
+      "sameFeeAfterTwo": 122,
+      "sameFeeAfterSix": 122,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 244,
+      "sumLargestHolderMembers": 2318
+    },
+    {
+      "height": 5000,
+      "portfolio": "half",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 962,
+      "sumLargestHolderMembers": 1360
+    },
+    {
+      "height": 5000,
+      "portfolio": "middle_only",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 256,
+      "sumLargestHolderMembers": 2432
+    },
+    {
+      "height": 5000,
+      "portfolio": "one_in_ten",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 1126,
+      "sumLargestHolderMembers": 548
+    },
+    {
+      "height": 5000,
+      "portfolio": "one_in_twenty",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 988,
+      "sumLargestHolderMembers": 1214
+    },
+    {
+      "height": 17500,
+      "portfolio": "all",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 128,
+      "sumLargestHolderMembers": 2560
+    },
+    {
+      "height": 17500,
+      "portfolio": "first_only",
+      "quoted": 125,
+      "sameFeeAfterTwo": 125,
+      "sameFeeAfterSix": 125,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 250,
+      "sumLargestHolderMembers": 2375
+    },
+    {
+      "height": 17500,
+      "portfolio": "half",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 946,
+      "sumLargestHolderMembers": 1315
+    },
+    {
+      "height": 17500,
+      "portfolio": "middle_only",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 256,
+      "sumLargestHolderMembers": 2432
+    },
+    {
+      "height": 17500,
+      "portfolio": "one_in_ten",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 1131,
+      "sumLargestHolderMembers": 556
+    },
+    {
+      "height": 17500,
+      "portfolio": "one_in_twenty",
+      "quoted": 128,
+      "sameFeeAfterTwo": 128,
+      "sameFeeAfterSix": 128,
+      "minimumFeePicocredits": "706158430208",
+      "maximumFeePicocredits": "706158430208",
+      "sumDistinctHolders": 1004,
+      "sumLargestHolderMembers": 1201
+    }
+  ]
+}

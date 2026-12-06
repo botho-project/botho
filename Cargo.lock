@@ -2003,6 +2003,8 @@ dependencies = [
  "bth-address-codec",
  "bth-crypto-keys",
  "bth-crypto-pq",
+ "bth-ct-certificate",
+ "bth-ct1-archive",
  "bth-transaction-clsag",
  "bth-util-from-random",
  "bth-wasm-signer",

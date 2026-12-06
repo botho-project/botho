@@ -14,6 +14,8 @@ name = "botho_mobile"
 
 [dependencies]
 # Core wallet functionality
+bth-ct1-archive = { path = "../../scripts/research/ct-demurrage/archive", features = ["wallet-rpc"], optional = true }
+bth-ct-certificate = { path = "../../consensus/ct-certificate", optional = true }
 botho-wallet = { path = "../../botho-wallet", default-features = false }
 bth-account-keys = { path = "../../account-keys", features = ["pq"] }
 bth-address-codec = { path = "../../address-codec" }
@@ -78,14 +80,14 @@ bth-crypto-pq = { path = "../../crypto/pq" }
 uniffi = { version = "0.32", features = ["build"] }
 
 [features]
-default = ["bindgen", "ct1-recovery"]
+default = ["bindgen", "ct1-payment"]
 mainnet = []
 bindgen = ["uniffi/cli"]
 # Offline, checkpoint-pinned first-epoch testnet receipts.
 ct1-history = ["bth-wasm-signer/ct1-history"]
 ct1-recovery = ["uniffi/tokio", "botho-wallet/ct1-journal", "bth-wasm-signer/ct1-recovery"]
-ct1-payment = ["ct1-recovery", "bth-wasm-signer/ct1-payment"]
+ct1-payment = ["dep:bth-ct1-archive", "dep:bth-ct-certificate", "botho-wallet/ct1-discovery", "ct1-recovery", "bth-wasm-signer/ct1-payment"]
 # Enable for iOS builds
-ios = ["ct1-recovery"]
+ios = ["ct1-payment"]
 # Enable for Android builds
-android = ["ct1-recovery"]
+android = ["ct1-payment"]

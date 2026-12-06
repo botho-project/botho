@@ -100,6 +100,11 @@ export class FeeAboveApprovedError extends Error {
 }
 
 interface RawNativeWalletModule {
+  confidentialCheckout?: boolean;
+  confidentialReceiptEndpoint?: string;
+  reviewConfidentialCheckout(recipient: string, amount: string): Promise<string>;
+  submitConfidentialCheckout(id: string): Promise<string>;
+  cancelConfidentialCheckout(id: string): Promise<void>;
   latestCt1Payment(): Promise<string | null>;
   refreshCt1Payment(txHash: string, walletRpcUrl: string): Promise<string>;
   setNodeUrl(url: string): Promise<void>;
@@ -227,6 +232,24 @@ function ctPaymentStatus(value: unknown): CtPaymentStatus {
  * UniFFI surface; numeric marshalling is normalized to the app's TS types.
  */
 export const NativeWallet: NativeWalletModule = {
+  get confidentialCheckout() { return native?.confidentialCheckout === true; },
+  get confidentialReceiptEndpoint() { return native?.confidentialReceiptEndpoint; },
+  async reviewConfidentialCheckout(recipient, amount) {
+    const { approvalId, terms } = JSON.parse(await requireNative().reviewConfidentialCheckout(recipient, amount.toString()));
+    if (typeof approvalId !== "string" || !/^[0-9a-f]{64}$/.test(approvalId)
+        || terms.recipient !== recipient || terms.amountPicocredits !== amount.toString()
+        || typeof terms.feePicocredits !== "string" || !/^\d+$/.test(terms.feePicocredits)
+        || typeof terms.changePicocredits !== "string" || !/^\d+$/.test(terms.changePicocredits)) {
+      throw new Error("Invalid confidential payment review.");
+    }
+    return { approvalId, recipient, amount, fee: BigInt(terms.feePicocredits), change: BigInt(terms.changePicocredits) };
+  },
+  async submitConfidentialCheckout(id) {
+    const { txHash, status } = JSON.parse(await requireNative().submitConfidentialCheckout(id));
+    if (typeof txHash !== "string" || !/^[0-9a-f]{64}$/.test(txHash)) throw new Error("Invalid confidential receipt.");
+    return { txHash, status: ctPaymentStatus(status) };
+  },
+  cancelConfidentialCheckout(id) { return requireNative().cancelConfidentialCheckout(id); },
   async latestCt1Payment(): Promise<CtPaymentReceipt | null> {
     const raw = await requireNative().latestCt1Payment();
     if (raw === null) return null;

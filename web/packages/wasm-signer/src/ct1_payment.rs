@@ -99,28 +99,16 @@ impl Payment {
             .map(str::parse::<u64>)
             .transpose()?;
         let plan = Plan::new(request.rings)?;
-        ensure!(
-            matches!(phrase.split_whitespace().count(), 12 | 24),
-            "expected a 12- or 24-word recovery phrase"
-        );
-        let mnemonic = Mnemonic::from_phrase(phrase, Language::English)
-            .map_err(|_| anyhow!("invalid BIP39 recovery phrase"))?;
-        let legacy = QuantumSafeAccountKey::legacy_classical_from_mnemonic(mnemonic.phrase());
-        let account = QuantumSafeAccountKey::from_bip39(mnemonic, "");
-        let accounts = [account.classical(), &legacy];
-        let mut indices = indices.to_vec();
-        indices.extend([DEFAULT_SUBADDRESS_INDEX, CHANGE_SUBADDRESS_INDEX]);
-        indices.sort_unstable();
-        indices.dedup();
+        let keys = FundingKeys::new(phrase, indices)?;
         let (anchor, records, inputs) =
             context.recover(parent, network, &plan, |record, kem, magic, genesis| {
-                recover(record, kem, magic, genesis, &account, accounts, &indices)
+                keys.recover(record, kem, magic, genesis)
             })?;
         ensure!(
             anchor.height == height,
             "funding height differs from reviewed parent"
         );
-        let change_address = account.default_subaddress();
+        let change_address = keys.account.default_subaddress();
         let body = prepare_wallet_payment(
             anchor,
             &records,
@@ -189,6 +177,53 @@ impl Payment {
     /// Consumes exactly the payment whose terms were displayed.
     pub fn approve(self) -> Result<Vec<u8>, String> {
         Ok(self.body.sign()?.wire)
+    }
+}
+
+/// Reuse the unlocked account's derived keys for the entire local funding scan.
+pub struct FundingKeys {
+    account: QuantumSafeAccountKey,
+    legacy: AccountKey,
+    indices: Vec<u64>,
+}
+
+impl FundingKeys {
+    pub fn new(phrase: &str, indices: &[u64]) -> Result<Self> {
+        ensure!(
+            matches!(phrase.split_whitespace().count(), 12 | 24),
+            "expected a 12- or 24-word recovery phrase"
+        );
+        let mnemonic = Mnemonic::from_phrase(phrase, Language::English)
+            .map_err(|_| anyhow!("invalid BIP39 recovery phrase"))?;
+        let legacy = QuantumSafeAccountKey::legacy_classical_from_mnemonic(mnemonic.phrase());
+        let account = QuantumSafeAccountKey::from_bip39(mnemonic, "");
+        let mut indices = indices.to_vec();
+        indices.extend([DEFAULT_SUBADDRESS_INDEX, CHANGE_SUBADDRESS_INDEX]);
+        indices.sort_unstable();
+        indices.dedup();
+        Ok(Self {
+            account,
+            legacy,
+            indices,
+        })
+    }
+
+    pub fn recover(
+        &self,
+        record: &SettledRecord,
+        kem: Option<Vec<u8>>,
+        network: u32,
+        genesis: [u8; 32],
+    ) -> Result<Option<(Opening, RistrettoPrivate)>> {
+        recover(
+            record,
+            kem,
+            network,
+            genesis,
+            &self.account,
+            [self.account.classical(), &self.legacy],
+            &self.indices,
+        )
     }
 }
 

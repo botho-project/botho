@@ -26,9 +26,15 @@ selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
 
+## December 6 mobile checkout and opening inventory
+
+The iOS release app paid 3 BTH after one approval and 42.0 seconds to read the fee. The Android release app declined an approval when the 4 BTH invoice’s fee rose from 0.551539607552 BTH to 0.568719476736 BTH. A second review cleared that payment. Both apps showed the certified receipt after restart. One approval across a fee change and qualification on physical devices remain open. [Payments, exact fees and recovery evidence](testnet-stress-evidence/2026-12-06-ct-mobile-checkout.md)
+
+At height 210 in the mining-inventory simulation, a buyer with half the rewards could quote the same 4 BTH invoice in 107 of 128 trials. A buyer with one reward in twenty could quote it in 10. Their successful quotes cost the same. The simulation holds the ring size at 20 and records the number of distinct owners under each assumed mining distribution. [Opening inventory study](../research/ct-launch-inventory.md)
+
 ## December 6 mobile wallet recovery
 
-The packaged iOS and Android release apps recovered an existing 47 BTH confidential supplier payment on a private chain. Send stayed closed while the receipt was pending. Both apps verified the certified block from a restored archive, opened the form, and showed the same outcome after process termination and unlock. Starting a new confidential payment through the customer Send screen and physical-device qualification remain open. [Release app results](testnet-stress-evidence/2026-12-06-ct-mobile-app-recovery.md)
+The packaged iOS and Android release apps recovered an existing 47 BTH confidential supplier payment on a private chain. Send stayed closed while the receipt was pending. Both apps verified the certified block from a restored archive, opened the form, and showed the same outcome after process termination and unlock. The checkout rehearsal below follows this staged-receipt test. [Release app results](testnet-stress-evidence/2026-12-06-ct-mobile-app-recovery.md)
 
 ## December 6 browser recovery
 
