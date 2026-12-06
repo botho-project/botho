@@ -15,10 +15,26 @@ from second_checkout import (
     ring_mix,
 )
 from second_checkout_traffic import chance, enough, minimum_share, opportunities
-from second_checkout_incidence import per_purchase_credit, wallet_day
+from second_checkout_incidence import day_quotes, per_purchase_credit
+from second_checkout_layouts import combine, held_out
 
 
 class SecondCheckout(unittest.TestCase):
+    def test_receipts_mix_before_conditioning_on_success(self):
+        layouts = {
+            (0, False): ({(1, 1): 1.0}, 12),
+            (0, True): ({(2, 2): 0.25}, 2),
+            (1, False): ({(1, 2): 0.5}, 8),
+            (1, True): ({(2, 1): 0.5}, 4),
+        }
+        views, completed, rates = combine(layouts, 0.5)
+        self.assertEqual(completed, [0.625, 0.5])
+        self.assertEqual(rates, [7, 6])
+        self.assertEqual(views[0][0], {1: 0.8, 2: 0.2})
+        self.assertEqual(views[1][0], {1: 0.8, 2: 0.2})
+        self.assertEqual(held_out([views[2]], views[2]), 1)
+        self.assertAlmostEqual(held_out([views[0]], views[0]), 0.65)
+
     def test_second_offer_uses_unspent_principal_after_first_refusal(self):
         windows = []
 
@@ -27,7 +43,7 @@ class SecondCheckout(unittest.TestCase):
             return 0.0, 1.0
 
         def run(first, second, minute=1, reserve=False):
-            return wallet_day(
+            return day_quotes(
                 [(0, first), (minute, second)],
                 100,
                 reserve,
@@ -40,13 +56,13 @@ class SecondCheckout(unittest.TestCase):
                 (1, 2),
             )
 
-        self.assertEqual(run(110, 90), (0, 0, 1, 2, 1))
+        self.assertEqual(run(110, 90), (None, [(1.0, 2)]))
         self.assertEqual(windows.pop(), (100, 402, 0))
-        self.assertEqual(run(30, 90), (1, 2, 0, 0, 0))
+        self.assertEqual(run(30, 90), (2, []))
         self.assertEqual(windows.pop(), (400, 402, 2))
-        self.assertEqual(run(49, 49, reserve=True), (1, 1, 1, 1, 0))
+        self.assertEqual(run(49, 49, reserve=True), (1, [(1.0, 1)]))
         self.assertEqual(windows.pop(), (120, 402, 1))
-        self.assertEqual(run(30, 30, minute=0), (1, 2, 0, 0, 0))
+        self.assertEqual(run(30, 30, minute=0), (2, []))
         self.assertEqual(windows, [])
 
     def test_equal_credit_per_completed_checkout(self):

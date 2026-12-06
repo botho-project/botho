@@ -38,7 +38,7 @@ def per_purchase_credit(fees, paid):
     return credit
 
 
-def wallet_day(
+def day_quotes(
     timed,
     principal,
     reserve,
@@ -57,54 +57,55 @@ def wallet_day(
     # The first request is at a block boundary. Confirmation follows 45 s of review at 5 s per block.
     second_parent = birth + 12 * (t1 - t0) - 10
     if initial:
-        first_paid, first_fee = 1.0, initial[0]
         if second_parent < birth:
-            return first_paid, first_fee, 0.0, 0.0, 0.0
+            return initial[0], []
         first_outputs = 2 if initial[1] else 1
         value, created = (
             (first_note, reserve_height) if reserve else (initial[1], birth)
         )
     else:
-        first_paid, first_fee = 0.0, 0
         first_outputs = 0
         value, created = first_note, opening_height
-    second_paid = second_fee = 0.0
+    second = []
     for prob, f in zip(
         mix(created, second_parent, first_outputs), (payment, native), strict=True
     ):
         quote = accepted(value, b, f, payment, limit, floors)
         if prob and quote:
-            second_paid += prob
-            second_fee += prob * quote[0]
-    return (
-        first_paid,
-        first_fee,
-        second_paid,
-        second_fee,
-        second_paid if not initial else 0.0,
-    )
+            second.append((prob, quote[0]))
+    return initial[0] if initial else None, second
 
 
-def study(evidence, samples):
-    birth, last, old = inventory(evidence)
+def funding_windows(traffic, birth, last, old):
+    # Replace the closing sale with this household's actual first checkout.
+    # A refused invoice creates neither a merchant output nor change.
+    assert old.count(birth) == 2
+    other_receipts = [h for h in old if h != birth] + [
+        birth + k for k in TRAFFIC[traffic] for _ in range(2)
+    ]
+    supply = [sorted(other_receipts + [birth] * n) for n in range(3)]
+
+    @cache
+    def mix(created, parent, first_outputs):
+        return ring_mix(created, last, supply[first_outputs], parent - created)
+
+    return mix
+
+
+def opening_terms(evidence):
     origins = [
         evidence["wallets"][g]["principal"]["height"] for g in ("small", "large")
     ]
     native = max(1500, wealth_factor(int(evidence["grossIssuancePico"])))
-    factors = native, 1000 + (native - 1000) * 950_000 // 1_000_000
+    return origins, (native, 1000 + (native - 1000) * 950_000 // 1_000_000)
+
+
+def study(evidence, samples):
+    birth, last, old = inventory(evidence)
+    origins, factors = opening_terms(evidence)
     rows = []
     for traffic, reserve in [*((k, False) for k in TRAFFIC), ("quiet", True)]:
-        # Replace the closing sale with this household's actual first checkout.
-        # A refused invoice creates neither a merchant output nor change.
-        assert old.count(birth) == 2
-        other_receipts = [h for h in old if h != birth] + [
-            birth + k for k in TRAFFIC[traffic] for _ in range(2)
-        ]
-        supply = [sorted(other_receipts + [birth] * n) for n in range(3)]
-
-        @cache
-        def mix(created, parent, first_outputs):
-            return ring_mix(created, last, supply[first_outputs], parent - created)
+        mix = funding_windows(traffic, birth, last, old)
 
         for tariff, (floors, _) in tariffs().items():
             for year, (days, _) in zip(YEARS, samples, strict=True):
@@ -122,7 +123,7 @@ def study(evidence, samples):
                             person = by_person[d.person]
                             person[0] += mass
                             for i, v in enumerate(PRINCIPALS):
-                                n1, f1, n2, f2, back = wallet_day(
+                                first, second = day_quotes(
                                     d.timed,
                                     v,
                                     reserve,
@@ -134,13 +135,17 @@ def study(evidence, samples):
                                     limit,
                                     floors,
                                 )
-                                paid[i] += mass * (n1 + n2)
-                                fees[i] += mass * (f1 + f2)
+                                n2 = sum(p for p, _ in second)
+                                fee = (first or 0) + sum(p * f for p, f in second)
+                                paid[i] += mass * ((first is not None) + n2)
+                                fees[i] += mass * fee
                                 person[1] += (1 if i == 0 else -1) * (
-                                    10000 * mass * (f1 + f2) / v
+                                    10000 * mass * fee / v
                                 )
-                                recovered[i] += mass * back
-                                both[i] += mass * n1 * n2
+                                if first is None:
+                                    recovered[i] += mass * n2
+                                else:
+                                    both[i] += mass * n2
                         credit = per_purchase_credit(fees, paid)
                         gap = sum(x[1] for x in by_person.values())
                         # Drop every eligible day of one person and renormalize.

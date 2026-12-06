@@ -44,6 +44,12 @@ The 100 BTH wallet paid more per opening BTH in all **180 comparisons** when eac
 
 For example, 143 respondents supplied the 164 lower-panel days in 2025. With the lower proposed price, zero cache misses and ten early payments, the two wallets each completed 1.78 purchases per offered day without a ceiling. The average fees were 51.83 and 51.25 basis points of opening balance. With the 10% ceiling, purchases fell to 0.475 and 0.191 per offered day. The smaller wallet paid 14.88 basis points per day and the larger wallet 5.28. The smaller wallet could pay the second invoice after refusing the first on 14.99% of all days, compared with 3.07% for the larger wallet. Equalizing those realized rates with a credit per completed purchase would require 0.253115 BTH per payment, using 66.19% of the two wallets' gross fees before delivery or spending costs. [Purchase counts, fee gaps and credit budgets](generated/ct-second-checkout-incidence.csv)
 
+## When the observer does not know the receipt sizes
+
+We assigned half of each balance group a single receipt and the other half two equal receipts. A 100 BTH input can now belong to a smaller wallet spending its sole receipt or a larger wallet spending one of its two halves. The observer knows the mixture and learns public fee frequencies on completed pairs in 2023 and 2024. Scores with a fee ceiling can describe very rare completed pairs, so the table also gives each group’s completion probability. Each customer's receipt arrangement stays private. We apply the same weights to offered days and then condition on seeing two completed purchases. [Receipt-size mixture and held-out classifier](../../scripts/research/ct-economics/second_checkout_layouts.py)
+
+With ten early transfers, installed prices and no ceiling, the first fee alone classified the 2025 lower-panel wallet correctly **77.09%** of the time on a balanced sample. The second fee alone scored **76.98%**. Seeing the two fees together raised accuracy to **93.16%**. In that mixture the smaller and larger wallets completed both purchases on 83.67% and 85.34% of offered days. They paid 136.83 and 91.52 basis points of opening balance per offered day. At the lower Linux price and zero misses, linked accuracy was 93.22% and the burdens fell to 46.19 and 45.79 basis points. Real households' receipt sizes and the frequency with which an observer can link two purchases are unknown. [All receipt mixtures, prices and completion shares](generated/ct-second-checkout-layouts.csv)
+
 ## How much same-origin traffic would help?
 
 We took the 12,420 native payments in the final 3,886 blocks of the earlier endurance rehearsal and replayed every possible starting position in that traffic cycle. In the projection each observed transfer independently has a specified chance of producing two eligible receipts of the change's closed origin. An ordinary block reward now belongs to a newer origin. For each wallet window and starting position, the binomial tail gives the chance of enough eligible transfers to assemble one 20-member ring. These are projected origin shares at measured traffic counts. [Observed block counts](generated/ct-native-traffic.csv) · [Thresholds and fixed-share results](generated/ct-second-checkout-traffic.csv)
@@ -68,6 +74,7 @@ python3 scripts/research/ct-economics/second_checkout_traffic.py --check
 export BOTHO_CT_SECOND_FEES="$(mktemp)"
 python3 scripts/research/ct-economics/second_checkout.py /path/to/diaries --check --wallet-cases "$BOTHO_CT_SECOND_FEES"
 python3 scripts/research/ct-economics/second_checkout_incidence.py /path/to/diaries --check
+python3 scripts/research/ct-economics/second_checkout_layouts.py /path/to/diaries --check
 cargo test --locked --release -p botho-wallet --features ct1-wallet --test ct1_settlement second_checkout_price_on_reward_and_payment_rings
 python3 scripts/research/ct-economics/verify_second_checkout.py /path/to/ct-matched-return-use-bfa9ab63-20261206
 ```
