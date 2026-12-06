@@ -111,6 +111,79 @@ to regenerate all twelve rows. [Outcome counts and six-decimal information measu
 
 ## Payment size, input count and circulation
 
+### Quoting the same public fee for several input mixes
+
+On a 5 BTH purchase, grouping several fees into two price bands cut the
+information the fee disclosed about the domestic input share from **3.09 to
+1.28 bits**. Which price the wallet quoted within a band still mattered to
+both households and the fee pool. The table uses two inputs totaling 10 BTH,
+the 10-million-BTH origin pool and 999 possible mixes from 0.1% to 99.9%
+domestic. Every purchase in this table could pay its fee and return change.
+
+| Price charged | Fee as % of purchase, 100 BTH household | Fee as % of purchase, 1,000 BTH household | Higher minus lower, percentage points | Information about input share, bits | Change in total fees collected |
+|---|---:|---:|---:|---:|---:|
+| Original hidden-weight fee | 17.62% | 25.12% | +7.51 | 3.09 | 0.00% |
+| Band minimum | 13.72% | 21.29% | +7.57 | 1.28 | −18.07% |
+| Band mean | 18.29% | 24.13% | +5.84 | 1.28 | −0.75% |
+| Band maximum | 22.19% | 28.28% | +6.09 | 1.28 | +18.09% |
+
+For the same fraction of wealth spent, the comparison changes. With the band
+mean, the 100 BTH group paid **18.29%** on a 5 BTH purchase and the 1,000 BTH
+group paid **16.30%** on a 50 BTH purchase. At the smaller 100,000 BTH origin
+pool, the gap on matched 5 BTH purchases also shrank to **0.81 points** with
+the band mean and **0.08 points** with the band minimum. The assumed alignment
+between wealth and the origin of funds is present in all three comparisons.
+
+The funding constraint shows up on small purchases. The next panel gives
+each wallet two inputs totaling twice the recipient amount and requires
+positive change. The 5,994 cases cover 999 mixes for each of six purchases
+of 0.50, 0.525, 0.55, 0.625, 0.75 and 1 BTH. The two-input size fee alone
+is 0.50 BTH.
+
+| Price charged | Cases that could pay | Previously fundable cases lost | Newly fundable cases | Change in total fees collected |
+|---|---:|---:|---:|---:|
+| Original hidden-weight fee | 3,368 | 0 | 0 | 0.00% |
+| Band minimum | 3,498 | 0 | 130 | −2.84% |
+| Band mean | 2,030 | 1,338 | 0 | −32.39% |
+| Band maximum | 1,212 | 2,156 | 0 | −67.67% |
+
+Charging the band minimum preserves every previously affordable purchase for
+a given input set because it can only lower the fee. Lower fees also change
+the proceeds available for awards and burning. With the band maximum, fewer
+near-limit purchases could settle, so total revenue in that panel fell even
+though individual quotes could only rise. A wallet able to select additional
+funds would face a different input count, fee and change amount.
+
+**How the bands were fitted.** The earlier 19 mixes at a 5 BTH purchase
+produced eight distinct fees. For one through eight prices, the simulation
+tested all 128 ways to group adjacent fees. At each price count it kept the
+grouping with the least total upward adjustment if everyone paid their band's
+maximum. It reused those boundaries for the minimum and mean experiments.
+Each mean weights the underlying mixes equally and rounds to the nearest
+picocredit. The two fitted mean prices were approximately 0.839 and
+1.393 BTH. The schedule uses the original fee for values outside the fitted
+intervals. On the finer grid, 36 of 999 mixes fell outside the intervals.
+They produced ten other observable prices. This accounts for the increase
+from 0.98 bits in the 19-mix calibration to 1.28 bits on the finer grid.
+On that finer grid the information about the wealth cohort fell from 0.27
+to 0.20 bits under the assumed relationship between wealth and funding.
+[Exact price bands](generated/ct-fee-schedule-bands.csv)
+
+Both cohorts have equal prior probability. On the finer grid the probability
+of each mix is proportional to its domestic share for the larger holders and
+its background share for the smaller holders. With identical mix distributions,
+the groups pay identical rates on matched purchases. The disclosure figures
+condition on a funded purchase and the observer's knowledge of the input total
+and other public pricing terms. The results file also covers four purchase
+sizes pooled with the size hidden from the observer. Gross fees include a zero
+contribution from each unfunded case. Household net costs depend on who
+receives awards. These schedules assume the public fee and any public fee
+split can be derived from the final price. The study uses synthetic inventories
+and fee quotes. A consensus proof and wallet acceptance test would be needed
+for a chosen schedule. [All 144 comparisons](generated/ct-fee-schedule-results.csv)
+
+### How the fee scales with a purchase
+
 ![Household fees by purchase size and the fee gap after repeated exchanges](generated/ct-fee-incidence.png)
 
 The left panel compares fees as a percentage of the recipient amount. In the
@@ -283,6 +356,19 @@ export BOTHO_INCIDENCE_CSV="$(mktemp)"
 cargo test --release --locked -p botho --test ct_economics_simulation incidence::export_incidence_catalogue -- --exact --ignored
 python3 scripts/research/ct-economics/incidence_summary.py "$BOTHO_INCIDENCE_CSV" /tmp/incidence-summary.json --check-report docs/research/ct-privacy-progressivity.md
 diff -u scripts/research/ct-economics/incidence-summary.json /tmp/incidence-summary.json
+```
+
+The price schedule replay adds 23,976 two-input quotes. The script cross-checks
+all 266 overlapping values against the original catalogue, then calculates
+funding, incidence, revenue and disclosure from the integer quotes.
+
+```sh
+workdir=$(mktemp -d)
+export BOTHO_FEE_SCHEDULE_CSV="$workdir/fine.csv"
+cargo test --release --locked -p botho --test ct_economics_simulation incidence::export_fee_schedule_quotes -- --exact --ignored
+python3 scripts/research/ct-economics/fee_schedules.py "$BOTHO_INCIDENCE_CSV" "$BOTHO_FEE_SCHEDULE_CSV" "$workdir"
+diff -u docs/research/generated/ct-fee-schedule-bands.csv "$workdir/ct-fee-schedule-bands.csv"
+diff -u docs/research/generated/ct-fee-schedule-results.csv "$workdir/ct-fee-schedule-results.csv"
 ```
 
 To redraw the figure with Matplotlib, run

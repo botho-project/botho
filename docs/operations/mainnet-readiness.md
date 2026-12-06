@@ -1822,6 +1822,13 @@ None of twelve paired native-fee runs cleared the 0.05 Gini-reduction benchmark
 at both ten and twenty years. The confidential fee-policy decision remains open. [Integer examples](../research/ct-mixed-input-fees.md) ·
 [Household incidence and privacy simulations](../research/ct-privacy-progressivity.md)
 
+In a 999-mix sensitivity test, grouping public fees reduced disclosure from
+3.09 to 1.28 bits on a 5 BTH purchase. The band mean made 1,338 of 3,368
+previously fundable small purchases exceed the available inputs. The band
+minimum kept all 3,368 fundable and lowered gross fee revenue by 18.07% in
+the separate 5 BTH panel. These simulations leave the fee rule open for review.
+[Prices, funding and revenue by household](../research/ct-privacy-progressivity.md#quoting-the-same-public-fee-for-several-input-mixes)
+
 | Gate and requirement | Current evidence/status | Evidence needed to close; owner/action |
 |---|---|---|
 | CT economics specification ([#902](https://github.com/botho-project/botho/issues/902)) | **Incomplete.** Merged [#1311](https://github.com/botho-project/botho/pull/1311) closes the specification checkpoint [#1301](https://github.com/botho-project/botho/issues/1301), publishing the [proposed, inactive CT1 contract](../design/ct-transaction-contract.md). D2/EpochOrigin is ratified; [ADR 0009](../decisions/0009-confidential-amounts-economics.md) remains Proposed. D1 fee buckets, D3 circulation policy and base-fee decisions are not complete acceptance. | Maintainer/protocol owners: resolve the remaining policy choices and independent construction review. [#1306](https://github.com/botho-project/botho/issues/1306) measures origin/decoy economics; [#1307](https://github.com/botho-project/botho/issues/1307) covers combined proofs. A merged candidate document does not activate CT or close #902/#904. |

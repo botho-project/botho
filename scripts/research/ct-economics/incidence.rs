@@ -209,6 +209,66 @@ fn export_incidence_catalogue() {
     file.flush().unwrap();
 }
 
+fn two_class_payment(
+    principal: u64,
+    amount: u64,
+    wealth: u64,
+    domestic: u64,
+    background: u64,
+) -> Payment {
+    Payment {
+        principal,
+        domestic,
+        background,
+        inputs: vec![
+            Input {
+                amount,
+                factor: domestic,
+                wealth,
+            },
+            Input {
+                amount: principal - amount,
+                factor: background,
+                wealth: 0,
+            },
+        ],
+    }
+}
+
+// Finer source splits include the tails outside the fee-schedule calibration.
+#[test]
+#[ignore = "writes two-input candidate quotes to BOTHO_FEE_SCHEDULE_CSV"]
+fn export_fee_schedule_quotes() {
+    let path = std::env::var_os("BOTHO_FEE_SCHEDULE_CSV").expect("set BOTHO_FEE_SCHEDULE_CSV");
+    let mut file = BufWriter::new(std::fs::File::create(path).unwrap());
+    writeln!(file, "pool_bth,principal_pico,domestic_permille,fee_pico").unwrap();
+    for pool_bth in [100_000, 10_000_000] {
+        let wealth = pool_bth * BTH;
+        let mut origins = Origins::default();
+        origins.issue(0, 1, wealth, None).unwrap();
+        let domestic = origins.factor(&[((0, 0), 1_000_000)]).unwrap();
+        let background = origins.factor(&[]).unwrap();
+        for hundredths in [
+            100, 105, 110, 125, 150, 200, 800, 900, 1000, 1100, 1200, 10_000,
+        ] {
+            let principal = hundredths * (BTH / 100);
+            for mix in 1..1000 {
+                let payment = two_class_payment(
+                    principal,
+                    principal / 1000 * mix,
+                    wealth,
+                    domestic,
+                    background,
+                );
+                let hidden = factors(&payment.inputs, domestic, background)[1];
+                let due = TERMS[0].due(principal, hidden, background);
+                writeln!(file, "{pool_bth},{principal},{mix},{}", payment.fee(due, 2)).unwrap();
+            }
+        }
+    }
+    file.flush().unwrap();
+}
+
 /// A known-size observer on successively finer uniform grids of source shares.
 #[test]
 fn share_resolution() {
@@ -222,23 +282,7 @@ fn share_resolution() {
         let mut counts = BTreeMap::<&str, BTreeMap<(u64, String), u64>>::new();
         for numerator in 1..denominator {
             let amount = principal * numerator / denominator;
-            let payment = Payment {
-                principal,
-                domestic,
-                background,
-                inputs: vec![
-                    Input {
-                        amount,
-                        factor: domestic,
-                        wealth,
-                    },
-                    Input {
-                        amount: principal - amount,
-                        factor: background,
-                        wealth: 0,
-                    },
-                ],
-            };
+            let payment = two_class_payment(principal, amount, wealth, domestic, background);
             for (rule, due) in payment.charges(TERMS[0]) {
                 let extra = match rule {
                     "declared_split" => numerator.to_string(),
