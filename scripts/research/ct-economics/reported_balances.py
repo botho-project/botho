@@ -32,14 +32,14 @@ class Basket(NamedTuple):
     person: str | None = None
 
 
-def annual_baskets(folder, year):
+def annual_baskets(folder, year, *, require_pair=True):
     records, _, _ = diary(folder / f"diary{year}.zip", year, True)
     by_day = defaultdict(list)
     for payment in records:
         by_day[payment.person, payment.day].append(payment)
     panels = [[], []]
     for records in by_day.values():
-        if len(records) < 2:
+        if require_pair and len(records) < 2:
             continue
         (day,), _ = timed_days(records, scale="fixed")
         # Use the earlier $15/BTH sensitivity for balances and invoices alike.
@@ -47,11 +47,12 @@ def annual_baskets(folder, year):
         opening = 2 * int(
             (records[0].checking * BTH / 30).to_integral_value(rounding=ROUND_HALF_UP)
         )
-        (first_min, first), (second_min, second) = day.timed[:2]
+        first_min = day.timed[0][0]
+        timed = tuple((minute - first_min, amount) for minute, amount in day.timed[:2])
         panels[day.group].append(
             Basket(
                 opening,
-                ((0, first), (second_min - first_min, second)),
+                timed,
                 float(day.weight),
                 day.person,
             )

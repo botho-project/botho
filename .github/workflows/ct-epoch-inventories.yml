@@ -35,6 +35,12 @@ on:
       - 'scripts/research/ct-economics/*second_checkout*.py'
       - 'scripts/research/ct-economics/*reported_balances.py'
       - 'scripts/research/ct-economics/reported_balance_resampling.py'
+      - 'scripts/research/ct-economics/*reported_mixed*.py'
+      - 'scripts/research/ct-economics/reported_fee_refunds.py'
+      - 'docs/research/generated/ct-reported-fee-refunds.json'
+      - 'scripts/research/ct-economics/liquid_wallets.py'
+      - 'docs/research/ct-reported-mixed-inputs.md'
+      - 'docs/research/generated/ct-reported-mixed-*.csv'
       - 'scripts/research/ct-economics/checkout_rebate_caps.py'
       - 'docs/research/generated/ct-reported-balance*.csv'
       - 'docs/research/ct-reported-balances.md'
@@ -196,6 +202,11 @@ jobs:
           python3 scripts/research/ct-economics/mixed_change_study.py "$RUNNER_TEMP/surveys" --check --quote-cases "$BOTHO_CT_MIXED_QUOTE_CASES"
           python3 scripts/research/ct-economics/liquid_wallets.py "$RUNNER_TEMP/surveys" --check --quote-cases "$RUNNER_TEMP/liquid-wallet-quotes.csv"
           cat "$RUNNER_TEMP/liquid-wallet-quotes.csv" >> "$BOTHO_CT_MIXED_QUOTE_CASES"
+          python3 scripts/research/ct-economics/test_reported_mixed_inputs.py
+          python3 scripts/research/ct-economics/reported_mixed_inputs.py "$RUNNER_TEMP/surveys" --check --quote-cases "$RUNNER_TEMP/reported-mixed-quotes.csv"
+          python3 scripts/research/ct-economics/reported_fee_refunds.py "$RUNNER_TEMP/surveys" --check
+          export BOTHO_CT_REPORTED_MIXED_QUOTES="$RUNNER_TEMP/reported-mixed-quotes.csv"
+          cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::reported_balance_quote_arithmetic -- --ignored --exact --nocapture
           cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::diary_quote_arithmetic -- --ignored --exact --nocapture
 
       - name: Measure reward inclusion and first-checkout fees under recorded traffic

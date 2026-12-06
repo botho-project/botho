@@ -85,6 +85,10 @@ class Band(NamedTuple):
 def ordinary(r):
     value, change, drain = r["notePico"], r["withChangeFeePico"], r["drainFeePico"]
     assert change == drain + UNIT
+    return single_bands(value, change, drain)
+
+
+def single_bands(value, change, drain):
     return [
         Band(1, value - change - 1, change),
         Band(value - drain, value - drain, drain),
