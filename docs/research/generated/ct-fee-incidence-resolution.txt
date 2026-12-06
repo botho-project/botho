@@ -1,0 +1,12 @@
+GRID 19 wealth_curve 2 0 0.485461
+GRID 19 hidden_factors 8 3 2.720583
+GRID 19 bucket_factors 9 4 2.945039
+GRID 19 declared_split 19 19 4.247928
+GRID 99 wealth_curve 3 1 0.519563
+GRID 99 hidden_factors 13 3 3.023787
+GRID 99 bucket_factors 15 4 3.214120
+GRID 99 declared_split 99 99 6.629357
+GRID 999 wealth_curve 5 1 0.551271
+GRID 999 hidden_factors 20 4 3.088343
+GRID 999 bucket_factors 21 2 3.255799
+GRID 999 declared_split 999 999 9.964341

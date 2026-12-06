@@ -1815,7 +1815,21 @@ pending engineering readiness.
 The mixed-input fee comparison for #2052 holds output value and age constant
 across the public protocol 10 rule and three possible confidential rules.
 Maintainers still need to select the aggregation and disclosure rules and
-validate the proof cost. [Integer examples and reproduction command](../research/ct-mixed-input-fees.md)
+validate the proof cost. In the December 5 household simulations the estimated
+fee gradient changed sign with spending size and with the association between
+wealth and coin origin. The public fee also conveyed information about the mix.
+None of twelve paired native-fee runs cleared the 0.05 Gini-reduction benchmark
+at both ten and twenty years. The confidential fee-policy decision remains open. [Integer examples](../research/ct-mixed-input-fees.md) ·
+[Household incidence and privacy simulations](../research/ct-privacy-progressivity.md)
+
+In a 999-mix sensitivity test, grouping public fees reduced disclosure from
+3.09 to 1.28 bits on a 5 BTH purchase. The band mean made 1,338 of 3,368
+previously fundable small purchases exceed the available inputs. The band
+minimum kept all 3,368 fundable and lowered gross fee revenue by 18.07% in
+the separate 5 BTH panel. Reducing the two-input size fee from 0.50 to 0.25
+BTH raised the fundable count under the original hidden-weight rule from
+3,368 to all 5,994 small purchases. The fee rule remains open for review.
+[Prices, funding and revenue by household](../research/ct-privacy-progressivity.md#quoting-the-same-public-fee-for-several-input-mixes)
 
 | Gate and requirement | Current evidence/status | Evidence needed to close; owner/action |
 |---|---|---|

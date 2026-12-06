@@ -139,6 +139,20 @@ jobs:
           python3 scripts/research/ct-economics/summarize.py
           python3 scripts/research/ct-economics/marginal_summary.py
 
+      - name: Replay the paired confidential fee incidence study
+        timeout-minutes: 2
+        env:
+          BOTHO_INCIDENCE_CSV: ${{ runner.temp }}/ct-fee-incidence.csv
+          BOTHO_FEE_SCHEDULE_CSV: ${{ runner.temp }}/ct-fee-schedule-quotes.csv
+        run: |
+          cargo test --locked -p botho --test ct_economics_simulation incidence::export_incidence_catalogue -- --exact --ignored
+          python3 scripts/research/ct-economics/incidence_summary.py "$BOTHO_INCIDENCE_CSV" "$RUNNER_TEMP/incidence-summary.json" --check-report docs/research/ct-privacy-progressivity.md
+          diff -u scripts/research/ct-economics/incidence-summary.json "$RUNNER_TEMP/incidence-summary.json"
+          cargo test --locked -p botho --test ct_economics_simulation incidence::export_fee_schedule_quotes -- --exact --ignored
+          python3 scripts/research/ct-economics/fee_schedules.py "$BOTHO_INCIDENCE_CSV" "$BOTHO_FEE_SCHEDULE_CSV" "$RUNNER_TEMP" --check-report docs/research/ct-privacy-progressivity.md
+          diff -u docs/research/generated/ct-fee-schedule-bands.csv "$RUNNER_TEMP/ct-fee-schedule-bands.csv"
+          diff -u docs/research/generated/ct-fee-schedule-results.csv "$RUNNER_TEMP/ct-fee-schedule-results.csv"
+
       - name: Run bounded funded-payment and public-ticket workload
         timeout-minutes: 3
         run: |
