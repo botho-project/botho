@@ -152,3 +152,6 @@ fn deferred_per_purchase_returns_cannot_fund_a_standalone_payment() {
         }
     }
 }
+
+#[path = "ct1_settlement/return_use.rs"]
+mod return_use;

@@ -25,8 +25,18 @@ on:
       - 'scripts/research/ct-economics/*fee_return_budget.py'
       - 'scripts/research/ct-economics/*return_participation.py'
       - 'scripts/research/ct-economics/*return_spending.py'
+      - 'scripts/research/ct-economics/*receipt_mix_privacy.py'
+      - 'docs/research/ct-receipt-mix-privacy.md'
+      - 'docs/research/generated/ct-receipt-mix-privacy.csv'
+      - 'docs/research/generated/ct-wallet-fee-limit-quotes.csv'
       - 'scripts/research/ct-economics/return_delivery_cost.py'
       - 'docs/research/generated/ct-return-spending.json'
+      - 'scripts/research/ct-economics/*matched_return_use.py'
+      - 'scripts/research/ct-economics/return_redemption_cost.py'
+      - 'scripts/research/ct-economics/return_invoice_privacy.py'
+      - 'docs/operations/testnet-stress-evidence/*ct-matched-returns.json'
+      - 'docs/research/generated/ct-return-invoice-bins.json'
+      - 'docs/research/ct-matched-return-use.md'
       - 'docs/research/ct-return-spending.md'
       - 'docs/research/ct-return-participation.md'
       - 'docs/research/generated/ct-return-*.csv'
@@ -109,11 +119,21 @@ jobs:
           python3 scripts/research/ct-economics/fee_return_budget.py --check
           python3 scripts/research/ct-economics/test_return_participation.py
           python3 scripts/research/ct-economics/return_participation.py --check
+      - name: Compare checkout fees and public signals across receipt inventories
+        run: |
+          python3 scripts/research/ct-economics/test_receipt_mix_privacy.py
+          python3 scripts/research/ct-economics/receipt_mix_privacy.py --check
       - name: Follow awarded outputs and price periodic confidential payments
         run: |
           python3 scripts/research/ct-economics/test_return_spending.py
           python3 scripts/research/ct-economics/return_spending.py --check
           python3 scripts/research/ct-economics/return_delivery_cost.py --check
+      - name: Test matched invoices and the cost of using each return
+        run: |
+          python3 scripts/research/ct-economics/test_matched_return_use.py
+          python3 scripts/research/ct-economics/matched_return_use.py --check
+          python3 scripts/research/ct-economics/return_redemption_cost.py --check
+          python3 scripts/research/ct-economics/return_invoice_privacy.py --check
       - name: Reconcile all 64 wallets and replay fee awards by output owner
         run: |
           python3 scripts/research/ct-economics/award_owners.py --check
@@ -183,5 +203,6 @@ jobs:
           gzip -dc docs/research/generated/ct-verification-payments.json.gz > "$BOTHO_CT_COST_FIXTURE"
           cargo test --release --locked -p botho-wallet --features ct1-wallet --lib commands::ct1_send::funding::verification_cost::certified_payments -- --ignored --exact
           python3 scripts/research/ct-economics/verification_report.py --check-samples "$BOTHO_CT_COST_SAMPLES"
+          python3 scripts/research/ct-economics/matched_return_use.py --diaries "$RUNNER_TEMP/surveys" --check
           python3 scripts/research/ct-economics/verification_incidence.py "$RUNNER_TEMP/surveys" --check
           python3 scripts/research/ct-economics/closed_issuance.py --check "$RUNNER_TEMP/surveys"
