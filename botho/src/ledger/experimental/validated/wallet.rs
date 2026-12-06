@@ -44,25 +44,37 @@ impl WalletView<'_, '_> {
                 return Err(encoding("wallet outpoint width"));
             }
             let id = UtxoId::from_bytes(id).ok_or_else(|| encoding("wallet outpoint"))?;
-            let (utxo, context) = self.pinned.output(&id)?;
-            let (subaddress, secret) = match self.recover(wallet, &utxo, &context) {
-                Ok(result) => result,
-                Err(v2::Error::Ownership) => continue,
-                Err(error) => return Err(crypto(error)),
-            };
-            let key_image: [u8; 32] = *KeyImage::from(&secret).as_bytes();
-            if self.pinned.is_key_image_spent(&key_image)?.is_none() {
-                owned.push(OwnedOutput {
-                    utxo,
-                    context,
-                    subaddress,
-                    key_image,
-                    genesis,
-                    checkpoint: self.state.tip_hash,
-                });
+            if let Some(output) = self.owned_output(wallet, &id, genesis)? {
+                owned.push(output);
             }
         }
         Ok(owned)
+    }
+
+    fn owned_output(
+        &self,
+        wallet: &Wallet,
+        id: &UtxoId,
+        genesis: [u8; 32],
+    ) -> Result<Option<OwnedOutput>, LedgerError> {
+        let (utxo, context) = self.pinned.output(id)?;
+        let (subaddress, secret) = match self.recover(wallet, &utxo, &context) {
+            Ok(result) => result,
+            Err(v2::Error::Ownership) => return Ok(None),
+            Err(error) => return Err(crypto(error)),
+        };
+        let key_image = *KeyImage::from(&secret).as_bytes();
+        if self.pinned.is_key_image_spent(&key_image)?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(OwnedOutput {
+            utxo,
+            context,
+            subaddress,
+            key_image,
+            genesis,
+            checkpoint: self.state.tip_hash,
+        }))
     }
 }
 impl WalletRead for WalletView<'_, '_> {
