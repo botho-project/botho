@@ -1,7 +1,7 @@
 # Mainnet readiness: requirements and evidence
 
 **Mainnet launch is blocked.** The full checklist review below is dated
-2026-09-20. The December update covers confidential wallet approvals. The November update covers the isolated endurance candidate, wallet payments and operator monitoring.
+2026-09-20. The December updates cover confidential wallet approvals and fee incidence. The November update covers the isolated endurance candidate, wallet payments and operator monitoring.
 The September review compared baseline `65687275d394eec0265dc7f2a59566d47ca2bd87`
 (2026-09-19) with merged source at
 [`4ef0af75603ec6c6fb58ec06031a8c38823bccad`](https://github.com/botho-project/botho/tree/4ef0af75603ec6c6fb58ec06031a8c38823bccad)
@@ -25,6 +25,30 @@ retain reproducible evidence against an exact release candidate. Firm
 selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
+
+## December 6 confidential payments from two origin epochs
+
+A 49.35 BTH payment settled on the private five-validator chain after one
+approval and 47.04 seconds of fee review. Three new blocks increased issuance in
+the selected epoch while the customer reviewed the 0.603079215104 BTH fee.
+
+Across 27,072 modeled wallet quotes, the funding order changed which household
+group paid more for the same 25 BTH purchase. The smaller households paid more
+as a fraction of their opening balance under either funding order. With equal independent odds for
+each reward's origin, a 0.65 BTH ceiling funded 71.88% of smaller households
+and 99.999905% of larger households. Acquisition frequency also changed what
+the public source epoch revealed. Inferring household incidence requires evidence on how often households receive
+coins from each source. Fee-policy selection and independent review remain open.
+[Two-epoch study](../research/ct-epoch-inventories.md) · [Checkpoint and payment evidence](testnet-stress-evidence/2026-12-06-ct-epoch-inventories.json)
+
+The same committee subsequently confirmed a 50 BTH invoice from a 1 BTH
+older receipt and a 50 BTH newer reward. The two payments cost
+0.853079215104 BTH and required two approvals. On those inputs, the modeled
+one-payment fee with hidden amount weights and fixed equal output tags was
+0.5 BTH. Proportional output tags in a separate controlled comparison
+identified all four possible older input amounts even when the fee was
+constant. The choice of output tags and one-approval settlement across
+origins remain open. [Mixed-invoice study](../research/ct-mixed-invoice-access.md) · [Certified receipts](testnet-stress-evidence/2026-12-06-ct-mixed-invoice.json)
 
 ## December 6 wallet fee ceilings
 

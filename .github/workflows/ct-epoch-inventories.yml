@@ -1,0 +1,54 @@
+name: CT household origin inventories
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ct-epoch-inventories.yml'
+      - 'botho-wallet/src/commands/ct1_send/**'
+      - 'botho-wallet/src/commands/ct1_send.rs'
+      - 'botho-wallet/src/decoy_selection.rs'
+      - 'scripts/research/ct-demurrage/src/**'
+      - 'scripts/research/ct-economics/epoch_inventories.py'
+      - 'scripts/research/ct-economics/wallet_choice_mix.py'
+      - 'docs/research/ct-epoch-inventories.md'
+      - 'docs/research/generated/ct-epoch-funding.csv'
+      - 'docs/research/generated/ct-epoch-quotes.csv.gz'
+      - 'scripts/research/ct-economics/invoice_quotes.rs'
+      - 'scripts/research/ct-economics/invoice_access.py'
+      - 'scripts/research/ct-economics/mixed_input.rs'
+      - 'scripts/research/ct-economics/reference.rs'
+      - 'cluster-tax/src/**'
+      - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json'
+      - 'docs/research/ct-mixed-invoice-access.md'
+      - 'docs/research/generated/ct-mixed-invoice-prices.csv'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  household-quotes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-06-09
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the measured fee on each side of the epoch boundary
+        run: cargo test --release --locked -p botho-wallet --features ct1-wallet --lib commands::ct1_send::discovery::fee_study::epochs::adjacent_reward_quotes -- --exact
+      - name: Rebuild all quote outcomes and the published tables
+        run: |
+          export BOTHO_CT_EPOCH_CSV="$RUNNER_TEMP/ct-epoch-quotes.csv"
+          cargo test --release --locked -p botho-wallet --features ct1-wallet --lib commands::ct1_send::discovery::fee_study::epochs::two_epoch_wallets -- --ignored --exact
+          gzip -dc docs/research/generated/ct-epoch-quotes.csv.gz | cmp - "$BOTHO_CT_EPOCH_CSV"
+          python3 scripts/research/ct-economics/epoch_inventories.py "$BOTHO_CT_EPOCH_CSV" --check-report docs/research/ct-epoch-inventories.md
+          python3 scripts/research/ct-economics/wallet_choice_mix.py "$BOTHO_CT_EPOCH_CSV" --check-report docs/research/ct-epoch-inventories.md
+
+      - name: Price ordinary and mixed invoices on the measured rings
+        run: |
+          export BOTHO_CT_INVOICE_CSV="$RUNNER_TEMP/ct-invoice-prices.csv"
+          cargo test --release --locked -p botho --test ct_economics_simulation
+          cmp "$BOTHO_CT_INVOICE_CSV" docs/research/generated/ct-mixed-invoice-prices.csv
+          python3 scripts/research/ct-economics/invoice_access.py docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json "$BOTHO_CT_INVOICE_CSV" --check-report docs/research/ct-mixed-invoice-access.md
