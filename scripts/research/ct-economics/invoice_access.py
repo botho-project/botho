@@ -180,20 +180,41 @@ def visibility(rings, rows):
         ("newer_only", "hidden"),
         ("background", "hidden"),
     ]:
-        money, public = Counter(), Counter()
-        for v, w in prior.items():
-            row = rows[v, policy, rule]
-            fee = row["input_total_fee"]
-            assert 45 * BTH + fee <= v + 50 * BTH
-            extra = None
-            if rule == "bucket":
-                extra = v.bit_length() - 1
-            elif rule == "declared":
-                divisor = math.gcd(v, 50 * BTH)
-                extra = (v // divisor, 50 * BTH // divisor)
-            money[fee] += w
-            public[fee, row["old_ppm"], row["new_ppm"], extra] += w
-        yield f"| {policy} | {rule} | {len(money)} | {entropy(money):.3f} | {entropy(public):.3f} |"
+
+        def observed(invoice, cap=None):
+            money, public, values = Counter(), Counter(), Counter()
+            for v, w in prior.items():
+                row = rows[v, policy, rule]
+                fee = row["input_total_fee"]
+                if invoice + fee > v + 50 * BTH or (cap is not None and fee > cap):
+                    continue
+                extra = None
+                if rule == "bucket":
+                    extra = v.bit_length() - 1
+                elif rule == "declared":
+                    divisor = math.gcd(v, 50 * BTH)
+                    extra = (v // divisor, 50 * BTH // divisor)
+                values[v] += w
+                money[fee] += w
+                public[fee, row["old_ppm"], row["new_ppm"], extra] += w
+            return money, public, values
+
+        money, public, _ = observed(45 * BTH)
+        assert sum(money.values()) == 20
+        control = f"| {policy} | {rule} | {len(money)} | {entropy(money):.3f} | {entropy(public):.3f} |"
+        cells = []
+        for cap in (None, 65 * CENT):
+            _, disclosed, values = observed(50 * BTH, cap)
+            funded = sum(disclosed.values())
+            cells.extend(
+                [
+                    f"{funded}/20",
+                    f"{max(0.0, entropy(values) - entropy(disclosed)):.3f}"
+                    if funded
+                    else "—",
+                ]
+            )
+        yield control, f"| {policy} | {rule} | " + " | ".join(cells) + " |"
 
 
 def policy_table(rows):
@@ -212,13 +233,15 @@ def run(fixture, prices_path):
         (r for r in rings["rings"] if r["epoch"] == 0), key=lambda r: r["notePico"]
     )
     (new,) = [r for r in rings["rings"] if r["epoch"] == 1]
+    control, required = zip(*visibility(rings, rows))
     return [
         "\n".join(table)
         for table in (
             headline(old, new, rows),
             coverage(old, new, rows),
             policy_table(rows),
-            visibility(rings, rows),
+            control,
+            required,
         )
     ]
 

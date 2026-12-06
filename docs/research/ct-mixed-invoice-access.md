@@ -1,6 +1,6 @@
 # Paying one invoice from two confidential origin epochs
 
-A payer with a 1 BTH receipt from one epoch and a 50 BTH reward from the next paid a 50 BTH invoice on the private five-validator chain. The ordinary wallet needed two payments, two approvals and 0.853079215104 BTH in fees. A simulated mixed payment would cover the same invoice for 0.500000 BTH under hidden amount weighting with fixed output tags. Pricing both inputs at the highest factor would require 2.149267441664 BTH in fees. The payer's 51 BTH would fall short.
+A payer with a 1 BTH receipt from one epoch and a 50 BTH reward from the next paid a 50 BTH invoice on the private five-validator chain. Using only those two notes, the ordinary wallet needed two payments, two approvals and 0.853079215104 BTH in fees. A simulated mixed payment would cover the same invoice for 0.500000 BTH under hidden amount weighting with fixed output tags. Pricing both inputs at the highest factor would require 2.149267441664 BTH in fees. The payer's 51 BTH would fall short.
 
 The choice of **output tags** matters as much as the choice of input weights. In a second comparison the fee was identical for every possible older input amount. The public tags on the recipient and change nevertheless distinguished all four amounts. A policy decision needs to say what origin the recipient and change inherit and what the observer learns from both the tags and the fee. [Earlier household study](ct-epoch-inventories.md) · [Mixed-input fee alternatives](ct-mixed-input-fees.md)
 
@@ -86,6 +86,24 @@ There are **1.469 bits** of prior uncertainty about the older input's value. The
 | background | hidden | 3 | 1.369 | 1.369 |
 
 With proportional output tags and hidden input weights, all four fees were 0.603079215104 BTH. The four distinct tag vectors still disclosed the older amount under this prior. With fixed equal output tags, the hidden-weight fee alone revealed 0.993 bits. Those figures describe a controlled purchase and uncertainty about an amount. The experiment gives no population estimate of sender anonymity or household wealth. It also assumes the observer knows a multiset that came from opening public test wallets.
+
+### An invoice that requires both sources
+
+The 45 BTH control holds payment success constant, and the newer reward could also pay it alone. At 50 BTH every buyer in the common payment ring needs both sources. Here the observer knows the invoice and whether a 0.65 BTH ceiling applies. The table gives the number of older ring members whose amount can fund the purchase, with one vote per member. The uncertainty column measures the information *remaining* about the older amount after seeing an included payment, its fee, its output tags and any rule-specific disclosures. A dash means no purchase was funded.
+
+| Output policy | Input rule | Funded without ceiling | Remaining uncertainty, bits | Funded with 0.65 BTH ceiling | Remaining uncertainty, bits |
+|---|---|---:|---:|---:|---:|
+| equal_tags | hidden | 20/20 | 0.476 | 20/20 | 0.476 |
+| equal_tags | bucket | 20/20 | 0.100 | 20/20 | 0.100 |
+| equal_tags | declared | 20/20 | 0.000 | 20/20 | 0.000 |
+| equal_tags | equal | 20/20 | 0.100 | 20/20 | 0.100 |
+| equal_tags | maximum | 11/20 | 0.182 | 0/20 | — |
+| proportional | hidden | 20/20 | 0.000 | 20/20 | 0.000 |
+| older_only | hidden | 20/20 | 1.469 | 20/20 | 1.469 |
+| newer_only | hidden | 20/20 | 0.100 | 9/20 | 0.000 |
+| background | hidden | 11/20 | 0.182 | 0/20 | — |
+
+For proportional output tags all twenty cases still fund the invoice at the ceiling and the observer can distinguish all four amounts. Fixed equal tags and hidden input weights also fund all twenty and leave 0.476 bits of uncertainty. With newer-only tags and hidden weights, the ceiling permits only nine cases. All nine carry the 1 BTH older amount. Under this prior, the fact that the purchase succeeded identifies it even though every included payment pays the same fee.
 
 ## Reproduction
 
