@@ -199,7 +199,7 @@ struct Scenario<'a> {
     inventory: &'a str,
     recycle: bool,
     batch: bool,
-    cap: Option<u64>,
+    caps: [Option<u64>; 2],
     seed: usize,
 }
 
@@ -220,7 +220,7 @@ impl Scenario<'_> {
                     .collect();
                 for &buyer in &buyers {
                     let draw = (self.seed * ROUNDS * ACCOUNTS + round * ACCOUNTS + buyer) as u64;
-                    orders[buyer] = market.order(buyer, height, self.cap, draw);
+                    orders[buyer] = market.order(buyer, height, self.caps[buyer % 2], draw);
                 }
                 // Orders quoted at one parent see exactly the same history.
                 for &buyer in &buyers {
@@ -243,11 +243,12 @@ impl Scenario<'_> {
                 assert_eq!(old[i] + received[i], balance + paid + o.fee);
                 write!(
                     f,
-                    "{unit},{},{},{},{},{},{},{i},{},",
+                    "{unit},{},{},{},{},{},{},{},{i},{},",
                     self.inventory,
                     u8::from(self.recycle),
                     u8::from(self.batch),
-                    self.cap.unwrap_or(0),
+                    self.caps[0].unwrap_or(0),
+                    self.caps[1].unwrap_or(0),
                     self.seed,
                     round + 1,
                     opening(i)
@@ -278,18 +279,19 @@ impl Scenario<'_> {
 fn funded_household_market() {
     let path = std::env::var_os("BOTHO_CT_MARKET_CSV").expect("set BOTHO_CT_MARKET_CSV");
     let mut f = BufWriter::new(std::fs::File::create(path).unwrap());
-    writeln!(f,"unit_pico,inventory,recycle,batch,cap_pico,seed,round,wallet,wealth_bth,height,result,inputs,payment_inputs,change_inputs,fee_pico,change_pico,received_pico,balance_pico,market_fees_pico,merchant_receipts_pico").unwrap();
+    writeln!(f,"unit_pico,inventory,recycle,batch,small_cap_pico,large_cap_pico,seed,round,wallet,wealth_bth,height,result,inputs,payment_inputs,change_inputs,fee_pico,change_pico,received_pico,balance_pico,market_fees_pico,merchant_receipts_pico").unwrap();
     let unit = wallet_quote(10 * u128::from(BTH), BTH, 1, 0).unwrap().0 / 2;
     for inventory in ["one_output", "ten_equal", "ten_bth_outputs"] {
         for recycle in [false, true] {
             for batch in [false, true] {
-                for cap in [None, Some(AMOUNT / 10)] {
+                let limit = Some(AMOUNT / 10);
+                for caps in [[None, None], [limit, limit], [limit, None], [None, limit]] {
                     for seed in 0..8 {
                         Scenario {
                             inventory,
                             recycle,
                             batch,
-                            cap,
+                            caps,
                             seed,
                         }
                         .run(&mut f, unit);

@@ -16,7 +16,7 @@ UNITS = (250_000_000_000, 125_000_000_000, 25_000_000_000)
 def run(output, release, market=False):
     test = "commands::ct1_send::discovery::fee_study::market::funded_household_market" if market else TEST
     csv_env = "BOTHO_CT_MARKET_CSV" if market else "BOTHO_CT_REPEAT_CSV"
-    rows_per_unit = 36_864 if market else 30_720
+    rows_per_unit = 73_728 if market else 30_720
     repo = Path(__file__).resolve().parents[3]
     metadata = subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version=1"], cwd=repo)
     target = json.loads(metadata)["target_directory"]
