@@ -120,29 +120,35 @@ def price(value, amount, unit, ring_factor, output_factor):
     return (fee, change) if change > 0 else None
 
 
-def trajectory(timed, older_value, new_value, unit, waits, new_reward):
+def available(note, parent, wait):
+    return note is not None and (
+        note.created is None or (wait is not None and parent - note.created >= wait)
+    )
+
+
+def single_checkout(notes, amount, unit, parent, waits, new_reward):
     _, _, factors, reward = market()
+    # The ordinary wallet searches origin epochs in ascending order.
+    for g, note in enumerate(notes):
+        if available(note, parent, waits[g]):
+            returned = note.created is not None
+            factor = reward if g == 1 and (not returned or new_reward) else factors[g]
+            quote = price(note.value, amount, unit, factor, factors[g])
+            if quote and 10 * quote[0] <= amount:
+                return g, *quote, returned
+    return None
+
+
+def trajectory(timed, older_value, new_value, unit, waits, new_reward):
     notes = [Note(older_value, None), Note(new_value, None)]
     ledger = []
     for minute, amount in timed:
         parent = minute * 12
         paid = None
-        # The production single-input discovery path searches origin epochs
-        # in ascending order. Each modeled origin has at most one unspent note.
-        for g, n in enumerate(notes):
-            if n is None:
-                continue
-            returned = n.created is not None
-            if returned and (waits[g] is None or parent - n.created < waits[g]):
-                continue
-            ring = reward if g == 1 and (not returned or new_reward) else factors[g]
-            quote = price(n.value, amount, unit, ring, factors[g])
-            if quote is None or 10 * quote[0] > amount:
-                continue
-            fee, change = quote
+        if choice := single_checkout(notes, amount, unit, parent, waits, new_reward):
+            g, fee, change, returned = choice
             paid = (g, fee, returned)
             notes[g] = Note(change, parent + 1) if change else None
-            break
         ledger.append((amount, paid))
     spent = sum(amount + p[1] for amount, p in ledger if p)
     assert spent + sum(n.value for n in notes if n) == older_value + new_value

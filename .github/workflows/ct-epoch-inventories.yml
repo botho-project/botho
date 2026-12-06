@@ -13,6 +13,20 @@ on:
       - 'docs/research/generated/ct-epoch-funding.csv'
       - 'docs/research/generated/ct-epoch-quotes.csv.gz'
       - 'scripts/research/ct-economics/invoice_quotes.rs'
+      - 'scripts/research/ct-economics/mixed_wealth_steps.rs'
+      - 'scripts/research/ct-economics/mixed_change*.py'
+      - 'scripts/research/ct-economics/test_mixed_change.py'
+      - 'scripts/research/ct-economics/change_reuse.py'
+      - 'scripts/research/ct-economics/checkout_sizes.py'
+      - 'scripts/research/ct-economics/payment_surveys.py'
+      - 'docs/research/ct-mixed-change.md'
+      - 'docs/research/generated/ct-mixed-change.json'
+      - 'docs/research/generated/ct-mixed-wealth-steps.csv'
+      - 'docs/research/generated/ct-shopping-day.json'
+      - 'docs/research/generated/ct-change-reuse.json'
+      - 'cluster-tax/src/fee_curve.rs'
+      - 'cluster-tax/src/ring_floor.rs'
+      - 'cluster-tax/src/demurrage.rs'
       - 'scripts/research/ct-economics/invoice_access.py'
       - 'scripts/research/ct-economics/mixed_input.rs'
       - 'scripts/research/ct-economics/reference.rs'
@@ -74,3 +88,10 @@ jobs:
         run: |
           python3 scripts/research/ct-economics/settled_fee_returns.py report --check docs/research/ct-settled-fee-returns.md
           python3 scripts/research/ct-economics/wealth_source_mix.py --check-report docs/research/ct-settled-fee-returns.md
+      - name: Compare daily mixed-payment choices and replay the quotes in Rust
+        run: |
+          python3 scripts/research/ct-economics/test_mixed_change.py
+          python3 scripts/research/ct-economics/payment_surveys.py fetch "$RUNNER_TEMP/surveys"
+          export BOTHO_CT_MIXED_QUOTE_CASES="$RUNNER_TEMP/mixed-quote-cases.csv"
+          python3 scripts/research/ct-economics/mixed_change_study.py "$RUNNER_TEMP/surveys" --check --quote-cases "$BOTHO_CT_MIXED_QUOTE_CASES"
+          cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::diary_quote_arithmetic -- --ignored --exact --nocapture

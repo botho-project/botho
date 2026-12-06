@@ -150,3 +150,6 @@ fn mixed_input_charges() {
 
 #[path = "invoice_quotes.rs"]
 mod invoice_quotes;
+
+#[path = "mixed_wealth_steps.rs"]
+mod mixed_wealth_steps;
