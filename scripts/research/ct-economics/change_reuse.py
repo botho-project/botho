@@ -126,13 +126,16 @@ def available(note, parent, wait):
     )
 
 
-def single_checkout(notes, amount, unit, parent, waits, new_reward):
+def single_checkout(
+    notes, amount, unit, parent, waits, new_reward, initial_new_reward=True
+):
     _, _, factors, reward = market()
     # The ordinary wallet searches origin epochs in ascending order.
     for g, note in enumerate(notes):
         if available(note, parent, waits[g]):
             returned = note.created is not None
-            factor = reward if g == 1 and (not returned or new_reward) else factors[g]
+            has_reward = new_reward if returned else initial_new_reward
+            factor = reward if g == 1 and has_reward else factors[g]
             quote = price(note.value, amount, unit, factor, factors[g])
             if quote and 10 * quote[0] <= amount:
                 return g, *quote, returned
