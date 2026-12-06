@@ -20,6 +20,11 @@ on:
       - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json'
       - 'docs/research/ct-mixed-invoice-access.md'
       - 'docs/research/generated/ct-mixed-invoice-prices.csv'
+      - 'botho/tests/ct_economics_simulation.rs'
+      - 'scripts/research/ct-economics/merchant_respend.rs'
+      - 'scripts/research/ct-economics/merchant_incidence.py'
+      - 'docs/research/ct-merchant-incidence.md'
+      - 'docs/research/generated/ct-merchant-respend.csv.gz'
       - 'Cargo.lock'
   workflow_dispatch:
 permissions:
@@ -48,7 +53,10 @@ jobs:
 
       - name: Price ordinary and mixed invoices on the measured rings
         run: |
+          export BOTHO_CT_MERCHANT_CSV="$RUNNER_TEMP/ct-merchant-respend.csv"
           export BOTHO_CT_INVOICE_CSV="$RUNNER_TEMP/ct-invoice-prices.csv"
           cargo test --release --locked -p botho --test ct_economics_simulation
           cmp "$BOTHO_CT_INVOICE_CSV" docs/research/generated/ct-mixed-invoice-prices.csv
           python3 scripts/research/ct-economics/invoice_access.py docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json "$BOTHO_CT_INVOICE_CSV" --check-report docs/research/ct-mixed-invoice-access.md
+          gzip -dc docs/research/generated/ct-merchant-respend.csv.gz | cmp - "$BOTHO_CT_MERCHANT_CSV"
+          python3 scripts/research/ct-economics/merchant_incidence.py "$BOTHO_CT_MERCHANT_CSV" "$BOTHO_CT_INVOICE_CSV" docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json --check-report docs/research/ct-merchant-incidence.md

@@ -50,6 +50,12 @@ identified all four possible older input amounts even when the fee was
 constant. The choice of output tags and one-approval settlement across
 origins remain open. [Mixed-invoice study](../research/ct-mixed-invoice-access.md) · [Certified receipts](testnet-stress-evidence/2026-12-06-ct-mixed-invoice.json)
 
+## December 6 merchant fees and spendability
+
+On the same private chain, the merchant could not quote a 48 BTH supplier bill immediately after receiving the 50 BTH invoice or 100 blocks later. At age 220 the ordinary wallet produced a quote. A separate spend selected the newer 49.25 BTH receipt and paid the supplier 48 BTH after 30.01 seconds of fee review and one approval. The fee was 0.603079215104 BTH. For a separate 47 BTH bill, the wallet selected its own input and ring, kept the quoted fee through a new block during 39.33 seconds of review, and confirmed with one approval.
+
+Across 5,580 modeled downstream outcomes, the output tags changed who could pay a supplier and which buyer paid a higher share of its balance. With a fixed 45 BTH background supplier bill passed through to the buyer, proportional tags cost the 51 BTH and 98.293842 BTH portfolios 5.98% and 4.22% respectively. Issuing background cost them 5.78% and 7.47%. Interpreting those rates for households still needs source and purchase frequencies, supplier acceptance and the distribution of lottery receipts. The mixed payment rule remains open. [Merchant study](../research/ct-merchant-incidence.md) · [Replay evidence](testnet-stress-evidence/2026-12-06-ct-merchant-incidence.json)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee
