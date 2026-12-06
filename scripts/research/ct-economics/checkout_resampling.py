@@ -34,6 +34,12 @@ def respondent_bootstrap(cases, days):
                         p.weight * offer.band.fee / BALANCES[group]
                     )
 
+    return summarize_respondents(matrix, policies)
+
+
+def summarize_respondents(matrix, policies):
+    """Use the same respondent draws for the fresh and carried inventories."""
+
     def compare(sums, j):
         lower, higher = sums[:2]
         a, b, c, d = sums[2 + j * 4 : 6 + j * 4]
@@ -46,7 +52,7 @@ def respondent_bootstrap(cases, days):
     ratios = [[] for _ in policies]
     possible = Counter()
     for _ in range(999):
-        copies = Counter(rng.randrange(len(ids)) for _ in ids)
+        copies = Counter(rng.randrange(len(matrix)) for _ in matrix)
         sums = [
             sum(w * matrix[i][k] for i, w in copies.items())
             for k in range(len(original))
