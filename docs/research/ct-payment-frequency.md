@@ -16,6 +16,8 @@ The Atlanta Fed recorded payments and primary checking balances for consecutive 
 | 2025 | 10,059 / 5,211 | 1,415 | 1,461 | 1.73 / 2.00 | 71.3% / 75.8% |
 <!-- /diary-activity -->
 
+A follow-up prices the individual grocery, dining, retail and service purchases reported in the diaries. It compares the size charge and mixed-input fees at the same sender ceiling. [Checkout sizes and fee burden](ct-checkout-sizes.md)
+
 ## What purchase frequency changes in the fee comparison
 
 The smaller buyer starts with 100 BTH and the larger one with 200 BTH. Both can afford either of the two spending baskets. Each contains a 50 BTH native reward and either a 1 BTH or a 48.293841569792 BTH older confidential receipt. Each successful purchase delivers exactly 45 BTH to the supplier. The buyer covers both the checkout fee and the merchant’s forwarding fee. Idle confidential savings make up the rest of each buyer’s balance. The dollar data supplies **event frequencies**. The checkouts use the BTH prices and native award eligibility from the certified rehearsal. [Reference purchases and fee draws](ct-settled-fee-returns.md)
