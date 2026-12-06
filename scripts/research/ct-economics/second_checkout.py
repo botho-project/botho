@@ -21,6 +21,8 @@ from ring_checkout import diary_samples
 OUTCOMES = DATA / "ct-second-checkout.csv"
 PRIVACY = DATA / "ct-second-checkout-privacy.csv"
 CADENCES = (3, 5, 10, 20, 40)
+# Approval::new permits the eight inclusion heights following the displayed parent.
+REVIEW_SLOTS = 8
 # Number of future two-output payments of this closed origin at each height after checkout.
 TRAFFIC = {
     "quiet": (),
@@ -104,6 +106,10 @@ def accepted(note, invoice, factor, output_factor, limit, floors=INSTALLED_FLOOR
 
 def ratio(total, denominator):
     return f"{total / denominator:.9f}" if denominator else ""
+
+
+def review_fits(seconds_per_block, review_seconds):
+    return review_seconds // seconds_per_block < REVIEW_SLOTS
 
 
 def credit_budget(fees, delivery):
@@ -263,7 +269,7 @@ def study(evidence, samples):
                 gaps[minute] = by_age[age]
             prices = (
                 tariffs()
-                if (seconds, review) == (5, 45)
+                if seconds in (5, 10) and review == 45
                 else {"installed": tariffs()["installed"]}
             )
             for panel, limit, tariff in product((0, 1), (False, True), prices):
@@ -274,6 +280,8 @@ def study(evidence, samples):
                     holding="equal_halves" if reserve else "one_principal",
                     review_seconds=review,
                     seconds_per_block=seconds,
+                    parents_during_review=review // seconds,
+                    within_wallet_approval=int(review_fits(seconds, review)),
                     invoice_panel=("lower", "higher")[panel],
                     fee_limit="ten_percent" if limit else "none",
                 )
@@ -288,7 +296,19 @@ def study(evidence, samples):
                         delivery + 2 * (sponsor_floor - 2 * UNIT),
                         floors,
                     )
-                    rows.append(dict(**key, year=year, **result))
+                    executable = (
+                        result["common_two_purchase_share"]
+                        if review_fits(seconds, review)
+                        else ratio(0, 1)
+                    )
+                    rows.append(
+                        dict(
+                            **key,
+                            year=year,
+                            **result,
+                            common_share_within_approval=executable,
+                        )
+                    )
                     signals.append(signal)
                 score = held_out(signals[:2], signals[2])
                 # The first charge is fixed per opening receipt on this stock.

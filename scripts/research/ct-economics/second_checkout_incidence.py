@@ -4,6 +4,7 @@ import argparse
 import json
 from collections import defaultdict
 from functools import cache
+from itertools import product
 from pathlib import Path
 
 from checkout_sizes import BTH, DATA, YEARS
@@ -17,6 +18,7 @@ from second_checkout import (
     accepted,
     inventory,
     ratio,
+    review_fits,
     ring_mix,
     tariffs,
 )
@@ -49,13 +51,16 @@ def day_quotes(
     factors,
     limit,
     floors,
+    seconds_per_block=5,
 ):
     (t0, a), (t1, b) = timed[:2]
     native, payment = factors
     first_note = principal // 2 if reserve else principal
     initial = accepted(first_note, a, native, payment, limit, floors)
-    # The first request is at a block boundary. Confirmation follows 45 s of review at 5 s per block.
-    second_parent = birth + 12 * (t1 - t0) - 10
+    # The first request is at a block boundary. The next block after review confirms it.
+    second_parent = (
+        birth + 60 * (t1 - t0) // seconds_per_block - 45 // seconds_per_block - 1
+    )
     if initial:
         if second_parent < birth:
             return initial[0], []
@@ -109,7 +114,7 @@ def study(evidence, samples):
 
         for tariff, (floors, _) in tariffs().items():
             for year, (days, _) in zip(YEARS, samples, strict=True):
-                for panel in (0, 1):
+                for panel, seconds in product((0, 1), (5, 10)):
                     cohort = [d for d in days if d.group == panel and len(d.timed) >= 2]
                     weight = sum(float(d.weight) for d in cohort)
                     for limit in (False, True):
@@ -134,6 +139,7 @@ def study(evidence, samples):
                                     factors,
                                     limit,
                                     floors,
+                                    seconds,
                                 )
                                 n2 = sum(p for p, _ in second)
                                 fee = (first or 0) + sum(p * f for p, f in second)
@@ -157,6 +163,8 @@ def study(evidence, samples):
                             traffic=traffic,
                             holding="equal_halves" if reserve else "one_principal",
                             tariff=tariff,
+                            seconds_per_block=seconds,
+                            within_wallet_approval=int(review_fits(seconds, 45)),
                             year=year,
                             invoice_panel=("lower", "higher")[panel],
                             limit="ten_percent" if limit else "none",

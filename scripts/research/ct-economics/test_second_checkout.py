@@ -12,6 +12,7 @@ from second_checkout import (
     inventory,
     outcomes,
     payment_only,
+    review_fits,
     ring_mix,
 )
 from second_checkout_traffic import chance, enough, minimum_share, opportunities
@@ -20,6 +21,13 @@ from second_checkout_layouts import combine, held_out
 
 
 class SecondCheckout(unittest.TestCase):
+    def test_inclusive_last_spend_height_after_review(self):
+        self.assertTrue(review_fits(5, 39))
+        self.assertFalse(review_fits(5, 40))
+        self.assertFalse(review_fits(5, 45))
+        self.assertFalse(review_fits(3, 45))
+        self.assertTrue(review_fits(10, 45))
+
     def test_receipts_mix_before_conditioning_on_success(self):
         layouts = {
             (0, False): ({(1, 1): 1.0}, 12),
