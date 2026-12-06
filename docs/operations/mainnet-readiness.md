@@ -66,6 +66,8 @@ The automatic 47 BTH supplier payment had seventeen mining rewards in its twenty
 
 When both wallet sizes faced identical 2025 invoices, the smaller wallet paid 1.76–1.82 times the gross fees per unit of opening balance at the 0.025 BTH size charge with individually weighted factors. A classifier trained on the previous two years guessed the modeled wallet size from a covered payment 66–67% of the time, versus about 50% for a constant guess. Fee policy and wallet disclosure remain open. [Matched-invoice comparison](../research/ct-ring-checkout.md#giving-both-wallet-sizes-the-same-invoices)
 
+Across the 72-hour native rehearsal, payment outputs and their subsequent awards received 3.14176 of 6.17346 BTH returned through the lottery. Routing 90% of payments confidentially from genesis left enough payment-family awards to close the smaller wallets’ fee-rate gap in only 3–10 of 36 matched-invoice cases, even when they received all those awards and neither group mined. The final 720 blocks alone supported parity in 26–36 cases on the same assumptions. Switching halfway through left pre-existing payment families receiving 80.0% of the remaining awards by value. A separate 30,000-block projection from the native closing inventory still paid 33.9–34.6% of the third 10,000-block window’s awards to earlier payment families after full conversion, all through awards on earlier awards. The households’ ownership of eligible outputs remains unmeasured. [Fee returns under confidential adoption](../research/ct-award-adoption.md)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee

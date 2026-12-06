@@ -20,6 +20,10 @@ on:
       - 'docs/research/ct-diary-fee-returns.md'
       - 'scripts/research/ct-economics/liquid_wallet*.py'
       - 'scripts/research/ct-economics/ring_*.py'
+      - 'scripts/research/ct-economics/*award*.py'
+      - 'scripts/research/ct-economics/award_trace.rs'
+      - 'docs/research/ct-award-adoption.md'
+      - 'docs/research/generated/ct-award-*'
       - 'scripts/research/ct-economics/test_ring_composition.py'
       - 'docs/research/ct-ring-checkout.md'
       - 'docs/research/generated/ct-ring-checkout.json'
@@ -65,6 +69,16 @@ on:
 permissions:
   contents: read
 jobs:
+  award-adoption:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Replay every recorded award and the confidential adoption cases
+        run: |
+          python3 scripts/research/ct-economics/test_award_adoption.py
+          python3 scripts/research/ct-economics/award_adoption.py --check
+          python3 scripts/research/ct-economics/award_migration.py --check
   household-quotes:
     runs-on: ubuntu-latest
     timeout-minutes: 45
