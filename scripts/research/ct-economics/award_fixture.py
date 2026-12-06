@@ -20,12 +20,15 @@ def offset(seed, height):
     return head + tail
 
 
-def compact(rows):
+def ordered_hashes(rows):
     hashes = [r["block"] for r in rows]
     hashes.extend(tx for r in rows for tx, _ in r["transactions"])
     assert len(rows) == 7773 and rows[-1]["block"] == TIP
     assert len(set(hashes)) == len(hashes)
-    keys = sorted(hashes)
+    return sorted(hashes)
+
+
+def compact(rows, keys):
     rank = {key: i for i, key in enumerate(keys)}
     for height, row in enumerate(rows):
         assert height == row["height"]
@@ -89,6 +92,7 @@ def main():
     parser.add_argument("second", type=Path)
     parser.add_argument("lineages", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--key-prefixes", type=Path)
     args = parser.parse_args()
     rows = []
     with args.first.open("rb") as a, args.second.open("rb") as b:
@@ -97,11 +101,16 @@ def main():
                 raise ValueError(f"Disagreement at height {len(rows)}")
             rows.append(json.loads(x))
     check_wallet_census(rows, args.lineages)
+    keys = ordered_hashes(rows)
+    if args.key_prefixes:
+        prefixes = [bytes.fromhex(k[:16]) for k in keys]
+        assert len(set(prefixes)) == len(keys)
+        args.key_prefixes.write_bytes(b"".join(prefixes))
     with (
         args.output.open("wb") as dest,
         gzip.GzipFile(fileobj=dest, mode="wb", filename="", mtime=0) as archive,
     ):
-        for row in compact(rows):
+        for row in compact(rows, keys):
             archive.write((json.dumps(row, separators=(",", ":")) + "\n").encode())
 
 

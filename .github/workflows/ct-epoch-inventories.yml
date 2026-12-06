@@ -78,6 +78,7 @@ jobs:
         run: |
           python3 scripts/research/ct-economics/test_award_adoption.py
           python3 scripts/research/ct-economics/award_adoption.py --check
+          python3 scripts/research/ct-economics/award_migration.py --check
   household-quotes:
     runs-on: ubuntu-latest
     timeout-minutes: 45

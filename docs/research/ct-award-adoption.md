@@ -21,6 +21,20 @@ The public-link column uses the same 43,961 original payment outputs large enoug
 
 **Switching an existing chain has a different short-term result.** When all 12,420 payments from block 3,887 onward use the confidential path, native payment families still collect **1.85382 of the 2.31840 BTH** paid after the switch (80.0%). Every such payment family started before the switch. They still receive 77.2% of the money in the last 720 blocks. The entire rehearsal is shorter than the 10,000-block eligibility window, and a new award can itself mature. This trace cannot establish a steady-state migration rate.
 
+### Projecting three ticket lifetimes after a switch
+
+This second simulation starts after the last recorded block, so **all 22,411 original transfers were native**. It cycles through the last 3,886 observed blocks of transaction counts, output eligibility, fees and rewards for 30,000 synthetic blocks. One branch continues sending native payments. In a paired branch, every new payment is confidential. The two branches share future block randomness and transaction timing. Four paired runs use different random seeds and start at different points in the same traffic cycle. The ranges below describe those four modeled histories.
+
+| Blocks after the switch | Old payment families, native payments continue | Old payment families, all new payments confidential | Direct awards to old payment outputs, all new payments confidential | Distinct old payment outputs whose families win, confidential case |
+|---:|---:|---:|---:|---:|
+| 1–10,000 | 54.5–56.8% | 76.5–77.5% | 36.2–38.1% | 15804–15973 |
+| 10,001–20,000 | 9.4–10.6% | 51.4–52.6% | 0.0% | 7025–7195 |
+| 20,001–30,000 | 1.5–1.8% | 33.9–34.6% | 0.0% | 3749–3836 |
+
+After every original payment ticket had expired, its family could still win through a younger award. With all new payments confidential, **51.4–52.6% of returned BTH** went to these earlier payment families in blocks 10,001–20,000 after the switch. In blocks 20,001–30,000 they still received **33.9–34.6%**, spread across 3,749–3,836 original payment outputs. Continuing native payments reduced the old families’ share to **1.5–1.8%** in that third window as new recipients also acquired tickets. A household entering after an all-confidential switch solely through a confidential receipt would have no ticket in any of these draws.
+
+The opening inventory reproduces every original winning outpoint using the first eight bytes of each transaction or block hash and its output index. The simulator checks for collisions and preserves the original candidate rotation through height 7,772. Each later height uses fresh pseudo-random identifiers and a new synthetic draw seed. A projected winner generates a fresh eligible ticket for the same family once it matures. The synthetic blocks hold late-campaign fees, subsidy policy and payment activity fixed. Actual adoption, future recipients, and equilibrium incidence remain unknown. [Projection results](generated/ct-award-migration.json)
+
 ## What would smaller wallets need to recover?
 
 The household comparison uses 100 and 200 BTH opening balances, equal group weights and identical invoices within each of the 36 [matched-invoice cases](ct-ring-checkout.md#giving-both-wallet-sizes-the-same-invoices). The smaller group paid 1.44–2.21 times as much per opening BTH before awards. For each case, assume the groups own all payment-family awards and none of the mining-family awards. Scale the payment-family award pool to the groups' combined gross fees using the fraction of collected fees reaching payment families in the replay. This is a sensitivity calculation combining two data sets. The household owners of the endurance tickets are unknown.
@@ -53,11 +67,12 @@ Run the following commands from the repository root with Python 3.11 or newer.
 ```sh
 python3 scripts/research/ct-economics/test_award_adoption.py
 python3 scripts/research/ct-economics/award_adoption.py --check
+python3 scripts/research/ct-economics/award_migration.py --check
 ```
 
 To regenerate the fixture, use two separate scratch copies of the archived validator ledgers and the signed wallet census. For each ledger set `BOTHO_AWARD_LEDGER` to its directory and `BOTHO_AWARD_TRACE` to a distinct JSONL output path. Then run the exporter and reduce its two outputs.
 
 ```sh
 cargo test --release --locked -p botho --test ct_economics_simulation award_trace::export -- --ignored --exact
-python3 scripts/research/ct-economics/award_fixture.py n1.jsonl n5.jsonl lineages.jsonl.gz ct-award-tickets.jsonl.gz
+python3 scripts/research/ct-economics/award_fixture.py n1.jsonl n5.jsonl lineages.jsonl.gz ct-award-tickets.jsonl.gz --key-prefixes ct-award-key-prefixes.bin
 ```

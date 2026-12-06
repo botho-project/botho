@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from award_adoption import Block, MAX_CANDIDATES, payment_share_needed, replay, winners
 from award_fixture import MIN_VALUE
+from award_migration import Draw, Inventory
 from hashlib import sha256
 
 
@@ -36,6 +37,30 @@ class TestAwardAdoption(unittest.TestCase):
         self.assertEqual(result["total"]["mint_pico"], 14)
         self.assertEqual(result["total"]["burn"], 8)
         self.assertEqual(result["closing_pool"], 18)
+
+    def test_award_child_can_pay_after_original_transfer_expires(self):
+        inventory = Inventory()
+        original = 37 * 256
+        inventory.add(0, original, original)
+        # At height 720 the only mature ticket is the original. Its award
+        # and that block's coinbase can both win after the original expires.
+        draw = Draw(bytes(32), 0)
+        for height in range(1, 10002):
+            payouts = height in (720, 10001)
+            counts, _, roots = inventory.distribute(
+                height,
+                draw,
+                100 + height,
+                2 * MIN_VALUE if payouts else 0,
+                MIN_VALUE if payouts else 0,
+                0,
+            )
+            if height == 720:
+                self.assertEqual(counts["old_direct"], MIN_VALUE)
+        self.assertEqual(roots, [original])
+        self.assertEqual(counts["old_direct"], 0)
+        self.assertEqual(counts["old_payments"], MIN_VALUE // 2)
+        self.assertNotIn(original, inventory.roots)
 
     def test_household_parity_by_direct_balance(self):
         for small_fee, large_fee, pool in ((5, 6, 4), (3, 2, 1)):
