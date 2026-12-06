@@ -4,6 +4,8 @@ A lower checkout fee can leave a merchant with less to spend. In a simulated 45 
 
 The experiment starts with two notes, one from each of two issuance epochs. A note's origin describes where the coins came from. It does not measure the current owner's wealth. Prices depend on origin weights, what the supplier accepts, how the wallet selects other members of the signing ring, and when the merchant spends. These distinctions matter when assessing whether a progressive fee falls on a wealthy buyer, a small business or its customers. [Opening inventory and checkout prices](ct-mixed-invoice-access.md)
 
+For a fixed 45 BTH supplier payment, proportional tags charged the smaller test portfolio 5.98% of its balance and the larger one 4.22%. Issuing background at checkout reversed those rates to 5.78% and 7.47%. In a separate amount-privacy check, public proportional tags distinguished all four possible older input amounts even when the checkout fee was identical.
+
 ## The sale, the merchant's receipt and the buyer's change
 
 The buyer starts with a 1 BTH older payment and a 50 BTH newer mining reward. The hypothetical checkout combines them, weights input factors by their hidden amounts and charges the input total. The merchant receives 45 BTH. At the later height both wallets send their entire respective output, less its fee, to separate destinations requiring background funds. Each onward transfer uses one input, one output and a ring of members with the same origin tags as the note. The table reports gross fees in BTH before any lottery redistribution. The total uses the unrounded integer fees.
@@ -119,6 +121,20 @@ A separate observer calculation conditions on the 45 BTH purchase, a known 50 BT
 | background | 0.100 | 0.100 | 0.100 |
 
 For older-only tags the checkout leaves all 1.469 bits. The merchant's fee reveals no additional amount information under this prior because the sale price is fixed. Observing the linked fee on the buyer's change distinguishes all four possible older values. Proportional public tags distinguish them at checkout. Actual sender anonymity, the probability of linking two spends and the distribution of household wealth require different evidence.
+
+## What the ordinary merchant wallet could spend
+
+The ordinary wallet could not quote a 48 BTH supplier bill when the merchant received the two-part 50 BTH sale or 100 blocks later. At height 18,111, it completed automatic input and ring selection and displayed a 0.603079215104 BTH fee. This probe was declined at the prompt. The amount, fee and change in that quote sum to 49.35 BTH. The wallet held an earlier 49.35 BTH receipt as well as the newer 49.25 BTH invoice receipt.
+
+The signed funding history explains the timing for each invoice receipt. A ring needs nineteen same-epoch decoys in one of the wallet's permitted age windows. At age 100 the newer 49.25 BTH receipt had at most 14 eligible decoys in any window. At age 160, 15 of 17 possible window placements had enough. At age 180 all placements did. At the final probe all 23 placements had between 24 and 26 decoys. The 0.75 BTH receipt kept the older epoch even though it was created only one block earlier. At the final probe no placement for it had more than 2 eligible decoys. These counts cover every permitted placement at the specified ages. The three automatic quote probes sampled those heights.
+
+To follow the actual sale, the payment exercise explicitly selected the newer receipt and a permissible twenty-member ring. The ordinary wallet displayed a 0.603079215104 BTH fee and 0.646920784896 BTH change for the 48 BTH payment. The fee remained on screen for 30.01 seconds. Both local producers ran during review. The reviewed parent was still current at approval. The wallet prompted once. All five validators recorded the supplier payment at height 18,112, after one submission.
+
+The offline verifier restored the opening and closing snapshots, checked 222 consecutive certified heights and matched the signed spend marker to the merchant's newer invoice receipt. It opened the 48 BTH output under the supplier's test keys and the change under the merchant's. Scans of four test wallets attributed 110 new rewards to one producer wallet and 111 to the other.
+
+For a separate 47 BTH bill to a different supplier, the merchant let the wallet select both the input and all ring members. The wallet scanned the public history, selected the earlier 49.35 BTH receipt and showed 0.603079215104 BTH in fees. Both producers continued running through approval and inclusion. While the fee was on screen for 39.33 seconds, the chain advanced from 18,112 to 18,113. The wallet asked once, verified the new parent, and paid the second supplier in block 18,114. The restored snapshot and output openings confirm the 47 BTH payment and 1.746920784896 BTH in change.
+
+Both native replays ran on the same physical machine. Both suppliers accepted the current single-epoch payment format. Performance with independently operated validators and population-level privacy remain open. [Certified payment and replay record](../operations/testnet-stress-evidence/2026-12-06-ct-merchant-incidence.json)
 
 ## Reproduction
 

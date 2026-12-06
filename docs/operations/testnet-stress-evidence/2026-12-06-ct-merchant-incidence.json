@@ -1,0 +1,326 @@
+{
+  "date": "2026-12-06",
+  "packet": "ct-merchant-incidence-b13ab559-20261206",
+  "previousPacket": "ct-mixed-invoice-access-ba6d0be3-20261206",
+  "previousManifestSha256": "7876004aad61bb46bc92a2e2f62c434b70af8f754d209bfd5f0049b686de66f4",
+  "modelSource": "b13ab559b1bacd69794dd1d00be28c1b3371cc84",
+  "tableSource": "8ee3732245ab340a4e9fbadf128f2c5f0c62f7af",
+  "ordinaryWallet": "e634282afdc5aacc4a7c0ec35d2425019b98b65d",
+  "node": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+  "environment": "Mainnet genesis and parameters on private loopback, one physical host, five validators with a four-signature quorum, two producers with distinct fixture wallets, separate wallet relay.",
+  "platforms": [
+    "ARM64 macOS",
+    "network-isolated ARM64 Linux on the same host"
+  ],
+  "simulation": {
+    "scenarios": 5580,
+    "checkoutRows": 155,
+    "invoices": 3,
+    "pricingHeights": [
+      17885,
+      18110
+    ],
+    "ringMaxima": 3,
+    "destinationRules": 2,
+    "mixedOriginSettlements": 0,
+    "sha256Uncompressed": "c1e1764b1ab7d18404a0b795e93748632fdf398bde9ee5d2e7c6501bbffb172e",
+    "sha256Tables": "b1c5f049fc95b4897413cda1cf22edb9c37790fe9174c4b2f375e222dfc1676d",
+    "numericUnit": "picocredits",
+    "picoPerBTH": 1000000000000
+  },
+  "result": {
+    "opening": {
+      "height": 17891,
+      "tip": "8b6c24c0d75070b3f0956d3820fd4600dbc24c0a837e84f049701e0d8f49d6ef",
+      "state_root": "328459462bab2ffd1b2295c43c067fa1c28cc8798ad801d50045a127691a372a",
+      "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+    },
+    "closing": {
+      "height": 18112,
+      "tip": "227c594b8871578c09f1ce6f973aecf70e3176dc95452fa7ed515acc0694b358",
+      "state_root": "77e46d66a7c867e479f2af58410f6da9e13f863693549d4d1266913de01f5316",
+      "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+    },
+    "certificateCount": 222,
+    "probes": [
+      {
+        "funded": false,
+        "reason": "Error: No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input",
+        "height": 17891,
+        "tip": "8b6c24c0d75070b3f0956d3820fd4600dbc24c0a837e84f049701e0d8f49d6ef",
+        "approvals": 0
+      },
+      {
+        "funded": false,
+        "reason": "Error: No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input",
+        "height": 17991,
+        "tip": "5b23fba7b06b49646cbaba616f93984e3a6bb211e93e6b0b5604c1b14de3f719",
+        "approvals": 0
+      },
+      {
+        "funded": true,
+        "quote": {
+          "parent": "8bff6cdbe88ba697d2ee1e6fd7d352cb0683d0ec68175f695a8dc4210cf40723",
+          "height": 18111,
+          "amount": 48000000000000,
+          "fee": 603079215104,
+          "change": 746920784896
+        },
+        "height": 18111,
+        "tip": "8bff6cdbe88ba697d2ee1e6fd7d352cb0683d0ec68175f695a8dc4210cf40723",
+        "approvals": 0
+      }
+    ],
+    "receiptWindows": {
+      "2fad9557aeb0d8331f1e4bfe70fc558c9d435009667fc94ef10ce7b0c518c5bd": [
+        {
+          "height": 17891,
+          "birth": 17890,
+          "age": 1,
+          "offsets": 1,
+          "eligibleOffsets": 0,
+          "minimumDecoys": 0,
+          "maximumDecoys": 0
+        },
+        {
+          "height": 17991,
+          "birth": 17890,
+          "age": 101,
+          "offsets": 11,
+          "eligibleOffsets": 0,
+          "minimumDecoys": 0,
+          "maximumDecoys": 2
+        },
+        {
+          "height": 18111,
+          "birth": 17890,
+          "age": 221,
+          "offsets": 23,
+          "eligibleOffsets": 0,
+          "minimumDecoys": 0,
+          "maximumDecoys": 2
+        }
+      ],
+      "9de0a5869e81aa9c929ac906cebb305674407e3f5edb479990da07c3cbc252d9": [
+        {
+          "height": 17891,
+          "birth": 17891,
+          "age": 0,
+          "offsets": 1,
+          "eligibleOffsets": 0,
+          "minimumDecoys": 0,
+          "maximumDecoys": 0
+        },
+        {
+          "height": 17991,
+          "birth": 17891,
+          "age": 100,
+          "offsets": 11,
+          "eligibleOffsets": 0,
+          "minimumDecoys": 12,
+          "maximumDecoys": 14
+        },
+        {
+          "height": 18111,
+          "birth": 17891,
+          "age": 220,
+          "offsets": 23,
+          "eligibleOffsets": 23,
+          "minimumDecoys": 24,
+          "maximumDecoys": 26
+        }
+      ]
+    },
+    "firstEligible": {
+      "2fad9557aeb0d8331f1e4bfe70fc558c9d435009667fc94ef10ce7b0c518c5bd": {
+        "anyWindow": null,
+        "everyWindow": null
+      },
+      "9de0a5869e81aa9c929ac906cebb305674407e3f5edb479990da07c3cbc252d9": {
+        "anyWindow": {
+          "height": 18051,
+          "birth": 17891,
+          "age": 160,
+          "offsets": 17,
+          "eligibleOffsets": 15,
+          "minimumDecoys": 18,
+          "maximumDecoys": 20
+        },
+        "everyWindow": {
+          "height": 18071,
+          "birth": 17891,
+          "age": 180,
+          "offsets": 19,
+          "eligibleOffsets": 19,
+          "minimumDecoys": 20,
+          "maximumDecoys": 22
+        }
+      }
+    },
+    "payment": {
+      "tx": "98080942459ed3ade784a693bc55a81bf285a7abb6eead962822346def413d4b",
+      "receipt": {
+        "block": "227c594b8871578c09f1ce6f973aecf70e3176dc95452fa7ed515acc0694b358",
+        "height": 18112,
+        "status": "confirmed"
+      },
+      "quote": {
+        "parent": "8bff6cdbe88ba697d2ee1e6fd7d352cb0683d0ec68175f695a8dc4210cf40723",
+        "height": 18111,
+        "amount": 48000000000000,
+        "fee": 603079215104,
+        "change": 646920784896
+      },
+      "inputs": 1,
+      "approvals": 1,
+      "height": 18112,
+      "block": "227c594b8871578c09f1ce6f973aecf70e3176dc95452fa7ed515acc0694b358",
+      "signedParent": "8bff6cdbe88ba697d2ee1e6fd7d352cb0683d0ec68175f695a8dc4210cf40723",
+      "reviewSeconds": 30.00577516690828,
+      "approvalHeight": 18111,
+      "sender": "customer",
+      "recipient": "fresh",
+      "epoch": 1
+    },
+    "signedProof": {
+      "fee": 603079215104,
+      "funding_sha256": "c007af7fe08c189b764d2b7c3bcb0a95368ae41d847628627a69e77d4495fb89",
+      "gross": "41600000000000000",
+      "input_epoch": 1,
+      "opened": [
+        {
+          "amount": 48000000000000,
+          "key_image": "7a8d55b125603f95ce7e0137b6a3ea9bc3cdc44e7a07c77d3752b1aa58863322",
+          "origin": 1,
+          "subaddress": 0,
+          "wallet": "fresh"
+        },
+        {
+          "amount": 646920784896,
+          "key_image": "80a7b448e2a7c914154cfa7c30bca28f4307b3e9e60b13c274a9fcaaf8463b12",
+          "origin": 1,
+          "subaddress": 0,
+          "wallet": "customer"
+        }
+      ],
+      "reviewed_height": 18111,
+      "signed_key_images": [
+        "ce70a3b106c77608436a3b4be5b8b58b5300c4a1af13ef1c1c85638aeef8f007"
+      ],
+      "warmVerificationMicros": [],
+      "wireBytes": 5310
+    },
+    "submissions": [
+      {
+        "tx": "98080942459ed3ade784a693bc55a81bf285a7abb6eead962822346def413d4b",
+        "height": 18112,
+        "status": "accepted"
+      }
+    ],
+    "epochRewardCounts": {
+      "payer": 111,
+      "bulk": 110
+    },
+    "walletNetChangePico": {
+      "payer": 5550000000000000,
+      "customer": -48603079215104,
+      "fresh": 48000000000000,
+      "bulk": 5500000000000000
+    },
+    "ordinaryControl": {
+      "opening": {
+        "height": 18112,
+        "tip": "227c594b8871578c09f1ce6f973aecf70e3176dc95452fa7ed515acc0694b358",
+        "state_root": "77e46d66a7c867e479f2af58410f6da9e13f863693549d4d1266913de01f5316",
+        "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+      },
+      "closing": {
+        "height": 18114,
+        "tip": "7d9ca5e93a0b9a2a7781765e7b290cbde19ffa09d9dbcc02b06b7d822f1ee437",
+        "state_root": "76c82f74a4d1a3e9d9c04a103eded85b27c2a32f7265a949d0a6cdddf08486a6",
+        "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+      },
+      "payment": {
+        "tx": "3962e0b28aefbfdfc1ae5c0b8b1d4be85b894396e2f6002d2d74f907e22de42f",
+        "receipt": {
+          "block": "7d9ca5e93a0b9a2a7781765e7b290cbde19ffa09d9dbcc02b06b7d822f1ee437",
+          "height": 18114,
+          "status": "confirmed"
+        },
+        "quote": {
+          "parent": "227c594b8871578c09f1ce6f973aecf70e3176dc95452fa7ed515acc0694b358",
+          "height": 18112,
+          "amount": 47000000000000,
+          "fee": 603079215104,
+          "change": 1746920784896
+        },
+        "inputs": 1,
+        "approvals": 1,
+        "height": 18114,
+        "block": "7d9ca5e93a0b9a2a7781765e7b290cbde19ffa09d9dbcc02b06b7d822f1ee437",
+        "signedParent": "0df29f0519ff89a659c2900d58d7b4b025b23ff1172bdb52c96658d45300f072",
+        "reviewSeconds": 39.32546804100275,
+        "approvalHeight": 18113,
+        "sender": "customer",
+        "recipient": "bulk",
+        "epoch": 1
+      },
+      "signedProof": {
+        "fee": 603079215104,
+        "funding_sha256": "5c68f11ad180e9b74caf76aff4c448f24a012ab6261e9ddafa1080b1321b0189",
+        "gross": "41700000000000000",
+        "input_epoch": 1,
+        "opened": [
+          {
+            "amount": 47000000000000,
+            "key_image": "aeeeaac2b6128d680162d038c9e670ac635d35885fc4ba8aec96ffad45c0553d",
+            "origin": 1,
+            "subaddress": 0,
+            "wallet": "bulk"
+          },
+          {
+            "amount": 1746920784896,
+            "key_image": "2668ef3b86d65544e219bcf100fd377bf9dba4920ea486d78a97f963e4225d5c",
+            "origin": 1,
+            "subaddress": 0,
+            "wallet": "customer"
+          }
+        ],
+        "reviewed_height": 18113,
+        "signed_key_images": [
+          "b0240777bacd8c9ff90305ffbd6f2d693b1a6a9dffdba99b25147b4189bd2426"
+        ],
+        "warmVerificationMicros": [],
+        "wireBytes": 5310
+      },
+      "submissions": [
+        {
+          "height": 18114,
+          "tx": "3962e0b28aefbfdfc1ae5c0b8b1d4be85b894396e2f6002d2d74f907e22de42f",
+          "status": "accepted"
+        }
+      ],
+      "defaultScanRequests": 566,
+      "rewardCounts": {
+        "payer": 0,
+        "bulk": 2
+      },
+      "walletNetChangePico": {
+        "payer": 0,
+        "customer": -47603079215104,
+        "fresh": 0,
+        "bulk": 147000000000000
+      }
+    }
+  },
+  "closingSnapshotSha256": "81f902f240e91bbe16ae0475e59350be8d4ba774dfe63a762d0f473559924bcb",
+  "ordinaryClosingSnapshotSha256": "70eb7b8286dd66bc526b8851e4f689707e7531fccc0abe34e009eb78f81bac09",
+  "replaySha256": "1506262cb7e6b0afea5ca8835f786fa8c24018cac49a32c99304dc9f1911a8aa",
+  "limitations": [
+    "Rehearsal wallets and producer payouts are controlled fixtures. Household wealth, supplier preferences, payout incidence and real-world linkage rates are unknown.",
+    "The mixed-origin and flat-fee quotes are simulations. The first merchant payment selected the identified same-epoch receipt. The second used the ordinary automatic input and ring selector for a different bill.",
+    "The two replay environments share hardware and source. They establish reproducibility and require independent review."
+  ],
+  "signedManifestSha256": "15deeb0c784692f7978d4c7c462b3c205ad40ba28f040575b488636c370a56b4",
+  "signingKey": "73AB23AA31E60B762EE31D79509270807A93B257"
+}
