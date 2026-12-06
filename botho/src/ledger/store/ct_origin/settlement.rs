@@ -24,7 +24,7 @@ fn candidate_schema(value: Option<&[u8]>) -> bool {
 const VERSION: u32 = bth_ct_certificate::CT1_BLOCK_VERSION;
 const MAX_BLOCK: usize = 20 * 1024 * 1024;
 const MAX_NATIVE_BLOCK: usize = 16 * 1024 * 1024; // Native ledger decoder limit.
-const MAX_TX: usize = 102400;
+use bth_ct_certificate::batch::MAX_TX;
 mod decision;
 pub use decision::{DecisionProof, VerifiedDecisionBlock, WalletCommittee, DECISION_PAGE_BYTES};
 mod pool;
@@ -58,14 +58,8 @@ fn tx_key(id: &Hash) -> Vec<u8> {
 fn target_key(key: &Hash) -> Vec<u8> {
     [b"ct1/target/".as_slice(), key].concat()
 }
-pub(super) fn combined_root(native: Hash, ct: Hash) -> Hash {
-    let mut h = Sha256::new();
-    h.update(b"Botho confidential candidate body v1\0");
-    h.update(native);
-    h.update(ct);
-    h.finalize().into()
-}
 use bth_ct1_archive::transaction_id;
+pub(super) use bth_ct_certificate::batch::combined_root;
 pub(super) fn stored_commitment(
     txn: &RoTxn<'_>,
     meta: Database<Bytes, Bytes>,

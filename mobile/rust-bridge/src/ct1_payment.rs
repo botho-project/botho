@@ -31,6 +31,36 @@ fn take_payment(session: &mut WalletSession, approval_id: &str) -> MobileResult<
         .1)
 }
 
+fn prepare(
+    session: &WalletSession,
+    request: &str,
+    funding_context: &str,
+    subaddresses: &[u64],
+) -> MobileResult<Payment> {
+    let (_, network) = bth_address_codec::decode_address(&session.address.display)
+        .map_err(|_| MobileWalletError::InvalidAddress)?;
+    Payment::prepare(
+        network,
+        &session.mnemonic,
+        request,
+        funding_context,
+        subaddresses,
+    )
+    .map_err(error)
+}
+
+fn authorization<'a>(
+    session: &'a mut WalletSession,
+    id: &str,
+) -> MobileResult<&'a mut bth_wasm_signer::ct1_payment::Authorization> {
+    session
+        .authorization
+        .as_mut()
+        .filter(|(expected, _)| expected == id)
+        .map(|(_, a)| a)
+        .ok_or_else(|| error("No matching confidential payment authorization"))
+}
+
 #[uniffi::export]
 impl MobileWallet {
     /// Return exact public review terms and a session-local approval ID.
@@ -42,17 +72,16 @@ impl MobileWallet {
     ) -> MobileResult<String> {
         let mut state = self.session.lock().await;
         let session = active(&mut state)?;
+        if session
+            .authorization
+            .as_ref()
+            .is_some_and(|(_, a)| a.pending())
+        {
+            return Err(error("Previous payment attempt needs certified settlement"));
+        }
+        session.authorization = None;
         session.payment = None;
-        let (_, network) = bth_address_codec::decode_address(&session.address.display)
-            .map_err(|_| MobileWalletError::InvalidAddress)?;
-        let payment = Payment::prepare(
-            network,
-            &session.mnemonic,
-            &request,
-            &funding_context,
-            &subaddresses,
-        )
-        .map_err(error)?;
+        let payment = prepare(session, &request, &funding_context, &subaddresses)?;
         let id = hex::encode(rand::random::<[u8; 32]>());
         let review =
             serde_json::to_string(&serde_json::json!({"approvalId": id, "terms": payment.terms()}))
@@ -86,25 +115,66 @@ impl MobileWallet {
         let mut state = self.session.lock().await;
         let session = active(&mut state)?;
         let original = take_payment(session, &approval_id)?;
-        let (_, network) = bth_address_codec::decode_address(&session.address.display)
-            .map_err(|_| MobileWalletError::InvalidAddress)?;
-        let next = Payment::prepare(
-            network,
-            &session.mnemonic,
-            &request,
-            &funding_context,
-            &subaddresses,
-        )
-        .map_err(error)?;
+        let next = prepare(session, &request, &funding_context, &subaddresses)?;
         drop(state);
         original
             .approve_at(next, &committee_json, decision_responses)
             .map_err(error)
     }
 
+    /// Call once on the customer's approval. Only the reviewed terms are kept.
+    pub async fn authorize_ct1_payment(&self, approval_id: String) -> MobileResult<()> {
+        let mut state = self.session.lock().await;
+        let session = active(&mut state)?;
+        let payment = take_payment(session, &approval_id)?;
+        session.authorization = Some((approval_id, payment.authorize()));
+        Ok(())
+    }
+
+    pub async fn sign_ct1_attempt(
+        &self,
+        approval_id: String,
+        request: String,
+        funding_context: String,
+        subaddresses: Vec<u64>,
+        committee_json: String,
+        decision_responses: Vec<String>,
+    ) -> MobileResult<Vec<u8>> {
+        let mut state = self.session.lock().await;
+        let session = active(&mut state)?;
+        if authorization(session, &approval_id)?.pending() {
+            return Err(error("Previous payment attempt needs certified settlement"));
+        }
+        let next = prepare(session, &request, &funding_context, &subaddresses)?;
+        authorization(session, &approval_id)?
+            .sign_at(next, &committee_json, decision_responses)
+            .map_err(error)
+    }
+
+    /// Returns true for inclusion, false for exclusion. Errors preserve the
+    /// pending attempt.
+    pub async fn settle_ct1_attempt(
+        &self,
+        approval_id: String,
+        committee_json: String,
+        decision_response: String,
+        batch: Vec<u8>,
+    ) -> MobileResult<bool> {
+        let mut state = self.session.lock().await;
+        authorization(active(&mut state)?, &approval_id)?
+            .settle(&committee_json, &decision_response, &batch)
+            .map_err(error)
+    }
+
     pub async fn cancel_ct1_payment(&self, approval_id: String) -> MobileResult<()> {
         let mut state = self.session.lock().await;
         let session = active(&mut state)?;
+        if let Ok(auth) = authorization(session, &approval_id) {
+            if auth.pending() {
+                return Err(error("Previous payment attempt needs certified settlement"));
+            }
+            session.authorization = None;
+        }
         if session
             .payment
             .as_ref()

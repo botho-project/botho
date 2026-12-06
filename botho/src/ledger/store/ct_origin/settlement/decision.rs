@@ -10,7 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const DECISION_PAGE_BYTES: usize = 32 * 1024;
-const MAX_BATCH_BYTES: usize = 2 * MAX_BLOCK;
+use bth_ct_certificate::batch::MAX_BATCH_BYTES;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", deny_unknown_fields)]
@@ -93,13 +93,14 @@ impl VerifiedDecisionBlock {
     }
 
     pub fn contains(&self, batch: &[u8], id: Hash) -> Result<bool> {
-        ensure!(
-            batch.len() == self.batch_bytes
-                && combined_root(self.native_root, Sha256::digest(batch).into())
-                    == self.header.tx_root,
-            "transfer batch differs from certified body"
-        );
-        wire::batch_contains(batch, id)
+        bth_ct_certificate::batch::contains_certified(
+            self.header.tx_root,
+            self.native_root,
+            self.batch_bytes,
+            batch,
+            id,
+            bth_ct1_archive::transaction_id,
+        )
     }
 }
 

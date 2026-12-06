@@ -36,6 +36,10 @@ impl PreparedWalletPayment {
 
     /// The digest covers the outpoints, creation heights and outputs in every
     /// reviewed ring.
+    pub fn funding_commitment(&self) -> Option<[u8; 32]> {
+        self.parent.terms.funding_root
+    }
+
     pub fn same_funding_records(&self, other: &Self) -> bool {
         self.parent.terms.funding_root.is_some()
             && self.parent.terms.funding_root == other.parent.terms.funding_root

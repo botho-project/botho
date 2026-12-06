@@ -77,3 +77,29 @@ test('one review signs on the certified child and preserves a full-width proof n
   assert.throws(() => reviewed().approveAt(refreshed(alternate), committee, [response]), /funding changed/)
   assert.throws(() => reviewed().approveAt(refreshed({ ...request, height: '43' }, { ...context, height: 43 }), committee, [response]), /expired/)
 })
+
+test('one approval can sign again only after the exact prior attempt is certified absent', async () => {
+  const archive = new URL('../../../../botho-wallet/tests/fixtures/ct1-portable/', import.meta.url)
+  const committee = await readFile(new URL('committee.json', archive), 'utf8')
+  const raw = await readFile(new URL('browser-decision.json', archive), 'utf8')
+  const response = '{"jsonrpc":"2.0","id":1,"result":' + raw + '}'
+  const batch = await readFile(new URL('browser-batch.bin', archive))
+  const request = structuredClone(reward.request)
+  request.rings[0].spend = request.rings[0].ring.find(p => p.id !== request.rings[0].spend.id)
+  const atReview = () => prepare('botho-testnet', payer, request, reward.context)
+  const parent = '3c01b34b25908ef8cca870470e27e91c1cbb91426d1f35a861aa2187e950efbb'
+  const atChild = () => prepare('botho-testnet', payer, { ...request, parent, height: '36' },
+    { ...reward.context, parent, height: 36, grossIssuance: '1800000000000000' })
+  const auth = atReview().authorize()
+  try {
+    assert.ok(auth.signAt(atReview(), committee, []).length > 0)
+    assert.throws(() => auth.signAt(atChild(), committee, [response]), /needs certified settlement/)
+    assert.throws(() => auth.settle(committee, response, new Uint8Array(4)), /differs from certified/)
+    assert.throws(() => auth.settle(committee, '{"result":{"status":"pending"}}', batch))
+    assert.throws(() => auth.signAt(atChild(), committee, [response]), /needs certified settlement/)
+    assert.equal(auth.settle(committee, response, batch), false)
+    assert.throws(() => auth.signAt(atReview(), committee, []), /precedes certified exclusion/)
+    assert.ok(auth.signAt(atChild(), committee, [response]).length > 0)
+    assert.throws(() => auth.settle(committee, response, batch), /wrong decision header/)
+  } finally { auth.free() }
+})

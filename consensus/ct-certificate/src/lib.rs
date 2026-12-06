@@ -1,5 +1,6 @@
 //! Whole-block SCP values and independently verifiable externalization
 //! certificates for the confidential candidate protocol.
+pub mod batch;
 mod header;
 pub use header::{DecisionHeader, CT1_BLOCK_VERSION};
 

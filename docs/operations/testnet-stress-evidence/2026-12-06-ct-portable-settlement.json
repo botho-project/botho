@@ -1,0 +1,178 @@
+{
+  "network": "private five-validator testnet",
+  "unit": "10^-12 BTH",
+  "oneShotControl": {
+    "review": 45,
+    "shownHeight": 45,
+    "approvedHeight": 50,
+    "signHeight": 50,
+    "submitHeight": 50,
+    "tx": "a807d8e14e3fe08672daca7f11a86e9da904b21ce75105942490b24052fcea6f",
+    "included": false,
+    "replicas": 5,
+    "decisionHeight": 51
+  },
+  "settledPayments": [
+    {
+      "application": "ordinary",
+      "reviewHeight": 53,
+      "reviewSeconds": 31.051,
+      "approvals": 1,
+      "amountPico": 4000000000000,
+      "feePico": 525769803776,
+      "changePico": 45474230196224,
+      "attempts": [
+        {
+          "parent": 58,
+          "admission": "accepted",
+          "included": false,
+          "transaction": "8f7b28075dfc2d4b86bc4b6d48cdf03594e469831d67b488fbdd98db6423bb84",
+          "decisionHeight": 59,
+          "decisionBlock": "7dc269964333ead69bf7ddfe01fa521119bf8cdcc298755212f37dffb210649c"
+        },
+        {
+          "parent": 59,
+          "admission": "accepted",
+          "included": true,
+          "transaction": "0c7ab600d3345bab94224184bea289865945ed0da349c6e6b1b3c3de6d5d5170",
+          "decisionHeight": 60,
+          "decisionBlock": "c7d38cabb9abf74e6fdf009a2625145fcbfe9d7c03281ecd4b26cd50131f61f1"
+        }
+      ],
+      "replicas": 5
+    },
+    {
+      "application": "delayed",
+      "reviewHeight": 60,
+      "reviewSeconds": 18.043,
+      "approvals": 1,
+      "amountPico": 4000000000000,
+      "feePico": 525769803776,
+      "changePico": 45474230196224,
+      "attempts": [
+        {
+          "parent": 63,
+          "admission": "parentChanged",
+          "included": false,
+          "transaction": "a0831a2845120ab0b0ecafe461705e2e817a48b507abc783fce7eafabea1a4c1",
+          "decisionHeight": 64,
+          "decisionBlock": "05557abedc8ffe24b7c9e71106aeb9e01e7b0278d8b290f8453cc872dff3ccd2"
+        },
+        {
+          "parent": 64,
+          "admission": "accepted",
+          "included": true,
+          "transaction": "b178dff96ad7cd0626cabb83514b5869fb4d1f2fe8ab3bd641cd491dc8d0dd6f",
+          "decisionHeight": 65,
+          "decisionBlock": "c21655af0f82d3953267abf298dfd50703379124bebdf3cb6155f8a6e348ad66"
+        }
+      ],
+      "replicas": 5
+    },
+    {
+      "application": "ios",
+      "reviewHeight": 66,
+      "reviewSeconds": 31.172,
+      "approvals": 1,
+      "amountPico": 4000000000000,
+      "feePico": 525769803776,
+      "changePico": 45474230196224,
+      "attempts": [
+        {
+          "parent": 71,
+          "admission": "accepted",
+          "included": false,
+          "transaction": "c3aad6a5fc0c57e28b139a21dba0b78bf279a28db219cc712c83d0da227c326d",
+          "decisionHeight": 72,
+          "decisionBlock": "8e5249bf0ff4e4d5741e2c48b426b39508dfbcc7de035d3375bf75f0ca9928ad"
+        },
+        {
+          "parent": 72,
+          "admission": "accepted",
+          "included": true,
+          "transaction": "66f099a4c2919d5ae6b7e567f064babb20315ce30b8b5b2042e210b13e331c45",
+          "decisionHeight": 73,
+          "decisionBlock": "5b261619c6d99ed17efac7f0ca811afb86a0dd073a8bba84a4d3736cb8ead59e"
+        }
+      ],
+      "replicas": 5
+    },
+    {
+      "application": "android-later",
+      "reviewHeight": 80,
+      "reviewSeconds": 33.269,
+      "approvals": 1,
+      "amountPico": 4000000000000,
+      "feePico": 534359738368,
+      "changePico": 45465640261632,
+      "attempts": [
+        {
+          "parent": 84,
+          "admission": "accepted",
+          "included": false,
+          "transaction": "63ae3163898282de94073a66923f745d40086b5da386e9227977c122093cedfc",
+          "decisionHeight": 85,
+          "decisionBlock": "dff2a1ee16496c0bab3760b125125115b7681e7085e838d513126ccabe0364c2"
+        },
+        {
+          "parent": 85,
+          "admission": "accepted",
+          "included": true,
+          "transaction": "3a6702525f04442a185407968ed756ca2fc644d878ed530e3c435505f35857fa",
+          "decisionHeight": 86,
+          "decisionBlock": "dd9d193be2a3376cfca75e7edf79ec6e2b1442ed4c4457983a9b90923f2b32b1"
+        }
+      ],
+      "replicas": 5
+    }
+  ],
+  "unsignedAndroidReview": {
+    "initialHeight": 73,
+    "freshHeight": 79,
+    "displayedFeePico": 525769803776,
+    "freshFeePico": 534359738368,
+    "reviewSeconds": 33.475,
+    "approvals": 1,
+    "signedAttempts": 0,
+    "result": "reviewed payment terms changed"
+  },
+  "quoteSensitivity": {
+    "firstStart": 35,
+    "lastStart": 314,
+    "starts": 280,
+    "rows": [
+      {
+        "blocks": 1,
+        "equal": 277,
+        "higher": 3,
+        "lower": 0,
+        "largestIncreasePico": "17179869184"
+      },
+      {
+        "blocks": 5,
+        "equal": 265,
+        "higher": 15,
+        "lower": 0,
+        "largestIncreasePico": "17179869184"
+      },
+      {
+        "blocks": 6,
+        "equal": 262,
+        "higher": 18,
+        "lower": 0,
+        "largestIncreasePico": "17179869184"
+      },
+      {
+        "blocks": 7,
+        "equal": 259,
+        "higher": 21,
+        "lower": 0,
+        "largestIncreasePico": "17179869184"
+      }
+    ],
+    "quoteAt73Pico": "525769803776",
+    "quoteAt79Pico": "534359738368",
+    "height73WithIssuance79Pico": "534359738368",
+    "height79WithIssuance73Pico": "525769803776"
+  }
+}
