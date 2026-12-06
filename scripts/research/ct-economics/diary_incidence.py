@@ -4,7 +4,15 @@ import argparse
 from fractions import Fraction as F
 import json
 
-from settled_fee_returns import BUDGET, CAPSULE, STUDIES, baskets, household_costs
+from settled_fee_returns import (
+    BILL,
+    BTH,
+    BUDGET,
+    CAPSULE,
+    STUDIES,
+    baskets,
+    household_costs,
+)
 from wealth_source_mix import tagged_checkouts
 
 SURVEY = STUDIES / "ct-payment-surveys.json"
@@ -137,6 +145,22 @@ def tables(data):
         prior, posterior = observer(active, q, costs[key][2])
         yield f"| {label} | {percent(active[0])} / {percent(active[1])} | {float(k * mid[0] / mid[1]):.2f}× | {percent(q)} | {percent(prior)} / {percent(posterior)} |"
     yield ""
+    yield "| Eligible share of payments | Eligible payments after the first, lower / higher | Days exceeding the smaller buyer’s principal | Days exceeding the larger buyer’s principal |"
+    yield "|---|---:|---:|---:|"
+    for pct, activity in zip((1, 10, 100), ACTIVITY[:3]):
+        cells = [data["diary"]["2025"]["bands"][b][PRIMARY] for b in ("1000", "2000")]
+        lost = []
+        beyond = []
+        for cap, c in zip((100 * BTH // BILL, 200 * BTH // BILL), cells):
+            tail = c["qualifyingTails"][f"{pct}pct"]
+            assert tail["0"] == c[activity]
+            lost.append(1 - F(c[activity]) / (F(pct, 100) * F(c["paymentsPerDay"])))
+            fraction = F(tail[str(cap)])
+            beyond.append(
+                "<0.01%" if fraction < F(1, 10_000) else f"{100 * float(fraction):.2f}%"
+            )
+        yield f"| {pct}% | {percent(lost[0])} / {percent(lost[1])} | {beyond[0]} | {beyond[1]} |"
+    yield ""
     yield "| Supplier terms | Checkout policy | Feasible settings out of 240 | Minimum alignment across feasible settings | Maximum alignment across feasible settings |"
     yield "|---|---|---:|---:|---:|"
     inputs = [
@@ -186,6 +210,7 @@ def main():
         names = (
             "diary-activity",
             "purchase-frequency",
+            "unfunded-demand",
             "policy-sensitivity",
             "family-finances",
             "family-classification",

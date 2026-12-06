@@ -4,6 +4,7 @@ import unittest
 from fractions import Fraction as F
 from itertools import product
 
+from payment_surveys import qualifying_tail
 from diary_incidence import assignment, incidence, observer, prices
 
 
@@ -29,6 +30,18 @@ class DiaryIncidence(unittest.TestCase):
                 q = F(i, 100)
                 x, y = ((1 - q) * a + q * b for a, b in zip(reverse, straight))
                 self.assertEqual(2 * x <= y, threshold is not None and q >= threshold)
+
+    def test_count_tail_matches_enumerated_opportunities(self):
+        for n in (0, 1, 3, 5, 8):
+            for pct in (1, 10, 100):
+                p = F(pct, 100)
+                for cap in (0, 2, 4):
+                    expected = sum(
+                        p ** sum(outcome) * (1 - p) ** (n - sum(outcome))
+                        for outcome in product((0, 1), repeat=n)
+                        if sum(outcome) > cap
+                    )
+                    self.assertEqual(F(qualifying_tail(n, pct, cap)), expected)
 
     def test_random_checkout_has_an_activity_weighted_prior(self):
         activity = (F(1, 2), F(1))

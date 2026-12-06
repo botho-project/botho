@@ -36,6 +36,20 @@ A recorded payment qualifies as an opportunity for this purchase with an assumed
 
 When both buyers shop every time, parity requires 89.02% alignment. Under the 10% opportunity assumption it requires 82.2%. At independent funding the lower group still pays 1.76 times the larger group's net rate per buyer-day. These are repeated comparisons of fresh funded pairs. Following actual balances over many purchases would also require new income, change selection, new draw seeds and future award eligibility.
 
+## How much demand falls outside the one-purchase model?
+
+The fee comparison prices the first eligible payment on each buyer-day. The second column below counts the fraction of **eligible payments** after that first one. The last two columns have a different denominator. They count the fraction of **all buyer-days** on which paying every qualifying 45 BTH bill would already exceed the opening balance in principal alone. The smaller buyer can fund at most two principals from 100 BTH, and the larger at most four from 200 BTH, before fees. This is a lower bound on days with unmet demand for wallets receiving no new funds that day. Fees, immature change or unusable input combinations can make a wallet run short earlier.
+
+<!-- unfunded-demand -->
+| Eligible share of payments | Eligible payments after the first, lower / higher | Days exceeding the smaller buyer’s principal | Days exceeding the larger buyer’s principal |
+|---|---:|---:|---:|
+| 1% | 1.2% / 1.4% | <0.01% | <0.01% |
+| 10% | 11.4% / 12.8% | 0.18% | <0.01% |
+| 100% | 58.8% / 62.1% | 25.22% | 9.53% |
+<!-- /unfunded-demand -->
+
+At a 10% opportunity rate, 11.4% and 12.8% of eligible payments are subsequent purchases. At 100% the daily cap omits more than half the eligible demand in both groups, and 25.22% of smaller-balance buyer-days already exceed principal capacity, compared with 9.53% of larger-balance buyer-days. A fee comparison conditioned on the first purchase cannot describe service for those later payments. The stateful wallet experiment tests how exact change, fee ceilings and ring availability affect subsequent purchases. [Repeated confidential purchases](https://github.com/botho-project/botho/pull/2082)
+
 ## How sensitive is the result to the chosen groups?
 
 Each policy has 240 settings covering three October diaries, five adjacent pairs of checking bands starting at $250, $500, $1,000, $2,000 or $4,000, two survey weight sets, four definitions of an active day and two modeled balance ratios. The principal weight adjusts for day of the week. The alternative uses ordinary day weights. The fourth activity measure uses the respondent’s direct answer about making any payments. One balance scenario doubles the smaller starting balance. The other sets the larger balance to 100 BTH times the ratio of the two weighted mean checking balances. All 2,880 comparisons keep the delivered goods fixed. Ranges describe these settings and carry no probability weights.

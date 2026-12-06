@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ import zipfile
 from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
+from functools import cache
 from pathlib import Path
 
 ATLANTA = "https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/research-and-data/surveys/consumer-payments/survey-diary-consumer-payment-choice/"
@@ -107,6 +109,18 @@ def rounded(value):
     return format(value.quantize(D("0.000000001")), "f")
 
 
+@cache
+def qualifying_tail(n, pct, limit):
+    """Probability that more than limit of n independent payments qualify."""
+    if n <= limit:
+        return D(0)
+    numerator = sum(
+        math.comb(n, i) * pct**i * (100 - pct) ** (n - i)
+        for i in range(limit + 1, n + 1)
+    )
+    return D(numerator) / (100**n)
+
+
 def diary(path, year):
     with zipfile.ZipFile(path) as z:
         (name,) = [s for s in z.namelist() if "daylevel" in s and s.endswith(".csv")]
@@ -162,16 +176,26 @@ def diary(path, year):
         for j, label in enumerate(WEIGHTS):
             weight = sum(ws[j] for _, _, _, _, ws in cases)
             measured = sum(ws[j] for _, _, _, a, ws in cases if a is not None)
-            rare = {}
-            for pct in (1, 10):
-                miss = D(1) - D(pct) / 100
-                chance = (
-                    sum(ws[j] * (1 - miss ** int(n)) for _, _, n, _, ws in cases)
-                    / weight
-                )
-                rare[f"opportunityAt{pct}Pct"] = rounded(chance)
+            frequencies = Counter()
+            for _, _, n, _, ws in cases:
+                frequencies[int(n)] += ws[j]
+            tails = {
+                f"{pct}pct": {
+                    str(limit): rounded(
+                        sum(
+                            v * qualifying_tail(n, pct, limit)
+                            for n, v in frequencies.items()
+                        )
+                        / weight
+                    )
+                    for limit in (0, 2, 4)
+                }
+                for pct in (1, 10, 100)
+            }
+            rare = {f"opportunityAt{p}Pct": tails[f"{p}pct"]["0"] for p in (1, 10)}
             out[label] = dict(
                 **rare,
+                qualifyingTails=tails,
                 meanPriorBalance=rounded(
                     sum(ws[j] * bal for _, bal, _, _, ws in cases) / weight
                 ),
