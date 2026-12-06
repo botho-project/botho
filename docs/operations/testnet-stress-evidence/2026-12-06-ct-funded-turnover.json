@@ -1,0 +1,569 @@
+{
+  "date": "2026-12-06",
+  "packet": "ct-funded-market-351b5bab-20261206",
+  "environment": "isolated loopback, one host, five validators, one private proof-of-work producer, threshold four",
+  "startingPacket": "ct-wallet-repeat-purchases-23eeb64b-20261206",
+  "startingManifestSha256": "cc2ec1384b19109391f84e2297e167d99f68207a86494de08d60f0ea8587c379",
+  "node": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+  "wallet": "e634282afdc5aacc4a7c0ec35d2425019b98b65d",
+  "marketSource": "351b5babe06bce87f8ba001cbba97f0c207276b4",
+  "heldOutStudy": "a238770865a927e42c30e57f17482ac82f388aa0",
+  "rawMarketCsvSha256": "81a99d3921b14cd205133e56dd8c643c61be40c3c7c36c1da8fb0822fb3475ad",
+  "marketArchiveSha256": "2edf2e4f3f1fdcc6bbe3ffef1ee0d16dac95ebb1215620d665c124009b9a5219",
+  "marketHistories": 1152,
+  "scheduledModelOrders": 221184,
+  "hostedMarketReplay": {
+    "commit": "38464b0b32d8e76a32abbd9fbc3c384a3d75659b",
+    "result": "success",
+    "job": "https://github.com/botho-project/botho/actions/runs/47595864380/job/145912589740"
+  },
+  "capturedPublicFundingPages": 17381,
+  "capturedPublicFundingRecords": 17421,
+  "fundingPageStreamSha256": "afc379159ad2874280cf9833e2cf51bc3883bbfbd179ca73e4699f6d778e83a3",
+  "validatorsExportingMatchingPages": 2,
+  "replicatedOn": [
+    "macOS ARM64",
+    "network-isolated Linux ARM64, same physical host"
+  ],
+  "startHeight": 17359,
+  "closing": {
+    "height": 17885,
+    "tip": "1fdc0ecb496b4a421009748dc879255179d5ccafc11a9c8171d75e55a4776461",
+    "state_root": "bdb58609eaad5719941c73b712ba847858a33051a1bbe895ee25addf45c04eb5",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+  },
+  "certifiedHeights": 527,
+  "startingTransfers": 5,
+  "closingTransfers": 22,
+  "verifiedPayments": 17,
+  "feeBurnPico": 2318475290630,
+  "trafficPayments": 13,
+  "trafficPrincipalPico": 36000000000000,
+  "trafficFeesPico": 9180059592704,
+  "inventory": {
+    "before-fresh": [
+      0,
+      0
+    ],
+    "before-customer": [
+      2,
+      22490478333952
+    ],
+    "control-inventory": [
+      17007,
+      850015044574128128
+    ],
+    "after-fresh": [
+      1,
+      24000000000000
+    ],
+    "opening-payer": [
+      361,
+      17927293841569792
+    ],
+    "opening-customer": [
+      2,
+      22490478333952
+    ],
+    "opening-bulk": [
+      17000,
+      849996987683139584
+    ],
+    "opening-shopper": [
+      17000,
+      849996987683139584
+    ],
+    "opening-fresh": [
+      0,
+      0
+    ]
+  },
+  "trafficOutputOwners": {
+    "bulk": 13,
+    "payer": 13
+  },
+  "control": {
+    "source": "mining reward",
+    "sameAccountAs": "bulk",
+    "settlement": {
+      "tx": "036a31886c85925522d38498abd0c307a454a1693fade7a78c781d1376fa4e51",
+      "height": 17380,
+      "amountPico": 1000000000000,
+      "feePico": 706158430208
+    }
+  },
+  "freshDeposit": {
+    "tx": "b7ded1900d39360259b08b83db0869ca2a75309c48839887ee6b97f46806ede3",
+    "height": 17381,
+    "amountPico": 24000000000000,
+    "feePico": 706158430208
+  },
+  "trackedOutputs": {
+    "fresh": {
+      "amountPico": 24000000000000,
+      "spentAt": 17603
+    },
+    "customer": {
+      "amountPico": 22396920784896,
+      "spentAt": 17885
+    },
+    "smallChange": {
+      "amountPico": 93557549056,
+      "spentAt": null
+    }
+  },
+  "firstEligibleAge": {
+    "customer": {
+      "recordedHistoryAge": 460,
+      "earlierHistoryAge": 600
+    },
+    "fresh": {
+      "recordedHistoryAge": 160,
+      "earlierHistoryAge": 1160
+    }
+  },
+  "observations": [
+    {
+      "role": "fresh",
+      "quoteHeight": 17393,
+      "age": 12,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        1
+      ],
+      "referenceOffsets": [
+        0,
+        1
+      ],
+      "withoutControlOffsets": [
+        0,
+        1
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        1
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17423,
+      "age": 100,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        11
+      ],
+      "referenceOffsets": [
+        0,
+        11
+      ],
+      "withoutControlOffsets": [
+        0,
+        11
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        11
+      ]
+    },
+    {
+      "role": "fresh",
+      "quoteHeight": 17441,
+      "age": 60,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        7
+      ],
+      "referenceOffsets": [
+        0,
+        7
+      ],
+      "withoutControlOffsets": [
+        0,
+        7
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        7
+      ]
+    },
+    {
+      "role": "fresh",
+      "quoteHeight": 17481,
+      "age": 100,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        11
+      ],
+      "referenceOffsets": [
+        0,
+        11
+      ],
+      "withoutControlOffsets": [
+        0,
+        11
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        11
+      ]
+    },
+    {
+      "role": "fresh",
+      "quoteHeight": 17521,
+      "age": 140,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        15
+      ],
+      "referenceOffsets": [
+        0,
+        15
+      ],
+      "withoutControlOffsets": [
+        0,
+        15
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        15
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17523,
+      "age": 200,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        21
+      ],
+      "referenceOffsets": [
+        0,
+        21
+      ],
+      "withoutControlOffsets": [
+        0,
+        21
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        21
+      ]
+    },
+    {
+      "role": "fresh",
+      "quoteHeight": 17561,
+      "age": 180,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        3,
+        19
+      ],
+      "referenceOffsets": [
+        0,
+        19
+      ],
+      "withoutControlOffsets": [
+        2,
+        19
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        19
+      ]
+    },
+    {
+      "role": "fresh",
+      "quoteHeight": 17601,
+      "age": 220,
+      "funded": true,
+      "approvals": 1,
+      "eligibleOffsets": [
+        7,
+        23
+      ],
+      "referenceOffsets": [
+        0,
+        23
+      ],
+      "withoutControlOffsets": [
+        6,
+        23
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        23
+      ],
+      "tx": "0f72dfd0581933ad427b91366cdf1b0fcfb9e7a7bd0543345bde829673060455",
+      "height": 17603,
+      "amountPico": 1000000000000,
+      "feePico": 500000000000,
+      "reviewSeconds": 34.44794712495059,
+      "advancedDuringReview": 1,
+      "trancheDecoys": 17,
+      "trancheOwners": 2,
+      "knownPaymentDecoyOwners": {
+        "bulk": 9,
+        "payer": 10
+      },
+      "unassignedDecoys": 0
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17683,
+      "age": 360,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        37
+      ],
+      "referenceOffsets": [
+        0,
+        37
+      ],
+      "withoutControlOffsets": [
+        0,
+        37
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        37
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17723,
+      "age": 400,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        41
+      ],
+      "referenceOffsets": [
+        0,
+        41
+      ],
+      "withoutControlOffsets": [
+        0,
+        41
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        41
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17743,
+      "age": 420,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        43
+      ],
+      "referenceOffsets": [
+        0,
+        43
+      ],
+      "withoutControlOffsets": [
+        0,
+        43
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        43
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17763,
+      "age": 440,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        0,
+        45
+      ],
+      "referenceOffsets": [
+        0,
+        45
+      ],
+      "withoutControlOffsets": [
+        0,
+        45
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        45
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17783,
+      "age": 460,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        3,
+        47
+      ],
+      "referenceOffsets": [
+        0,
+        47
+      ],
+      "withoutControlOffsets": [
+        3,
+        47
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        47
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17803,
+      "age": 480,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        5,
+        49
+      ],
+      "referenceOffsets": [
+        0,
+        49
+      ],
+      "withoutControlOffsets": [
+        5,
+        49
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        49
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17823,
+      "age": 500,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        7,
+        51
+      ],
+      "referenceOffsets": [
+        0,
+        51
+      ],
+      "withoutControlOffsets": [
+        7,
+        51
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        51
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17843,
+      "age": 520,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        9,
+        53
+      ],
+      "referenceOffsets": [
+        0,
+        53
+      ],
+      "withoutControlOffsets": [
+        9,
+        53
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        53
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17863,
+      "age": 540,
+      "funded": false,
+      "approvals": 0,
+      "eligibleOffsets": [
+        11,
+        55
+      ],
+      "referenceOffsets": [
+        0,
+        55
+      ],
+      "withoutControlOffsets": [
+        11,
+        55
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        55
+      ]
+    },
+    {
+      "role": "customer",
+      "quoteHeight": 17883,
+      "age": 560,
+      "funded": true,
+      "approvals": 1,
+      "eligibleOffsets": [
+        13,
+        57
+      ],
+      "referenceOffsets": [
+        0,
+        57
+      ],
+      "withoutControlOffsets": [
+        13,
+        57
+      ],
+      "withoutTrafficOffsets": [
+        0,
+        57
+      ],
+      "tx": "9a82450eddf2bfa61e0f1de629fb84150bc19967a0fe90d098491f41fef7fa30",
+      "height": 17885,
+      "amountPico": 1000000000000,
+      "feePico": 500000000000,
+      "reviewSeconds": 33.30160462483764,
+      "advancedDuringReview": 1,
+      "trancheDecoys": 17,
+      "trancheOwners": 2,
+      "knownPaymentDecoyOwners": {
+        "bulk": 10,
+        "customer": 1,
+        "payer": 8
+      },
+      "unassignedDecoys": 0
+    }
+  ],
+  "signedManifestSha256": "b767fb280b5c47c3e6b752d7e303dfb1eea6769e48a09d4893afdb8cd220fd1f"
+}

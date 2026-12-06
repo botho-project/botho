@@ -110,6 +110,28 @@ Over the same twelve rounds, buying and selling also moved coin balances between
 
 With one opening output and same-block orders, the smaller cohort made 32.50 BTH more purchases than sales per market and paid 6.91 BTH in fees. Goods and services received in exchange have no value assignment in this model. Gross trade imbalances alone cannot measure welfare. The fee column measures payments into the protocol before any lottery payout. [Payout ownership study](https://github.com/botho-project/botho/pull/2078)
 
+## What two customers could actually spend on the private chain
+
+Five private validators continued from the earlier checkpoint at height 17,359. During the next thirteen blocks two wallets paid each other 36 BTH in thirteen transfers, creating 26 old-origin outputs. The smaller supplier held 17,927.293841569792 BTH in 361 outputs at the checkpoint. The larger held 849,996.987683139584 BTH in 17,000 outputs. Both paid 0.706158430208 BTH for a 1 BTH payment from a 50 BTH input. Twelve transfers were for 1 BTH and one was for 24 BTH. Total fees for the thirteen transfers were 9.180059592704 BTH.
+
+An early comparison wallet used the same public test key as the larger supplier. Its one-approval purchase after 33.74 seconds spent a 50 BTH mining reward. The receipt-spending test used a newly derived account. Independent full-history scans found it empty before its 24 BTH deposit at height 17,381. The original customer still held 22.490478333952 BTH in two change outputs. Each then tried an uncapped 1 BTH payment at scheduled block ages. The committee certified one new block during each successful fee review. The producer then paused until the customer approved.
+
+| Source tested | Ages with no funded quote, blocks | First funded quote age | Settlement height | Fee, BTH | Review, seconds | Approvals |
+|---|---|---:|---:|---:|---:|---:|
+| Earlier customer change | 100, 200, 360, 400, 420, 440, 460, 480, 500, 520, 540 | 560 | 17,885 | 0.5 | 33.30 | 1 |
+| New customer receipt | 12, 60, 100, 140, 180 | 220 | 17,603 | 0.5 | 34.45 | 1 |
+
+With the observed traffic, the first possible one-input ring window occurred at age 160 for the new receipt and age 460 for the earlier change. If the only new payment had been the new customer’s deposit, that receipt would first have had a possible window at age 1,160. Keeping only the five payments at the starting checkpoint gives age 600 for the earlier change. A possible window can still be missed by the wallet’s random draw.
+
+For the earlier customer change, 13/57 possible age windows could supply nineteen decoys at the successful quote. The history retaining only the earlier transfers supplied them in 0/57. Its signed ring used 17 decoys from the thirteen-transfer sequence, owned there by 2 known fixture accounts.
+All nineteen decoys in that ring had verified fixture owners (10 from the larger supplier, 8 from the smaller supplier, 1 from the original customer).
+
+For the new customer receipt, 7/23 possible age windows could supply nineteen decoys at the successful quote. The history retaining only the earlier transfers and this customer's deposit supplied them in 0/23. Its signed ring used 17 decoys from the thirteen-transfer sequence, owned there by 2 known fixture accounts.
+Ignoring only the mistaken control payment's two outputs left 6/23 possible windows. Ignoring only the thirteen-transfer sequence left 0/23. Each calculation keeps the other observed outputs fixed.
+All nineteen decoys in that ring had verified fixture owners (10 from the smaller supplier, 9 from the larger supplier).
+
+The two operating systems restored the same closing snapshot at height 17,885 and verified 527 consecutive quorum certificates, 17 new payments, their exact fees and the spent outputs. Owner counts use private fixture openings. A successful twenty-member ring on this chain establishes spendability under the recorded traffic. The number of independent owners behind comparable mainnet rings remains unknown. [Certified rehearsal evidence](../operations/testnet-stress-evidence/2026-12-06-ct-funded-turnover.json)
+
 ## What the launch decision can use
 
 Three questions currently have different answers in the evidence.
@@ -130,7 +152,7 @@ Orders begin at height 17,290, last twelve rounds and repeat every 80 blocks per
 
 The harness uses fixed 5 BTH demand, common seeds for paired comparisons and no exogenous old-origin traffic after the opening state. It models a closed group of domestic-origin outputs. Real customers may choose different prices, goods, trading partners and payment times. Merchant timing, household denominations and the prevalence of fee ceilings remain unmeasured in a representative population. The study does not assign lottery proceeds, price verifier work or resolve the mixed-class aggregation decision. [Mixed-class privacy and fee study](https://github.com/botho-project/botho/pull/2077)
 
-macOS ARM64 and offline Linux ARM64 on the same physical host produced identical uncompressed CSV bytes with SHA-256 `81a99d3921b14cd205133e56dd8c643c61be40c3c7c36c1da8fb0822fb3475ad`. The runner exports the committed checkout to a temporary source tree and changes the single size-fee unit there for each hypothetical price. The candidate unit is 0.25 BTH. An independent reader checks each transfer's amount, each recipient's credits and each closing balance.
+macOS ARM64 and offline Linux ARM64 on the same physical host produced identical uncompressed CSV bytes with SHA-256 `81a99d3921b14cd205133e56dd8c643c61be40c3c7c36c1da8fb0822fb3475ad`. The runner exports the committed checkout to a temporary source tree and changes the single size-fee unit there for each hypothetical price. The candidate unit is 0.25 BTH. An independent reader checks each transfer's amount, each recipient's credits and each closing balance. A hosted Linux runner also reproduced every order byte for byte at commit `38464b0b`. [Hosted market replay](https://github.com/botho-project/botho/actions/runs/47595864380/job/145912589740)
 
 ```sh
 python3 scripts/research/ct-economics/repeat_fee_units.py /tmp/ct-market.csv --market --release
