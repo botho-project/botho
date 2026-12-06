@@ -5,7 +5,7 @@ from fractions import Fraction as F
 from itertools import product
 
 from payment_surveys import qualifying_tail
-from diary_incidence import assignment, incidence, observer, prices
+from diary_incidence import assignment, background_bounds, incidence, observer, prices
 
 
 class DiaryIncidence(unittest.TestCase):
@@ -48,6 +48,31 @@ class DiaryIncidence(unittest.TestCase):
         self.assertEqual(observer(activity, F(1, 2), True), (F(2, 3), F(2, 3)))
         self.assertEqual(observer(activity, F(9, 10), False), (F(2, 3), F(2, 3)))
         self.assertEqual(observer(activity, F(9, 10), True), (F(2, 3), F(9, 10)))
+
+    def test_selective_spending_against_counted_buyer_days(self):
+        # Every arrangement in this 24-pair market can be enumerated. One
+        # basket costs 1 and the other costs 4. Eighteen of each group shop.
+        possible, certain, accuracies = [], [], []
+        for aligned in range(12, 25):
+            outcomes = []
+            for x, y in product(range(19), repeat=2):
+                if max(x, y) > aligned or max(18 - x, 18 - y) > 24 - aligned:
+                    continue
+                low_fees = x + 4 * (18 - x)
+                high_fees = (18 - y) + 4 * y
+                fair = 2 * low_fees <= high_fees
+                outcomes.append(fair)
+                if fair:
+                    accuracies.append(F(max(x, 18 - y) + max(18 - x, y), 36))
+            if any(outcomes):
+                possible.append(F(aligned, 24))
+            if all(outcomes):
+                certain.append(F(aligned, 24))
+        cost = ((1, 4), (0, 0), True)
+        self.assertEqual(
+            background_bounds(cost, (F(3, 4), F(3, 4)), F(2)),
+            (min(possible), min(certain), min(accuracies)),
+        )
 
 
 if __name__ == "__main__":

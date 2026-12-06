@@ -104,6 +104,73 @@ def observer(active, q, distinguish):
     return prior, success / sum(active)
 
 
+def aligned_activity(rate, q):
+    """Range of the joint probability of shopping and holding the aligned basket."""
+    return max(0, rate + q - 1), min(rate, q)
+
+
+def first_alignment(active, ratio, target, endpoint):
+    # At fixed alignment, both groups can attain their joint bounds together.
+    def score(q):
+        x, y = (aligned_activity(a, q)[endpoint] for a in active)
+        return ratio * x + y
+
+    half = F(1, 2)
+    knots = sorted({half, F(1), *(v for a in active for v in (a, 1 - a) if v > half)})
+    if score(half) >= target:
+        return half
+    for left, right in zip(knots, knots[1:]):
+        lo, hi = score(left), score(right)
+        if hi >= target:
+            return left + (right - left) * (target - lo) / (hi - lo)
+    return None
+
+
+def background_bounds(cost, active, ratio):
+    """Sharp incidence and disclosure bounds for the two public background fees."""
+    (cheap, dear), (first_refund, second_refund), distinct = cost
+    assert distinct and dear > cheap and first_refund == second_refund and ratio > 1
+    a, b = active
+    common_refund = (a + b) * first_refund
+    # With x and y the aligned active shares of the lower and higher group,
+    # parity is equivalent to ratio*x + y >= target.
+    target = (ratio * a * dear - b * cheap - (ratio - 1) * common_refund) / (
+        dear - cheap
+    )
+    possible = first_alignment(active, ratio, target, 1)
+    guaranteed = first_alignment(active, ratio, target, 0)
+    assert possible is not None and guaranteed is not None
+
+    # The lower corner at q=1/2 is feasible and misses parity. Mixing it
+    # with any point strictly above parity decreases x+y until equality.
+    assert (
+        sum(
+            w * aligned_activity(rate, F(1, 2))[0]
+            for w, rate in zip((ratio, 1), active)
+        )
+        < target
+    )
+    # On the equality line the largest x minimizes x+y. Bounds come from
+    # x <= a, y >= 0, y >= b-1/2, and y >= b+x-1 (one shared alignment).
+    x = min(
+        a,
+        target / ratio,
+        (target - b + F(1, 2)) / ratio,
+        (target - b + 1) / (ratio + 1),
+    )
+    y = target - ratio * x
+    witness_q = max(F(1, 2), x, y)
+    assert all(
+        aligned_activity(rate, witness_q)[0]
+        <= mass
+        <= aligned_activity(rate, witness_q)[1]
+        for rate, mass in zip(active, (x, y))
+    )
+    # Above this sum, the aligned guess wins for both public fee values.
+    assert x + y >= max(a, b)
+    return possible, guaranteed, (x + y) / (a + b)
+
+
 def percent(x):
     return f"{100 * float(x):.1f}%"
 
@@ -144,6 +211,13 @@ def tables(data):
         assert q is not None
         prior, posterior = observer(active, q, costs[key][2])
         yield f"| {label} | {percent(active[0])} / {percent(active[1])} | {float(k * mid[0] / mid[1]):.2f}× | {percent(q)} | {percent(prior)} / {percent(posterior)} |"
+    yield ""
+    yield "| Eligible share of payments | First alignment allowing parity for some spending patterns | First alignment ensuring parity for all spending patterns | Best guess before checkout | Lowest achievable guess accuracy at parity after checkout |"
+    yield "|---|---:|---:|---:|---:|"
+    for activity, label in zip(ACTIVITY[:3], ("1%", "10%", "100%")):
+        active, k = scenario("2025", 1000, PRIMARY, activity, "double", data)
+        possible, guaranteed, accuracy = background_bounds(costs[key], active, k)
+        yield f"| {label} | {percent(possible)} | {percent(guaranteed)} | {percent(max(active) / sum(active))} | {percent(accuracy)} |"
     yield ""
     yield "| Eligible share of payments | Eligible payments after the first, lower / higher | Days exceeding the smaller buyer’s principal | Days exceeding the larger buyer’s principal |"
     yield "|---|---:|---:|---:|"
@@ -210,6 +284,7 @@ def main():
         names = (
             "diary-activity",
             "purchase-frequency",
+            "selective-spending",
             "unfunded-demand",
             "policy-sensitivity",
             "family-finances",
