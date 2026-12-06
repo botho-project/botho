@@ -41,6 +41,15 @@ the public source epoch revealed. Inferring household incidence requires evidenc
 coins from each source. Fee-policy selection and independent review remain open.
 [Two-epoch study](../research/ct-epoch-inventories.md) · [Checkpoint and payment evidence](testnet-stress-evidence/2026-12-06-ct-epoch-inventories.json)
 
+The same committee subsequently confirmed a 50 BTH invoice from a 1 BTH
+older receipt and a 50 BTH newer reward. The two payments cost
+0.853079215104 BTH and required two approvals. On those inputs, the modeled
+one-payment fee with hidden amount weights and fixed equal output tags was
+0.5 BTH. Proportional output tags in a separate controlled comparison
+identified all four possible older input amounts even when the fee was
+constant. The choice of output tags and one-approval settlement across
+origins remain open. [Mixed-invoice study](../research/ct-mixed-invoice-access.md) · [Certified receipts](testnet-stress-evidence/2026-12-06-ct-mixed-invoice.json)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee

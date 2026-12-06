@@ -1,0 +1,153 @@
+{
+  "date": "2026-12-06",
+  "packet": "ct-mixed-invoice-access-ba6d0be3-20261206",
+  "precedingPacket": "ct-two-epoch-inventories-915c78e0-20261206",
+  "precedingManifestSha256": "b0e1ec4679dbdb57f22ec6b31cad4dc5bc810eaa0dcaf62bca87f4c3dc80db56",
+  "modelSource": "ba6d0be38f1e2c583a6ef10e234efaa2572f41d5",
+  "ordinaryWallet": "e634282afdc5aacc4a7c0ec35d2425019b98b65d",
+  "node": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+  "environment": "Five validators, four-signature quorum, one producer and one nonproducing wallet relay on private loopback with mainnet genesis.",
+  "platforms": [
+    "macOS ARM64",
+    "network-isolated Linux ARM64 on the same physical host"
+  ],
+  "pricingSnapshot": {
+    "height": 17885,
+    "tip": "1fdc0ecb496b4a421009748dc879255179d5ccafc11a9c8171d75e55a4776461",
+    "state_root": "bdb58609eaad5719941c73b712ba847858a33051a1bbe895ee25addf45c04eb5",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+  },
+  "fixedRings": 5,
+  "archivedWalletQuotes": 10,
+  "model": {
+    "proposedPriceRows": 155,
+    "oldNotePico": [
+      1000000000000,
+      25293841569792,
+      48293841569792,
+      50000000000000
+    ],
+    "newNotePico": 50000000000000,
+    "commonPaymentRingPrior": {
+      "1000000000000": 9,
+      "24000000000000": 1,
+      "25293841569792": 1,
+      "48293841569792": 9
+    },
+    "totalSharedRingAmountEntropyBits": 1.4689955935892811,
+    "fundingGridUnitPico": 10000000000,
+    "outputWeightBudgetPpm": 950000,
+    "proposedMixedSettlements": 0,
+    "outputBasisRowsWithoutExactFee": 6,
+    "quoteCsvSha256": "a0995f543e714e1ccae987c1d0f29c2c447f2ea1c06721053439629f29337975",
+    "fixedRingSha256": "c2b59d4710e0774820807b68e7d5cf8863be948a68e0a829a74639f648367eb8"
+  },
+  "experiment": "At the original frozen parent, recover and reprice five rings. Continue the original private chain from 17889, pay 0.75 and 49.25 BTH separately to the same address, and reconcile both against the following snapshot.",
+  "result": {
+    "walletNetChangePico": {
+      "payer": 49146920784896,
+      "customer": 50000000000000,
+      "fresh": 0,
+      "bulk": 0
+    },
+    "opening": {
+      "height": 17889,
+      "tip": "2a6bb8bb3ee738e9fecf2fc08e0a83b8d4dc2ed591384c45f2f6bba5a98cc251",
+      "state_root": "00b223e452cb09c1ec202b1127fe277a493b54ea91bbdb2c8c4bae65a1d0e5d4",
+      "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+    },
+    "closing": {
+      "height": 17891,
+      "tip": "8b6c24c0d75070b3f0956d3820fd4600dbc24c0a837e84f049701e0d8f49d6ef",
+      "state_root": "328459462bab2ffd1b2295c43c067fa1c28cc8798ad801d50045a127691a372a",
+      "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+    },
+    "certifiedHeights": 3,
+    "parts": [
+      {
+        "tx": "2fad9557aeb0d8331f1e4bfe70fc558c9d435009667fc94ef10ce7b0c518c5bd",
+        "height": 17890,
+        "reviewSeconds": 30.001985874958336,
+        "approvals": 1,
+        "submissions": 1,
+        "grossIssuancePico": "863950000000000000",
+        "verified": {
+          "fee": 250000000000,
+          "funding_sha256": "5b7365749055b3d6781c4fac378619131080a53a490a1922d48078f857704b1b",
+          "gross": "863950000000000000",
+          "input_epoch": 0,
+          "opened": [
+            {
+              "amount": 750000000000,
+              "key_image": "9c92dc9b2dee7ff5e2a4b340d3eb4308af12666085fc8c19e0e350ba06e5917b",
+              "origin": 0,
+              "subaddress": 0,
+              "wallet": "customer"
+            }
+          ],
+          "reviewed_height": 17889,
+          "signed_key_images": [
+            "667038a182a8b831ef6afed392c0cf953e9c2d6b554f0da5fcdf580e5e57f704"
+          ],
+          "warmVerificationMicros": [],
+          "wireBytes": 4000
+        }
+      },
+      {
+        "tx": "9de0a5869e81aa9c929ac906cebb305674407e3f5edb479990da07c3cbc252d9",
+        "height": 17891,
+        "reviewSeconds": 30.00519408402033,
+        "approvals": 1,
+        "submissions": 1,
+        "grossIssuancePico": "30550000000000000",
+        "verified": {
+          "fee": 603079215104,
+          "funding_sha256": "91d39d43d62776c2159491a02cedcc3f43c15bce851aac79c78a62b2140c421f",
+          "gross": "30550000000000000",
+          "input_epoch": 1,
+          "opened": [
+            {
+              "amount": 49250000000000,
+              "key_image": "ce70a3b106c77608436a3b4be5b8b58b5300c4a1af13ef1c1c85638aeef8f007",
+              "origin": 1,
+              "subaddress": 0,
+              "wallet": "customer"
+            },
+            {
+              "amount": 146920784896,
+              "key_image": "5866cb4ad9dec83b64ffba303151eb48ef8cb7f34bd2736c5ee8f3e396203065",
+              "origin": 1,
+              "subaddress": 0,
+              "wallet": "payer"
+            }
+          ],
+          "reviewed_height": 17890,
+          "signed_key_images": [
+            "9401f70ce32b5c649745eafb46dbcd513fe7a957323ab89e4e8a834769eb7163"
+          ],
+          "warmVerificationMicros": [],
+          "wireBytes": 5310
+        }
+      }
+    ],
+    "totalPrincipalPico": 50000000000000,
+    "totalFeePico": 853079215104,
+    "burnPico": 170615843021
+  },
+  "snapshotSha256": "d1cd1beafc8a993320acf1be2e3a4eb8198d06bc3b0881394b11c72273b81e05",
+  "replaySha256": "5fad47c85c91951b315bbc167edf9798d6722f11b63b15f5f2b1582460edc487",
+  "limitations": [
+    "Fixed openings and authorized synthetic wallet owners; no representative household frequency or sender anonymity estimate.",
+    "The price comparisons are counterfactual and precede redistribution. The legacy wealth control substitutes epoch issuance only for the two-reward portfolio.",
+    "The live merchant invoice used two explicit rings, two confirmations and two approvals; mixed denominators and output tags were not activated."
+  ],
+  "signedManifestSha256": "7876004aad61bb46bc92a2e2f62c434b70af8f754d209bfd5f0049b686de66f4",
+  "manifestSigningKey": "73AB23AA31E60B762EE31D79509270807A93B257",
+  "report": "../../research/ct-mixed-invoice-access.md",
+  "walletQuoteStudyCI": {
+    "source": "e1f57d9094b3de2b7e7ae0c32ca2b7011446d5db",
+    "scope": "Earlier two-epoch inventory replay, 27,072 single-invoice quotes and six tables",
+    "result": "success",
+    "job": "https://github.com/botho-project/botho/actions/runs/47602936513/job/145935044295"
+  }
+}

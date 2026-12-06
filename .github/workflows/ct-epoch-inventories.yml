@@ -12,6 +12,14 @@ on:
       - 'docs/research/ct-epoch-inventories.md'
       - 'docs/research/generated/ct-epoch-funding.csv'
       - 'docs/research/generated/ct-epoch-quotes.csv.gz'
+      - 'scripts/research/ct-economics/invoice_quotes.rs'
+      - 'scripts/research/ct-economics/invoice_access.py'
+      - 'scripts/research/ct-economics/mixed_input.rs'
+      - 'scripts/research/ct-economics/reference.rs'
+      - 'cluster-tax/src/**'
+      - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json'
+      - 'docs/research/ct-mixed-invoice-access.md'
+      - 'docs/research/generated/ct-mixed-invoice-prices.csv'
       - 'Cargo.lock'
   workflow_dispatch:
 permissions:
@@ -37,3 +45,10 @@ jobs:
           gzip -dc docs/research/generated/ct-epoch-quotes.csv.gz | cmp - "$BOTHO_CT_EPOCH_CSV"
           python3 scripts/research/ct-economics/epoch_inventories.py "$BOTHO_CT_EPOCH_CSV" --check-report docs/research/ct-epoch-inventories.md
           python3 scripts/research/ct-economics/wallet_choice_mix.py "$BOTHO_CT_EPOCH_CSV" --check-report docs/research/ct-epoch-inventories.md
+
+      - name: Price ordinary and mixed invoices on the measured rings
+        run: |
+          export BOTHO_CT_INVOICE_CSV="$RUNNER_TEMP/ct-invoice-prices.csv"
+          cargo test --release --locked -p botho --test ct_economics_simulation
+          cmp "$BOTHO_CT_INVOICE_CSV" docs/research/generated/ct-mixed-invoice-prices.csv
+          python3 scripts/research/ct-economics/invoice_access.py docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json "$BOTHO_CT_INVOICE_CSV" --check-report docs/research/ct-mixed-invoice-access.md

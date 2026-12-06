@@ -54,7 +54,7 @@ At that equal-charge point the public fee and origin alone reveal zero informati
 
 ## Purchases lost to fragmentation or a fee ceiling
 
-At 50% older probability per note, the table shows the share of invoices with one funded quote and the fee as a percentage of delivered principal. The last column for each cohort counts failed one-payment invoices for which both parts of a split invoice had funded quotes. The split sends the principal and fee budget in proportion to the holdings in each epoch, using two independent disjoint source sets at the same parent. A split quote does not establish two sequential settlements. A dash indicates that no invoice had one funded quote.
+At 50% older probability per note, the table shows the share of invoices with one funded quote and the fee as a percentage of delivered principal. The last column for each cohort counts failed one-payment invoices for which both parts of a split invoice had funded quotes. The split sends the principal and fee budget in proportion to the holdings in each epoch, using two independent disjoint source sets at the same parent. A later 50 BTH invoice settled in two parts using the same private committee and two separately approved ordinary payments. [Payment receipts and mixed-input alternatives](ct-mixed-invoice-access.md) A dash indicates that no invoice had one funded quote.
 
 | Invoice | Ceiling | 100 BTH, funded | Fee rate | Two parts only | 1,000 BTH, funded | Fee rate | Two parts only |
 |---|---|---:|---:|---:|---:|---:|---:|
