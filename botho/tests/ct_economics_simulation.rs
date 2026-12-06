@@ -1,5 +1,7 @@
 //! Inactive CT1 candidate economics with actual production selection routes.
 //! Synthetic point bytes are identifiers here; this does NOT test signatures.
+#[path = "../../scripts/research/ct-economics/award_trace.rs"]
+mod award_trace;
 #[path = "../../scripts/research/ct-economics/merchant_respend.rs"]
 mod merchant_respend;
 #[path = "../../scripts/research/ct-economics/mixed_input.rs"]
