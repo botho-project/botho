@@ -25,6 +25,10 @@ on:
       - 'scripts/research/ct-economics/*fee_return_budget.py'
       - 'scripts/research/ct-economics/*return_participation.py'
       - 'scripts/research/ct-economics/*return_spending.py'
+      - 'scripts/research/ct-economics/*receipt_mix_privacy.py'
+      - 'docs/research/ct-receipt-mix-privacy.md'
+      - 'docs/research/generated/ct-receipt-mix-privacy.csv'
+      - 'docs/research/generated/ct-wallet-fee-limit-quotes.csv'
       - 'scripts/research/ct-economics/return_delivery_cost.py'
       - 'docs/research/generated/ct-return-spending.json'
       - 'docs/research/ct-return-spending.md'
@@ -109,6 +113,10 @@ jobs:
           python3 scripts/research/ct-economics/fee_return_budget.py --check
           python3 scripts/research/ct-economics/test_return_participation.py
           python3 scripts/research/ct-economics/return_participation.py --check
+      - name: Compare checkout fees and public signals across receipt inventories
+        run: |
+          python3 scripts/research/ct-economics/test_receipt_mix_privacy.py
+          python3 scripts/research/ct-economics/receipt_mix_privacy.py --check
       - name: Follow awarded outputs and price periodic confidential payments
         run: |
           python3 scripts/research/ct-economics/test_return_spending.py
