@@ -1,0 +1,1660 @@
+{
+  "fee_ceiling_share": "0.10",
+  "newer_age": 180,
+  "older_percent": 50,
+  "results": [
+    {
+      "holdout": {
+        "fee_tags": "0.699845609",
+        "full": "0.699845609",
+        "prior": "0.537479391",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.699845609"
+      },
+      "rule": "wealth_curve",
+      "unit_pico": 0,
+      "years": [
+        {
+          "burden_ratio": "1.338031946",
+          "coverage": [
+            "0.989009611",
+            "0.982459941"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.880781056",
+              "size": "0.000000000"
+            },
+            {
+              "origin": "1.405632400",
+              "size": "0.000000000"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.012166158",
+            "0.013613390"
+          ],
+          "gross_bth_per_100_days": "2.346022928",
+          "invoice_value_covered": [
+            "0.952766347",
+            "0.946144428"
+          ],
+          "mixed_share_of_intended": [
+            "0.000605898",
+            "0.000000000"
+          ]
+        },
+        {
+          "burden_ratio": "1.438221125",
+          "coverage": [
+            "0.994382410",
+            "0.989240365"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.954041780",
+              "size": "0.000000000"
+            },
+            {
+              "origin": "1.358651842",
+              "size": "0.000000000"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.011737066",
+            "0.015226619"
+          ],
+          "gross_bth_per_100_days": "2.335672732",
+          "invoice_value_covered": [
+            "0.986526340",
+            "0.993547016"
+          ],
+          "mixed_share_of_intended": [
+            "0.005748221",
+            "0.000938472"
+          ]
+        },
+        {
+          "burden_ratio": "1.558705993",
+          "coverage": [
+            "0.980748811",
+            "0.989888628"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.939700699",
+              "size": "0.000000000"
+            },
+            {
+              "origin": "1.244430129",
+              "size": "0.000000000"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.012592301",
+            "0.014217905"
+          ],
+          "gross_bth_per_100_days": "2.214280478",
+          "invoice_value_covered": [
+            "0.728298000",
+            "0.993292710"
+          ],
+          "mixed_share_of_intended": [
+            "0.002863713",
+            "0.000525427"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.699530194",
+        "full": "0.699530194",
+        "prior": "0.538482098",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.699530194"
+      },
+      "rule": "wealth_factors",
+      "unit_pico": 0,
+      "years": [
+        {
+          "burden_ratio": "1.316929800",
+          "coverage": [
+            "0.998058763",
+            "0.998547959"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.851119195",
+              "size": "0.000000000"
+            },
+            {
+              "origin": "1.405632400",
+              "size": "0.000000000"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.011932073",
+            "0.013480208"
+          ],
+          "gross_bth_per_100_days": "2.331191997",
+          "invoice_value_covered": [
+            "0.956136958",
+            "0.955492132"
+          ],
+          "mixed_share_of_intended": [
+            "0.009655050",
+            "0.016088018"
+          ]
+        },
+        {
+          "burden_ratio": "1.295925960",
+          "coverage": [
+            "0.999300001",
+            "0.999867768"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.706405501",
+              "size": "0.000000000"
+            },
+            {
+              "origin": "1.316746136",
+              "size": "0.000000000"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.010233573",
+            "0.014662281"
+          ],
+          "gross_bth_per_100_days": "2.169948887",
+          "invoice_value_covered": [
+            "0.988073766",
+            "0.999963750"
+          ],
+          "mixed_share_of_intended": [
+            "0.010665813",
+            "0.011565875"
+          ]
+        },
+        {
+          "burden_ratio": "1.492634060",
+          "coverage": [
+            "0.986632311",
+            "0.999852344"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.819614255",
+              "size": "0.000000000"
+            },
+            {
+              "origin": "1.219062531",
+              "size": "0.000000000"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.011789622",
+            "0.013835233"
+          ],
+          "gross_bth_per_100_days": "2.128869659",
+          "invoice_value_covered": [
+            "0.729724531",
+            "0.999958244"
+          ],
+          "mixed_share_of_intended": [
+            "0.008747213",
+            "0.010489144"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.699650858",
+        "full": "0.699650858",
+        "prior": "0.537180089",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.699650858"
+      },
+      "rule": "wealth_curve",
+      "unit_pico": 1000000000,
+      "years": [
+        {
+          "burden_ratio": "1.361142895",
+          "coverage": [
+            "0.989008655",
+            "0.982458424"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.880778131",
+              "size": "0.117426942"
+            },
+            {
+              "origin": "1.405627434",
+              "size": "0.062407319"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.012925739",
+            "0.014217756"
+          ],
+          "gross_bth_per_100_days": "2.467137289",
+          "invoice_value_covered": [
+            "0.952766163",
+            "0.946143970"
+          ],
+          "mixed_share_of_intended": [
+            "0.000605898",
+            "0.000000000"
+          ]
+        },
+        {
+          "burden_ratio": "1.452538366",
+          "coverage": [
+            "0.993172836",
+            "0.989239783"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.947528150",
+              "size": "0.103770649"
+            },
+            {
+              "origin": "1.358650221",
+              "size": "0.053566384"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.012326088",
+            "0.015826931"
+          ],
+          "gross_bth_per_100_days": "2.437866004",
+          "invoice_value_covered": [
+            "0.986138846",
+            "0.993546834"
+          ],
+          "mixed_share_of_intended": [
+            "0.005748221",
+            "0.000938472"
+          ]
+        },
+        {
+          "burden_ratio": "1.574719381",
+          "coverage": [
+            "0.980745904",
+            "0.988694668"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.939693078",
+              "size": "0.099744705"
+            },
+            {
+              "origin": "1.237226658",
+              "size": "0.057885225"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.013239788",
+            "0.014809177"
+          ],
+          "gross_bth_per_100_days": "2.314830775",
+          "invoice_value_covered": [
+            "0.728297633",
+            "0.992473026"
+          ],
+          "mixed_share_of_intended": [
+            "0.002863713",
+            "0.000525427"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.699529983",
+        "full": "0.699529983",
+        "prior": "0.538482567",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.699529983"
+      },
+      "rule": "wealth_factors",
+      "unit_pico": 1000000000,
+      "years": [
+        {
+          "burden_ratio": "1.340736304",
+          "coverage": [
+            "0.998057807",
+            "0.998546442"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.851116270",
+              "size": "0.118501365"
+            },
+            {
+              "origin": "1.405627434",
+              "size": "0.063429255"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.012695901",
+            "0.014088463"
+          ],
+          "gross_bth_per_100_days": "2.453865506",
+          "invoice_value_covered": [
+            "0.956136775",
+            "0.955491674"
+          ],
+          "mixed_share_of_intended": [
+            "0.009655050",
+            "0.016088018"
+          ]
+        },
+        {
+          "burden_ratio": "1.316157721",
+          "coverage": [
+            "0.999299622",
+            "0.999867187"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.699891871",
+              "size": "0.104410800"
+            },
+            {
+              "origin": "1.316744515",
+              "size": "0.054141847"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.010820678",
+            "0.015265148"
+          ],
+          "gross_bth_per_100_days": "2.273037697",
+          "invoice_value_covered": [
+            "0.988073644",
+            "0.999963568"
+          ],
+          "mixed_share_of_intended": [
+            "0.011875007",
+            "0.011565875"
+          ]
+        },
+        {
+          "burden_ratio": "1.511298431",
+          "coverage": [
+            "0.986629403",
+            "0.999851285"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.819606635",
+              "size": "0.100343074"
+            },
+            {
+              "origin": "1.211859061",
+              "size": "0.058538413"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.012439720",
+            "0.014417844"
+          ],
+          "gross_bth_per_100_days": "2.230372328",
+          "invoice_value_covered": [
+            "0.729724163",
+            "0.999957749"
+          ],
+          "mixed_share_of_intended": [
+            "0.008747213",
+            "0.011682044"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.696796632",
+        "full": "0.696796632",
+        "prior": "0.540274756",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.696796632"
+      },
+      "rule": "wealth_curve",
+      "unit_pico": 5000000000,
+      "years": [
+        {
+          "burden_ratio": "1.440959523",
+          "coverage": [
+            "0.976334774",
+            "0.969377484"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.813576319",
+              "size": "0.579610735"
+            },
+            {
+              "origin": "1.352946802",
+              "size": "0.307881983"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.015552589",
+            "0.016171691"
+          ],
+          "gross_bth_per_100_days": "2.857422312",
+          "invoice_value_covered": [
+            "0.948365142",
+            "0.941068817"
+          ],
+          "mixed_share_of_intended": [
+            "0.000605898",
+            "0.000000000"
+          ]
+        },
+        {
+          "burden_ratio": "1.503685064",
+          "coverage": [
+            "0.975009651",
+            "0.968272739"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.898457905",
+              "size": "0.509364434"
+            },
+            {
+              "origin": "1.339125819",
+              "size": "0.262155192"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.014516253",
+            "0.018012964"
+          ],
+          "gross_bth_per_100_days": "2.805192181",
+          "invoice_value_covered": [
+            "0.982888620",
+            "0.989842541"
+          ],
+          "mixed_share_of_intended": [
+            "0.005748221",
+            "0.000938472"
+          ]
+        },
+        {
+          "burden_ratio": "1.534426989",
+          "coverage": [
+            "0.940808792",
+            "0.960318970"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.814048311",
+              "size": "0.478414925"
+            },
+            {
+              "origin": "1.212899556",
+              "size": "0.281119549"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.015017959",
+            "0.017143377"
+          ],
+          "gross_bth_per_100_days": "2.640250723",
+          "invoice_value_covered": [
+            "0.721723646",
+            "0.989013310"
+          ],
+          "mixed_share_of_intended": [
+            "0.002863713",
+            "0.000525427"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.689397112",
+        "full": "0.689397112",
+        "prior": "0.536413041",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.689397112"
+      },
+      "rule": "wealth_factors",
+      "unit_pico": 5000000000,
+      "years": [
+        {
+          "burden_ratio": "1.423688320",
+          "coverage": [
+            "0.996358669",
+            "0.993505395"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.783914458",
+              "size": "0.591498117"
+            },
+            {
+              "origin": "1.352946802",
+              "size": "0.315545200"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.015312383",
+            "0.016003097"
+          ],
+          "gross_bth_per_100_days": "2.856198289",
+          "invoice_value_covered": [
+            "0.956088067",
+            "0.955371015"
+          ],
+          "mixed_share_of_intended": [
+            "0.020629793",
+            "0.024127912"
+          ]
+        },
+        {
+          "burden_ratio": "1.386531639",
+          "coverage": [
+            "0.990245257",
+            "0.984315085"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.650821625",
+              "size": "0.517323817"
+            },
+            {
+              "origin": "1.297220113",
+              "size": "0.266498580"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.013005492",
+            "0.017418368"
+          ],
+          "gross_bth_per_100_days": "2.647791415",
+          "invoice_value_covered": [
+            "0.987861403",
+            "0.999619932"
+          ],
+          "mixed_share_of_intended": [
+            "0.020983827",
+            "0.016980818"
+          ]
+        },
+        {
+          "burden_ratio": "1.485002298",
+          "coverage": [
+            "0.970650890",
+            "0.975503858"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.693961868",
+              "size": "0.493590065"
+            },
+            {
+              "origin": "1.187531958",
+              "size": "0.285564706"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.014178893",
+            "0.016728623"
+          ],
+          "gross_bth_per_100_days": "2.566872631",
+          "invoice_value_covered": [
+            "0.729449981",
+            "0.999340340"
+          ],
+          "mixed_share_of_intended": [
+            "0.032705812",
+            "0.015710315"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.697635384",
+        "full": "0.697635384",
+        "prior": "0.542732359",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.697635384"
+      },
+      "rule": "wealth_curve",
+      "unit_pico": 10000000000,
+      "years": [
+        {
+          "burden_ratio": "1.506966247",
+          "coverage": [
+            "0.938024823",
+            "0.926347607"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.769771673",
+              "size": "1.113735311"
+            },
+            {
+              "origin": "1.325020899",
+              "size": "0.588430706"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.018839671",
+            "0.018741645"
+          ],
+          "gross_bth_per_100_days": "3.355205097",
+          "invoice_value_covered": [
+            "0.943298907",
+            "0.935538647"
+          ],
+          "mixed_share_of_intended": [
+            "0.000605898",
+            "0.000000000"
+          ]
+        },
+        {
+          "burden_ratio": "1.558254947",
+          "coverage": [
+            "0.916296151",
+            "0.909366603"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.867170791",
+              "size": "0.957382668"
+            },
+            {
+              "origin": "1.320225575",
+              "size": "0.492413277"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.017106159",
+            "0.020527734"
+          ],
+          "gross_bth_per_100_days": "3.224915582",
+          "invoice_value_covered": [
+            "0.978434337",
+            "0.983227472"
+          ],
+          "mixed_share_of_intended": [
+            "0.005748221",
+            "0.000938472"
+          ]
+        },
+        {
+          "burden_ratio": "1.532722147",
+          "coverage": [
+            "0.912172324",
+            "0.940350925"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.754832465",
+              "size": "0.927705732"
+            },
+            {
+              "origin": "1.199630671",
+              "size": "0.550548383"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.017669239",
+            "0.020148507"
+          ],
+          "gross_bth_per_100_days": "3.091448153",
+          "invoice_value_covered": [
+            "0.717806747",
+            "0.985784450"
+          ],
+          "mixed_share_of_intended": [
+            "0.002863713",
+            "0.000525427"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.686811991",
+        "full": "0.686811991",
+        "prior": "0.536607228",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.686811991"
+      },
+      "rule": "wealth_factors",
+      "unit_pico": 10000000000,
+      "years": [
+        {
+          "burden_ratio": "1.493877357",
+          "coverage": [
+            "0.966219909",
+            "0.956760320"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.740109812",
+              "size": "1.147211892"
+            },
+            {
+              "origin": "1.325020899",
+              "size": "0.607749345"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.018643941",
+            "0.018569314"
+          ],
+          "gross_bth_per_100_days": "3.376431095",
+          "invoice_value_covered": [
+            "0.954462985",
+            "0.953753928"
+          ],
+          "mixed_share_of_intended": [
+            "0.028800985",
+            "0.030412713"
+          ]
+        },
+        {
+          "burden_ratio": "1.457605872",
+          "coverage": [
+            "0.937333728",
+            "0.932003756"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.619534511",
+              "size": "0.979363565"
+            },
+            {
+              "origin": "1.278319869",
+              "size": "0.504671078"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.015626458",
+            "0.019910487"
+          ],
+          "gross_bth_per_100_days": "3.082439986",
+          "invoice_value_covered": [
+            "0.985514704",
+            "0.997128164"
+          ],
+          "mixed_share_of_intended": [
+            "0.026785798",
+            "0.023575626"
+          ]
+        },
+        {
+          "burden_ratio": "1.500488749",
+          "coverage": [
+            "0.953305000",
+            "0.958819706"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.634746022",
+              "size": "0.969538856"
+            },
+            {
+              "origin": "1.174263074",
+              "size": "0.561361322"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.016895585",
+            "0.019727953"
+          ],
+          "gross_bth_per_100_days": "3.037766835",
+          "invoice_value_covered": [
+            "0.728777140",
+            "0.998426430"
+          ],
+          "mixed_share_of_intended": [
+            "0.043996389",
+            "0.018994208"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.702627455",
+        "full": "0.702627455",
+        "prior": "0.539967129",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.702627455"
+      },
+      "rule": "wealth_curve",
+      "unit_pico": 25000000000,
+      "years": [
+        {
+          "burden_ratio": "1.544908310",
+          "coverage": [
+            "0.745165144",
+            "0.801377003"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.594664665",
+              "size": "2.211873058"
+            },
+            {
+              "origin": "1.191306201",
+              "size": "1.272618486"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.025820931",
+            "0.024781508"
+          ],
+          "gross_bth_per_100_days": "4.367193549",
+          "invoice_value_covered": [
+            "0.908573093",
+            "0.911069832"
+          ],
+          "mixed_share_of_intended": [
+            "0.000605898",
+            "0.000000000"
+          ]
+        },
+        {
+          "burden_ratio": "1.605369512",
+          "coverage": [
+            "0.748118516",
+            "0.804479852"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.715081052",
+              "size": "1.954159962"
+            },
+            {
+              "origin": "1.196559994",
+              "size": "1.089045274"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.022881273",
+            "0.026598819"
+          ],
+          "gross_bth_per_100_days": "4.120225775",
+          "invoice_value_covered": [
+            "0.950233751",
+            "0.956803175"
+          ],
+          "mixed_share_of_intended": [
+            "0.005748221",
+            "0.000938472"
+          ]
+        },
+        {
+          "burden_ratio": "1.605302687",
+          "coverage": [
+            "0.788739090",
+            "0.804099220"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.597017815",
+              "size": "2.005426375"
+            },
+            {
+              "origin": "1.067147966",
+              "size": "1.176942335"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.024316397",
+            "0.026727999"
+          ],
+          "gross_bth_per_100_days": "4.045312396",
+          "invoice_value_covered": [
+            "0.700450599",
+            "0.952831772"
+          ],
+          "mixed_share_of_intended": [
+            "0.002863713",
+            "0.000525427"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.695616557",
+        "full": "0.695616557",
+        "prior": "0.530990431",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.695616557"
+      },
+      "rule": "wealth_factors",
+      "unit_pico": 25000000000,
+      "years": [
+        {
+          "burden_ratio": "1.550357996",
+          "coverage": [
+            "0.802581645",
+            "0.853098498"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.565002805",
+              "size": "2.382302411"
+            },
+            {
+              "origin": "1.191306201",
+              "size": "1.354754273"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.026037489",
+            "0.024720582"
+          ],
+          "gross_bth_per_100_days": "4.519713082",
+          "invoice_value_covered": [
+            "0.934336329",
+            "0.943760902"
+          ],
+          "mixed_share_of_intended": [
+            "0.058022400",
+            "0.051721495"
+          ]
+        },
+        {
+          "burden_ratio": "1.546353480",
+          "coverage": [
+            "0.804897184",
+            "0.852424137"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.467444773",
+              "size": "2.102471489"
+            },
+            {
+              "origin": "1.154654288",
+              "size": "1.153948698"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.021773368",
+            "0.025996892"
+          ],
+          "gross_bth_per_100_days": "4.093561117",
+          "invoice_value_covered": [
+            "0.971553697",
+            "0.988807069"
+          ],
+          "mixed_share_of_intended": [
+            "0.062526889",
+            "0.048882757"
+          ]
+        },
+        {
+          "burden_ratio": "1.607207432",
+          "coverage": [
+            "0.860862931",
+            "0.846519207"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.476931371",
+              "size": "2.188806474"
+            },
+            {
+              "origin": "1.041780369",
+              "size": "1.239031537"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.024014347",
+            "0.026288792"
+          ],
+          "gross_bth_per_100_days": "4.113680828",
+          "invoice_value_covered": [
+            "0.721722271",
+            "0.984603073"
+          ],
+          "mixed_share_of_intended": [
+            "0.074987554",
+            "0.042945414"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.718222037",
+        "full": "0.718222037",
+        "prior": "0.536010725",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.718222037"
+      },
+      "rule": "wealth_curve",
+      "unit_pico": 50000000000,
+      "years": [
+        {
+          "burden_ratio": "1.518524252",
+          "coverage": [
+            "0.520170488",
+            "0.598589965"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.280158327",
+              "size": "3.088043229"
+            },
+            {
+              "origin": "0.975440432",
+              "size": "1.901169244"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.032409461",
+            "0.031216009"
+          ],
+          "gross_bth_per_100_days": "5.060710455",
+          "invoice_value_covered": [
+            "0.830677586",
+            "0.844414181"
+          ],
+          "mixed_share_of_intended": [
+            "0.000605898",
+            "0.000000000"
+          ]
+        },
+        {
+          "burden_ratio": "1.599439322",
+          "coverage": [
+            "0.509941473",
+            "0.579812780"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.386380530",
+              "size": "2.664035677"
+            },
+            {
+              "origin": "0.962582297",
+              "size": "1.569815244"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.027382897",
+            "0.032073926"
+          ],
+          "gross_bth_per_100_days": "4.557605645",
+          "invoice_value_covered": [
+            "0.876505521",
+            "0.879151035"
+          ],
+          "mixed_share_of_intended": [
+            "0.005748221",
+            "0.000938472"
+          ]
+        },
+        {
+          "burden_ratio": "1.623344956",
+          "coverage": [
+            "0.571502169",
+            "0.573431093"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.311769112",
+              "size": "2.906171473"
+            },
+            {
+              "origin": "0.919665139",
+              "size": "1.678636947"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.030627114",
+            "0.033504289"
+          ],
+          "gross_bth_per_100_days": "4.707272378",
+          "invoice_value_covered": [
+            "0.651139228",
+            "0.880099139"
+          ],
+          "mixed_share_of_intended": [
+            "0.002863713",
+            "0.000525427"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.703520676",
+        "full": "0.703520676",
+        "prior": "0.514803592",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.703520676"
+      },
+      "rule": "wealth_factors",
+      "unit_pico": 50000000000,
+      "years": [
+        {
+          "burden_ratio": "1.567154670",
+          "coverage": [
+            "0.626855192",
+            "0.691769322"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.250496466",
+              "size": "3.721387462"
+            },
+            {
+              "origin": "0.975440432",
+              "size": "2.197114278"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.034485949",
+            "0.032006312"
+          ],
+          "gross_bth_per_100_days": "5.658496674",
+          "invoice_value_covered": [
+            "0.888547048",
+            "0.908291905"
+          ],
+          "mixed_share_of_intended": [
+            "0.107290602",
+            "0.093179357"
+          ]
+        },
+        {
+          "burden_ratio": "1.588793320",
+          "coverage": [
+            "0.619685369",
+            "0.677271602"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.138744250",
+              "size": "3.237359616"
+            },
+            {
+              "origin": "0.920676592",
+              "size": "1.833680323"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.027935075",
+            "0.032227584"
+          ],
+          "gross_bth_per_100_days": "4.942408847",
+          "invoice_value_covered": [
+            "0.928265428",
+            "0.951647690"
+          ],
+          "mixed_share_of_intended": [
+            "0.115492117",
+            "0.098397294"
+          ]
+        },
+        {
+          "burden_ratio": "1.706728862",
+          "coverage": [
+            "0.695916322",
+            "0.641325976"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.191682668",
+              "size": "3.538835498"
+            },
+            {
+              "origin": "0.894297541",
+              "size": "1.877389439"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.032188973",
+            "0.033638279"
+          ],
+          "gross_bth_per_100_days": "5.136946064",
+          "invoice_value_covered": [
+            "0.694834022",
+            "0.935088613"
+          ],
+          "mixed_share_of_intended": [
+            "0.127277866",
+            "0.068420310"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.694214801",
+        "full": "0.694214801",
+        "prior": "0.511459207",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.694214801"
+      },
+      "rule": "wealth_curve",
+      "unit_pico": 100000000000,
+      "years": [
+        {
+          "burden_ratio": "1.701462441",
+          "coverage": [
+            "0.353159196",
+            "0.348040196"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.890671670",
+              "size": "4.193128556"
+            },
+            {
+              "origin": "0.777093776",
+              "size": "2.210806576"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.043564981",
+            "0.037902452"
+          ],
+          "gross_bth_per_100_days": "5.529800465",
+          "invoice_value_covered": [
+            "0.719204811",
+            "0.722355132"
+          ],
+          "mixed_share_of_intended": [
+            "0.000605898",
+            "0.000000000"
+          ]
+        },
+        {
+          "burden_ratio": "1.667072529",
+          "coverage": [
+            "0.337311731",
+            "0.370126182"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "1.058002763",
+              "size": "3.524367146"
+            },
+            {
+              "origin": "0.744554864",
+              "size": "2.004197712"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.034975038",
+            "0.040552417"
+          ],
+          "gross_bth_per_100_days": "5.039937531",
+          "invoice_value_covered": [
+            "0.776365715",
+            "0.754749168"
+          ],
+          "mixed_share_of_intended": [
+            "0.005748221",
+            "0.000938472"
+          ]
+        },
+        {
+          "burden_ratio": "1.725420527",
+          "coverage": [
+            "0.352537442",
+            "0.320562882"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.833292055",
+              "size": "3.585408116"
+            },
+            {
+              "origin": "0.684137656",
+              "size": "1.876803344"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.037827427",
+            "0.039816908"
+          ],
+          "gross_bth_per_100_days": "4.770291086",
+          "invoice_value_covered": [
+            "0.552290036",
+            "0.729918547"
+          ],
+          "mixed_share_of_intended": [
+            "0.002863713",
+            "0.000525427"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.663760242",
+        "full": "0.663760242",
+        "prior": "0.521587561",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.663760242"
+      },
+      "rule": "wealth_factors",
+      "unit_pico": 100000000000,
+      "years": [
+        {
+          "burden_ratio": "1.609233463",
+          "coverage": [
+            "0.422739890",
+            "0.452916270"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.861009809",
+              "size": "5.019273817"
+            },
+            {
+              "origin": "0.777093776",
+              "size": "2.876996052"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.046456521",
+            "0.041514335"
+          ],
+          "gross_bth_per_100_days": "6.594231641",
+          "invoice_value_covered": [
+            "0.780105301",
+            "0.806553336"
+          ],
+          "mixed_share_of_intended": [
+            "0.070186592",
+            "0.104876075"
+          ]
+        },
+        {
+          "burden_ratio": "1.490996296",
+          "coverage": [
+            "0.399208015",
+            "0.487242681"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.810366484",
+              "size": "4.171084135"
+            },
+            {
+              "origin": "0.702649158",
+              "size": "2.638372299"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.035799006",
+            "0.043311981"
+          ],
+          "gross_bth_per_100_days": "5.831746767",
+          "invoice_value_covered": [
+            "0.824554310",
+            "0.858924428"
+          ],
+          "mixed_share_of_intended": [
+            "0.067644505",
+            "0.118054971"
+          ]
+        },
+        {
+          "burden_ratio": "1.675658910",
+          "coverage": [
+            "0.443773543",
+            "0.420227034"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.713205611",
+              "size": "4.513305752"
+            },
+            {
+              "origin": "0.658770059",
+              "size": "2.460308252"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.040759270",
+            "0.042851454"
+          ],
+          "gross_bth_per_100_days": "5.732333992",
+          "invoice_value_covered": [
+            "0.606268466",
+            "0.826043792"
+          ],
+          "mixed_share_of_intended": [
+            "0.094099815",
+            "0.100189580"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.774744667",
+        "full": "0.774744667",
+        "prior": "0.579913375",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.774744667"
+      },
+      "rule": "wealth_curve",
+      "unit_pico": 250000000000,
+      "years": [
+        {
+          "burden_ratio": "1.376606700",
+          "coverage": [
+            "0.125088955",
+            "0.160410109"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.355171610",
+              "size": "3.713014386"
+            },
+            {
+              "origin": "0.407851320",
+              "size": "2.547376195"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.058424826",
+            "0.052175152"
+          ],
+          "gross_bth_per_100_days": "4.989320513",
+          "invoice_value_covered": [
+            "0.429145936",
+            "0.519014098"
+          ],
+          "mixed_share_of_intended": [
+            "0.000605898",
+            "0.000000000"
+          ]
+        },
+        {
+          "burden_ratio": "2.174040242",
+          "coverage": [
+            "0.151133011",
+            "0.132984865"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.686289706",
+              "size": "3.947744537"
+            },
+            {
+              "origin": "0.331280364",
+              "size": "1.800250669"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.047669753",
+            "0.050168471"
+          ],
+          "gross_bth_per_100_days": "4.448548154",
+          "invoice_value_covered": [
+            "0.576037480",
+            "0.473090836"
+          ],
+          "mixed_share_of_intended": [
+            "0.005748221",
+            "0.000938472"
+          ]
+        },
+        {
+          "burden_ratio": "1.441347715",
+          "coverage": [
+            "0.119426972",
+            "0.143193898"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.498805100",
+              "size": "3.036517428"
+            },
+            {
+              "origin": "0.356891922",
+              "size": "2.095897569"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.045971408",
+            "0.055052952"
+          ],
+          "gross_bth_per_100_days": "4.220450755",
+          "invoice_value_covered": [
+            "0.363597350",
+            "0.505617409"
+          ],
+          "mixed_share_of_intended": [
+            "0.004112902",
+            "0.000525427"
+          ]
+        }
+      ]
+    },
+    {
+      "holdout": {
+        "fee_tags": "0.766059077",
+        "full": "0.766059077",
+        "prior": "0.602384445",
+        "unseen_full": "0.000000000",
+        "without_reward_flag": "0.766059077"
+      },
+      "rule": "wealth_factors",
+      "unit_pico": 250000000000,
+      "years": [
+        {
+          "burden_ratio": "1.329886117",
+          "coverage": [
+            "0.145167811",
+            "0.193764179"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.325509749",
+              "size": "4.309014881"
+            },
+            {
+              "origin": "0.407851320",
+              "size": "3.077052065"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.060792248",
+            "0.055567312"
+          ],
+          "gross_bth_per_100_days": "5.802165700",
+          "invoice_value_covered": [
+            "0.469849344",
+            "0.574676335"
+          ],
+          "mixed_share_of_intended": [
+            "0.020684754",
+            "0.033354070"
+          ]
+        },
+        {
+          "burden_ratio": "1.910004220",
+          "coverage": [
+            "0.167864945",
+            "0.165172843"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.438653426",
+              "size": "4.384799295"
+            },
+            {
+              "origin": "0.289374658",
+              "size": "2.235987679"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.047251761",
+            "0.052854005"
+          ],
+          "gross_bth_per_100_days": "4.937088698",
+          "invoice_value_covered": [
+            "0.604887242",
+            "0.532021933"
+          ],
+          "mixed_share_of_intended": [
+            "0.022480155",
+            "0.033126449"
+          ]
+        },
+        {
+          "burden_ratio": "1.282054594",
+          "coverage": [
+            "0.134556372",
+            "0.177056743"
+          ],
+          "fee_bps_of_opening_per_day": [
+            {
+              "origin": "0.326335386",
+              "size": "3.421193404"
+            },
+            {
+              "origin": "0.331524324",
+              "size": "2.591540581"
+            }
+          ],
+          "fee_share_of_settled_value": [
+            "0.046078831",
+            "0.058045300"
+          ],
+          "gross_bth_per_100_days": "4.796829300",
+          "invoice_value_covered": [
+            "0.384523605",
+            "0.571496738"
+          ],
+          "mixed_share_of_intended": [
+            "0.019242302",
+            "0.034388272"
+          ]
+        }
+      ]
+    }
+  ],
+  "years": [
+    2023,
+    2024,
+    2025
+  ]
+}

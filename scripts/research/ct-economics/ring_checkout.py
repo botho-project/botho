@@ -141,6 +141,15 @@ def evaluate(cells, masses):
     return dict(years=stats, holdout=observed), panel
 
 
+def diary_samples(folder):
+    samples = []
+    for year in YEARS:
+        rows, people, _ = diary(folder / f"diary{year}.zip", year, True)
+        days, _ = timed_days(rows)
+        samples.append((days, people))
+    return samples
+
+
 def study(folder):
     values = counts()
     cases = []
@@ -159,11 +168,7 @@ def study(folder):
     cases.extend(
         (dict(control=new), {("plain", new): 1.0}) for new in ("plain", "reward")
     )
-    samples = []
-    for year in YEARS:
-        rows, people, _ = diary(folder / f"diary{year}.zip", year, True)
-        days, _ = timed_days(rows)
-        samples.append((days, people))
+    samples = diary_samples(folder)
     comparisons = {}
     results = []
     alternatives = []

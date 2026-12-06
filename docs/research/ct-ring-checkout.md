@@ -48,7 +48,7 @@ Denominators change the economic interpretation. At age 180 the lower group paid
 
 For each covered purchase, the size charge is one unit for an exact one-input spend or two units when the payment has two inputs or two outputs. The rest of the fee is the origin surcharge. In the 2025 reference case for averaging individual factors, the lower group paid **2.19 basis points** of its opening balance per buyer-day in size charges and **1.48** in origin surcharges. The higher group paid **1.24** and **1.04**. Size charges accounted for **68.58%** of the difference. Applying the curve after averaging wealth put the size-charge share at **60.99%**.
 
-Across the 288 traffic-conditioned scenario-years, size charges accounted for **60.71% to 108.87%** of the lower group's excess gross burden. A share above 100% means origin surcharges partly offset the size-charge gap. These shares describe payments that passed each scenario's fee ceiling. Changing the size charge also changes which purchases and funding routes clear.
+Across the 288 traffic-conditioned scenario-years, size charges accounted for **60.71% to 108.87%** of the lower group's excess gross burden. A share above 100% means origin surcharges partly offset the size-charge gap. These shares describe payments that passed each scenario's fee ceiling. A separate run repriced every purchase and repeated the wallet’s funding choice at eight size units from zero through 0.25 BTH. With the size charge set to zero and individual factors averaged, 98.66% of lower-group and 99.99% of higher-group first purchases cleared in 2025. The lower group still paid **1.49 times** the higher group’s fees per BTH of opening balance, entirely in origin surcharges. The public classifier scored 69.95% against a 53.85% baseline. Across the eight tested units, both rules and all three years the smallest burden ratio was 1.28. Zero is a diagnostic counterfactual. A sustainable size fee requires a separate network-cost assessment. [Size-charge repricing results](generated/ct-ring-size-sweep.json)
 
 ## Reproduction and scope
 
@@ -59,6 +59,7 @@ With the three hash-checked public diary archives in a local directory, the foll
 ```sh
 python3 scripts/research/ct-economics/test_ring_composition.py
 python3 scripts/research/ct-economics/ring_checkout.py /tmp/botho-surveys --check
+python3 scripts/research/ct-economics/ring_size_sweep.py /tmp/botho-surveys --check
 cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::certified_supplier_receipts
 cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::traffic_ring_draws -- --ignored --nocapture
 ```
