@@ -47,9 +47,16 @@ fn accepted(store: &ValidatedStore, miner: &Wallet, transactions: Vec<Transactio
     store.apply(&produced, None, || Ok(())).unwrap();
     produced
 }
-fn lookup(store: &ValidatedStore, id: UtxoId) -> (Utxo, StoredContext) {
-    let r = store.store.env.read_txn().unwrap();
-    store.view(&r).output(&id).unwrap()
+// The generator recorded these coinbase outpoints when it accepted the blocks.
+fn funding_coinbase(store: &ValidatedStore, wallet: &Wallet, id: UtxoId) -> OwnedOutput {
+    let txn = store.store.env.read_txn().unwrap();
+    let pinned = store.view(&txn);
+    let state = pinned.state().unwrap();
+    let genesis = fixed(pinned.metadata(GENESIS).unwrap()).unwrap();
+    WalletView { pinned, state }
+        .owned_output(wallet, &id, genesis)
+        .unwrap()
+        .expect("wallet owns its unspent funding coinbase")
 }
 fn owned(store: &ValidatedStore, wallet: &Wallet, id: UtxoId) -> OwnedOutput {
     store
@@ -63,10 +70,9 @@ fn payment(
     store: &ValidatedStore,
     wallet: &Wallet,
     recipient: &Wallet,
-    id: UtxoId,
+    input: OwnedOutput,
     fee: u64,
 ) -> Transaction {
-    let input = owned(store, wallet, id);
     assert_eq!(input.subaddress, 0);
     assert!(input.utxo.output.amount > fee);
     let expected_image = input.key_image;
@@ -97,26 +103,22 @@ fn matrix(
     wallet: &Wallet,
 ) -> Option<[Family; 3]> {
     let now = height(store);
-    let unspent: BTreeSet<_> = store
+    let eligible: BTreeMap<_, _> = store
         .discover_owned(wallet)
         .unwrap()
-        .iter()
-        .map(|o| o.utxo.id.to_bytes())
+        .into_iter()
+        .filter(|o| now.saturating_sub(o.utxo.created_at) >= 10 && o.utxo.output.amount > SPEND_FEE)
+        .map(|o| (o.utxo.id.to_bytes(), o))
         .collect();
-    let usable = |id: UtxoId| {
-        if !unspent.contains(&id.to_bytes()) {
-            return false;
-        }
-        let (u, _) = lookup(store, id);
-        now.saturating_sub(u.created_at) >= 10 && u.output.amount > SPEND_FEE
-    };
+    let usable = |id: UtxoId| eligible.contains_key(&id.to_bytes());
     // A: nonzero-index hybrid source with two independently funded awards.
     for (source, awards) in edges {
         let source = UtxoId::from_bytes(source).unwrap();
-        let (u, c) = lookup(store, source);
-        if !matches!(c, StoredContext::Direct { base_index, .. } if base_index > 4)
-            || u.output.kem_ciphertext.is_none()
-            || !usable(source)
+        let Some(output) = eligible.get(&source.to_bytes()) else {
+            continue;
+        };
+        if !matches!(output.context, StoredContext::Direct { base_index, .. } if base_index > 4)
+            || output.utxo.output.kem_ciphertext.is_none()
         {
             continue;
         }
@@ -135,10 +137,11 @@ fn matrix(
         // KEM-less transaction outputs, so every direct source is hybrid.)
         for (source, awards) in edges {
             let source = UtxoId::from_bytes(source).unwrap();
-            let (_, c) = lookup(store, source);
-            if !matches!(c, StoredContext::Direct { .. })
+            let Some(output) = eligible.get(&source.to_bytes()) else {
+                continue;
+            };
+            if !matches!(output.context, StoredContext::Direct { .. })
                 || used.contains(&source.to_bytes())
-                || !usable(source)
             {
                 continue;
             }
@@ -156,9 +159,10 @@ fn matrix(
             // C: an actual accepted award winning again, on a disjoint family.
             for (source, awards) in edges {
                 let source = UtxoId::from_bytes(source).unwrap();
-                let (_, c) = lookup(store, source);
-                if !matches!(c, StoredContext::Lottery { .. })
-                    || !usable(source)
+                let Some(output) = eligible.get(&source.to_bytes()) else {
+                    continue;
+                };
+                if !matches!(output.context, StoredContext::Lottery { .. })
                     || used.contains(&source.to_bytes())
                     || source == b.source
                     || source == award
@@ -221,8 +225,8 @@ fn native_wallet_accepted_repeated_nested_payout_spends() {
             let output_value = 2 * COIN;
             for k in 0..FUNDING_PAYMENTS {
                 let inputs = [
-                    owned(&store, &wallet, coinbases[2 * k]),
-                    owned(&store, &wallet, coinbases[2 * k + 1]),
+                    funding_coinbase(&store, &wallet, coinbases[2 * k]),
+                    funding_coinbase(&store, &wallet, coinbases[2 * k + 1]),
                 ];
                 let amount = inputs
                     .iter()
@@ -265,7 +269,24 @@ fn native_wallet_accepted_repeated_nested_payout_spends() {
             // Recent mature coinbases cannot yet win the lottery; keep the
             // older source/payout families unspent during acquisition.
             let id = coinbases[(next - 21) as usize];
-            txs.push(payment(&store, &wallet, &wallet, id, FUNDING_FEE));
+            let started = Instant::now();
+            let input = funding_coinbase(&store, &wallet, id);
+            if next == 1441 {
+                let point_time = started.elapsed();
+                let scan_start = Instant::now();
+                let scanned = owned(&store, &wallet, id);
+                let scan_time = scan_start.elapsed();
+                assert_eq!(input.utxo.id, scanned.utxo.id);
+                assert_eq!(input.key_image, scanned.key_image);
+                assert_eq!(input.utxo.output.amount, scanned.utxo.output.amount);
+                assert_eq!(input.checkpoint, scanned.checkpoint);
+                eprintln!(
+                    "WALLET_V2 phase=funding_lookup height=1440 point_us={} scan_us={}",
+                    point_time.as_micros(),
+                    scan_time.as_micros()
+                );
+            }
+            txs.push(payment(&store, &wallet, &wallet, input, FUNDING_FEE));
         }
         fees += txs.iter().map(|t| t.fee as u128).sum::<u128>();
         transaction_count += txs.len() as u64;
@@ -335,7 +356,8 @@ fn native_wallet_accepted_repeated_nested_payout_spends() {
             began.elapsed() < Duration::from_secs(1800),
             "wallet spend profile deadline"
         );
-        let tx = payment(&store, &wallet, &receiver, id, SPEND_FEE);
+        let input = owned(&store, &wallet, id);
+        let tx = payment(&store, &wallet, &receiver, input, SPEND_FEE);
         let tx_id = tx.hash();
         let image = tx.inputs.clsag()[0].key_image;
         paid += tx.outputs.iter().map(|o| o.amount as u128).sum::<u128>();
