@@ -69,6 +69,19 @@ These markets allow households to sell to one another. Both cohorts use the 10% 
 
 With ten equal outputs and the lowest size fee, every purchase succeeded. The larger wallets paid 6.42% and the smaller wallets paid 1.66%. The public fee alone conveyed 0.662 bits about an initially equally likely balance group. Including transaction counts raised that to 0.731 bits. Giving both groups 10 BTH denominations preserved full access, narrowed the fee rates to 1.88% and 1.66%, and reduced the information to 0.103 bits. With one opening output, the larger group paid a lower percentage and completed fewer purchases. At the middle size fee, even the ten-equal-output wallets reversed their ordering. The privacy measure describes these synthetic populations and observed fields. It leaves out historical linkage, real identity, context outside the ledger and the anonymity supplied by independently owned decoys.
 
+### How often does the public fee distinguish the two groups in another market?
+
+An observer learned the public fee frequencies for smaller and larger wallets from seven seeds, then guessed the opening balance group of each settled payment in the eighth. Each seed took a turn as the test. The score averages the percentage correctly identified in each wealth group, then averages the eight tests. A hidden group chosen by a fair coin scores 50%. Both timings and all twelve rounds contribute. The observer knows that the purchase is 5 BTH and both groups have the same ceiling. It sees the fee in the first column for each unit and can also see input and output counts in the second. Each guess uses one payment. Ties and previously unseen public values earn half credit.
+
+| Opening inventory known to observer | Candidate 0.25, fee | Candidate 0.25, fee and counts | Research 0.025, fee | Research 0.025, fee and counts |
+|---|---:|---:|---:|---:|
+| One output | 50.00% | 50.00% | 70.52% | 70.52% |
+| Ten equal outputs | 50.00% | 62.47% | 83.11% | 89.19% |
+| 10 BTH per output | 50.00% | 62.99% | 62.04% | 62.04% |
+| All three pooled | 50.00% | 62.19% | 62.05% | 63.61% |
+
+At the research unit, the observer using the fee and counts correctly distinguished the two groups 89.19% of the time in markets known to start with ten equal outputs. When the opening design was hidden and all three designs were pooled for training and testing, the score fell to 63.61%. At the candidate unit every settled payment in these panels reached the same 0.5 BTH fee. The counts still distinguished the groups 62.19% of the time with inventories pooled. These scores measure generalization across random seeds under the stated purchase and inventory assumptions. The distribution of customer inventories on a live network is unknown.
+
 ## Purchases funded by sale proceeds
 
 Each timing and fee combination below had 4,608 scheduled orders under the 10% ceiling. When other participants receive the payment, they may spend it on a later order. Passive merchants retain it outside the household group. Both versions add actual payment and change outputs to the public record. The final column gives the smallest and largest paired change in completed orders per seed when proceeds went to participants.

@@ -105,6 +105,47 @@ def incidence_table(rows):
             yield f"| {unit / BTH:g} | {label} | " + " | ".join(cells) + " |"
 
 
+def held_out_scores(panel, observe):
+    """Each seed is evaluated once using frequencies learned on the other seven."""
+    folds = [Counter() for _ in range(8)]
+    for row in panel:
+        key = observe(row)
+        folds[row["seed"]][key, row["wealth_bth"]] += 1
+    all_counts = sum(folds, Counter())
+    # Balance the cohorts so that a difference in completion rates alone gives
+    # no advantage. Give half-credit to ties, including unseen public values.
+    scores = []
+    for test in folds:
+        train = all_counts - test
+        trained = {group: sum(n for (_, wealth), n in train.items() if wealth == group)
+                   for group in (100, 1000)}
+        tested = Counter()
+        credits = Counter()
+        for (key, group), count in test.items():
+            small = train[key, 100] * trained[1000]
+            large = train[key, 1000] * trained[100]
+            credit = 0.5 if small == large else (group == 100) == (small > large)
+            tested[group] += count
+            credits[group] += count * credit
+        scores.append(sum(credits[group] / tested[group] for group in (100, 1000)) / 2)
+    return sum(scores) / len(scores)
+
+
+def prediction_table(rows):
+    # The pooled case never exposes the household's inventory category.
+    groups = [*INVENTORIES, (None, "All three pooled")]
+    for name, label in groups:
+        cells = []
+        for unit in (UNITS[0], UNITS[-1]):
+            panel = [r for r in rows if r["unit_pico"] == unit and r["inputs"] and r["recycle"]
+                     and r["small_cap_pico"] == r["large_cap_pico"] == CAP
+                     and (name is None or r["inventory"] == name)]
+            for observe in (lambda r: r["fee_pico"],
+                            lambda r: (r["fee_pico"], r["inputs"], 1 + (r["change_pico"] > 0))):
+                cells.append(f"{held_out_scores(panel, observe):.2%}")
+        yield f"| {label} | " + " | ".join(cells) + " |"
+
+
 def counterparty_table(rows):
     for flow in (0, 1):
         destination = "Participating wallets" if flow else "Passive merchants"
@@ -161,7 +202,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     rows = load(args.csv)
     check(rows)
-    for make in (access_table, incidence_table, counterparty_table, first_block_table, balances_table):
+    for make in (access_table, incidence_table, counterparty_table, first_block_table, balances_table, prediction_table):
         result = "\n".join(make(rows))
         print(result, end="\n\n")
         if args.check_report and result not in args.check_report.read_text():
