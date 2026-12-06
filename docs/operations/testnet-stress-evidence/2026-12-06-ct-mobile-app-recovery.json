@@ -1,5 +1,5 @@
 {
-  "source": "2265843623a4caa5754c24d2fa9fe52c170d5c25",
+  "source": "57a657f1012144a43e0912ace12f1ae5054e0ec9",
   "network": "mainnet addresses on an isolated five-validator exercise chain",
   "case": {
     "amountPicocredits": "47000000000000",
@@ -21,24 +21,24 @@
       "device": "iPhone 17 simulator, iOS 26.5",
       "configuration": "Release",
       "installedHashes": {
-        "executableSha256": "a1ca08cdb159203e1a4e7557d685eeee3585142f3e7c4653da2545e123083f3a",
-        "jsBundleSha256": "90f8fc4b6fdfd85dbe59f580911815a6319ec69cf25b814aa72d562f1d4dfa4c"
+        "executableSha256": "49695f616a4cf82e0a81a84929ece4d9d87017ccb7bf7432c9c0cfec571848a0",
+        "jsBundleSha256": "7d5f735edcb048c65e2a23ee56edf36b4c151a970996faa83ebd8ad808b21e1f"
       },
       "pendingSendFormHidden": true,
       "certificateChecked": true,
       "confirmedSendFormVisible": true,
       "confirmedAfterProcessRestart": true,
       "screenshotsSha256": {
-        "pending": "137104c232482ba487743896d456b60af5d6a4b98611eafb3f086fca616826fe",
-        "confirmed": "2095893656e91cbf8395e1418c8d954cf58bb5fd01a873516b6598858f7946eb",
-        "restarted": "02ef347d8d2a78d45f34bdb95b14c1b96fccf764c431cf8bf6fcddc50eed3573"
+        "pending": "f3177a97e946b620bc818775471fdce6b7b1125bca42467da67d2aa8c32f825e",
+        "confirmed": "a90d428c9a308ebf8f5be07a5ee5b791343e10e4055de4eea1afb74b62d8466c",
+        "restarted": "a90d428c9a308ebf8f5be07a5ee5b791343e10e4055de4eea1afb74b62d8466c"
       }
     },
     "android": {
       "device": "arm64 emulator, Android API 36",
       "configuration": "Release",
       "installedHashes": {
-        "apkSha256": "b1c63a25acf678672857a608a066f128c29f9c3e5a8b54de7db596c81f72d5da",
+        "apkSha256": "ac9ba4903ed18c51bde74f7a790c3d120776e6e9abf7137e4b41b917ef67c710",
         "signing": "local Expo rehearsal keystore"
       },
       "pendingSendFormHidden": true,
@@ -46,9 +46,9 @@
       "confirmedSendFormVisible": true,
       "confirmedAfterProcessRestart": true,
       "screenshotsSha256": {
-        "pending": "b42effaf24a5ed2e2711d0f42861087b5bd1f4eb249cd3379aa1da6682967c6e",
-        "confirmed": "f0beb6949fbf9ba7c008be4f0550edd8ede2ffc2f3caf523c4051a127dbee5d9",
-        "restarted": "f0beb6949fbf9ba7c008be4f0550edd8ede2ffc2f3caf523c4051a127dbee5d9"
+        "pending": "e2d05a5f5b872bd3991f0437b17d2f1e3f6f103237a66394169626569bc091c5",
+        "confirmed": "14b092dfdc531b98204d3f8b9d0cb1e7028cd503e433028698b2e5dbc8925e5f",
+        "restarted": "d6d655d896413700d8868f910fc36e321c23a501bbabb31a50fea88d1e949179"
       }
     }
   },
@@ -63,6 +63,13 @@
     "skippedInEachRustProfile": "Live public faucet test was disabled.",
     "appTypecheck": "pass",
     "appLint": "pass",
-    "regeneratedBindings": "pass"
+    "regeneratedBindings": "pass",
+    "expoDoctorPassed": 21
+  },
+  "expoPackages": {
+    "expo": "57.0.34",
+    "expo-constants": "57.0.25",
+    "expo-linking": "57.0.14",
+    "expo-router": "57.0.32"
   }
 }
