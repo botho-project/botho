@@ -1,0 +1,302 @@
+{
+  "date": "2026-12-06",
+  "packet": "ct-wallet-fee-ceiling-e634282a-20261206",
+  "scope": "Private mainnet-genesis test coins, one local proof-of-work producer, five validators and a four-signature threshold. Simulations price independent synthetic purchases.",
+  "source": {
+    "wallet": "e634282afdc5aacc4a7c0ec35d2425019b98b65d",
+    "originalWallet": "29314f83c5933561b7ca5494e43635bbde677c13",
+    "node": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+    "combinedWalletTests": "6aea9f3e9b0ee18483175d2d3e0d118b1229b58b",
+    "receiptReaderBase": "29314f83c5933561b7ca5494e43635bbde677c13",
+    "nativeCheckpointGzipSha256": "025be88d6e2c4f33d38d94f4301b50706e48a55609e78ede7fdaa5a046e2dce9",
+    "nativeCheckpointMdbSha256": "881bd2f59a0502977700cc8398da533b6c388b9a3ffe18e636d2d80c38550ee4"
+  },
+  "platforms": [
+    "macOS ARM64 M3 Ultra",
+    "Linux ARM64 Docker on the same host, network disabled"
+  ],
+  "linuxImage": "sha256:dbd41f3afdc27ece94452ab385e6ad57dfc6b5af95774b7387953b430917b760",
+  "seededPayments": {
+    "large": {
+      "tx": "83d317c26ec561261bcf59423566ccb4af391ce6f6b637258a783f95cc45495f",
+      "height": 17003,
+      "quoteHeight": 17002,
+      "inputCount": 1,
+      "recipientPico": 24000000000000,
+      "feePico": 706158430208,
+      "changePico": 25293841569792,
+      "wireBytes": 5310,
+      "warmVerifierMedianMicros": {
+        "mac": 9565,
+        "linux": 9953
+      },
+      "submissions": 1,
+      "scanCalls": 532,
+      "scanResponseBytes": 46258850
+    },
+    "small-first": {
+      "tx": "a6a84ed5480b454fc1f8e45572f0ab5f3cba2875481cd4603b53f87c360db99b",
+      "height": 17039,
+      "quoteHeight": 17038,
+      "inputCount": 1,
+      "recipientPico": 800000000000,
+      "feePico": 706158430208,
+      "changePico": 48493841569792,
+      "wireBytes": 5310,
+      "warmVerifierMedianMicros": {
+        "mac": 9520,
+        "linux": 9991
+      },
+      "submissions": 1,
+      "scanCalls": 533,
+      "scanResponseBytes": 46362409
+    },
+    "small-second": {
+      "tx": "2df3d43bf84933a50445661d7cfc8aacc65d6fddacc6cf0be488c18202bf55a3",
+      "height": 17076,
+      "quoteHeight": 17075,
+      "inputCount": 1,
+      "recipientPico": 800000000000,
+      "feePico": 706158430208,
+      "changePico": 48493841569792,
+      "wireBytes": 5310,
+      "warmVerifierMedianMicros": {
+        "mac": 9526,
+        "linux": 10250
+      },
+      "submissions": 1,
+      "scanCalls": 534,
+      "scanResponseBytes": 46468689
+    },
+    "candidate-capped": {
+      "tx": "f701c5e4cc8e4cdf4119f96e57cf688dc6a70501a86dcc37de5d4141557098e6",
+      "height": 17322,
+      "quoteHeight": 17320,
+      "inputCount": 2,
+      "recipientPico": 1000000000000,
+      "feePico": 506442450944,
+      "changePico": 93557549056,
+      "wireBytes": 6928,
+      "warmVerifierMedianMicros": {
+        "mac": 17585,
+        "linux": 18427
+      },
+      "submissions": 1,
+      "scanCalls": 542,
+      "scanResponseBytes": 47141182
+    },
+    "uncapped-settled": {
+      "tx": "fb694641f1ad3db68616f42320fe83bd9cce8ee7a3dd59e0a090ac6eeacd3210",
+      "height": 17323,
+      "quoteHeight": 17322,
+      "inputCount": 1,
+      "recipientPico": 1000000000000,
+      "feePico": 603079215104,
+      "changePico": 22396920784896,
+      "wireBytes": 5374,
+      "warmVerifierMedianMicros": {
+        "mac": 12378,
+        "linux": 13722
+      },
+      "submissions": 1,
+      "scanCalls": 542,
+      "scanResponseBytes": 47152259
+    }
+  },
+  "controls": {
+    "original-open": {
+      "rpcSubmissions": 0,
+      "quote": {
+        "parent": "7b91e3d51462716b790fc43ad7dc7c8123b81addc3e18b70faefab79e19b430d",
+        "height": 17320,
+        "amount": 1000000000000,
+        "fee": 603079215104,
+        "change": 22396920784896
+      },
+      "approvals": 0,
+      "promptsShown": 1
+    },
+    "original-capped": {
+      "rpcSubmissions": 0,
+      "cap": "0.51",
+      "approvals": 0,
+      "error": "Error: Payment fee 0.603079215104 BTH exceeds --max-fee 0.510000 BTH",
+      "promptsShown": 0
+    },
+    "candidate-too-low": {
+      "rpcSubmissions": 0,
+      "cap": "0.49",
+      "approvals": 0,
+      "error": "Error: Payment fee 0.506442450944 BTH exceeds --max-fee 0.490000 BTH",
+      "promptsShown": 0
+    },
+    "candidate-open": {
+      "rpcSubmissions": 0,
+      "quote": {
+        "parent": "7b91e3d51462716b790fc43ad7dc7c8123b81addc3e18b70faefab79e19b430d",
+        "height": 17320,
+        "amount": 1000000000000,
+        "fee": 603079215104,
+        "change": 22396920784896
+      },
+      "approvals": 0,
+      "promptsShown": 1
+    }
+  },
+  "review": {
+    "approvals": 1,
+    "seconds": 34.05654949997552,
+    "blocksAdvancedDuringReview": 1,
+    "blocksFromQuoteToSettlement": 2,
+    "certifiedHeightsIncludingQuote": 3
+  },
+  "ageControls": [
+    {
+      "threshold": 17090,
+      "startHeight": 17092,
+      "limit": null,
+      "found": false,
+      "message": "Error: No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input"
+    },
+    {
+      "threshold": 17090,
+      "startHeight": 17092,
+      "limit": "0.51",
+      "found": false,
+      "message": "Error: No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input"
+    },
+    {
+      "threshold": 17195,
+      "startHeight": 17195,
+      "limit": null,
+      "quote": {
+        "parent": "dda0eb231fc5d6756f099225ca7dc646e2748a5afe765378dd672cb783c2de76",
+        "height": 17196,
+        "amount": 1000000000000,
+        "fee": 603079215104,
+        "change": 22396920784896
+      },
+      "found": true,
+      "inputs": 1
+    },
+    {
+      "threshold": 17195,
+      "startHeight": 17195,
+      "limit": "0.51",
+      "found": false,
+      "message": "Error: Payment fee 0.603079215104 BTH exceeds --max-fee 0.510000 BTH"
+    },
+    {
+      "threshold": 17235,
+      "startHeight": 17235,
+      "limit": null,
+      "quote": {
+        "parent": "b1c2c081bd678817eaed9558e267d5e9af67440e2932fcce61815cdabbb63df4",
+        "height": 17235,
+        "amount": 1000000000000,
+        "fee": 603079215104,
+        "change": 22396920784896
+      },
+      "found": true,
+      "inputs": 1
+    },
+    {
+      "threshold": 17235,
+      "startHeight": 17235,
+      "limit": "0.51",
+      "found": false,
+      "message": "Error: Payment fee 0.603079215104 BTH exceeds --max-fee 0.510000 BTH"
+    },
+    {
+      "threshold": 17257,
+      "startHeight": 17261,
+      "limit": null,
+      "quote": {
+        "parent": "ee9f88affb7e95083ac7faa116ec12d9700cbbed41ec2f174e927dd1304f7958",
+        "height": 17262,
+        "amount": 1000000000000,
+        "fee": 603079215104,
+        "change": 22396920784896
+      },
+      "found": true,
+      "inputs": 1
+    },
+    {
+      "threshold": 17257,
+      "startHeight": 17261,
+      "limit": "0.51",
+      "quote": {
+        "parent": "849954ad8a27be1ebf3966005b71f5593a49d955841b71a57e7003cd4a898108",
+        "height": 17263,
+        "amount": 1000000000000,
+        "fee": 506442450944,
+        "change": 93557549056
+      },
+      "found": true,
+      "inputs": 2
+    },
+    {
+      "threshold": 17285,
+      "startHeight": 17285,
+      "limit": null,
+      "quote": {
+        "parent": "eb86eb2e0b2f0fabb262298de5ef9c993c02082f7dab5ff3434c1186c39abce0",
+        "height": 17286,
+        "amount": 1000000000000,
+        "fee": 603079215104,
+        "change": 22396920784896
+      },
+      "found": true,
+      "inputs": 1
+    },
+    {
+      "threshold": 17285,
+      "startHeight": 17285,
+      "limit": "0.51",
+      "quote": {
+        "parent": "267806bdbe3b8665edc40a8bd65ddfe308854b25270a1e0f3b390cf7ecb67184",
+        "height": 17287,
+        "amount": 1000000000000,
+        "fee": 506442450944,
+        "change": 93557549056
+      },
+      "found": true,
+      "inputs": 2
+    }
+  ],
+  "pairedQuotes": {
+    "cases": 1792,
+    "firstQuoteFits": 598,
+    "revisedQuoteFits": 757,
+    "quoteCsvSha256": "64be6d1056eb3df562070f520d8fde1d827b8fbce99a62ff45d9b1c956c84e0b"
+  },
+  "integrationTests": {
+    "mac": {
+      "regularTestsPassed": 453,
+      "regularTestsIgnored": 4,
+      "additionalExplicitGridTestsPassed": 1
+    },
+    "linux": {
+      "regularTestsPassed": 453,
+      "regularTestsIgnored": 4,
+      "additionalExplicitGridTestsPassed": 1
+    }
+  },
+  "signedFeeDifferencePico": 96636764160,
+  "ledgerTotals": {
+    "feesBurnedFromCappedPico": 101288490189,
+    "feesBurnedFromUncappedPico": 120615843021,
+    "closingFeeBurnPico": 645599391336,
+    "closingTransfers": 5
+  },
+  "verifierTiming": "Warm in-process verification of a loaded signed transfer, 15 repetitions per proof, single Rayon thread. Both OS runs used the same Apple ARM64 host. Excludes network, disk, certificate verification and wallet output recovery.",
+  "limitations": "This comparison covers one pair of settled purchases and pre-existing receipts. The synthetic study uses equally represented balance cohorts, prescribed inventories, eight ring draws per case and a bounded search. It does not identify a population fee incidence, mix privacy over a payment history or mainnet throughput.",
+  "closingSnapshotReceipt": {
+    "height": 17323,
+    "tip": "0a096cd4556bb49f45c716f5d1daaa8db916ecb826d7cc459722a3ab7a7284eb",
+    "state_root": "036ee795feadaf6ad7c950d65cf0bcc9687c5cbf0d70b7f92ec6a64140c9cd0d",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+  },
+  "signedManifestSha256": "623f270fa3f9a10d58c0174bb8033259b2d15aaa63da94bb177f920558c15333",
+  "manifestSigningKey": "73AB23AA31E60B762EE31D79509270807A93B257"
+}

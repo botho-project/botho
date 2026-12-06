@@ -989,7 +989,7 @@ pub struct AddressValidation {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1145,7 +1145,7 @@ mod tests {
             .is_err());
     }
 
-    async fn rpc_fixture(reply: impl Fn(&Value) -> Value + Send + 'static) -> String {
+    pub(crate) async fn rpc_fixture(reply: impl Fn(&Value) -> Value + Send + 'static) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

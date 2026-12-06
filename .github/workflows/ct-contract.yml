@@ -5,6 +5,10 @@ on:
       - 'scripts/research/ct_contract_vectors.py'
       - 'scripts/research/fixtures/ct-*.json'
       - 'scripts/research/ct-opening/**'
+      - 'scripts/research/ct-economics/wallet_fee_visibility.py'
+      - 'scripts/research/ct-economics/receipt_ring_supply.py'
+      - 'docs/research/ct-wallet-fee-limits.md'
+      - 'docs/research/generated/ct-wallet-fee-limit-quotes.csv'
       - 'scripts/research/ct-demurrage/**'
       - 'botho-wallet/**'
       - 'bridge/service/Cargo.toml'
@@ -57,6 +61,17 @@ jobs:
           cargo test --locked -p bth-ct-opening-reference
           cargo test --locked -p botho-wallet --features ct1-wallet --bin botho-wallet ct1_
           cargo test --locked -p botho-wallet --features ct1-wallet --test ct1_receiving --test ct1_settlement
+      - name: Replay ordinary wallet payments with a fee ceiling
+        env:
+          BOTHO_CT_WALLET_CAP_CSV: ${{ runner.temp }}/wallet-cap-quotes.csv
+        run: |
+          cargo test --locked -p botho-wallet --features ct1-wallet --bin botho-wallet commands::ct1_send::discovery::fee_study::capped_wallet_inventories -- --exact --ignored
+          echo "64be6d1056eb3df562070f520d8fde1d827b8fbce99a62ff45d9b1c956c84e0b  $BOTHO_CT_WALLET_CAP_CSV" | sha256sum -c -
+          cmp "$BOTHO_CT_WALLET_CAP_CSV" docs/research/generated/ct-wallet-fee-limit-quotes.csv
+          python3 scripts/research/ct-economics/wallet_fee_visibility.py "$BOTHO_CT_WALLET_CAP_CSV" --check-report docs/research/ct-wallet-fee-limits.md
+          python3 scripts/research/ct-economics/receipt_ring_supply.py --check-report docs/research/ct-wallet-fee-limits.md
+      - name: Test confidential bridge receipts
+        run: |
           cargo test --locked -p bth-bridge-service --lib ct1_receiving
       - name: Test confidential ledger and peer synchronization
         run: |
