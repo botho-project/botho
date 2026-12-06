@@ -1826,7 +1826,9 @@ In a 999-mix sensitivity test, grouping public fees reduced disclosure from
 3.09 to 1.28 bits on a 5 BTH purchase. The band mean made 1,338 of 3,368
 previously fundable small purchases exceed the available inputs. The band
 minimum kept all 3,368 fundable and lowered gross fee revenue by 18.07% in
-the separate 5 BTH panel. These simulations leave the fee rule open for review.
+the separate 5 BTH panel. Reducing the two-input size fee from 0.50 to 0.25
+BTH raised the fundable count under the original hidden-weight rule from
+3,368 to all 5,994 small purchases. The fee rule remains open for review.
 [Prices, funding and revenue by household](../research/ct-privacy-progressivity.md#quoting-the-same-public-fee-for-several-input-mixes)
 
 | Gate and requirement | Current evidence/status | Evidence needed to close; owner/action |
