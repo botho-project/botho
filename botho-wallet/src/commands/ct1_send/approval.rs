@@ -3,7 +3,7 @@
 use super::*;
 use botho::ledger::DecisionProof;
 
-pub(super) const MAX_ATTEMPTS: u64 = bth_ct1_archive::wallet_funding::REVIEW_BLOCKS;
+use bth_ct1_archive::wallet_funding::REVIEW_BLOCKS;
 
 pub(super) struct Approval {
     fee: u64,
@@ -21,7 +21,7 @@ impl Approval {
             change,
             last_spend_height: anchor
                 .height
-                .checked_add(MAX_ATTEMPTS)
+                .checked_add(REVIEW_BLOCKS)
                 .context("payment approval height overflow")?,
             verified_height: anchor.height,
             verified_parent: anchor.tip,
@@ -81,17 +81,20 @@ mod tests {
 
     #[test]
     fn approval_is_limited_to_exact_terms_and_its_displayed_spend_heights() {
-        let approval = Approval {
-            fee: 7,
-            change: 31,
-            last_spend_height: 108,
-            verified_height: 100,
-            verified_parent: [1; 32],
+        let anchor = LedgerAnchor {
+            network: u32::from_le_bytes(*b"BTHM"),
+            genesis: [0; 32],
+            tip: [1; 32],
+            height: 100,
+            epoch: 0,
+            gross_issuance: 0,
         };
-        for parent in 100..108 {
+        let approval = Approval::new(anchor, 7, 31).unwrap();
+        assert_eq!(approval.last_spend_height(), 120);
+        for parent in 100..120 {
             assert!(approval.check_terms(parent, 7, 31).is_ok());
         }
-        for (parent, fee, change) in [(99, 7, 31), (108, 7, 31), (100, 8, 31), (100, 7, 30)] {
+        for (parent, fee, change) in [(99, 7, 31), (120, 7, 31), (115, 8, 31), (115, 7, 30)] {
             assert!(approval.check_terms(parent, fee, change).is_err());
         }
     }

@@ -172,7 +172,7 @@ async fn review_original_android_ring_on_certified_descendants() {
             );
             assert_eq!(
                 number(&review["feeWindow"]["projectedThroughSpendHeight"]),
-                238 + i as u64
+                230 + i as u64 + REVIEW_BLOCKS
             );
             let next = expected.get(prefix).map(|p| p.0.to_string());
             assert_eq!(review["feeWindow"]["nextFeePicocredits"], json!(next));
@@ -291,6 +291,21 @@ fn prepare(
     )
 }
 
+#[test]
+fn sign_the_same_price_after_nine_certified_blocks_of_review() {
+    let case = fixture();
+    let funding = |i| prepare(&request(&case, i, 0), &context(&case, i)).unwrap();
+    let mut approved = funding(1).authorize();
+    let decisions = (1..10)
+        .map(|i| case["parents"][i]["decision"].to_string())
+        .collect();
+    let wire = approved
+        .sign_at(funding(10), &case["committee"].to_string(), decisions)
+        .unwrap();
+    assert!(!wire.is_empty());
+    assert!(approved.pending());
+}
+
 // Shift the public training outputs to a modeled origin. Derive each future
 // parent balance independently from the policy's cumulative issuance
 // checkpoints.
@@ -377,7 +392,10 @@ fn one_output_payment_becomes_unfundable() {
     assert_eq!(number(&terms["changePicocredits"]), 0);
     let w = payment.fee_window().unwrap();
     assert_eq!(w.same_fee_through_spend_height, "231");
-    assert_eq!(w.projected_through_spend_height, "238");
+    assert_eq!(
+        w.projected_through_spend_height,
+        (230 + REVIEW_BLOCKS).to_string()
+    );
     assert!(w.next_fee_picocredits.is_none());
     let ctx = context(&case, 1);
     req["height"] = json!(ctx["height"].to_string());
