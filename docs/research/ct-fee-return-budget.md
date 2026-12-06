@@ -4,6 +4,8 @@ In the matched-invoice simulation, the 100 BTH wallet paid more of its opening b
 
 Of those four settings, the one with the lowest worst-case fee-and-tag score gave the observer **69.01% balanced accuracy** in the more revealing 2025 invoice panel and cache condition. Chance gives 50%. Its lowest checkout coverage for either wallet across those conditions was **88.54%**. Under the same pricing schedule, a separate observer given only the number of purchases in a linked return for 30 attempts reached 62.09% balanced accuracy in its most revealing case. [Matched checkout measurements](ct-closed-issuance.md)
 
+A follow-up varies the fraction of returns each group receives and measures the effect of missed payments on both fee burden and privacy. [Return delivery and claim counts](ct-return-participation.md)
+
 ## How much of the fee budget would have to move?
 
 Each balance group has 32 wallets. Sixteen wallets in each group send confidentially. The groups receive the same invoices and attendance weights. A flat amount per funded wallet gives the smaller group half the return. An equal amount per completed purchase divides returns according to completed purchase counts. The third policy returns fees in proportion to the amount paid. Returns arrive after checkout, holding selection, fees and completions fixed.
