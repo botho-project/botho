@@ -39,15 +39,15 @@ pub(crate) fn finalized(raw: &str) -> Result<Decision<'_>> {
 
 /// Public coordinates of a signed attempt. Keep this receipt and its exact wire
 /// together until the certified child has decided the payment.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AttemptReceipt {
-    pub(crate) network: String,
-    pub(crate) wallet: String,
-    pub(crate) committee: String,
-    pub(crate) parent: String,
-    pub(crate) parent_height: String,
-    pub(crate) tx_hash: String,
+    pub network: String,
+    pub wallet: String,
+    pub committee: String,
+    pub parent: String,
+    pub parent_height: String,
+    pub tx_hash: String,
 }
 
 pub(crate) fn pinned_committee(network: Network, pin: Hash, json: &str) -> Result<Committee> {

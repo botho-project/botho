@@ -1,0 +1,90 @@
+[
+  {
+    "case": "ios-before",
+    "termination": "SIGKILL",
+    "priorPid": 79914,
+    "resumedPid": 81774,
+    "approvals": 1,
+    "reviewSeconds": 31.179023027420044,
+    "pendingOnRestart": true,
+    "blockedFreshReview": true,
+    "relaySubmissions": 0,
+    "status": "excluded",
+    "txHash": "7e834c18bc053b7775bc17754a56209a825dd10c80146363f06e835713d4ed64",
+    "parentHeight": 94,
+    "decisionHeight": 95,
+    "certifiedBlock": "9ff65a113e2284bfcd4aee6dd93e289bd8ddb4e1e3092faa6407d3d739da112e",
+    "matchingReplicas": 5,
+    "feePico": 534359738368,
+    "outputsPico": [
+      4000000000000,
+      45465640261632
+    ]
+  },
+  {
+    "case": "ios-after",
+    "termination": "SIGKILL",
+    "priorPid": 84213,
+    "resumedPid": 88062,
+    "approvals": 1,
+    "reviewSeconds": 31.31448495388031,
+    "pendingOnRestart": true,
+    "blockedFreshReview": true,
+    "relaySubmissions": 1,
+    "status": "confirmed",
+    "txHash": "327878beb5fae6beaeba80cb44e6f856766fa4d3b7c79aa93f72bc9d103f8f22",
+    "parentHeight": 96,
+    "decisionHeight": 97,
+    "certifiedBlock": "f91d923b0086ce5159bbecf0dad38226372bcc9cd67a0d2c782c5047338af77b",
+    "matchingReplicas": 5,
+    "feePico": 534359738368,
+    "outputsPico": [
+      4000000000000,
+      45465640261632
+    ]
+  },
+  {
+    "case": "android-before",
+    "termination": "am force-stop",
+    "priorPid": 7601,
+    "resumedPid": 7764,
+    "approvals": 1,
+    "reviewSeconds": 33.338905724,
+    "pendingOnRestart": true,
+    "blockedFreshReview": true,
+    "relaySubmissions": 0,
+    "status": "excluded",
+    "txHash": "bbeff3ad03b8d6b4906e964a799a4fa735f9dc5c6feb91b504d1d3cfb101a882",
+    "parentHeight": 98,
+    "decisionHeight": 99,
+    "certifiedBlock": "e96804403d983e2f593a369fbd54eedcc820f7fd39d6b38c784824e4aaf454d7",
+    "matchingReplicas": 5,
+    "feePico": 534359738368,
+    "outputsPico": [
+      4000000000000,
+      45465640261632
+    ]
+  },
+  {
+    "case": "android-after",
+    "termination": "am force-stop",
+    "priorPid": 8761,
+    "resumedPid": 8895,
+    "approvals": 1,
+    "reviewSeconds": 33.305174182,
+    "pendingOnRestart": true,
+    "blockedFreshReview": true,
+    "relaySubmissions": 1,
+    "status": "confirmed",
+    "txHash": "064b8d8b0f2c5aadad1260b9f1c326e63df69366f1cd917157446f494b625563",
+    "parentHeight": 100,
+    "decisionHeight": 101,
+    "certifiedBlock": "bfd98ba6581154eb6bd6d1ae4922e6531ee8e00b2e67fd4e48e1902b96416d56",
+    "matchingReplicas": 5,
+    "feePico": 534359738368,
+    "outputsPico": [
+      4000000000000,
+      45465640261632
+    ]
+  }
+]
