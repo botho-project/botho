@@ -71,3 +71,51 @@ fn matched_return_fees_cover_every_possible_oldest_member() {
         }
     }
 }
+
+#[test]
+fn second_checkout_price_on_reward_and_payment_rings() {
+    // The private epoch has stopped issuing. At every study height the
+    // bootstrap holding rate is zero. The exit charge depends on ring weight.
+    let mut cases = vec![
+        (50_000_000_000_000, 206_158_430_208),
+        (100_000_000_000_000, 412_316_860_416),
+        (200_000_000_000_000, 824_633_720_832),
+        (99_585_366_279_168, 412_316_860_416),
+        (94_282_313_346, 402_653_184),
+    ];
+    if let Some(path) = std::env::var_os("BOTHO_CT_SECOND_FEES") {
+        let lines = std::fs::read_to_string(path).unwrap();
+        assert!(!lines.is_empty());
+        cases.extend(lines.lines().map(|line| {
+            let (value, charge) = line.split_once(',').unwrap();
+            (
+                value.parse::<u64>().unwrap(),
+                charge.parse::<u64>().unwrap(),
+            )
+        }));
+    }
+    for height in [17_452, 17_468, 46_268] {
+        let anchor = LedgerAnchor {
+            network: u32::from_le_bytes(*b"BTHM"),
+            genesis: [0; 32],
+            tip: [0; 32],
+            epoch: 0,
+            gross_issuance: 863_950_000_000_000_000,
+            height,
+        };
+        for &(value, native_charge) in &cases {
+            for (weight, expected) in [(950_000, 0), (1_000_000, native_charge)] {
+                for oldest in [1, height - 10] {
+                    let raw = wallet_input_charge(anchor, value, weight, oldest).unwrap();
+                    let (fee, _) =
+                        wallet_quote(400_000_000_000_000, 1, 1, u128::from(raw)).unwrap();
+                    assert_eq!(
+                        fee,
+                        500_000_000_000 + expected,
+                        "amount {value}, height {height}, weight {weight}"
+                    );
+                }
+            }
+        }
+    }
+}

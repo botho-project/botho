@@ -32,6 +32,10 @@ on:
       - 'scripts/research/ct-economics/return_delivery_cost.py'
       - 'docs/research/generated/ct-return-spending.json'
       - 'scripts/research/ct-economics/*matched_return_use.py'
+      - 'scripts/research/ct-economics/*second_checkout*.py'
+      - 'docs/research/generated/ct-second-checkout*.csv'
+      - 'docs/research/ct-second-checkout.md'
+      - 'botho-wallet/tests/ct1_settlement/return_use.rs'
       - 'scripts/research/ct-economics/return_redemption_cost.py'
       - 'scripts/research/ct-economics/return_invoice_privacy.py'
       - 'docs/operations/testnet-stress-evidence/*ct-matched-returns.json'
@@ -131,6 +135,8 @@ jobs:
       - name: Test matched invoices and the cost of using each return
         run: |
           python3 scripts/research/ct-economics/test_matched_return_use.py
+          python3 scripts/research/ct-economics/test_second_checkout.py
+          python3 scripts/research/ct-economics/second_checkout_traffic.py --check
           python3 scripts/research/ct-economics/matched_return_use.py --check
           python3 scripts/research/ct-economics/return_redemption_cost.py --check
           python3 scripts/research/ct-economics/return_invoice_privacy.py --check
@@ -204,5 +210,10 @@ jobs:
           cargo test --release --locked -p botho-wallet --features ct1-wallet --lib commands::ct1_send::funding::verification_cost::certified_payments -- --ignored --exact
           python3 scripts/research/ct-economics/verification_report.py --check-samples "$BOTHO_CT_COST_SAMPLES"
           python3 scripts/research/ct-economics/matched_return_use.py --diaries "$RUNNER_TEMP/surveys" --check
+          export BOTHO_CT_SECOND_FEES="$RUNNER_TEMP/second-checkout-amounts.csv"
+          python3 scripts/research/ct-economics/second_checkout.py "$RUNNER_TEMP/surveys" --check --wallet-cases "$BOTHO_CT_SECOND_FEES"
+          python3 scripts/research/ct-economics/second_checkout_incidence.py "$RUNNER_TEMP/surveys" --check
+          python3 scripts/research/ct-economics/second_checkout_layouts.py "$RUNNER_TEMP/surveys" --check
+          cargo test --release --locked -p botho-wallet --features ct1-wallet --test ct1_settlement second_checkout_price_on_reward_and_payment_rings
           python3 scripts/research/ct-economics/verification_incidence.py "$RUNNER_TEMP/surveys" --check
           python3 scripts/research/ct-economics/closed_issuance.py --check "$RUNNER_TEMP/surveys"
