@@ -19,6 +19,12 @@ on:
       - 'scripts/research/ct-economics/*diary_fee_returns.py'
       - 'docs/research/ct-diary-fee-returns.md'
       - 'scripts/research/ct-economics/liquid_wallet*.py'
+      - 'scripts/research/ct-economics/ring_*.py'
+      - 'scripts/research/ct-economics/test_ring_composition.py'
+      - 'docs/research/ct-ring-checkout.md'
+      - 'docs/research/generated/ct-ring-checkout.json'
+      - 'docs/research/generated/ct-supplier-ring-layout.csv'
+      - 'docs/research/generated/ct-native-traffic.csv'
       - 'docs/research/generated/ct-liquid-wallets.json'
       - 'scripts/research/ct-economics/change_reuse.py'
       - 'scripts/research/ct-economics/checkout_sizes.py'
@@ -105,3 +111,10 @@ jobs:
           python3 scripts/research/ct-economics/liquid_wallets.py "$RUNNER_TEMP/surveys" --check --quote-cases "$RUNNER_TEMP/liquid-wallet-quotes.csv"
           cat "$RUNNER_TEMP/liquid-wallet-quotes.csv" >> "$BOTHO_CT_MIXED_QUOTE_CASES"
           cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::diary_quote_arithmetic -- --ignored --exact --nocapture
+
+      - name: Measure reward inclusion and first-checkout fees under recorded traffic
+        run: |
+          python3 scripts/research/ct-economics/test_ring_composition.py
+          python3 scripts/research/ct-economics/ring_checkout.py "$RUNNER_TEMP/surveys" --check
+          cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::certified_supplier_receipts
+          cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::traffic_ring_draws -- --ignored --nocapture
