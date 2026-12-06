@@ -29,7 +29,7 @@ for (const [name, network, phrase, f] of [
       amountPicocredits: f.request.amountPicocredits, recipient: f.request.recipient,
       feePicocredits: f.expectedFee, changePicocredits: f.expectedChange,
       committee: f.request.committee, parent: f.request.parent, height: f.request.height,
-      lastSpendHeight: (BigInt(f.request.height) + 8n).toString(),
+      lastSpendHeight: (BigInt(f.request.height) + 20n).toString(),
     })
     terms.feePicocredits = '0'
     assert.equal(p.terms().feePicocredits, f.expectedFee)
@@ -66,7 +66,7 @@ test('one review signs on the certified child and preserves a full-width proof n
   const reviewed = () => prepare('botho-testnet', payer, reward.request, reward.context)
   const refreshed = (r = request, c = context) => prepare('botho-testnet', payer, r, c)
   const original = reviewed()
-  assert.equal(original.terms().lastSpendHeight, '43')
+  assert.equal(original.terms().lastSpendHeight, '55')
   assert.ok(original.approveAt(refreshed(), committee, [response]).length > 0)
   assert.throws(() => original.approve())
   assert.throws(() => reviewed().approveAt(refreshed(), committee, []), /one finalized decision/)
@@ -75,7 +75,7 @@ test('one review signs on the certified child and preserves a full-width proof n
   const alternate = structuredClone(request)
   alternate.rings[0].spend = alternate.rings[0].ring.find(p => p.id !== alternate.rings[0].spend.id)
   assert.throws(() => reviewed().approveAt(refreshed(alternate), committee, [response]), /funding changed/)
-  assert.throws(() => reviewed().approveAt(refreshed({ ...request, height: '43' }, { ...context, height: 43 }), committee, [response]), /expired/)
+  assert.throws(() => reviewed().approveAt(refreshed({ ...request, height: '55' }, { ...context, height: 55 }), committee, [response]), /expired/)
 })
 
 test('one approval can sign again only after the exact prior attempt is certified absent', async () => {

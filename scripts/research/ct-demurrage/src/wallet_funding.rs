@@ -32,8 +32,12 @@ pub struct Selection {
     pub spend: Outpoint,
     pub ring: Vec<Outpoint>,
 }
-/// Number of consecutive possible inclusion heights in one reviewed payment.
-pub const REVIEW_BLOCKS: u64 = 8;
+/// Possible inclusion heights for the exact reviewed payment. At a three-second
+/// cadence a 45-second review can span fifteen parents, leaving four more for
+/// signing.
+pub const REVIEW_BLOCKS: u64 = 20;
+/// Bound work when the node advances repeatedly during discovery or submission.
+pub const MAX_CHECKOUT_ATTEMPTS: u64 = 8;
 
 #[derive(PartialEq, Eq)]
 pub struct Plan {
