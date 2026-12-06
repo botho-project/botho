@@ -24,6 +24,7 @@ on:
       - 'docs/research/ct-ring-checkout.md'
       - 'docs/research/generated/ct-ring-checkout.json'
       - 'docs/research/generated/ct-ring-size-sweep.json'
+      - 'docs/research/generated/ct-ring-same-invoices.json'
       - 'docs/research/generated/ct-supplier-ring-layout.csv'
       - 'docs/research/generated/ct-native-traffic.csv'
       - 'docs/research/generated/ct-liquid-wallets.json'
@@ -118,5 +119,6 @@ jobs:
           python3 scripts/research/ct-economics/test_ring_composition.py
           python3 scripts/research/ct-economics/ring_checkout.py "$RUNNER_TEMP/surveys" --check
           python3 scripts/research/ct-economics/ring_size_sweep.py "$RUNNER_TEMP/surveys" --check
+          python3 scripts/research/ct-economics/ring_same_invoices.py "$RUNNER_TEMP/surveys" --check
           cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::certified_supplier_receipts
           cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::traffic_ring_draws -- --ignored --nocapture

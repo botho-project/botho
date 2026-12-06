@@ -105,6 +105,38 @@ class ReportTables(unittest.TestCase):
         report = (DATA.parent / "ct-ring-checkout.md").read_text()
         self.assertIn(f"{min(shares):.2%} to {max(shares):.2%}", report)
 
+    def test_same_invoice_comparisons_in_report(self):
+        original = json.loads((DATA / "ct-ring-checkout.json").read_bytes())
+        scenarios = [s for s in original["scenarios"] if "older_percent" in s]
+        report = (DATA.parent / "ct-ring-checkout.md").read_text()
+        for i, year in enumerate(original["years"]):
+            higher_rate = 0
+            for case in scenarios:
+                low, high = map(Decimal, case["years"][i]["fee_share_of_settled_value"])
+                higher_rate += low > high
+            self.assertIn(f"{higher_rate} of {len(scenarios)} in {year}", report)
+
+        matched = json.loads((DATA / "ct-ring-same-invoices.json").read_bytes())
+        ratios = [
+            Decimal(y["burden_ratio"])
+            for row in matched["results"]
+            for y in row["years"]
+        ]
+        self.assertEqual(len(ratios), 36)
+        self.assertIn(f"{min(ratios):.2f}× to {max(ratios):.2f}×", report)
+        for row in matched["results"]:
+            if row["rule"] != "wealth_factors" or row["unit_pico"] != 25_000_000_000:
+                continue
+            y = row["years"][-1]
+            label = row["invoices"].capitalize() + "-balance diary group"
+            fields = [label]
+            for key in ("coverage", "fee_share_of_settled_value"):
+                fields.append(" / ".join(f"{Decimal(v):.2%}" for v in y[key]))
+            fields.append(f"{Decimal(y['burden_ratio']):.3f}×")
+            for key in ("full", "prior"):
+                fields.append(f"{Decimal(row['holdout'][key]):.2%}")
+            self.assertIn("| " + " | ".join(fields) + " |", report)
+
     def test_reference_rows(self):
         result = json.loads((DATA / "ct-ring-checkout.json").read_text())
         report = (DATA.parent / "ct-ring-checkout.md").read_text()

@@ -44,6 +44,19 @@ Age had a larger effect on observed payment privacy in this comparison. At 12 bl
 
 Denominators change the economic interpretation. At age 180 the lower group paid **2.39% of settled invoice value** in gross fees and the higher group paid **2.63%** under the measured-factor rule. Those payments covered 72.17% and 98.46% of intended invoice value respectively. Counting fees against opening balances gives a 1.60× lower/higher burden ratio. All 96 combinations of three origin shares, four ages, two fee units and four pricing rules gave the lower group a higher burden on this measure in each of the three diary years. Lottery awards, later shopping-day purchases and merchant pass-through are outside this first-purchase comparison. [Shopping-day results and fee returns](ct-diary-fee-returns.md)
 
+The rate on completed invoices changed direction across diary years. The number of settings in which the lower-balance group paid a higher percentage of settled invoice value was 96 of 96 in 2023, 28 of 96 in 2024 and 0 of 96 in 2025. These counts reuse each year’s diary at different parameter settings.
+
+### Giving both wallet sizes the same invoices
+
+To separate the invoice mix from the wallet’s funding choices, we gave both the 100 BTH and 200 BTH wallet each group’s first invoices in turn. Both wallets faced the same BTH amounts, respondent-day weights and ring availability. Each could spend half its opening balance from two receipts. The comparison holds the size unit at 0.025 BTH here, prices each input before weighting its fee factor and uses a newer receipt aged 180 blocks.
+
+| Source of identical 2025 invoices | Cleared, 100 / 200 BTH wallet | Fees as a share of settled value, 100 / 200 BTH wallet | Fees per unit of opening balance, lower / higher | Wallet-size guess from a covered payment | Constant guess selected in training |
+|---|---:|---:|---:|---:|---:|
+| Lower-balance diary group | 86.09% / 87.41% | 2.40% / 1.91% | 1.825× | 66.05% | 50.38% |
+| Higher-balance diary group | 84.55% / 84.65% | 2.37% / 2.63% | 1.764× | 66.65% | 50.03% |
+
+The smaller wallet paid more per unit of opening balance on either set of invoices. Across both calibrated fee rules, three size charges (0, 0.025 and 0.25 BTH), two invoice sources and three years, the ratio ranged from 1.44× to 2.21×. The public classifier trained on 2023–24 could still distinguish the two modeled wallet sizes in 2025 when both saw the same bills. The comparison includes only payments that cleared their fee ceiling. Each matched arm can clear a different subset of those bills. These are gross fees before lottery returns, and modeled wallet size represents checking liquidity. [Matched-invoice results](generated/ct-ring-same-invoices.json)
+
 ### Where the fee difference comes from
 
 For each covered purchase, the size charge is one unit for an exact one-input spend or two units when the payment has two inputs or two outputs. The rest of the fee is the origin surcharge. In the 2025 reference case for averaging individual factors, the lower group paid **2.19 basis points** of its opening balance per buyer-day in size charges and **1.48** in origin surcharges. The higher group paid **1.24** and **1.04**. Size charges accounted for **68.58%** of the difference. Applying the curve after averaging wealth put the size-charge share at **60.99%**.
@@ -60,6 +73,7 @@ With the three hash-checked public diary archives in a local directory, the foll
 python3 scripts/research/ct-economics/test_ring_composition.py
 python3 scripts/research/ct-economics/ring_checkout.py /tmp/botho-surveys --check
 python3 scripts/research/ct-economics/ring_size_sweep.py /tmp/botho-surveys --check
+python3 scripts/research/ct-economics/ring_same_invoices.py /tmp/botho-surveys --check
 cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::certified_supplier_receipts
 cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::traffic_ring_draws -- --ignored --nocapture
 ```

@@ -64,6 +64,8 @@ A transaction-level replay priced 1,324 everyday purchases from the 2025 diary o
 
 The automatic 47 BTH supplier payment had seventeen mining rewards in its twenty-member ring. Using recorded timing for 22,411 test transfers and the first merchant purchase on 2,228 diary days, simulations found that applying the calibrated curve to each input before averaging factors improved 2025 checkout coverage by 7.21 and 4.24 percentage points in the lower and higher checking-balance groups. Both rules collected about 1.61 times as much in gross fees per BTH of opening balance from the lower group. Transaction-size charges accounted for most of that gap across all 288 scenario-years. Repricing the reference case at a zero size charge improved coverage, and left the lower group paying 1.49 times the higher group’s fees per BTH under the individual-factor rule. The effect of the two rules on the public balance-group classifier remained unresolved. Receipt origins and household portfolios were simulated. The confidential fee rule remains open. [Ring availability and fee breakdown](../research/ct-ring-checkout.md)
 
+When both wallet sizes faced identical 2025 invoices, the smaller wallet paid 1.76–1.82 times the gross fees per unit of opening balance at the 0.025 BTH size charge with individually weighted factors. A classifier trained on the previous two years guessed the modeled wallet size from a covered payment 66–67% of the time, versus about 50% for a constant guess. Fee policy and wallet disclosure remain open. [Matched-invoice comparison](../research/ct-ring-checkout.md#giving-both-wallet-sizes-the-same-invoices)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee
