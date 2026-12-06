@@ -6,6 +6,11 @@ on:
       - 'scripts/research/ct-economics/checkout*.py'
       - 'scripts/research/ct-economics/test_checkout_sizes.py'
       - 'scripts/research/ct-economics/shopping_day.py'
+      - 'scripts/research/ct-economics/change_reuse.py'
+      - 'scripts/research/ct-economics/change_privacy.py'
+      - 'scripts/research/ct-economics/test_change_reuse.py'
+      - 'docs/research/ct-change-reuse.md'
+      - 'docs/research/generated/ct-change-reuse.json'
       - 'scripts/research/ct-economics/test_shopping_day.py'
       - 'docs/research/ct-shopping-day.md'
       - 'docs/research/generated/ct-shopping-day.json'
@@ -43,6 +48,7 @@ jobs:
         run: |
           python scripts/research/ct-economics/test_checkout_sizes.py
           python scripts/research/ct-economics/test_shopping_day.py
+          python scripts/research/ct-economics/test_change_reuse.py
           python scripts/research/ct-economics/test_diary_incidence.py
           python scripts/research/ct-economics/diary_incidence.py --check
       - name: Rebuild aggregate statistics from the Federal Reserve public releases
@@ -53,3 +59,4 @@ jobs:
           cmp "$RUNNER_TEMP/aggregate.json" docs/research/generated/ct-payment-surveys.json
           python scripts/research/ct-economics/checkout_size_report.py "$RUNNER_TEMP/surveys" --check
           python scripts/research/ct-economics/shopping_day.py "$RUNNER_TEMP/surveys" --check
+          python scripts/research/ct-economics/change_reuse.py "$RUNNER_TEMP/surveys" --check

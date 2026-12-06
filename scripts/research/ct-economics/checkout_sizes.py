@@ -33,6 +33,7 @@ class Purchase(NamedTuple):
     person: str
     day: str
     sequence: str
+    local_time: str = ""
 
 
 def diary(path, year, strict):
@@ -112,7 +113,16 @@ def diary(path, year, strict):
                 counts["missing_price"] += 1
                 continue
             purchases.append(
-                Purchase(group, amount, checking, weight, person, index, r["tran"])
+                Purchase(
+                    group,
+                    amount,
+                    checking,
+                    weight,
+                    person,
+                    index,
+                    r["tran"],
+                    r.get("paylocaltime", ""),
+                )
             )
             counts[f"purchases_{group}"] += 1
     assert counts["eligible_days"] == sum(

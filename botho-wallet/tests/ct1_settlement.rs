@@ -125,3 +125,6 @@ fn wallet_recovers_both_outputs_of_certified_maximum_input_payment() {
         16 * 50_000_000_000_000
     );
 }
+
+#[path = "ct1_settlement/change_reuse.rs"]
+mod change_reuse;
