@@ -34,6 +34,23 @@ outputs it ranged from 6.10 to 6.75 points. For a single starting output the
 larger wallets paid less under all six seeds where both cohorts completed
 purchases. The other two seeds yielded no paid-rate comparison for that inventory.
 
+Changing the population mix can therefore change the conclusion even with
+the same fee rule and purchase amount. Suppose every wallet holds either
+one output or ten equal outputs, with the same inventory proportions in
+both balance cohorts. Starting from all wallets holding one output, increase
+the share holding ten equal outputs in one-percentage-point steps. The
+following are the first shares at which the larger wallets pay more.
+
+| Definition of paying more | Share of wallets holding ten equal outputs |
+|---|---:|
+| Fee percentage on completed purchases | 3% |
+| Total fees over the twelve scheduled purchases | 17% |
+
+Between those thresholds the larger wallets pay a higher percentage on
+the purchases they complete, yet spend less on fees over the schedule because
+they complete fewer purchases. These thresholds describe the two modeled
+inventories. Their prevalence among actual users is unknown.
+
 ## Information visible in a completed purchase
 
 Every funded 5 BTH purchase under the current size unit and the 10% ceiling paid exactly 0.5 BTH. A different mix of input counts between cohorts still conveyed 0.087 bits. At the lowest size unit, the fee itself conveyed 0.125 bits across the purchases that went through.
@@ -82,7 +99,7 @@ Suppose an additional payment creates one customer change output and one recipie
 | 36 | 32.08% | 64.97% | 0.00% | 0.00% |
 | 200 | 89.92% | 100.00% | 24.18% | 14.75% |
 
-Entries are the probability that a single randomly offset wallet age window contains enough decoys, averaged over the same 7,553 possible birth blocks. The 10% case uses the binomial probability of at least nine qualifying two-output transactions. At 36 blocks, even spacing overestimates eligibility when all payments share the origin. At 200 blocks, clustering helps when only 10% share it. A qualifying window still requires spendable funds, an acceptable fee and a valid signed payment.
+Entries are the probability that a single randomly offset wallet age window contains enough decoys, averaged over the same 7,553 possible birth blocks. Percentages are rounded to two decimal places. The 10% case uses the binomial probability of at least nine qualifying two-output transactions. At 36 blocks, even spacing overestimates eligibility when all payments share the origin. At 200 blocks, clustering helps when only 10% share it. A qualifying window still requires spendable funds, an acceptable fee and a valid signed payment.
 
 ## Fees collected and work admitted
 

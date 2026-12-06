@@ -95,6 +95,30 @@ def inventory_rows(rows):
         yield f"| {label} | {a} | {b} | {ar} | {br} |"
 
 
+def two_inventory_sensitivity(rows):
+    totals = defaultdict(Counter)
+    for r in rows:
+        if r["unit_pico"] == UNITS[-1] and r["amount_pico"] == 5 * BTH and r["cap_pico"] == BTH // 2:
+            g = totals[r["wealth_bth"], r["inventory"]]
+            g["attempts"] += 1
+            g["paid"] += int(r["inputs"] > 0)
+            g["fees"] += r["fee_pico"]
+    paid_crossing = scheduled_crossing = None
+    for share in range(101):
+        cohorts = []
+        for wealth in (100, 1000):
+            single, ten = totals[wealth, "one_output"], totals[wealth, "ten_equal"]
+            assert single["attempts"] == ten["attempts"] == 768
+            cohorts.append({k: (100 - share) * single[k] + share * ten[k] for k in single})
+        low, high = cohorts
+        if paid_crossing is None and high["fees"] * low["paid"] > low["fees"] * high["paid"]:
+            paid_crossing = share
+        if scheduled_crossing is None and high["fees"] > low["fees"]:
+            scheduled_crossing = share
+    yield f"| Fee percentage on completed purchases | {paid_crossing}% |"
+    yield f"| Total fees over the twelve scheduled purchases | {scheduled_crossing}% |"
+
+
 def history_rows(rows):
     for cap, label in ((0, "No ceiling"), (510_000_000_000, "0.51 BTH")):
         panel = [r for r in rows if r["unit_pico"] == UNITS[0] and r["amount_pico"] == BTH and r["cap_pico"] == cap]
@@ -161,7 +185,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     rows = list(read_rows(args.csv))
     check(rows, first_offer_lookup(args.one_shot))
-    for generate in (price_rows, inventory_rows, history_rows, change_rows, charged_units_rows, public_observation_rows):
+    for generate in (price_rows, inventory_rows, history_rows, change_rows, charged_units_rows,
+                     public_observation_rows, two_inventory_sensitivity):
         table = "\n".join(generate(rows))
         print(table, end="\n\n")
         if args.check_report and table not in args.check_report.read_text():
