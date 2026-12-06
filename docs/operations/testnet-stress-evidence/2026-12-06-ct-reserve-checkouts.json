@@ -1,0 +1,111 @@
+{
+  "environment": "Isolated five-validator rehearsal with a four-signature threshold",
+  "snapshot": {
+    "height": 17494,
+    "tip": "985ae79d95934991792018175f9fae22f26bfdc43efbabd4cbe48521d5321bc1",
+    "state_root": "11eb4a0ee07a632c2e9245ea3a222c187a407c39b40eabe007584b3a12e50fc9",
+    "committee": "0ed6acddfd318f8a65077bc0f8f642bc149364c4c3785feb7f16673be86a551b"
+  },
+  "walletBuilds": {
+    "committeeSha256": "2b948822077f80aa975b2d66c3940b9c1228cf48447fdf0e366b1e5a50451735",
+    "ledgerSha256": "017cfea8a01b81e47baedc546773af188cbe7761779a08e53d7ad158334ff484",
+    "lastSponsorConfirmation": 17250,
+    "sponsorWalletSha256": "3680db03683691c2926db68b1e689224c8f482ec136bde80c3afec2d945ae0c1",
+    "customerWalletCommit": "f15792defe63c151041a7b83e697a23912653023",
+    "customerWalletSha256": "e5fed42c0705e434c11a1f51afc96ac4ac0e1f15d2ceee2907d61b4da57033a8",
+    "linuxWalletSha256": "6bcf7a6a461fb322cdfa1cc8a91e260324533b1a1843ecd80e98013ac18913dc",
+    "buildSourceDateEpoch": 1796571305
+  },
+  "invoicesPico": [
+    25000000000000,
+    25000000000000
+  ],
+  "ownedValuePico": {
+    "opening": {
+      "small": 0,
+      "large": 0
+    },
+    "funded": {
+      "small": 100000000000000,
+      "large": 200000000000000
+    },
+    "closing": {
+      "small": 48587683139584,
+      "large": 148175366279168
+    }
+  },
+  "fundingFeesPico": {
+    "small-one": 912316860416,
+    "small-two": 912316860416,
+    "large-one": 1574633720832,
+    "large-two": 1574633720832
+  },
+  "purchases": [
+    {
+      "wallet": "small",
+      "purchase": 1,
+      "tx": "fe91e3202c9af3546fed4ee271d3d8cbd8dc3e15b15516770630d7c7e52081ac",
+      "fundingTx": "f8e331fd812c355283b4e78ee342e8d54a64e9fcc771dbf59757295d042b89a8",
+      "feePico": 706158430208,
+      "changePico": 24293841569792,
+      "reviewSeconds": 61.742,
+      "approvals": 1,
+      "submissions": 1,
+      "quoteHeight": 17470,
+      "confirmedHeight": 17476,
+      "blocksDuringReview": 5,
+      "confirmingReplicas": 5,
+      "minimumSigners": 4
+    },
+    {
+      "wallet": "small",
+      "purchase": 2,
+      "tx": "ba8dbd11ac05a42bf3816dba6ee09a361cf26c51ce0054d2ab6dee33dc72a856",
+      "fundingTx": "515475b32ff09e35b59d9f2010a60a1d2e28d3d789ccc449e76bf6286fe9bee1",
+      "feePico": 706158430208,
+      "changePico": 24293841569792,
+      "reviewSeconds": 61.416,
+      "approvals": 1,
+      "submissions": 1,
+      "quoteHeight": 17476,
+      "confirmedHeight": 17482,
+      "blocksDuringReview": 5,
+      "confirmingReplicas": 5,
+      "minimumSigners": 5
+    },
+    {
+      "wallet": "large",
+      "purchase": 1,
+      "tx": "f9f9eca26c7440d949f11eef634fb9f38ddb1f8ed68f0d592bad6f7bb731e49b",
+      "fundingTx": "053c91b28ecb20dd10574160a84c8e1cf1b59f5d137e417141d3b27e9efcaf59",
+      "feePico": 912316860416,
+      "changePico": 74087683139584,
+      "reviewSeconds": 61.468,
+      "approvals": 1,
+      "submissions": 1,
+      "quoteHeight": 17482,
+      "confirmedHeight": 17488,
+      "blocksDuringReview": 5,
+      "confirmingReplicas": 5,
+      "minimumSigners": 5
+    },
+    {
+      "wallet": "large",
+      "purchase": 2,
+      "tx": "96978bb005a967c7e404f11a44405c0e3c6a6e3cad6ea0f7e14463a647cd3409",
+      "fundingTx": "af68c5724269d75cda20c1ca204be7507459289074e1513d8ff6f16ba7a2aff7",
+      "feePico": 912316860416,
+      "changePico": 74087683139584,
+      "reviewSeconds": 60.471,
+      "approvals": 1,
+      "submissions": 1,
+      "quoteHeight": 17488,
+      "confirmedHeight": 17494,
+      "blocksDuringReview": 5,
+      "confirmingReplicas": 5,
+      "minimumSigners": 5
+    }
+  ],
+  "verifiedOutputs": 16,
+  "feesBurnedPico": "1642170348754"
+}

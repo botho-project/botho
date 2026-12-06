@@ -2,6 +2,21 @@
 
 A wallet that had just paid 99.09 BTH still owned **99.681965452930 BTH**. At the same certified height it could not quote a 25 BTH purchase. The payment had left 99.585366279168 BTH in new change. Its only older receipt was worth 0.096599173762 BTH. Restoring all 17,468 blocks on macOS and Linux reproduced the balance and the refusal. Each client made 546 funding-history requests and stopped before approval. The other customer had only 0.094282313346 BTH left. [Closing wallet replay](../operations/testnet-stress-evidence/2026-12-06-ct-second-checkout.json) · [Original signed purchases](ct-matched-return-use.md)
 
+## Two payments from the same encrypted wallet
+
+On a separately keyed private five-validator committee, each of two ordinary wallets paid the same merchant **25 BTH twice**. Each purchase required **one approval and one submission**. The rehearsal driver left the normal fee prompt open while five certified blocks passed, then answered it once. The four fee reviews lasted 60.47 to 61.74 seconds. The second quote used the exact height of the first confirmation, when its change was still zero blocks old. The wallet selected its remaining mature receipt automatically. [Four purchases and signed snapshot](../operations/testnet-stress-evidence/2026-12-06-ct-reserve-checkouts.json)
+
+Both customer addresses were empty at the opening checkpoint. A sponsor deposited two 50 BTH receipts in the first wallet and two 100 BTH receipts in the second. The customers received no mining rewards. Both waited at least 220 blocks after the last deposit before the experiment. Amounts in the table are BTH.
+
+| Opening customer balance | Sponsor fees for both deposits | First customer fee | Second customer fee | Closing customer balance |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 1.824633720832 | 0.706158430208 | 0.706158430208 | 48.587683139584 |
+| 200 | 3.149267441664 | 0.912316860416 | 0.912316860416 | 148.175366279168 |
+
+The four purchases used the signed wallet build from [draft #2114](https://github.com/botho-project/botho/pull/2114). Each customer reused the same encrypted wallet file, submitted the second purchase through a different validator and reopened both confirmations through two more validators. All five validators agreed at height 17,494. Fresh snapshot restores on macOS and Ubuntu arm64 on one physical host verified all eight transactions, all 16 outputs, the spent input keys and both customers' remaining balances. The lower validator prices in the simulation are proposals. The private purchases paid the installed fee.
+
+We also tested that wallet build against the earlier ledger. At its closing height the smaller wallet identified that its receipts could not cover the invoice. The larger wallet identified a minimum ten-block wait before its own funds could cover the face value. At an earlier height with sufficient mature value but sparse rings it gave the existing ring-selection explanation. All four attempts ended before approval or submission. [Wallet diagnostic and tests](https://github.com/botho-project/botho/pull/2114)
+
 ## Two recorded purchases
 
 We replayed the first two timed merchant invoices on **1,193 shopper-days** from the U.S. Diary of Consumer Payment Choice. There were 446 days in 2023, 369 in 2024 and 378 in 2025. Within each checking-balance panel both modeled wallets face the same prices, reported minutes and survey weights. We convert both dollar invoices using the previous day's checking balance and the established 100 or 200 BTH scale. A day with two qualifying purchases enters once. The second invoice consumes what the first left. [Survey eligibility and price conversion](../../scripts/research/ct-economics/checkout_sizes.py) · [Reported purchase times](ct-change-reuse.md)
@@ -10,7 +25,7 @@ One wallet starts with 100 BTH and the other with 200 BTH. Each receives one pri
 
 The simulated first quote arrives at a block boundary. After the specified review, the payment enters the next block. The second wallet quote uses the parent available at the second reported minute. Two purchases reported in the same minute leave no confirmed first payment under this convention. We show zero- and 45-second reviews at fixed three-, five-, ten-, twenty- and forty-second block intervals. The candidate uses these timing tiers according to load. The simulation varies the interval and same-origin traffic separately, conditional on the first payment settling at its displayed price. [Timing tiers](../../botho/src/block.rs) · [All 840 scenario-years](generated/ct-second-checkout.csv)
 
-The current CLI authorizes inclusion in the next eight blocks. With a quote at a block boundary, a 45-second review advances fifteen parents at three-second blocks, nine at five-second blocks and four at ten-second blocks. At three or five seconds the original quote expires before the customer can complete the payment. The CSV reports both conditional funding and completion within this eight-block window. For example, ten early transfers give 76.67% conditional coverage at five seconds and zero coverage with one current approval after the full review. A proposed twenty-height window can cover all the modeled 45-second reviews on unchanged terms. At three-second blocks it leaves four more parent advances after the review. The fixed-cadence model assumes prompt signing. [Eight-height wallet approval](../../botho-wallet/src/commands/ct1_send/approval.rs) · [Twenty-height candidate](https://github.com/botho-project/botho/pull/2115)
+The current CLI authorizes inclusion in the next eight blocks. With a quote at a block boundary, a 45-second review advances fifteen parents at three-second blocks, nine at five-second blocks and four at ten-second blocks. At three or five seconds the original quote expires before the customer can complete the payment. The CSV reports both conditional funding and completion within this eight-block window. For example, ten early transfers give 76.67% conditional coverage at five seconds and zero coverage with one current approval after the full review. A proposed twenty-height window can cover all the modeled 45-second reviews on unchanged terms. In a separate private rehearsal it settled a 2 BTH invoice after 110.14 seconds and fifteen certified parents with one approval. At three-second blocks it leaves four more parent advances after the review. The fixed-cadence model assumes prompt signing. [Eight-height wallet approval](../../botho-wallet/src/commands/ct1_send/approval.rs) · [Twenty-height candidate](https://github.com/botho-project/botho/pull/2115)
 
 The table uses the 2025 lower-balance invoice panel, ten-second blocks, a 45-second review and the installed fee with no ceiling. Completion is the weighted share of all two-purchase days on which **both wallets** could make **both payments** by the recorded times. Fees are basis points of each wallet's opening balance, totaled across the two purchases on common completions. A shared random ring draw gives the paired wallets the same public funding conditions.
 
@@ -68,7 +83,7 @@ At 200 blocks, even assigning every recorded transfer to this origin gave a ring
 
 ## Reproduce
 
-From the repository root, run the following commands with the three source-pinned public Diary ZIP files. The price comparison file is temporary. The ledger replay uses the signed evidence packet from the original matched experiment.
+From the repository root, run the following commands with the three source-pinned public Diary ZIP files. The price comparison file is temporary. The ledger replays use the signed packets from the original matched experiment and the four successive purchases.
 
 ```sh
 python3 scripts/research/ct-economics/test_second_checkout.py
@@ -79,4 +94,5 @@ python3 scripts/research/ct-economics/second_checkout_incidence.py /path/to/diar
 python3 scripts/research/ct-economics/second_checkout_layouts.py /path/to/diaries --check
 cargo test --locked --release -p botho-wallet --features ct1-wallet --test ct1_settlement second_checkout_price_on_reward_and_payment_rings
 python3 scripts/research/ct-economics/verify_second_checkout.py /path/to/ct-matched-return-use-bfa9ab63-20261206
+python3 scripts/research/ct-economics/verify_reserve_checkouts.py /path/to/ct-second-checkout-packet/live /path/to/ct-matched-return-use-bfa9ab63-20261206
 ```
