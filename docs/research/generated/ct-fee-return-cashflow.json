@@ -1,0 +1,1050 @@
+{
+  "wallet_financed_awards_pico": 4151359999949,
+  "outside_financed_awards_pico": 2022104438164,
+  "blocks": 7773,
+  "fees_pico": 7716830547735,
+  "burn_pico": 1543366109622,
+  "awards_pico": 6173464438113,
+  "household_fees_pico": 5189200000000,
+  "ordinary_sends": 22240,
+  "original_award_spending_sends": 17871,
+  "negative_sender_debits": 0,
+  "wallets_with_deficits": 0,
+  "minimum_balance_after_sender_debit_pico": 345000000000,
+  "wallets": [
+    {
+      "wallet": 0,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 550800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 1,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 994800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 2,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 753800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 3,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 762800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 4,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 614800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 5,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 670800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 6,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 811800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 7,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 1056800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 8,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 614800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 9,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 694800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 10,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 722200000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    },
+    {
+      "wallet": 11,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 417800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 12,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 792800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64865000000,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 13,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 713800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 14,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 635200000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    },
+    {
+      "wallet": 15,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 726800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 16,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 709800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 17,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 809800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330935,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 18,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 729800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 19,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 624800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 20,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 679800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 21,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 698800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 22,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 831800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 23,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 786800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 24,
+      "sends": 347,
+      "fees_pico": 81000000000,
+      "before_return_pico": 526000000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96321589929,
+        "fees": 96363720706
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64800000000
+      }
+    },
+    {
+      "wallet": 25,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 628800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 26,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 927800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 27,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 465800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 28,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 620800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 29,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 731800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 30,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 844800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 31,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 516800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 32,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 612800000000,
+      "return_pico": {
+        "wallet": 96460381846,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 33,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 575800000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96599173762,
+        "fees": 96601655819
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 34,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 882800000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96599173762,
+        "fees": 96601655818
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 35,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 842800000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96599173762,
+        "fees": 96601655818
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 36,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 523800000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96599173762,
+        "fees": 96601655818
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 37,
+      "sends": 347,
+      "fees_pico": 81000000000,
+      "before_return_pico": 937000000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96363720706
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64799999999
+      }
+    },
+    {
+      "wallet": 38,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 888900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 39,
+      "sends": 348,
+      "fees_pico": 81200000000,
+      "before_return_pico": 785800000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96599173762,
+        "fees": 96601655818
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64958330934,
+        "fees": 64959999999
+      }
+    },
+    {
+      "wallet": 40,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 531900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 41,
+      "sends": 347,
+      "fees_pico": 81000000000,
+      "before_return_pico": 838000000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96363720706
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64799999999
+      }
+    },
+    {
+      "wallet": 42,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 855200000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    },
+    {
+      "wallet": 43,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 721900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 44,
+      "sends": 347,
+      "fees_pico": 81000000000,
+      "before_return_pico": 711000000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96363720706
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64799999999
+      }
+    },
+    {
+      "wallet": 45,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 544200000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    },
+    {
+      "wallet": 46,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 871900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 47,
+      "sends": 347,
+      "fees_pico": 81000000000,
+      "before_return_pico": 371000000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96363720706
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64799999999
+      }
+    },
+    {
+      "wallet": 48,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 798200000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    },
+    {
+      "wallet": 49,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 623900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 50,
+      "sends": 347,
+      "fees_pico": 81000000000,
+      "before_return_pico": 639000000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96363720706
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64799999999
+      }
+    },
+    {
+      "wallet": 51,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 613200000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    },
+    {
+      "wallet": 52,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 683900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 53,
+      "sends": 347,
+      "fees_pico": 81000000000,
+      "before_return_pico": 909000000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96363720706
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64799999999
+      }
+    },
+    {
+      "wallet": 54,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 976200000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    },
+    {
+      "wallet": 55,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 904900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 56,
+      "sends": 346,
+      "fees_pico": 80900000000,
+      "before_return_pico": 542100000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96044006097,
+        "fees": 96244753149
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64585007193,
+        "fees": 64720000000
+      }
+    },
+    {
+      "wallet": 57,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 576200000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    },
+    {
+      "wallet": 58,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 509900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 59,
+      "sends": 346,
+      "fees_pico": 80600000000,
+      "before_return_pico": 804400000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96044006096,
+        "fees": 95887850480
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64585007193,
+        "fees": 64480000000
+      }
+    },
+    {
+      "wallet": 60,
+      "sends": 346,
+      "fees_pico": 80600000000,
+      "before_return_pico": 694400000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96044006096,
+        "fees": 95887850480
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64585007193,
+        "fees": 64480000000
+      }
+    },
+    {
+      "wallet": 61,
+      "sends": 347,
+      "fees_pico": 81100000000,
+      "before_return_pico": 959900000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96482688262
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64879999999
+      }
+    },
+    {
+      "wallet": 62,
+      "sends": 347,
+      "fees_pico": 81000000000,
+      "before_return_pico": 774000000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96363720706
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64799999999
+      }
+    },
+    {
+      "wallet": 63,
+      "sends": 347,
+      "fees_pico": 80800000000,
+      "before_return_pico": 838200000000,
+      "return_pico": {
+        "wallet": 96460381845,
+        "purchase": 96321589929,
+        "fees": 96125785593
+      },
+      "wallet_financed_return_pico": {
+        "wallet": 64864999999,
+        "purchase": 64771669064,
+        "fees": 64640000000
+      }
+    }
+  ],
+  "historical_wallet_fraction_of_all_fees": {
+    "native": [
+      "0.355306493",
+      "0.363638930"
+    ],
+    "confidential": [
+      "0.279873970",
+      "0.286698015"
+    ]
+  }
+}

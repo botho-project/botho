@@ -76,6 +76,8 @@ A replay of 329 certified blocks found that a closed-epoch issuance lookup took 
 
 The closed-epoch cache candidate reduced four-stage Linux validation of two ordinary payments from 595.1 and 567.4 ms to 283.6 and 149.8 ms. All seven archived payments retained their fees and funding digests. Two matched wallets covered 70.02% and 78.03% of 2025 lower-group invoices under the repeat-lookup price, compared with 62.44% and 44.92% under the always-scan price. The smaller wallet retained the higher net fee burden per starting BTH in all 480 comparisons at equal confidential adoption. [Validator replay and economic sensitivity](../research/ct-closed-issuance.md)
 
+Reallocating the ordinary wallets’ existing awards failed to equalize net fees per opening BTH across 480 matched-invoice comparisons. Four of eight validator price settings with individually weighted fee factors could do so across both invoice groups, all three years and all five cache miss rates. They required redirecting about 85% of all network awards. Across these four settings, the lowest worst-case balanced accuracy for classifying the modeled balance group from a fee and origin tag was 69.01%. A linked batch return exposing purchase count alone reached 62.09% across 30 modeled attempts. Wallet eligibility, private delivery and the income left to existing award recipients remain open. [Fee-return budgets and privacy](../research/ct-fee-return-budget.md)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee
