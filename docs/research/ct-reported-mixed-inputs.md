@@ -39,12 +39,26 @@ The lower cap admitted a mix after delivery on three of the six full-sample 2025
 
 Purchase frequency matters. When the same half-liquid common-menu study is restricted to days with two purchases, the lower cap needs at least **42.26%** two-origin offers for net parity and can fund at most **31.37%** before delivery. The 0.500 BTH cap allows up to **32.73%** after delivery in this subset. Mainnet qualification still needs evidence on the ownership mix, repeat sponsor funding, private delivery and later purchases. The mixed-input fee decision stays open. [Mixed-input decision](https://github.com/botho-project/botho/issues/2052)
 
+## Can a different rebate for each posted fee preserve progressivity?
+
+We allowed one rebate for each distinct public fee, using the hidden-amount-weighted epoch factors. A table fitted to 2023–24 minimizes the largest share of fees spent across the training scenarios while giving smaller balances net fee parity. A separate arithmetic check verifies a lower bound on that share. We then hold the table fixed for 2025. The comparison below requires both the rebate and what the payer ultimately owes to stay level or rise as the posted fee rises. Delivery reserves one transfer every fourteen offers from a mature 5 BTH sponsor receipt.
+
+| Origin cap | Minimum share of fees needed in training, with delivery | Highest share spent in 2025 | 2025 cases meeting parity and funding |
+| --- | ---: | ---: | ---: |
+| 0.500 BTH | 73.15% | 72.74% | 6 of 6 |
+| 0.412316860416 BTH | 81.00% | 80.91% | 2 of 6 |
+
+The table assumes that two-origin wallets account for 25% of offers in each balance group and that everyone can use their whole rebate. With the 0.500 BTH cap, varying that share from zero through 49.71% preserved both conditions across all six held-out cases. When smaller wallets could use only 99% of their rebates, **no share** passed all six. If only the payer's net fee must rise or stay level, rebates can fall at higher posted fees. That table cost 43.14% in training and passed all six at shares through 39.68% even with 99% use by smaller wallets.
+
+Requiring each portfolio to fund itself also changes the result. At the 0.500 BTH cap, preserving just the ordering of net fees required at least 84.69% of gross fees before delivery, above the roughly 80% available. The rebate depends only on an already public fee. The study does not measure whether a separate payout can be linked to a checkout. [Rebate tables, lower bounds and held-out outcomes](generated/ct-reported-fee-refunds.json)
+
 ## Reproduce
 
-Use the three checksum-pinned Diary archives referenced by the reported-balance study. Only aggregate tables are committed. The local quote file contains synthetic note amounts and can be regenerated for the Rust comparison.
+Use the three checksum-pinned Diary archives referenced by the reported-balance study. Committed outputs contain aggregate estimates, fitted rebates and their bounds. Use GLPK 5.0 with `--write` to refit the tables. Checking them uses Python alone. The local quote file contains synthetic note amounts and can be regenerated for the Rust comparison.
 
 ```sh
 python3 scripts/research/ct-economics/test_reported_mixed_inputs.py
+python3 scripts/research/ct-economics/reported_fee_refunds.py /path/to/diaries --check
 export BOTHO_CT_REPORTED_MIXED_QUOTES="$(mktemp)"
 python3 scripts/research/ct-economics/reported_mixed_inputs.py /path/to/diaries --check --quote-cases "$BOTHO_CT_REPORTED_MIXED_QUOTES"
 cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::reported_balance_quote_arithmetic -- --ignored --exact --nocapture

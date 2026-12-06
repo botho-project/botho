@@ -5,6 +5,7 @@ from change_reuse import market, price
 from checkout_sizes import BTH
 from mixed_change import RETENTION, Signal, mixed_quote
 from reported_balances import Basket
+from reported_fee_refunds import lower_bound, refund_policy
 from reported_mixed_inputs import (
     RULES,
     InvoiceMenu,
@@ -121,6 +122,31 @@ class ReportedMixedInputsTest(unittest.TestCase):
         self.assertEqual(
             blend_bounds(control, alternative, 0.5, 0)["max_two_origin_share_both"], ""
         )
+
+    def test_refund_certificate_accounts_for_bounded_variables_and_delivery(self):
+        # 2x >= 0.5, t >= 0.8x + 0.1. With 0 <= x <= 1 the optimum is 0.3.
+        rows = {"parity": ({0: 2}, 0, 0.5), "budget": ({0: -0.8}, 1, 0.1)}
+        self.assertAlmostEqual(
+            lower_bound(rows, {"parity": "0.4", "budget": "1"}, 1), 0.3
+        )
+        # A positive residual coefficient requires subtracting its maximum
+        # possible contribution; omitting it would invalidate the bound.
+        self.assertAlmostEqual(
+            lower_bound(rows, {"parity": "1", "budget": "2"}, 1), 0.15
+        )
+
+    def test_integer_refund_table_preserves_amount_and_net_price_order(self):
+        refund = refund_policy({"4": 2, "8": 3}, "both", 0)
+        credits = [refund(i) for i in range(12)]
+        self.assertEqual(credits[4:9], [2, 2, 2, 3, 3])
+        self.assertEqual(credits[9:], [3, 3, 3])
+        for i in range(1, len(credits)):
+            self.assertLessEqual(credits[i - 1], credits[i])
+            self.assertLessEqual(i - 1 - credits[i - 1], i - credits[i])
+        with self.assertRaises(AssertionError):
+            refund_policy({"4": 0, "5": 5}, "net", 0)
+        with self.assertRaises(AssertionError):
+            refund_policy({str(BTH): BTH}, "free", 0.03)
 
     def test_continuous_bounds_detect_crossings_between_fee_levels(self):
         # One small wallet pays 2 from 50, the other pays 3 from 100.
