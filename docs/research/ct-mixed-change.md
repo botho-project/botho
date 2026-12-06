@@ -193,3 +193,5 @@ python3 scripts/research/ct-economics/mixed_change_study.py /tmp/botho-surveys -
 cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::calibrated_wealth_steps -- --exact
 cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::diary_quote_arithmetic -- --ignored --exact --nocapture
 ```
+
+[Lottery returns across the same shopping days and ticket-ownership assumptions](ct-diary-fee-returns.md)
