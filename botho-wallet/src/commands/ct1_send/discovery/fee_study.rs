@@ -8,6 +8,7 @@ const TIP: u64 = 17_290;
 const ISSUED: u128 = 863_950 * BTH as u128;
 
 mod circulation;
+mod market;
 
 fn denominations(wealth: u64, inventory: &str) -> Vec<u64> {
     match inventory {

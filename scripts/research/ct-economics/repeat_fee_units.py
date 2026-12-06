@@ -13,7 +13,10 @@ TEST = "commands::ct1_send::discovery::fee_study::circulation::repeated_wallet_p
 UNITS = (250_000_000_000, 125_000_000_000, 25_000_000_000)
 
 
-def run(output, release):
+def run(output, release, market=False):
+    test = "commands::ct1_send::discovery::fee_study::market::funded_household_market" if market else TEST
+    csv_env = "BOTHO_CT_MARKET_CSV" if market else "BOTHO_CT_REPEAT_CSV"
+    rows_per_unit = 36_864 if market else 30_720
     repo = Path(__file__).resolve().parents[3]
     metadata = subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version=1"], cwd=repo)
     target = json.loads(metadata)["target_directory"]
@@ -29,9 +32,9 @@ def run(output, release):
         assert template.count(literal) == 1
         combined = Path(tmp) / "all.csv"
         raw = Path(tmp) / "unit.csv"
-        env = {**os.environ, "CARGO_TARGET_DIR": target, "BOTHO_CT_REPEAT_CSV": str(raw)}
+        env = {**os.environ, "CARGO_TARGET_DIR": target, csv_env: str(raw)}
         cmd = ["cargo", "test", "--locked", *(["--release"] if release else []),
-               "-p", "botho-wallet", "--features", "ct1-wallet", "--lib", TEST, "--", "--exact", "--ignored"]
+               "-p", "botho-wallet", "--features", "ct1-wallet", "--lib", test, "--", "--exact", "--ignored"]
         with combined.open("wb") as dest:
             for unit in UNITS:
                 pricing.write_text(template.replace(literal, f"const UNIT: u64 = {unit:_};"))
@@ -46,7 +49,7 @@ def run(output, release):
                         assert row.startswith(prefix), "wallet did not quote with the requested size fee"
                         dest.write(row)
                         count += 1
-                    assert count == 30_720
+                    assert count == rows_per_unit
                 raw.unlink()
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as stage:
@@ -63,5 +66,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--release", action="store_true")
+    parser.add_argument("--market", action="store_true", help="Run the finite funded household market")
     args = parser.parse_args()
-    run(args.output, args.release)
+    run(args.output, args.release, args.market)
