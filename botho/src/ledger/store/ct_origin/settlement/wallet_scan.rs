@@ -184,6 +184,14 @@ mod tests {
         assert_eq!(pages[0]["records"][0]["amount"], (50 * BTH).to_string());
         let (anchor, records) = fork.funding_context(hash, &refs)?;
         assert_eq!(anchor.gross_issuance, 31 * u128::from(25 * BTH));
+        // Every output in this short suffix is younger than the lottery minimum age.
+        // The unpaid share remains in the actual ledger pool.
+        let pool = fork.lottery_pool()?;
+        assert_eq!(pool, 31 * u128::from(2 * BTH + BTH / 2));
+        assert_eq!(
+            anchor.gross_issuance - pool,
+            31 * u128::from(22 * BTH + BTH / 2)
+        );
         assert_eq!(records.len(), 20);
         for (page, funded) in pages.iter().skip(1).zip(records) {
             let scanned = &page["records"][0];
