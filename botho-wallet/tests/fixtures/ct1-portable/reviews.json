@@ -1,0 +1,35 @@
+[
+  {
+    "client": "browser",
+    "parent": "a52af6431b29b65826f1187b94637ed76ef9c4851cba831eedffe99b558dccab",
+    "height": 35,
+    "gross_issuance": "1750000000000000",
+    "tx": "925c113748f20c95b4223887b52f8a8a4c2f79dcb9af7f6da54f701628099281",
+    "fee": "525769803776",
+    "principal": "4000000000000",
+    "change": "45474230196224",
+    "review_seconds": 31.92
+  },
+  {
+    "client": "ios",
+    "parent": "2ef7996cb04633065386646c9a2c9a525b835687c82c944243df4fb957d82b45",
+    "height": 39,
+    "gross_issuance": "1950000000000000",
+    "tx": "891e10eac909c7f07076f078011d0470c73ab44132ecaf0485791d8629c514f5",
+    "fee": "525769803776",
+    "principal": "4000000000000",
+    "change": "45474230196224",
+    "review_seconds": 31.15
+  },
+  {
+    "client": "android",
+    "parent": "a02534045538b165f3479ca37b850393446107cca83e0f9420c9f67cc02ef1ef",
+    "height": 43,
+    "gross_issuance": "2150000000000000",
+    "tx": "a737223988b5d53f4acbbbcce70476f93e08811a0ba12a4f10aa03c487fa2602",
+    "fee": "525769803776",
+    "principal": "4000000000000",
+    "change": "45474230196224",
+    "review_seconds": 33.13
+  }
+]

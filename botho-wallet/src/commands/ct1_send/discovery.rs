@@ -460,13 +460,13 @@ mod tests {
             };
             for limit in [None, Some(high)] {
                 let plan = select(limit).unwrap();
-                assert_eq!(plan.rings.len(), 1);
-                assert_eq!(plan.rings[0].spend.binary().unwrap(), ([0; 32], 0));
+                assert_eq!(plan.rings().len(), 1);
+                assert_eq!(plan.rings()[0].spend.binary().unwrap(), ([0; 32], 0));
             }
             let plan = select(Some(low)).unwrap();
-            assert_eq!(plan.public.len(), 40);
+            assert_eq!(plan.public().len(), 40);
             assert_eq!(
-                plan.rings
+                plan.rings()
                     .iter()
                     .map(|r| r.spend.binary().unwrap())
                     .collect::<Vec<_>>(),
@@ -501,7 +501,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            plan.rings
+            plan.rings()
                 .iter()
                 .map(|r| r.spend.binary().unwrap())
                 .collect::<Vec<_>>(),
@@ -522,8 +522,8 @@ mod tests {
                 &mut StdRng::seed_from_u64(9),
             )
             .unwrap();
-        assert_eq!(plan.rings.len(), 1);
-        assert_eq!(plan.rings[0].spend.binary().unwrap(), ([1; 32], 0));
+        assert_eq!(plan.rings().len(), 1);
+        assert_eq!(plan.rings()[0].spend.binary().unwrap(), ([1; 32], 0));
     }
 
     #[test]
@@ -551,11 +551,11 @@ mod tests {
                         continue;
                     }
                     let plan = plan.unwrap();
-                    assert_eq!(plan.rings.len(), expected_inputs);
-                    assert_eq!(plan.public.len(), 20 * expected_inputs);
+                    assert_eq!(plan.rings().len(), expected_inputs);
+                    assert_eq!(plan.public().len(), 20 * expected_inputs);
                     if expected_inputs == 1 {
                         assert_eq!(
-                            plan.rings[0].spend.binary().unwrap(),
+                            plan.rings()[0].spend.binary().unwrap(),
                             ([preceding as u8; 32], 0)
                         );
                     }
@@ -569,11 +569,11 @@ mod tests {
         for seed in 0..32 {
             assert!(choose(39, &[(0, 50 * BTH), (1, 50 * BTH)], 220, 75 * BTH, seed).is_err());
             let plan = choose(40, &[(0, 50 * BTH), (1, 50 * BTH)], 220, 75 * BTH, seed).unwrap();
-            assert_eq!(plan.rings.len(), 2);
-            assert_eq!(plan.public.len(), 40);
-            for (i, r) in plan.rings.iter().enumerate() {
+            assert_eq!(plan.rings().len(), 2);
+            assert_eq!(plan.public().len(), 40);
+            for (i, r) in plan.rings().iter().enumerate() {
                 assert_eq!(r.ring.len(), 20);
-                assert!(!r.ring.contains(&plan.rings[1 - i].spend));
+                assert!(!r.ring.contains(&plan.rings()[1 - i].spend));
             }
         }
     }

@@ -125,3 +125,98 @@ fn wallet_recovers_both_outputs_of_certified_maximum_input_payment() {
         16 * 50_000_000_000_000
     );
 }
+
+/// Three separately funded transactions, produced by the release browser
+/// Wasm, Swift and Kotlin bindings and submitted through the same relay.
+#[test]
+fn portable_payments_settled_with_the_amount_fee_and_change_shown_at_review() {
+    use bth_ct1_archive::wallet_funding::Record;
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    struct Review {
+        client: String,
+        parent: String,
+        height: u64,
+        gross_issuance: String,
+        tx: String,
+        fee: String,
+        principal: String,
+        change: String,
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ct1-portable");
+    let committee = WalletCommittee::load(
+        &dir.join("committee.json"),
+        bth_transaction_types::Network::Testnet,
+    )
+    .unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../web/packages/wasm-signer/test/fixtures/ct1-payment-reward.json"
+    ))
+    .unwrap();
+    let context = &fixture["context"];
+    assert_eq!(hex::encode(committee.digest()), context["committee"]);
+    let records: Vec<Record> = serde_json::from_value(context["records"].clone()).unwrap();
+    let records: Vec<_> = records
+        .into_iter()
+        .map(|r| {
+            let point = r.location().0;
+            r.unpack(&point).unwrap().0
+        })
+        .collect();
+    let recipient = WalletKeys::from_mnemonic(
+        "ozone drill grab fiber curtain grace pudding thank cruise elder eight picnic",
+    )
+    .unwrap();
+    let payer = WalletKeys::from_mnemonic(&format!("{}art", "abandon ".repeat(23))).unwrap();
+    let reviews: Vec<Review> =
+        serde_json::from_slice(include_bytes!("fixtures/ct1-portable/reviews.json")).unwrap();
+    assert_eq!(reviews.len(), 3);
+    let mut images = BTreeSet::new();
+    for r in reviews {
+        let anchor = LedgerAnchor {
+            network: u32::from_le_bytes(*b"BTHT"),
+            genesis: hash(Network::Testnet.genesis_hash()),
+            tip: hash(&r.parent),
+            height: r.height,
+            epoch: 0,
+            gross_issuance: r.gross_issuance.parse().unwrap(),
+        };
+        let batch = std::fs::read(dir.join(format!("{}-batch.bin", r.client))).unwrap();
+        let decision = std::fs::read(dir.join(format!("{}-decision.json", r.client))).unwrap();
+        let DecisionProof::Finalized(proof) = serde_json::from_slice(&decision).unwrap() else {
+            panic!("expected certificate")
+        };
+        let child = committee.verify(proof, anchor.tip, anchor.height).unwrap();
+        assert!(child.contains(&batch, hash(&r.tx)).unwrap());
+        let mut body = batch.as_slice();
+        assert_eq!(count(&mut body), 1);
+        let wire = blob(&mut body);
+        assert_eq!(transaction_id(wire), hash(&r.tx));
+        let verified = verify_settled_transfer(anchor, &records, wire).unwrap();
+        assert_eq!(verified.key_images.len(), 1);
+        assert!(images.insert(verified.key_images[0]));
+        assert_eq!(verified.fee.to_string(), r.fee);
+        assert_eq!(verified.encrypted_outputs.len(), 2);
+        for (index, (keys, amount)) in [(&recipient, r.principal), (&payer, r.change)]
+            .into_iter()
+            .enumerate()
+        {
+            let ctx = Context {
+                network: anchor.network,
+                genesis: anchor.genesis,
+                index: index as u32,
+                bridge_domains: &[],
+            };
+            let out = Output::decode(&verified.encrypted_outputs[index], &ctx).unwrap();
+            let opening = open(
+                &ctx,
+                &out,
+                keys.account_key().view_private_key(),
+                keys.public_address().spend_public_key(),
+                keys.pq_account_key().pq_kem_keypair(),
+            )
+            .unwrap();
+            assert_eq!(opening.amount.to_string(), amount);
+        }
+    }
+}

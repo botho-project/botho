@@ -23,6 +23,7 @@ mod approval;
 mod discovery;
 mod funding;
 mod receipt;
+use bth_ct1_archive::wallet_funding::{Outpoint, Plan, Selection};
 use receipt::{Decision, Journal, Receipt};
 
 #[derive(clap::Args)]
@@ -52,74 +53,19 @@ pub struct Args {
     subaddress: Vec<u64>,
 }
 
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(deny_unknown_fields)]
-struct Outpoint {
-    id: String,
-    index: u32,
-}
-
-impl Outpoint {
-    fn binary(&self) -> Result<([u8; 32], u32)> {
-        Ok((decode(&self.id)?, self.index))
-    }
-}
-
 pub(super) fn decode(s: &str) -> Result<[u8; 32]> {
     let mut hash = [0; 32];
     hex::decode_to_slice(s, &mut hash)?;
     Ok(hash)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Selection {
-    spend: Outpoint,
-    ring: Vec<Outpoint>,
-}
-struct Plan {
-    rings: Vec<Selection>,
-    public: Vec<Outpoint>,
-}
-impl Plan {
-    fn load(path: &Path) -> Result<Self> {
-        let mut data = Vec::new();
-        File::open(path)?
-            .take(128 * 1024 + 1)
-            .read_to_end(&mut data)?;
-        ensure!(data.len() <= 128 * 1024, "ring file too large");
-        Self::new(serde_json::from_slice(&data)?)
-    }
-    fn new(mut rings: Vec<Selection>) -> Result<Self> {
-        ensure!(
-            (1..=16).contains(&rings.len()),
-            "expected one to sixteen input rings"
-        );
-        let mut real = BTreeSet::new();
-        let mut public = BTreeSet::new();
-        for r in &mut rings {
-            r.spend.id = hex::encode(r.spend.binary()?.0);
-            ensure!(real.insert(r.spend.clone()), "repeated input");
-            for o in &mut r.ring {
-                o.id = hex::encode(o.binary()?.0);
-            }
-            r.ring.sort();
-            ensure!(
-                r.ring.len() == bth_ct1_archive::MIN_FUNDING_RECORDS
-                    && r.ring.windows(2).all(|p| p[0] != p[1])
-                    && r.ring.binary_search(&r.spend).is_ok(),
-                "invalid funding ring"
-            );
-            ensure!(
-                r.ring.iter().all(|member| public.insert(member.clone())),
-                "funding rings must use distinct members across inputs"
-            );
-        }
-        Ok(Self {
-            rings,
-            public: public.into_iter().collect(),
-        })
-    }
+fn load_plan(path: &Path) -> Result<Plan> {
+    let mut data = Vec::new();
+    File::open(path)?
+        .take(128 * 1024 + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() <= 128 * 1024, "ring file too large");
+    Plan::new(serde_json::from_slice(&data)?)
 }
 
 struct Node {
@@ -220,7 +166,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     let node = Node::connect(&args.rpc, args.rpc_ca.as_deref())?;
     let amount = parse_amount(&args.amount)?;
     ensure!(amount > 0, "amount must be positive");
-    let explicit = args.rings.as_deref().map(Plan::load).transpose()?;
+    let explicit = args.rings.as_deref().map(load_plan).transpose()?;
     let journal = Journal::open(path, true)?;
     journal.ensure_resolved()?;
     let (wallet, phrase, _) = decrypt_wallet_with_rate_limiting(path)?;
@@ -247,7 +193,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
         let context: funding::Context = match node
             .call(
                 "wallet_getFundingContext",
-                json!({"parent":hex::encode(parent),"outpoints":plan.public}),
+                json!({"parent":hex::encode(parent),"outpoints":plan.public()}),
             )
             .await
         {
@@ -270,7 +216,10 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
             *selected_committee.get_or_insert(committee) == committee,
             "funding committee changed during payment review"
         );
-        let (anchor, records, inputs) = context.recover(parent, network, &plan, &keys, &scanner)?;
+        let (anchor, records, inputs) =
+            context.recover(parent, network, &plan, |record, kem, magic, genesis| {
+                funding::recover_owned(record, kem, magic, genesis, &keys, &scanner)
+            })?;
         let prepared = bth_ct1_archive::prepare_wallet_payment(
             anchor,
             &records,

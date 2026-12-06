@@ -23,3 +23,6 @@ pub use proof_experiment::combined::ownership::wallet_transfer::archive::{
 mod wallet_history;
 #[cfg(all(not(test), feature = "wallet-scan"))]
 pub use wallet_history::WalletHistory;
+
+#[cfg(all(not(test), feature = "wallet-rpc"))]
+pub mod wallet_funding;

@@ -16,6 +16,8 @@ use zeroize::Zeroizing;
 
 #[cfg(feature = "ct1-history")]
 mod ct1_history;
+#[cfg(feature = "ct1-payment")]
+mod ct1_payment;
 #[cfg(feature = "ct1-history")]
 pub use ct1_history::Ct1TestnetArchive;
 mod rpc;
@@ -152,6 +154,8 @@ pub struct SessionStatus {
 
 /// Wallet session state (internal, not exposed)
 struct WalletSession {
+    #[cfg(feature = "ct1-payment")]
+    payment: Option<(String, bth_wasm_signer::ct1_payment::Payment)>,
     /// Decrypted mnemonic (zeroized on drop)
     #[allow(dead_code)]
     mnemonic: Zeroizing<String>,
@@ -251,6 +255,8 @@ impl MobileWallet {
 
         // Create session
         let session = WalletSession {
+            #[cfg(feature = "ct1-payment")]
+            payment: None,
             mnemonic: Zeroizing::new(mnemonic),
             address: address.clone(),
             last_activity: std::time::Instant::now(),

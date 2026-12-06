@@ -11,6 +11,8 @@ on:
       - 'docs/research/generated/ct-wallet-fee-limit-quotes.csv'
       - 'scripts/research/ct-demurrage/**'
       - 'botho-wallet/**'
+      - 'web/packages/wasm-signer/**'
+      - 'mobile/rust-bridge/**'
       - 'bridge/service/Cargo.toml'
       - 'bridge/service/src/watchers/bth.rs'
       - 'bridge/service/src/watchers/bth/tests/ct1_receiving.rs'
@@ -78,3 +80,31 @@ jobs:
         run: |
           cargo test --locked -p botho --features ct1 --lib ct_origin::
           cargo test --locked -p botho --features ct1 --lib ct_sync::
+  portable-payments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-06-09
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ct-portable-payments
+      - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.13.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test mobile approval ownership and lifetime
+        run: cargo test --locked -p botho-mobile --features ct1-payment --test ct1_payment
+      - name: Sign confidential payments with release WebAssembly
+        working-directory: web/packages/wasm-signer
+        run: |
+          npm run build:wasm:ct1-payment
+          npm run test:ct1-payment

@@ -75,7 +75,7 @@ fn sparse_receipt_quotes() {
             };
             let mut total = 0u128;
             let mut charges = 0u128;
-            for input in &plan.rings {
+            for input in plan.rings() {
                 let value = by_id[&input.spend.binary().unwrap()].2;
                 let members: Vec<_> = input
                     .ring
@@ -88,13 +88,13 @@ fn sparse_receipt_quotes() {
                 total += u128::from(value);
                 charges += u128::from(wallet_input_charge(anchor, value, weight, oldest).unwrap());
             }
-            let (fee, change) = wallet_quote(total, amount, plan.rings.len(), charges).unwrap();
-            assert_eq!(plan.public.len(), 20 * plan.rings.len());
+            let (fee, change) = wallet_quote(total, amount, plan.rings().len(), charges).unwrap();
+            assert_eq!(plan.public().len(), 20 * plan.rings().len());
             assert!(cap.is_none_or(|max| fee <= max));
-            if plan.rings.len() == 1 {
+            if plan.rings().len() == 1 {
                 assert_eq!((fee, change), (exact_fee, 0));
             }
-            counts[plan.rings.len()] += 1;
+            counts[plan.rings().len()] += 1;
         }
         println!("max_fee={cap:?}, declined/one input/two inputs={counts:?}");
         assert_eq!(counts, expected);
