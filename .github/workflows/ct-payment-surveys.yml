@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/ct-payment-surveys.yml'
+      - 'scripts/research/ct-economics/checkout*.py'
+      - 'scripts/research/ct-economics/test_checkout_sizes.py'
+      - 'docs/research/ct-checkout-sizes.md'
+      - 'docs/research/generated/ct-checkout-sizes.json'
+      - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json'
       - 'scripts/research/ct-economics/payment_surveys.py'
       - 'scripts/research/ct-economics/survey_uncertainty.py'
       - 'scripts/research/ct-economics/diary_incidence.py'
@@ -32,6 +37,7 @@ jobs:
           python-version: '3.12'
       - name: Check payment scenarios and report
         run: |
+          python scripts/research/ct-economics/test_checkout_sizes.py
           python scripts/research/ct-economics/test_diary_incidence.py
           python scripts/research/ct-economics/diary_incidence.py --check
       - name: Rebuild aggregate statistics from the Federal Reserve public releases
@@ -40,3 +46,4 @@ jobs:
           python scripts/research/ct-economics/payment_surveys.py fetch "$RUNNER_TEMP/surveys"
           python scripts/research/ct-economics/payment_surveys.py aggregate "$RUNNER_TEMP/surveys" > "$RUNNER_TEMP/aggregate.json"
           cmp "$RUNNER_TEMP/aggregate.json" docs/research/generated/ct-payment-surveys.json
+          python scripts/research/ct-economics/checkout_size_report.py "$RUNNER_TEMP/surveys" --check
