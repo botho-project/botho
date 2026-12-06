@@ -56,6 +56,8 @@ On the same private chain, the merchant could not quote a 48 BTH supplier bill i
 
 Across 5,580 modeled downstream outcomes, the output tags changed who could pay a supplier and which buyer paid a higher share of its balance. With a fixed 45 BTH background supplier bill passed through to the buyer, proportional tags cost the 51 BTH and 98.293842 BTH portfolios 5.98% and 4.22% respectively. Issuing background cost them 5.78% and 7.47%. Interpreting those rates for households still needs source and purchase frequencies, supplier acceptance and the distribution of lottery receipts. The mixed payment rule remains open. [Merchant study](../research/ct-merchant-incidence.md) · [Replay evidence](testnet-stress-evidence/2026-12-06-ct-merchant-incidence.json)
 
+Replaying all five payment-fee draws found that 17 of 20 awards went to the supplier that had mined most of the eligible rewards. The merchant paid two fees and earned no award. For two funded buyers facing the same 45 BTH background supplier bill, none of six modeled alternatives both concealed which of those two baskets was used at checkout and charged the smaller balance an equal or lower expected net rate. The model conditions on the observed ticket ownership, source amounts and supplier terms. The mainnet fee rule remains open. [Settled fee returns and disclosure](../research/ct-settled-fee-returns.md)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee

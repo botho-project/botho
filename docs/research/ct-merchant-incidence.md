@@ -82,6 +82,8 @@ Two buyers receive the same goods. Each merchant passes through the exact cost o
 
 The last column asks how much would have to reach the smaller wallet to make its net fee, as a share of starting balance, no higher than the larger wallet's. It sets the larger wallet's rebate to zero. A rebate to the larger wallet lowers its net rate, which can raise the amount the smaller wallet needs for parity. These are bounds for this pair of portfolios. Actual rebates depend on who receives the lottery payments.
 
+A subsequent replay attributed all 20 awards from the five certified payments and applied the production draw to these modeled fees. With only the two spending notes, neither buyer received a realized award, and their expected rebates left the ordering of the two net rates unchanged. [Settled fee returns](ct-settled-fee-returns.md)
+
 This calculation keeps the goods and supplier proceeds fixed. It also couples note composition to wealth because the two portfolios differ in their older receipt. Population progressivity would require the joint distribution of wealth, payment frequency, source composition, supplier terms and payouts. The earlier household experiment varied acquisition patterns, and the redistribution study varied mining and transaction density over ten and twenty years. [Household acquisition experiment](ct-epoch-inventories.md) · [Long-run redistribution study](redistribution-shapes-study.md)
 
 ## How the spending date and ring change the merchant's fee

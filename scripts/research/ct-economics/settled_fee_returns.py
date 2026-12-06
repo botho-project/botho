@@ -241,6 +241,11 @@ def tables(data):
             == len({w["source"] for w in d["winners"]})
             == 4
         )
+        assert d["cap"] == 50 * BTH and d["paid"] == fee * 4 // 5
+        per_winner, remainder = divmod(d["paid"], 4)
+        assert [w["pico"] for w in d["winners"]] == [per_winner] * 3 + [
+            per_winner + remainder
+        ]
         paid_by[sender] += fee
         for w in d["winners"]:
             awards[w["owner"]] += w["pico"]
@@ -259,6 +264,12 @@ def tables(data):
     yield ""
     yield "| Supplier tags | Checkout tags | Smaller budget net rate | Larger budget net rate | Expected award per buyer (BTH) | Extra share of other awards needed for parity |"
     yield "|---|---|---:|---:|---:|---:|"
+    for dest, policy, rate, refund, share in household_costs(data):
+        yield f"| {dest} | {policy} | {percentage(rate[0])} | {percentage(rate[1])} | {float(refund / BTH):.9f} | {percentage(share)} |"
+
+
+def household_costs(data):
+    draws = data["draws"]
     for dest, policy, legs in baskets():
         gross = [legs[i] + legs[i + 2] for i in range(2)]
         refunds = [Fraction(), Fraction()]
@@ -280,7 +291,33 @@ def tables(data):
         gap = max(0, net[0] - rate[1] * BUDGET[0])
         share = gap / (pool - sum(refunds))
         assert refunds[0] == refunds[1]
-        yield f"| {dest} | {policy} | {percentage(rate[0])} | {percentage(rate[1])} | {float(refunds[0] / BTH):.9f} | {percentage(share)} |"
+        yield dest, policy, rate, refunds[0], share
+
+
+def privacy_table():
+    # Give an observer the two possible funding baskets and the policy, but
+    # neither wallet's openings nor an attributed lottery award.
+    with (STUDIES / "ct-mixed-invoice-prices.csv").open() as f:
+        tags = {
+            (int(r["old_pico"]), r["output_policy"]): (
+                int(r["old_ppm"]),
+                int(r["new_ppm"]),
+            )
+            for r in csv.DictReader(f)
+            if r["rule"] == "hidden"
+        }
+    yield "| Checkout tags | Can the checkout fee distinguish the two budgets? | Can the fee and public tags distinguish them? | Fee and tags plus linked supplier fee |"
+    yield "|---|---|---|---|"
+    for dest, policy, legs in baskets():
+        if dest != "background":
+            continue
+        # The flat control has a fixed public background tag on both outputs.
+        public = [tags[old, policy] if policy != "flat" else (0, 0) for old in OLD]
+        fee = legs[0] != legs[1]
+        view = fee or public[0] != public[1]
+        linked = view or legs[2] != legs[3]
+        cells = ["Yes" if different else "No" for different in (fee, view, linked)]
+        yield "| " + " | ".join([policy, *cells]) + " |"
 
 
 def main():
@@ -297,7 +334,9 @@ def main():
     elif args.cmd == "extract":
         print(json.dumps(extract(args.raw), indent=2, sort_keys=True))
     else:
-        output = "\n".join(tables(json.loads(CAPSULE.read_bytes())))
+        output = "\n".join(
+            [*tables(json.loads(CAPSULE.read_bytes())), "", *privacy_table()]
+        )
         if args.check:
             assert (
                 output
