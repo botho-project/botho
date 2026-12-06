@@ -17,6 +17,20 @@ An equal ticket split gives the lower group the smaller expected net burden in a
 
 Fee receipts and payment privacy measure different things here. In the eight-band 2025 checkout case, 84.77% and 84.05% of intended purchases were covered. A classifier trained on 2023–24 public payment features guessed the buyer's balance group correctly on 56.02% of covered purchases, against a 56.09% training-majority baseline. The public tag still disclosed a 12.5 percentage-point interval for the older input's value share. The study credits awards after checkout. Spending paths and the public records they produce therefore stay fixed across ticket assignments. The classifier has no identified winner or linked transaction history. [Held-out observer and alternative ownership assumptions](ct-mixed-change.md)
 
+## How many tickets would buyers need?
+
+Let *L* and *H* be the two groups' shares of all eligible tickets, weighted by the fees awarded in each block. Tickets held outside the groups contribute to neither share. With gross group fees *Fₗ* and *Fₕ* and an award pool *P*, equal or lower expected net fees per unit of opening balance for the lower group require **2L − H ≥ (2Fₗ − Fₕ) / P**. The factor of two comes from the modeled 100 and 200 BTH opening balances. This threshold concerns expected payouts. Individual draws still vary.
+
+| Diary year, eight bands at 0.025 BTH | Minimum lower group's ticket share if the two groups own all tickets | Minimum combined share of all tickets if the two groups own equal numbers |
+|---|---:|---:|
+| 2023 | 45.72% | 74.30% |
+| 2024 | 52.41% | Unreachable (would require 114.48%) |
+| 2025 | 48.01% | 88.03% |
+
+In the 2025 case, if other holders own half the tickets, the lower group needs 62.68% of the tickets left for the two buyer groups to reach parity in expectation. Thus an equal split *between buyers* only helps under particular assumptions about who else is eligible. An empirical check needs the groups' shares of all eligible tickets as well as their purchases and opening balances. The rehearsal supplies the inventory size and award mechanism, while future buyers' shares remain unknown.
+
+The fee unit changes which purchases enter that calculation. At the candidate unit of 0.25 BTH, the same eight-band rule covered 13.74% of the lower group's intended 2025 purchases and 18.01% of the higher group's, under the study's 10%-of-invoice fee ceiling. At the hypothetical 0.025 BTH unit, the corresponding figures were 84.77% and 84.05%. The award arrives after checkout, so it cannot bring an unaffordable purchase under that ceiling.
+
 ## Calculation and limits
 
 The starting fees come from 192 settings for each of three diary years. Both groups receive the same hypothetical distribution of older receipts. Each counterfactual spreads its fee pool evenly across five or fifty blocks and returns 80% of fees. Each block draws four distinct tickets uniformly from one of five certified rehearsal inventories. The fifty-block run repeats those five inventories ten times with independent draws. The study enumerates the possible counts of winners in each group and their probabilities. Group assignments, independent draws, equal fees per block and repeating inventories are modeling assumptions. The rehearsal identifies the fixture wallets that controlled eligible outputs. Household ownership on a future mainnet remains unknown.
