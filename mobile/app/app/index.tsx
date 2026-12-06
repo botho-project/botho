@@ -36,21 +36,24 @@ export default function HomeScreen() {
     clearError,
   } = useWalletStore();
 
-  // Check if wallet exists on mount
+  // A newly created or manually restored wallet can be unlocked in memory.
+  // Check secure storage only when choosing where to send a locked session.
   useEffect(() => {
-    const checkWallet = async () => {
-      const hasWallet = await hasStoredWallet();
+    if (isUnlocked) return;
 
-      if (!hasWallet) {
-        // No wallet - go to setup
-        router.replace("/setup");
-      } else if (!isUnlocked) {
-        // Has wallet but locked - go to unlock
+    let active = true;
+    const routeLockedWallet = async () => {
+      const stored = await hasStoredWallet();
+      if (!active || useWalletStore.getState().isUnlocked) return;
+      if (stored) {
         router.push("/unlock");
+      } else {
+        router.replace("/setup");
       }
     };
 
-    checkWallet();
+    void routeLockedWallet();
+    return () => { active = false; };
   }, [isUnlocked, router]);
 
   // Refresh balance + history + node health whenever the wallet is unlocked.

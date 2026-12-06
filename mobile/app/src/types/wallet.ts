@@ -170,7 +170,8 @@ export interface NativeWalletModule {
   /** Send a transfer (requires unlock); returns the tx hash */
   sendTransaction(
     toAddress: string,
-    amountPicocredits: bigint
+    amountPicocredits: bigint,
+    maximumFee?: bigint
   ): Promise<string>;
 
   /** Request testnet coins from the configured faucet node (requires unlock) */
@@ -178,4 +179,5 @@ export interface NativeWalletModule {
 
   /** Get the configured node's status (height/sync/peers) */
   getNodeStatus(): Promise<NodeStatusInfo>;
+  probeNodeStatus(url: string): Promise<NodeStatusInfo>;
 }

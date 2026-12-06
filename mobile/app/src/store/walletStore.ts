@@ -18,7 +18,7 @@ import type {
   FaucetResult,
   NodeStatusInfo,
 } from "../types/wallet";
-import { NativeWallet } from "../native/walletModule";
+import { FeeAboveApprovedError, NativeWallet } from "../native/walletModule";
 import {
   DEFAULT_NODE,
   seedNodes,
@@ -103,7 +103,7 @@ interface WalletActions {
   // Wallet operations
   refreshBalance: () => Promise<void>;
   refreshTransactions: (limit?: number) => Promise<void>;
-  send: (toAddress: string, amountPicocredits: bigint) => Promise<string>;
+  send: (toAddress: string, amountPicocredits: bigint, maximumFee?: bigint) => Promise<string>;
   requestFaucet: () => Promise<FaucetResult>;
 
   // Error handling
@@ -111,6 +111,11 @@ interface WalletActions {
 }
 
 type WalletStore = WalletState & WalletActions;
+
+function sameAccount(current: WalletState, requested: WalletState): boolean {
+  return current.isUnlocked && current.nodeUrl === requested.nodeUrl &&
+    current.address?.display === requested.address?.display;
+}
 
 /** Default node URL (first live testnet node). */
 const DEFAULT_NODE_URL = DEFAULT_NODE.url;
@@ -138,14 +143,14 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
   // Seeded with the testnet defaults; replaced by the persisted list on hydrate.
   nodes: seedNodes(),
 
-  // Set node URL: persist it, push it to the native bridge, and refresh health.
+  // Refresh the unlocked account against the selected node.
   setNodeUrl: async (url: string) => {
-    set({ nodeUrl: url, error: null });
     try {
       await NativeWallet.setNodeUrl(url);
-      await saveNodeUrl(url);
-      // Best-effort health probe; failure here is non-fatal.
-      await get().refreshNodeStatus();
+      if (get().nodeUrl !== url) {
+        set({ nodeUrl: url, balance: null, transactions: [], nodeStatus: null, isConnected: false, error: null });
+      }
+      await Promise.all([saveNodeUrl(url), get().refreshNodeStatus(), get().refreshBalance(), get().refreshTransactions()]);
     } catch (error) {
       set({ error: errorMessage(error, "Failed to set node") });
     }
@@ -264,10 +269,13 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
 
   // Fetch node health (height / sync / peers) for the picker.
   refreshNodeStatus: async () => {
+    const url = get().nodeUrl;
     try {
       const status = await NativeWallet.getNodeStatus();
+      if (get().nodeUrl !== url) return;
       set({ nodeStatus: status, isConnected: true });
     } catch (error) {
+      if (get().nodeUrl !== url) return;
       set({
         nodeStatus: null,
         isConnected: false,
@@ -361,14 +369,17 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
 
   // Refresh balance
   refreshBalance: async () => {
-    if (!get().isUnlocked) return;
+    const account = get();
+    if (!account.isUnlocked) return;
 
     set({ isLoading: true });
 
     try {
       const balance = await NativeWallet.getBalance();
+      if (!sameAccount(get(), account)) return;
       set({ balance, isLoading: false, isConnected: true });
     } catch (error) {
+      if (!sameAccount(get(), account)) return;
       set({
         isLoading: false,
         error: errorMessage(error, "Failed to get balance"),
@@ -378,14 +389,17 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
 
   // Refresh transactions
   refreshTransactions: async (limit = 20) => {
-    if (!get().isUnlocked) return;
+    const account = get();
+    if (!account.isUnlocked) return;
 
     set({ isLoading: true });
 
     try {
       const transactions = await NativeWallet.getTransactionHistory(limit, 0);
+      if (!sameAccount(get(), account)) return;
       set({ transactions, isLoading: false });
     } catch (error) {
+      if (!sameAccount(get(), account)) return;
       set({
         isLoading: false,
         error: errorMessage(error, "Failed to get transactions"),
@@ -395,7 +409,7 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
 
   // Send a transfer. Returns the tx hash on success; throws on failure so the
   // caller (send screen) can show inline status.
-  send: async (toAddress: string, amountPicocredits: bigint) => {
+  send: async (toAddress: string, amountPicocredits: bigint, maximumFee?: bigint) => {
     if (!get().isUnlocked) {
       throw new Error("Wallet is locked");
     }
@@ -405,7 +419,8 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
     try {
       const txHash = await NativeWallet.sendTransaction(
         toAddress,
-        amountPicocredits
+        amountPicocredits,
+        maximumFee
       );
       set({ isLoading: false });
       // Refresh balance + history after a successful submit.
@@ -414,7 +429,7 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
       return txHash;
     } catch (error) {
       const message = errorMessage(error, "Failed to send transaction");
-      set({ isLoading: false, error: message });
+      set({ isLoading: false, error: error instanceof FeeAboveApprovedError ? null : message });
       throw error instanceof Error ? error : new Error(message);
     }
   },

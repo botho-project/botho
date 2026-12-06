@@ -12,9 +12,9 @@ use botho_wallet::decoy_selection::{
 use bth_transaction_clsag::{DEFAULT_RING_SIZE, DUST_THRESHOLD, MIN_TX_FEE};
 use bth_util_from_random::OsRng;
 use bth_wasm_signer::core::{
-    build_and_sign_inner, compute_owned_output_key_images_inner, scan_owned_outputs_inner,
-    ChainOutput, DecoyOutput, KeyImageRequest, OwnedOutput, RecipientAddress, ScanRequest,
-    SignRequest, SpendInput,
+    compute_owned_output_key_images_inner, scan_owned_outputs_inner, CappedTransfer, ChainOutput,
+    DecoyOutput, KeyImageRequest, OwnedOutput, RecipientAddress, ScanRequest, SignRequest,
+    SpendInput, TransferPricing,
 };
 
 use crate::rpc::{amount_from_commitment, NodeRpc};
@@ -314,17 +314,20 @@ async fn filter_spendable(
 }
 
 /// Greedily select the fewest owned outputs (largest-first) covering `target`.
-fn select_inputs(owned: &[OwnedOutput], target: u64) -> Option<Vec<OwnedOutput>> {
-    let mut sorted = owned.to_vec();
-    sorted.sort_by(|a, b| b.amount.cmp(&a.amount));
+fn select_inputs(
+    mut sorted: Vec<OwnedOutput>,
+    target: u64,
+) -> Option<(Vec<OwnedOutput>, Option<String>)> {
+    sorted.sort_by_key(|entry| std::cmp::Reverse(entry.amount));
 
     let mut chosen = Vec::new();
     let mut total: u64 = 0;
-    for o in sorted {
+    let mut sorted = sorted.into_iter();
+    while let Some(o) = sorted.next() {
         total = total.saturating_add(o.amount);
         chosen.push(o);
         if total >= target {
-            return Some(chosen);
+            return Some((chosen, sorted.next().map(|o| o.target_key)));
         }
     }
     None
@@ -335,6 +338,8 @@ fn select_inputs(owned: &[OwnedOutput], target: u64) -> Option<Vec<OwnedOutput>>
 pub enum SendError {
     /// Spendable balance cannot cover amount + fee.
     Insufficient,
+    /// A previously quoted ring is no longer usable on the current ledger.
+    InputsUnavailable,
     /// The node's fee floor for this send (with headroom) is above the fee
     /// the user approved (#2001). Nothing above `approved` was signed and
     /// nothing was submitted; the app shows `required` and, on approval,
@@ -349,73 +354,96 @@ pub enum SendError {
     Other(String),
 }
 
-/// Build and CLSAG-sign a transfer of `amount` picocredits to `recipient`,
-/// paying at most `max_fee` (the user-approved fee, #2001), submit it, and
-/// return the tx hash. A node quote above `max_fee` returns
-/// [`SendError::FeeAboveApproved`] without submitting.
-///
-/// Mirrors `wasm-signer/src/send.ts` `buildSendTransaction`: scan ->
-/// spent-filter -> select inputs -> gather decoys -> build+sign (node-identical
-/// core) -> `tx_submit`.
-pub async fn send(
-    rpc: &NodeRpc,
-    keys: &SignerKeys,
-    recipient: RecipientAddress,
-    amount: u64,
-    max_fee: u64,
-    synced: &SyncedWallet,
-) -> Result<String, SendError> {
-    if amount == 0 {
-        return Err(SendError::Other("amount must be greater than 0".into()));
-    }
-    if amount < DUST_THRESHOLD {
-        return Err(SendError::Other(format!(
-            "amount {amount} is below the dust threshold of {DUST_THRESHOLD} picocredits"
-        )));
+/// Public transaction material and wallet-local input choices for one
+/// unfinished payment. The wallet drops it when the transfer succeeds or the
+/// session ends.
+#[derive(Default)]
+pub struct PaymentDraft {
+    height: Option<u64>,
+    inputs: Vec<SpendInput>,
+    pricing: TransferPricing,
+    suggested_fee: u64,
+    /// Set immediately before submission, so a lost reply can be reconciled.
+    pub submitted: Option<String>,
+}
+
+impl PaymentDraft {
+    pub fn has_inputs(&self) -> bool {
+        !self.inputs.is_empty()
     }
 
-    // Resolve each target once in chain order before selecting inputs or
-    // decoys (#1450): legacy lottery aliases are never selected; V2 payouts
-    // are ordinary canonical inputs (#1645).
-    let height = rpc.chain_height().await.map_err(SendError::Other)?;
-    let candidates = fetch_candidates(rpc, height)
-        .await
-        .map_err(SendError::Other)?;
-
-    // Price against the node's own fee floor (#2001). The flat MIN_TX_FEE
-    // underpays any spend that owes the class-exit charge (#1685) or the
-    // input import floor (#1687), which the node then refuses as `Fee too
-    // low`. Sign at MIN_TX_FEE, quote the draft with `estimateFee`, and
-    // re-sign at the quote until the fee settles, as `botho send` does; each
-    // pass reselects inputs for amount + fee and draws a fresh ring. The node
-    // is not trusted with the fee: no pass signs above `max_fee`, so inputs
-    // are never selected for more than amount + max_fee.
-    let tx_hex = price_send(
-        MIN_TX_FEE,
-        max_fee,
-        |fee| {
-            let request = plan_send(
-                keys,
-                recipient.clone(),
-                amount,
-                fee,
-                height,
-                &synced.spendable,
-                &candidates,
-            )?;
-            build_and_sign_inner(&request).map_err(SendError::Other)
-        },
-        |tx_hex: String| async move { rpc.quote_draft_fee(&tx_hex).await },
-    )
-    .await?;
-    rpc.submit_transaction(&tx_hex)
-        .await
-        .map_err(SendError::Other)
+    pub async fn price(
+        &mut self,
+        rpc: &NodeRpc,
+        keys: &SignerKeys,
+        recipient: &RecipientAddress,
+        amount: u64,
+        max_fee: u64,
+    ) -> Result<String, SendError> {
+        if amount < DUST_THRESHOLD {
+            return Err(SendError::Other(format!(
+                "amount {amount} is below the dust threshold of {DUST_THRESHOLD} picocredits"
+            )));
+        }
+        if max_fee < MIN_TX_FEE {
+            return Err(SendError::FeeAboveApproved {
+                required: MIN_TX_FEE,
+                approved: max_fee,
+            });
+        }
+        // If the new cap covers the suggested fee, resume at that fee. A user
+        // retrying with a lower cap can ask for today's price on the same rings.
+        let start_fee = if self.suggested_fee <= max_fee {
+            self.suggested_fee
+        } else {
+            MIN_TX_FEE
+        };
+        let synced = sync(rpc, keys).await.map_err(SendError::Other)?;
+        let height = *self.height.get_or_insert(synced.height);
+        if synced.height < height {
+            return Err(SendError::Other(
+                "Node is behind the quoted payment height".into(),
+            ));
+        }
+        let candidates = fetch_candidates(rpc, height)
+            .await
+            .map_err(SendError::Other)?;
+        let result = price_send(
+            start_fee,
+            max_fee,
+            |fee| {
+                let request = plan_send_with_rng(
+                    keys,
+                    recipient.clone(),
+                    amount,
+                    fee,
+                    height,
+                    &synced.spendable,
+                    &candidates,
+                    &self.inputs,
+                    &mut OsRng,
+                )?;
+                let transfer = self
+                    .pricing
+                    .build(&request, max_fee)
+                    .map_err(SendError::Other)?;
+                self.inputs = request.inputs;
+                self.suggested_fee = fee;
+                Ok(transfer)
+            },
+            |tx_hex| async move { rpc.quote_draft_fee(&tx_hex).await },
+        )
+        .await;
+        if let Err(SendError::FeeAboveApproved { required, .. }) = &result {
+            self.suggested_fee = *required;
+        }
+        result
+    }
 }
 
 /// Sign at `seed_fee`, quote each draft with `quote`, and re-sign at the
-/// quoted `resignFee` until the signed fee settles (#2001). Returns the
-/// settled tx hex. `sign(fee)` plans and signs a draft paying `fee`.
+/// quoted `resignFee` until the actual fee settles. The signing callback
+/// enforces the cap on dust and returns separate pricing and submission bodies.
 ///
 /// No pass signs above `max_fee`, the fee the user approved: a quote whose
 /// re-sign fee exceeds it stops the loop BEFORE signing again with
@@ -428,7 +456,7 @@ pub async fn price_send<S, Q, F>(
     quote: Q,
 ) -> Result<String, SendError>
 where
-    S: FnMut(u64) -> Result<String, SendError>,
+    S: FnMut(u64) -> Result<CappedTransfer, SendError>,
     Q: Fn(String) -> F,
     F: std::future::Future<Output = Result<botho_wallet::fee_estimation::DraftFeeQuote, String>>,
 {
@@ -441,9 +469,21 @@ where
         });
     }
     for _ in 0..MAX_FEE_PASSES {
-        let tx_hex = sign(fee)?;
-        let quoted = quote(tx_hex.clone()).await.map_err(SendError::Other)?;
-        match next_fee_pass(fee, &quoted) {
+        let (paid, tx_hex, quote_hex) = match sign(fee)? {
+            CappedTransfer::RequiresApproval { fee } => {
+                return Err(SendError::FeeAboveApproved {
+                    required: fee,
+                    approved: max_fee,
+                });
+            }
+            CappedTransfer::Signed {
+                fee,
+                tx_hex,
+                quote_hex,
+            } => (fee, tx_hex, quote_hex),
+        };
+        let quoted = quote(quote_hex).await.map_err(SendError::Other)?;
+        match next_fee_pass(paid, &quoted) {
             None => return Ok(tx_hex),
             Some(next) if next > max_fee => {
                 return Err(SendError::FeeAboveApproved {
@@ -461,11 +501,12 @@ where
 
 /// Plan a send offline: canonical input selection over the spendable set,
 /// decoy gathering, and the [`SignRequest`] for the shared signer core. Split
-/// out of [`send`] (which only adds the RPC fetch, sign and submit) so the
-/// selection rules are testable without a node.
+/// out of [`PaymentDraft::price`] (which only adds the RPC fetch, sign and
+/// submit) so the selection rules are testable without a node.
 ///
 /// Decoys come from the OS CSPRNG; see [`plan_send_with_rng`].
-pub fn plan_send(
+#[cfg(test)]
+fn plan_send(
     keys: &SignerKeys,
     recipient: RecipientAddress,
     amount: u64,
@@ -475,14 +516,22 @@ pub fn plan_send(
     candidates: &[Candidate],
 ) -> Result<SignRequest, SendError> {
     plan_send_with_rng(
-        keys, recipient, amount, fee, height, spendable, candidates, &mut OsRng,
+        keys,
+        recipient,
+        amount,
+        fee,
+        height,
+        spendable,
+        candidates,
+        &[],
+        &mut OsRng,
     )
 }
 
-/// [`plan_send`] with an injectable RNG for the decoy draw. Production passes
-/// a CSPRNG; tests may pass a seeded one.
+/// Plan the next fee pass with an injectable RNG for new decoys. Production
+/// passes a CSPRNG; tests may pass a seeded one.
 #[allow(clippy::too_many_arguments)]
-pub fn plan_send_with_rng<R: rand::Rng + ?Sized>(
+fn plan_send_with_rng<R: rand::Rng + ?Sized>(
     keys: &SignerKeys,
     recipient: RecipientAddress,
     amount: u64,
@@ -490,6 +539,7 @@ pub fn plan_send_with_rng<R: rand::Rng + ?Sized>(
     height: u64,
     spendable: &[OwnedOutput],
     candidates: &[Candidate],
+    previous: &[SpendInput],
     rng: &mut R,
 ) -> Result<SignRequest, SendError> {
     let target = amount
@@ -498,15 +548,65 @@ pub fn plan_send_with_rng<R: rand::Rng + ?Sized>(
     let canonical = canonical_candidates(candidates);
     let supported = supported_inputs(spendable, &canonical);
 
-    let inputs = match select_inputs(&supported, target) {
-        Some(i) => i,
-        None if legacy_payouts_block_selection(spendable, &supported, candidates, target) => {
-            return Err(SendError::Other(
-                "Legacy lottery payouts cannot be spent independently yet".into(),
-            ))
+    // Every prior input must still be spendable and every prior ring member
+    // must still exist on this chain. Only append inputs for a shortfall.
+    let mut inputs = Vec::with_capacity(previous.len());
+    let mut total = 0u64;
+    let mut used_targets = std::collections::HashSet::new();
+    let by_target: std::collections::HashMap<_, _> = canonical
+        .iter()
+        .map(|c| (c.output.target_key.as_str(), &c.output))
+        .collect();
+    for input in previous {
+        let owned = supported
+            .iter()
+            .find(|o| {
+                o.target_key == input.target_key
+                    && o.public_key == input.public_key
+                    && o.amount == input.amount
+                    && o.subaddress_index == input.subaddress_index
+                    && o.output_index == input.output_index
+                    && o.kem_ciphertext == input.kem_ciphertext
+                    && o.lottery_context == input.lottery_context
+            })
+            .ok_or(SendError::InputsUnavailable)?;
+        inputs.push(owned.clone());
+        total = total
+            .checked_add(input.amount)
+            .ok_or_else(|| SendError::Other("input total overflow".into()))?;
+        used_targets.insert(input.target_key.as_str());
+        for member in &input.decoys {
+            if !by_target
+                .get(member.target_key.as_str())
+                .is_some_and(|o| o.public_key == member.public_key && o.amount == member.amount)
+            {
+                return Err(SendError::InputsUnavailable);
+            }
+            used_targets.insert(member.target_key.as_str());
         }
-        None => return Err(SendError::Insufficient),
-    };
+    }
+    let mut reserve_key = None;
+    if total < target {
+        let available = supported
+            .iter()
+            .filter(|o| !used_targets.contains(o.target_key.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        match select_inputs(available, target - total) {
+            Some((extra, next)) => {
+                inputs.extend(extra);
+                reserve_key = next;
+            }
+            None if previous.is_empty()
+                && legacy_payouts_block_selection(spendable, &supported, candidates, target) =>
+            {
+                return Err(SendError::Other(
+                    "Legacy lottery payouts cannot be spent independently yet".into(),
+                ))
+            }
+            None => return Err(SendError::Insufficient),
+        }
+    }
 
     // Gather decoys: any canonical on-chain output that is not one of the real
     // inputs, not a lottery payout, and not the all-zero genesis placeholder.
@@ -522,10 +622,22 @@ pub fn plan_send_with_rng<R: rand::Rng + ?Sized>(
     // `pool[(i*k + j) % len]` window, which gave every ring the same outputs
     // regardless of the real input's age.
     let decoys_per_input = DEFAULT_RING_SIZE - 1;
-    let aged_pool: Vec<(&ChainOutput, u64)> = aged_decoy_pool(&canonical, &inputs)
+    let mut aged_pool: Vec<(&ChainOutput, u64)> = aged_decoy_pool(&canonical, &inputs)
         .into_iter()
         .map(|c| (&c.output, height.saturating_sub(c.height)))
         .collect();
+    // A higher quote may require the next spendable output as a real input.
+    // Keep it out of published rings if enough other confirmed decoys exist.
+    if let Some(key) = reserve_key {
+        let eligible = aged_pool
+            .iter()
+            .filter(|(output, age)| output.target_key != key && *age >= MIN_DECOY_AGE_BLOCKS)
+            .take(decoys_per_input)
+            .count();
+        if eligible == decoys_per_input {
+            aged_pool.retain(|(output, _)| output.target_key != key);
+        }
+    }
     let canonical_height: std::collections::HashMap<&str, u64> = canonical
         .iter()
         .map(|c| (c.output.target_key.as_str(), c.height))
@@ -535,8 +647,8 @@ pub fn plan_send_with_rng<R: rand::Rng + ?Sized>(
         .map(|c| (c.output.target_key.as_str(), c.cluster_tags.as_slice()))
         .collect();
 
-    let mut spend_inputs: Vec<SpendInput> = Vec::with_capacity(inputs.len());
-    for input in &inputs {
+    let mut spend_inputs = previous.to_vec();
+    for input in &inputs[previous.len()..] {
         // The real input's age comes from its canonical chain row, as web's
         // `outputAge(original, height)` does. `supported_inputs` only admits
         // inputs that have one.
@@ -702,6 +814,77 @@ mod lottery_v2_tests {
     }
 
     #[test]
+    fn higher_fee_appends_an_input_to_the_original_mobile_payment() {
+        let v = vector();
+        let mut rows = chain(&v, &[]);
+        // The spare source would be the closest decoy for the payout's ring.
+        // Fee growth needs that source as a second real input.
+        for row in &mut rows {
+            let key = row.output.target_key.as_str();
+            row.height = if Some(key) == v["source"]["targetKey"].as_str()
+                || Some(key) == v["payout"]["targetKey"].as_str()
+            {
+                900
+            } else {
+                1
+            };
+        }
+        let owned: Vec<_> = scan(&v, &rows).into_iter().map(|(o, _)| o).collect();
+        let keys = keys(&v);
+        let amount = v["payout"]["amount"].as_u64().unwrap() - MIN_TX_FEE;
+        let plan = |fee, spendable: &[OwnedOutput], previous: &[SpendInput]| {
+            plan_send_with_rng(
+                &keys,
+                recipient(&v),
+                amount,
+                fee,
+                1_000,
+                spendable,
+                &rows,
+                previous,
+                &mut OsRng,
+            )
+        };
+        let initial = plan(MIN_TX_FEE, &owned, &[]).ok().unwrap();
+        assert_eq!(initial.inputs.len(), 1);
+        let retry = plan(2 * MIN_TX_FEE, &owned, &initial.inputs).ok().unwrap();
+        assert_eq!(retry.inputs.len(), 2);
+        assert_eq!(retry.inputs[0].target_key, initial.inputs[0].target_key);
+        assert_eq!(
+            retry.inputs[1].target_key,
+            v["source"]["targetKey"].as_str().unwrap()
+        );
+        let mut pricing = TransferPricing::default();
+        let mut build = |req: &SignRequest| -> bth_transaction_clsag::Transaction {
+            let CappedTransfer::Signed { tx_hex, .. } = pricing.build(req, req.fee).unwrap() else {
+                panic!("approved fee should cover this payment");
+            };
+            let tx: bth_transaction_clsag::Transaction =
+                bincode::deserialize(&hex::decode(tx_hex).unwrap()).unwrap();
+            tx.verify_ring_signatures().unwrap();
+            tx
+        };
+        let first = build(&initial);
+        let second = build(&retry);
+        assert_eq!(first.inputs.clsag()[0].ring, second.inputs.clsag()[0].ring);
+        assert_eq!(first.outputs[0], second.outputs[0]);
+        assert_eq!(first.outputs.len(), 1);
+        assert_eq!(second.outputs.len(), 2);
+        assert_eq!(
+            second.outputs[1].amount,
+            retry.inputs[1].amount - MIN_TX_FEE
+        );
+        let remaining = owned
+            .into_iter()
+            .filter(|o| o.target_key != initial.inputs[0].target_key)
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            plan(2 * MIN_TX_FEE, &remaining, &initial.inputs),
+            Err(SendError::InputsUnavailable)
+        ));
+    }
+
+    #[test]
     fn rpc_row_carries_the_v2_context_and_crypto_index() {
         let v = vector();
         let payout = candidate(&v["payout"]);
@@ -757,7 +940,8 @@ mod lottery_v2_tests {
             .decoys
             .iter()
             .all(|d| d.target_key != payout_key));
-        let tx_hex = build_and_sign_inner(&request).expect("signer builds the payout spend");
+        let tx_hex = bth_wasm_signer::core::build_and_sign_inner(&request)
+            .expect("signer builds the payout spend");
         assert!(tx_hex.contains(v["expected"]["payoutKeyImage"].as_str().unwrap()));
     }
 
@@ -1061,7 +1245,15 @@ mod decoy_selection_tests {
 /// #2001: the mobile send prices against the node's fee floor.
 #[cfg(test)]
 mod price_send_tests {
-    use super::{price_send, SendError};
+    use super::{price_send, CappedTransfer, SendError};
+
+    fn draft(fee: u64) -> CappedTransfer {
+        CappedTransfer::Signed {
+            fee,
+            tx_hex: format!("{fee:016x}"),
+            quote_hex: "pricing".into(),
+        }
+    }
     use botho_wallet::fee_estimation::DraftFeeQuote;
     use bth_transaction_clsag::MIN_TX_FEE;
     use std::cell::RefCell;
@@ -1103,7 +1295,7 @@ mod price_send_tests {
             u64::MAX,
             |fee| {
                 signed.borrow_mut().push(fee);
-                Ok(format!("{fee:016x}"))
+                Ok(draft(fee))
             },
             |_tx_hex: String| async move { Ok(quote(floor)) },
         ))
@@ -1117,6 +1309,34 @@ mod price_send_tests {
     }
 
     #[test]
+    fn dust_fee_needs_consent_before_pricing_and_settles_at_the_amount_paid() {
+        let required = MIN_TX_FEE + 99;
+        let denied = block_on(price_send(
+            MIN_TX_FEE,
+            MIN_TX_FEE,
+            |_| Ok(CappedTransfer::RequiresApproval { fee: required }),
+            |_| async { panic!("an over-cap draft must not be quoted") },
+        ));
+        assert!(
+            matches!(denied, Err(SendError::FeeAboveApproved { required: fee, approved })
+            if fee == required && approved == MIN_TX_FEE)
+        );
+        let settled = block_on(price_send(
+            MIN_TX_FEE,
+            required,
+            |_| Ok(draft(required)),
+            |hex| async move {
+                assert_eq!(hex, "pricing");
+                let mut q = quote(0);
+                q.settle_fee = required;
+                q.resign_fee = required + 1;
+                Ok(q)
+            },
+        ));
+        assert_eq!(settled.ok(), Some(format!("{required:016x}")));
+    }
+
+    #[test]
     fn background_spend_settles_at_min_tx_fee_in_one_pass() {
         let signed = RefCell::new(0);
         assert!(block_on(price_send(
@@ -1124,7 +1344,7 @@ mod price_send_tests {
             MIN_TX_FEE,
             |fee| {
                 *signed.borrow_mut() += 1;
-                Ok(format!("{fee:016x}"))
+                Ok(draft(fee))
             },
             |_tx_hex: String| async move { Ok(quote(3_960)) },
         ))
@@ -1141,7 +1361,7 @@ mod price_send_tests {
                 if fee > MIN_TX_FEE {
                     Err(SendError::Insufficient)
                 } else {
-                    Ok(String::from("00"))
+                    Ok(draft(fee))
                 }
             },
             |_tx_hex: String| async move { Ok(quote(2_000_000_074)) },
@@ -1160,7 +1380,7 @@ mod price_send_tests {
             MIN_TX_FEE,
             |fee| {
                 signed.borrow_mut().push(fee);
-                Ok(format!("{fee:016x}"))
+                Ok(draft(fee))
             },
             |_tx_hex: String| async move { Ok(quote(floor)) },
         ));
@@ -1185,7 +1405,7 @@ mod price_send_tests {
             resign,
             |fee| {
                 signed.borrow_mut().push(fee);
-                Ok(format!("{fee:016x}"))
+                Ok(draft(fee))
             },
             |_tx_hex: String| async move { Ok(quote(floor)) },
         ))
@@ -1208,7 +1428,7 @@ mod price_send_tests {
             approved,
             |fee| {
                 signed.borrow_mut().push(fee);
-                Ok(String::from("00"))
+                Ok(draft(fee))
             },
             |_tx_hex: String| async move { Ok(quote(balance - 1)) },
         ));
@@ -1227,7 +1447,7 @@ mod price_send_tests {
             MIN_TX_FEE - 1,
             |_fee| {
                 *signed.borrow_mut() += 1;
-                Ok(String::new())
+                Ok(draft(_fee))
             },
             |_tx_hex: String| async move { Ok(quote(0)) },
         ));

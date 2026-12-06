@@ -3,9 +3,9 @@
  *
  * The cryptographic core lives in `mobile/rust-bridge` (the `botho-mobile`
  * crate, merged in #447). UniFFI generates Swift/Kotlin bindings from that
- * crate (see `mobile/app/ios/Generated/` and `mobile/app/android/generated/`).
+ * crate (see `mobile/app/modules/botho-wallet/`).
  *
- * UniFFI does NOT generate the React-Native <-> native glue: a small Expo
+ * UniFFI does NOT generate the React-Native <-> native glue: the Expo
  * native module re-exposes the generated `MobileWallet` object to JS. This file
  * is the single typed entry point the rest of the app uses; it:
  *
@@ -87,6 +87,16 @@ interface RawNodeStatusInfo {
  * in native memory (it holds the in-session keys); the bridge exposes its
  * methods as module functions operating on that singleton.
  */
+type SendResult =
+  | { status: "sent"; txHash: string }
+  | { status: "feeAboveApproved"; requiredFee: string; approvedFee: string };
+
+export class FeeAboveApprovedError extends Error {
+  constructor(readonly requiredFee: bigint, readonly approvedFee: bigint) {
+    super("A higher network fee needs your approval.");
+  }
+}
+
 interface RawNativeWalletModule {
   setNodeUrl(url: string): Promise<void>;
   generateWallet(): Promise<string>;
@@ -100,8 +110,10 @@ interface RawNativeWalletModule {
   ): Promise<RawTransactionEntry[]>;
   getAddress(): Promise<WalletAddress>;
   sendTransaction(toAddress: string, amountPicocredits: string): Promise<string>;
+  sendWithFeeApproval(toAddress: string, amount: string, maximumFee: string): Promise<SendResult>;
   requestFaucet(): Promise<RawFaucetResult>;
   getNodeStatus(): Promise<RawNodeStatusInfo>;
+  probeNodeStatus(url: string): Promise<RawNodeStatusInfo>;
 }
 
 /** Native module name registered by the Expo native module (iOS + Android). */
@@ -244,14 +256,22 @@ export const NativeWallet: NativeWalletModule = {
 
   async sendTransaction(
     toAddress: string,
-    amountPicocredits: bigint
+    amountPicocredits: bigint,
+    maximumFee?: bigint
   ): Promise<string> {
-    // Marshal the amount as a decimal string to preserve full u64 precision
-    // across the JS bridge.
-    return requireNative().sendTransaction(
-      toAddress,
-      amountPicocredits.toString()
-    );
+    const bridge = requireNative();
+    const amount = amountPicocredits.toString();
+    if (maximumFee === undefined) return bridge.sendTransaction(toAddress, amount);
+    const result = await bridge.sendWithFeeApproval(toAddress, amount, maximumFee.toString());
+    if (result.status === "sent" && result.txHash) return result.txHash;
+    if (result.status === "feeAboveApproved" && result.approvedFee === maximumFee.toString()
+        && typeof result.requiredFee === "string" && /^[1-9]\d{0,19}$/.test(result.requiredFee)) {
+      const required = BigInt(result.requiredFee);
+      if (required > maximumFee && required <= 0xffff_ffff_ffff_ffffn) {
+        throw new FeeAboveApprovedError(required, maximumFee);
+      }
+    }
+    throw new Error("The wallet returned an invalid fee or transaction receipt.");
   },
 
   async requestFaucet(): Promise<FaucetResult> {
@@ -260,5 +280,9 @@ export const NativeWallet: NativeWalletModule = {
 
   async getNodeStatus(): Promise<NodeStatusInfo> {
     return adaptNodeStatus(await requireNative().getNodeStatus());
+  },
+
+  async probeNodeStatus(url: string): Promise<NodeStatusInfo> {
+    return adaptNodeStatus(await requireNative().probeNodeStatus(url));
   },
 };

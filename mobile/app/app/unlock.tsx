@@ -219,6 +219,8 @@ export default function UnlockScreen() {
               placeholder="Enter your 24-word recovery phrase"
               placeholderTextColor="#666"
               multiline
+              returnKeyType="done"
+              submitBehavior="blurAndSubmit"
               numberOfLines={4}
               autoCapitalize="none"
               autoCorrect={false}
@@ -227,6 +229,8 @@ export default function UnlockScreen() {
             />
 
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Unlock Wallet"
               style={[styles.unlockButton, isLoading && styles.buttonDisabled]}
               onPress={handleMnemonicUnlock}
               disabled={isLoading}

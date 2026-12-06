@@ -1,0 +1,48 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.bothowallet'
+version = '0.6.0'
+
+def architectures = providers.gradleProperty('reactNativeArchitectures')
+  .orElse('armeabi-v7a,arm64-v8a,x86,x86_64').get().split(',').collect { it.trim() }
+def nativeBuild = layout.buildDirectory.dir("rust/${architectures.join('_')}")
+def libraries = layout.buildDirectory.dir("rustJniLibs/${architectures.join('_')}")
+android {
+  namespace 'expo.modules.bothowallet'
+  ndkVersion rootProject.ext.ndkVersion
+  defaultConfig {
+    versionCode 1
+    versionName project.version.toString()
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+  sourceSets.main.jniLibs.srcDir(libraries)
+}
+
+def ndk = androidComponents.sdkComponents.ndkDirectory
+def buildWallet = tasks.register('buildRustWallet', Exec) {
+  workingDir file('../../../../..')
+  // Cargo tracks the Rust workspace and its transitive sources incrementally.
+  doFirst {
+    environment 'ANDROID_NDK_HOME', ndk.get().asFile.absolutePath
+    commandLine(['cargo', 'ndk', '--platform', android.defaultConfig.minSdk.toString(),
+      '-o', nativeBuild.get().asFile.absolutePath] +
+      architectures.collectMany { ['-t', it] } +
+      ['build', '--locked', '--release', '--no-default-features', '--lib', '-p', 'botho-mobile'])
+  }
+}
+
+// cargo-ndk also emits cdylibs from dependencies. The Expo module loads only
+// the wallet, which already links its signer dependency statically.
+def copyWallet = tasks.register('copyRustWallet', Sync) {
+  dependsOn buildWallet
+  from(nativeBuild) { include '**/libbotho_mobile.so' }
+  into(libraries)
+}
+tasks.named('preBuild').configure { dependsOn copyWallet }
+
+dependencies {
+  implementation 'net.java.dev.jna:jna:5.18.1@aar'
+}

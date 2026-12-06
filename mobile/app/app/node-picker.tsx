@@ -14,7 +14,7 @@
  *
  * Selection is persisted (secure store) and pushed to the rust-bridge via
  * `setNodeUrl`; per-node health (height / sync / peers) is shown via
- * `get_node_status` (same probe pattern as before).
+ * an independent public status request to each listed URL.
  *
  * Privacy boundary (epic §5(c)): pointing at a node leaks which outputs are
  * the user's via the scan RPCs, so the screen surfaces a clear
@@ -82,9 +82,7 @@ export default function NodePickerScreen() {
         if (cancelled) return;
         setHealth((h) => ({ ...h, [node.id]: { state: "loading" } }));
         try {
-          // Point the bridge at this node, then read its status.
-          await NativeWallet.setNodeUrl(node.url);
-          const status = await NativeWallet.getNodeStatus();
+          const status = await NativeWallet.probeNodeStatus(node.url);
           if (cancelled) return;
           setHealth((h) => ({ ...h, [node.id]: { state: "ok", status } }));
         } catch (error) {
@@ -97,23 +95,13 @@ export default function NodePickerScreen() {
           }));
         }
       }
-      // Restore the bridge to the currently-selected node after probing.
-      if (!cancelled) {
-        try {
-          await NativeWallet.setNodeUrl(nodeUrl);
-        } catch {
-          // best-effort
-        }
-      }
     };
 
     probeAll();
     return () => {
       cancelled = true;
     };
-    // Re-probe when the node list changes (e.g. after adding a node).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes.length]);
+  }, [nodes]);
 
   const handleSelect = async (node: ManagedNode) => {
     setApplying(node.id);

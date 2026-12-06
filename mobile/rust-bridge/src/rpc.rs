@@ -108,6 +108,23 @@ impl NodeRpc {
         }
     }
 
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// Reconcile the wallet's own submission when its acknowledgement was lost.
+    pub async fn knows_transaction(&self, hash: &str) -> Result<bool, String> {
+        let result = self.call("tx_getStatus", json!({ "hash": hash })).await?;
+        if result.get("txHash").and_then(Value::as_str) != Some(hash) {
+            return Err("Transaction status returned the wrong hash".into());
+        }
+        match result.get("status").and_then(Value::as_str) {
+            Some("pending" | "confirmed") => Ok(true),
+            Some("unknown") => Ok(false),
+            _ => Err("Node returned an unrecognized transaction status".into()),
+        }
+    }
+
     /// Execute a JSON-RPC call, returning the `result` value or an error
     /// string.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
@@ -231,9 +248,10 @@ impl NodeRpc {
             .map_err(|e| format!("invalid chain_areKeyImagesSpent response: {e}"))
     }
 
-    /// Quote a signed draft (hex, as for `tx_submit`) with the node's
-    /// `estimateFee` `tx_hex` form (#2001): the fee the node's consensus fee
-    /// floor (`Ledger::consensus_fee_floor`) and relay floor require of it.
+    /// Quote a pricing copy with signatures and key images cleared using the
+    /// node's `estimateFee` `tx_hex` form (#2001): the fee the node's
+    /// consensus fee floor (`Ledger::consensus_fee_floor`) and relay floor
+    /// require of it.
     pub async fn quote_draft_fee(
         &self,
         tx_hex: &str,

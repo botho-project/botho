@@ -5,7 +5,8 @@
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
-    "ios": "expo run:ios",
+    "ios": "pnpm run build:ios-wallet && expo run:ios",
+    "build:ios-wallet": "../scripts/build-ios-wallet.sh",
     "android": "expo run:android",
     "prebuild": "expo prebuild",
     "lint": "eslint .",
@@ -43,6 +44,7 @@
     "eslint-config-expo": "~57.0.2",
     "jest": "^29.0.0",
     "jest-expo": "~57.0.6",
+    "react-test-renderer": "19.2.3",
     "typescript": "^6.0.3"
   },
   "private": true

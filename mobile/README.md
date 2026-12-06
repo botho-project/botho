@@ -48,22 +48,11 @@ mobile/
 ### Development Setup
 
 ```bash
-# Install dependencies
+# Install the locked app dependencies
 cd mobile/app
-pnpm install
+pnpm install --frozen-lockfile
 
-# Build Rust bindings (first time)
-cd ../rust-bridge
-cargo build --target aarch64-apple-ios-sim --release
-
-# Generate UniFFI bindings
-cargo run --features=uniffi/cli -- generate \
-  --library target/aarch64-apple-ios-sim/release/libbotho_mobile.a \
-  --language swift \
-  --out-dir ../app/ios/Generated
-
-# Start development server
-cd ../app
+# Start Metro for a native development build
 pnpm start
 ```
 

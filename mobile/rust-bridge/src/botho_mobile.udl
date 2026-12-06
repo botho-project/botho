@@ -6,13 +6,16 @@
 //
 //   cargo run -p botho-mobile --bin uniffi-bindgen -- \
 //     generate --library target/debug/libbotho_mobile.dylib \
-//     --language swift --out-dir mobile/app/ios/Generated
+//     --language swift --out-dir mobile/app/modules/botho-wallet/ios/Generated
 //
 // This file is kept only as a human-readable reference of the FFI surface and
 // is NOT consumed by the build (build.rs does not call generate_scaffolding).
 // Keep it in sync with the #[uniffi::export] impl in src/lib.rs.
 
-namespace botho_mobile {};
+namespace botho_mobile {
+    [Async, Throws=MobileWalletError]
+    NodeStatusInfo probe_node_status(string url);
+};
 
 [Error]
 enum MobileWalletError {

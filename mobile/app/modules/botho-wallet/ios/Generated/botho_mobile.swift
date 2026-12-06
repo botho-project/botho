@@ -39,6 +39,52 @@ fileprivate extension ForeignBytes {
     init(bufferPointer: UnsafeBufferPointer<UInt8>) {
         self.init(len: Int32(bufferPointer.count), data: bufferPointer.baseAddress)
     }
+
+    init(rawBufferPointer: UnsafeRawBufferPointer) {
+        self.init(
+            len: Int32(rawBufferPointer.count),
+            data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+}
+
+// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+//
+// Conforms to `FfiConverter` so the compiler enforces the full converter
+// method set. Only the scope-bound `lower(_:_body:)` overload is sound —
+// zero-copy byte buffers only flow foreign -> Rust, and only in argument
+// position. The four protocol-witness methods (`lift`, `lower`, `read`,
+// `write`) `fatalError` at runtime if anyone reaches them.
+//
+// The scope-bound `lower` takes a closure because the `ForeignBytes`
+// pointer is only guaranteed valid for the duration of
+// `Data.withUnsafeBytes`. Callers must run the full FFI call inside
+// the closure body.
+fileprivate enum FfiConverterByRefBytes: FfiConverter {
+    typealias SwiftType = Data
+    typealias FfiType = ForeignBytes
+
+    static func lower<R>(_ value: Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeBytes { rawBuf in
+            try body(ForeignBytes(rawBufferPointer: rawBuf))
+        }
+    }
+
+    static func lower(_ value: Data) -> ForeignBytes {
+        fatalError("ByRef bytes cannot use the plain lower: returning ForeignBytes escapes the Data.withUnsafeBytes scope. Use the scope-bound lower(_:_body:) overload instead.")
+    }
+
+    static func lift(_ value: ForeignBytes) throws -> Data {
+        fatalError("ByRef bytes cannot be lifted: zero-copy &[u8] only flows foreign->Rust")
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        fatalError("ByRef bytes cannot be read from a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+
+    static func write(_ value: Data, into buf: inout [UInt8]) {
+        fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
 }
 
 // For every type used in the interface, we provide helper methods for conveniently
@@ -281,7 +327,7 @@ private func makeRustCall<T, E: Swift.Error>(
     _ callback: (UnsafeMutablePointer<RustCallStatus>) -> T,
     errorHandler: ((RustBuffer) throws -> E)?
 ) throws -> T {
-    uniffiEnsureInitialized()
+    uniffiEnsureBothoMobileInitialized()
     var callStatus = RustCallStatus.init()
     let returnedVal = callback(&callStatus)
     try uniffiCheckCallStatus(callStatus: callStatus, errorHandler: errorHandler)
@@ -352,18 +398,29 @@ private func uniffiTraitInterfaceCallWithError<T, E>(
         callStatus.pointee.errorBuf = FfiConverterString.lower(String(describing: error))
     }
 }
-fileprivate class UniffiHandleMap<T> {
-    private var map: [UInt64: T] = [:]
+// Initial value and increment amount for handles.
+// These ensure that SWIFT handles always have the lowest bit set
+fileprivate let UNIFFI_HANDLEMAP_INITIAL: UInt64 = 1
+fileprivate let UNIFFI_HANDLEMAP_DELTA: UInt64 = 2
+
+fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
+    // All mutation happens with this lock held, which is why we implement @unchecked Sendable.
     private let lock = NSLock()
-    private var currentHandle: UInt64 = 1
+    private var map: [UInt64: T] = [:]
+    private var currentHandle: UInt64 = UNIFFI_HANDLEMAP_INITIAL
 
     func insert(obj: T) -> UInt64 {
         lock.withLock {
-            let handle = currentHandle
-            currentHandle += 1
-            map[handle] = obj
-            return handle
+            return doInsert(obj)
         }
+    }
+
+    // Low-level insert function, this assumes `lock` is held.
+    private func doInsert(_ obj: T) -> UInt64 {
+        let handle = currentHandle
+        currentHandle += UNIFFI_HANDLEMAP_DELTA
+        map[handle] = obj
+        return handle
     }
 
      func get(handle: UInt64) throws -> T {
@@ -372,6 +429,15 @@ fileprivate class UniffiHandleMap<T> {
                 throw UniffiInternalError.unexpectedStaleHandle
             }
             return obj
+        }
+    }
+
+     func clone(handle: UInt64) throws -> UInt64 {
+        try lock.withLock {
+            guard let obj = map[handle] else {
+                throw UniffiInternalError.unexpectedStaleHandle
+            }
+            return doInsert(obj)
         }
     }
 
@@ -483,7 +549,11 @@ fileprivate struct FfiConverterString: FfiConverter {
             return String()
         }
         let bytes = UnsafeBufferPointer<UInt8>(start: value.data!, count: Int(value.len))
-        return String(bytes: bytes, encoding: String.Encoding.utf8)!
+        // Use Swift's native UTF-8 decoder; `String(bytes:encoding:.utf8)` goes
+        // through Foundation's NSString and silently strips a leading U+FEFF BOM.
+        // Invalid UTF-8 substitutes U+FFFD instead of trapping (unreachable
+        // given Rust's `String` invariant).
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     public static func lower(_ value: String) -> RustBuffer {
@@ -499,7 +569,8 @@ fileprivate struct FfiConverterString: FfiConverter {
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
         let len: Int32 = try readInt(&buf)
-        return String(bytes: try readBytes(&buf, count: Int(len)), encoding: String.Encoding.utf8)!
+        // See `lift` above for why we avoid Foundation's NSString-backed decoder here.
+        return String(decoding: try readBytes(&buf, count: Int(len)), as: UTF8.self)
     }
 
     public static func write(_ value: String, into buf: inout [UInt8]) {
@@ -518,8 +589,8 @@ fileprivate struct FfiConverterString: FfiConverter {
  * This is the main entry point for mobile apps. It manages wallet
  * state and provides a safe API that never exposes sensitive data.
  */
-public protocol MobileWalletProtocol : AnyObject {
-    
+public protocol MobileWalletProtocol: AnyObject, Sendable {
+
     /**
      * Generate a new wallet with a random mnemonic
      *
@@ -527,12 +598,12 @@ public protocol MobileWalletProtocol : AnyObject {
      * After this call, the wallet is automatically unlocked.
      */
     func generateWallet() async throws  -> String
-    
+
     /**
      * Get wallet public address
      */
     func getAddress() async throws  -> WalletAddress
-    
+
     /**
      * Get wallet balance
      *
@@ -542,19 +613,19 @@ public protocol MobileWalletProtocol : AnyObject {
      * then returns the spendable balance.
      */
     func getBalance() async throws  -> WalletBalance
-    
+
     /**
      * Get the configured node's status (height/sync/peers) for a node picker.
      *
      * Does not require an unlocked wallet.
      */
     func getNodeStatus() async throws  -> NodeStatusInfo
-    
+
     /**
      * Get current session status
      */
     func getSessionStatus() async  -> SessionStatus
-    
+
     /**
      * Get transaction history
      *
@@ -565,12 +636,12 @@ public protocol MobileWalletProtocol : AnyObject {
      * from the chain scan.)
      */
     func getTransactionHistory(limit: UInt32, offset: UInt32) async throws  -> [TransactionEntry]
-    
+
     /**
      * Lock the wallet and securely zeroize keys
      */
     func lock() async  -> Bool
-    
+
     /**
      * Request testnet coins from the faucet for this wallet's address.
      *
@@ -579,140 +650,156 @@ public protocol MobileWalletProtocol : AnyObject {
      * `https://faucet.botho.io`.)
      */
     func requestFaucet() async throws  -> FaucetResult
-    
+
     /**
      * Send a transfer of `amount_picocredits` to `to_address`.
      *
-     * `to_address` must be a testnet address (`tbotho://1/<base58>`) or the
-     * legacy `view:<hex>,spend:<hex>` form. Syncs, builds a node-valid CLSAG
-     * transaction from the wallet's spendable outputs, submits it, and returns
-     * the transaction hash.
+     * `to_address` must be a testnet v2 (post-quantum) address
+     * (`tbotho://2/<base58>`); classical-only forms are rejected because a
+     * send output on 6.0.0 requires the recipient's published ML-KEM key.
+     * Syncs, builds a node-valid CLSAG transaction from the wallet's
+     * spendable outputs, submits it, and returns the transaction hash.
+     *
+     * The fee is capped at `MIN_TX_FEE`, the flat fee this call has always
+     * paid (#2001): when the node's fee floor is higher it fails with
+     * [`MobileWalletError::FeeAboveApproved`] carrying the required fee and
+     * submits nothing. Re-confirm with the user, then call
+     * [`Self::send_transaction_with_max_fee`].
      */
     func sendTransaction(toAddress: String, amountPicocredits: UInt64) async throws  -> String
-    
+
+    /**
+     * [`Self::send_transaction`] paying at most `max_fee_picocredits`, the
+     * fee the user confirmed (#2001). The node prices the draft, but nothing
+     * is signed or submitted above this cap; a higher quote fails with
+     * [`MobileWalletError::FeeAboveApproved`].
+     */
+    func sendTransactionWithMaxFee(toAddress: String, amountPicocredits: UInt64, maxFeePicocredits: UInt64) async throws  -> String
+
     /**
      * Set the node URL for RPC connections
      */
-    func setNodeUrl(url: String) async 
-    
+    func setNodeUrl(url: String) async
+
     /**
      * Unlock wallet with mnemonic phrase
      *
      * The mnemonic is stored in secure memory and zeroized on lock.
      */
     func unlockWithMnemonic(mnemonic: String) async throws  -> WalletAddress
-    
-}
 
+}
 /**
  * Mobile wallet interface
  *
  * This is the main entry point for mobile apps. It manages wallet
  * state and provides a safe API that never exposes sensitive data.
  */
-open class MobileWallet:
-    MobileWalletProtocol {
-    fileprivate let pointer: UnsafeMutableRawPointer!
+open class MobileWallet: MobileWalletProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
 
-    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public struct NoPointer {
+    public struct NoHandle {
         public init() {}
     }
 
     // TODO: We'd like this to be `private` but for Swifty reasons,
     // we can't implement `FfiConverter` without making this `required` and we can't
     // make it `required` without making it `public`.
-    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
-        self.pointer = pointer
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
     }
 
     // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
     //
     // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public init(noPointer: NoPointer) {
-        self.pointer = nil
+    public init(noHandle: NoHandle) {
+        self.handle = 0
     }
 
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
-        return try! rustCall { uniffi_botho_mobile_fn_clone_mobilewallet(self.pointer, $0) }
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_botho_mobile_fn_clone_mobilewallet(self.handle, $0) }
     }
     /**
      * Create a new mobile wallet instance
      */
 public convenience init() {
-    let pointer =
+    let handle =
         try! rustCall() {
-    uniffi_botho_mobile_fn_constructor_mobilewallet_new($0
+        uniffiCallStatus in
+    uniffi_botho_mobile_fn_constructor_mobilewallet_new(uniffiCallStatus
     )
 }
-    self.init(unsafeFromRawPointer: pointer)
+    self.init(unsafeFromHandle: handle)
 }
 
     deinit {
-        guard let pointer = pointer else {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
             return
         }
 
-        try! rustCall { uniffi_botho_mobile_fn_free_mobilewallet(pointer, $0) }
+        try! rustCall { uniffi_botho_mobile_fn_free_mobilewallet(handle, $0) }
     }
 
-    
 
-    
+
+
     /**
      * Generate a new wallet with a random mnemonic
      *
      * Returns the mnemonic phrase that MUST be shown to user for backup.
      * After this call, the wallet is automatically unlocked.
      */
-open func generateWallet()async throws  -> String {
+open func generateWallet()async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_generate_wallet(
-                    self.uniffiClonePointer()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
-            errorHandler: FfiConverterTypeMobileWalletError.lift
+            errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
-    
+
     /**
      * Get wallet public address
      */
-open func getAddress()async throws  -> WalletAddress {
+open func getAddress()async throws  -> WalletAddress  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_get_address(
-                    self.uniffiClonePointer()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeWalletAddress.lift,
-            errorHandler: FfiConverterTypeMobileWalletError.lift
+            liftFunc: FfiConverterTypeWalletAddress_lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
-    
+
     /**
      * Get wallet balance
      *
@@ -721,66 +808,63 @@ open func getAddress()async throws  -> WalletAddress {
      * and excludes any already spent on-chain or pending (spent-filter model),
      * then returns the spendable balance.
      */
-open func getBalance()async throws  -> WalletBalance {
+open func getBalance()async throws  -> WalletBalance  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_get_balance(
-                    self.uniffiClonePointer()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeWalletBalance.lift,
-            errorHandler: FfiConverterTypeMobileWalletError.lift
+            liftFunc: FfiConverterTypeWalletBalance_lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
-    
+
     /**
      * Get the configured node's status (height/sync/peers) for a node picker.
      *
      * Does not require an unlocked wallet.
      */
-open func getNodeStatus()async throws  -> NodeStatusInfo {
+open func getNodeStatus()async throws  -> NodeStatusInfo  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_get_node_status(
-                    self.uniffiClonePointer()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeNodeStatusInfo.lift,
-            errorHandler: FfiConverterTypeMobileWalletError.lift
+            liftFunc: FfiConverterTypeNodeStatusInfo_lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
-    
+
     /**
      * Get current session status
      */
-open func getSessionStatus()async  -> SessionStatus {
+open func getSessionStatus()async  -> SessionStatus  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_get_session_status(
-                    self.uniffiClonePointer()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeSessionStatus.lift,
+            liftFunc: FfiConverterTypeSessionStatus_lift,
             errorHandler: nil
-            
+
         )
 }
-    
+
     /**
      * Get transaction history
      *
@@ -790,33 +874,31 @@ open func getSessionStatus()async  -> SessionStatus {
      * which the thin bridge does not yet keep; received value is recovered
      * from the chain scan.)
      */
-open func getTransactionHistory(limit: UInt32, offset: UInt32)async throws  -> [TransactionEntry] {
+open func getTransactionHistory(limit: UInt32, offset: UInt32)async throws  -> [TransactionEntry]  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_get_transaction_history(
-                    self.uniffiClonePointer(),
-                    FfiConverterUInt32.lower(limit),FfiConverterUInt32.lower(offset)
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(limit),FfiConverterUInt32.lower(offset)
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceTypeTransactionEntry.lift,
-            errorHandler: FfiConverterTypeMobileWalletError.lift
+            errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
-    
+
     /**
      * Lock the wallet and securely zeroize keys
      */
-open func lock()async  -> Bool {
+open func lock()async  -> Bool  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_lock(
-                    self.uniffiClonePointer()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_i8,
@@ -824,10 +906,10 @@ open func lock()async  -> Bool {
             freeFunc: ffi_botho_mobile_rust_future_free_i8,
             liftFunc: FfiConverterBool.lift,
             errorHandler: nil
-            
+
         )
 }
-    
+
     /**
      * Request testnet coins from the faucet for this wallet's address.
      *
@@ -835,58 +917,84 @@ open func lock()async  -> Bool {
      * address. (Point `set_node_url` at the faucet node, e.g.
      * `https://faucet.botho.io`.)
      */
-open func requestFaucet()async throws  -> FaucetResult {
+open func requestFaucet()async throws  -> FaucetResult  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_request_faucet(
-                    self.uniffiClonePointer()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeFaucetResult.lift,
-            errorHandler: FfiConverterTypeMobileWalletError.lift
+            liftFunc: FfiConverterTypeFaucetResult_lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
-    
+
     /**
      * Send a transfer of `amount_picocredits` to `to_address`.
      *
-     * `to_address` must be a testnet address (`tbotho://1/<base58>`) or the
-     * legacy `view:<hex>,spend:<hex>` form. Syncs, builds a node-valid CLSAG
-     * transaction from the wallet's spendable outputs, submits it, and returns
-     * the transaction hash.
+     * `to_address` must be a testnet v2 (post-quantum) address
+     * (`tbotho://2/<base58>`); classical-only forms are rejected because a
+     * send output on 6.0.0 requires the recipient's published ML-KEM key.
+     * Syncs, builds a node-valid CLSAG transaction from the wallet's
+     * spendable outputs, submits it, and returns the transaction hash.
+     *
+     * The fee is capped at `MIN_TX_FEE`, the flat fee this call has always
+     * paid (#2001): when the node's fee floor is higher it fails with
+     * [`MobileWalletError::FeeAboveApproved`] carrying the required fee and
+     * submits nothing. Re-confirm with the user, then call
+     * [`Self::send_transaction_with_max_fee`].
      */
-open func sendTransaction(toAddress: String, amountPicocredits: UInt64)async throws  -> String {
+open func sendTransaction(toAddress: String, amountPicocredits: UInt64)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_send_transaction(
-                    self.uniffiClonePointer(),
-                    FfiConverterString.lower(toAddress),FfiConverterUInt64.lower(amountPicocredits)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(toAddress),FfiConverterUInt64.lower(amountPicocredits)
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
-            errorHandler: FfiConverterTypeMobileWalletError.lift
+            errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
-    
+
+    /**
+     * [`Self::send_transaction`] paying at most `max_fee_picocredits`, the
+     * fee the user confirmed (#2001). The node prices the draft, but nothing
+     * is signed or submitted above this cap; a higher quote fails with
+     * [`MobileWalletError::FeeAboveApproved`].
+     */
+open func sendTransactionWithMaxFee(toAddress: String, amountPicocredits: UInt64, maxFeePicocredits: UInt64)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_send_transaction_with_max_fee(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(toAddress),FfiConverterUInt64.lower(amountPicocredits),FfiConverterUInt64.lower(maxFeePicocredits)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
     /**
      * Set the node URL for RPC connections
      */
-open func setNodeUrl(url: String)async  {
+open func setNodeUrl(url: String)async   {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_set_node_url(
-                    self.uniffiClonePointer(),
-                    FfiConverterString.lower(url)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(url)
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_void,
@@ -894,91 +1002,83 @@ open func setNodeUrl(url: String)async  {
             freeFunc: ffi_botho_mobile_rust_future_free_void,
             liftFunc: { $0 },
             errorHandler: nil
-            
+
         )
 }
-    
+
     /**
      * Unlock wallet with mnemonic phrase
      *
      * The mnemonic is stored in secure memory and zeroized on lock.
      */
-open func unlockWithMnemonic(mnemonic: String)async throws  -> WalletAddress {
+open func unlockWithMnemonic(mnemonic: String)async throws  -> WalletAddress  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_botho_mobile_fn_method_mobilewallet_unlock_with_mnemonic(
-                    self.uniffiClonePointer(),
-                    FfiConverterString.lower(mnemonic)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(mnemonic)
                 )
             },
             pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeWalletAddress.lift,
-            errorHandler: FfiConverterTypeMobileWalletError.lift
+            liftFunc: FfiConverterTypeWalletAddress_lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
-    
+
+
 
 }
+
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeMobileWallet: FfiConverter {
-
-    typealias FfiType = UnsafeMutableRawPointer
+    typealias FfiType = UInt64
     typealias SwiftType = MobileWallet
 
-    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileWallet {
-        return MobileWallet(unsafeFromRawPointer: pointer)
+    public static func lift(_ handle: UInt64) throws -> MobileWallet {
+        return MobileWallet(unsafeFromHandle: handle)
     }
 
-    public static func lower(_ value: MobileWallet) -> UnsafeMutableRawPointer {
-        return value.uniffiClonePointer()
+    public static func lower(_ value: MobileWallet) -> UInt64 {
+        return value.uniffiCloneHandle()
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MobileWallet {
-        let v: UInt64 = try readInt(&buf)
-        // The Rust code won't compile if a pointer won't fit in a UInt64.
-        // We have to go via `UInt` because that's the thing that's the size of a pointer.
-        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
-        if (ptr == nil) {
-            throw UniffiInternalError.unexpectedNullPointer
-        }
-        return try lift(ptr!)
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
     }
 
     public static func write(_ value: MobileWallet, into buf: inout [UInt8]) {
-        // This fiddling is because `Int` is the thing that's the same size as a pointer.
-        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
-        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+        writeInt(&buf, lower(value))
     }
 }
 
 
-
-
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeMobileWallet_lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileWallet {
-    return try FfiConverterTypeMobileWallet.lift(pointer)
+public func FfiConverterTypeMobileWallet_lift(_ handle: UInt64) throws -> MobileWallet {
+    return try FfiConverterTypeMobileWallet.lift(handle)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeMobileWallet_lower(_ value: MobileWallet) -> UnsafeMutableRawPointer {
+public func FfiConverterTypeMobileWallet_lower(_ value: MobileWallet) -> UInt64 {
     return FfiConverterTypeMobileWallet.lower(value)
 }
+
+
 
 
 /**
  * Result of a faucet request
  */
-public struct FaucetResult {
+public struct FaucetResult: Equatable, Hashable {
     /**
      * Whether the faucet dispensed coins
      */
@@ -1005,16 +1105,16 @@ public struct FaucetResult {
     public init(
         /**
          * Whether the faucet dispensed coins
-         */success: Bool, 
+         */success: Bool,
         /**
          * Transaction hash of the faucet payout (empty if unsuccessful)
-         */txHash: String, 
+         */txHash: String,
         /**
          * Amount dispensed in picocredits
-         */amount: UInt64, 
+         */amount: UInt64,
         /**
          * Human-readable amount (e.g. "10.000000 BTH")
-         */amountFormatted: String, 
+         */amountFormatted: String,
         /**
          * Optional message from the faucet (error or rate-limit info)
          */message: String) {
@@ -1024,39 +1124,15 @@ public struct FaucetResult {
         self.amountFormatted = amountFormatted
         self.message = message
     }
+
+
+
+
 }
 
-
-
-extension FaucetResult: Equatable, Hashable {
-    public static func ==(lhs: FaucetResult, rhs: FaucetResult) -> Bool {
-        if lhs.success != rhs.success {
-            return false
-        }
-        if lhs.txHash != rhs.txHash {
-            return false
-        }
-        if lhs.amount != rhs.amount {
-            return false
-        }
-        if lhs.amountFormatted != rhs.amountFormatted {
-            return false
-        }
-        if lhs.message != rhs.message {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(success)
-        hasher.combine(txHash)
-        hasher.combine(amount)
-        hasher.combine(amountFormatted)
-        hasher.combine(message)
-    }
-}
-
+#if compiler(>=6)
+extension FaucetResult: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1065,10 +1141,10 @@ public struct FfiConverterTypeFaucetResult: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FaucetResult {
         return
             try FaucetResult(
-                success: FfiConverterBool.read(from: &buf), 
-                txHash: FfiConverterString.read(from: &buf), 
-                amount: FfiConverterUInt64.read(from: &buf), 
-                amountFormatted: FfiConverterString.read(from: &buf), 
+                success: FfiConverterBool.read(from: &buf),
+                txHash: FfiConverterString.read(from: &buf),
+                amount: FfiConverterUInt64.read(from: &buf),
+                amountFormatted: FfiConverterString.read(from: &buf),
                 message: FfiConverterString.read(from: &buf)
         )
     }
@@ -1101,7 +1177,7 @@ public func FfiConverterTypeFaucetResult_lower(_ value: FaucetResult) -> RustBuf
 /**
  * Health/status of a node (for the in-app node picker)
  */
-public struct NodeStatusInfo {
+public struct NodeStatusInfo: Equatable, Hashable {
     /**
      * Node software version
      */
@@ -1128,16 +1204,16 @@ public struct NodeStatusInfo {
     public init(
         /**
          * Node software version
-         */version: String, 
+         */version: String,
         /**
          * Network name (e.g. "botho-testnet")
-         */network: String, 
+         */network: String,
         /**
          * Current chain height
-         */chainHeight: UInt64, 
+         */chainHeight: UInt64,
         /**
          * Sync status string (e.g. "synced")
-         */syncStatus: String, 
+         */syncStatus: String,
         /**
          * Number of connected peers
          */peerCount: UInt32) {
@@ -1147,39 +1223,15 @@ public struct NodeStatusInfo {
         self.syncStatus = syncStatus
         self.peerCount = peerCount
     }
+
+
+
+
 }
 
-
-
-extension NodeStatusInfo: Equatable, Hashable {
-    public static func ==(lhs: NodeStatusInfo, rhs: NodeStatusInfo) -> Bool {
-        if lhs.version != rhs.version {
-            return false
-        }
-        if lhs.network != rhs.network {
-            return false
-        }
-        if lhs.chainHeight != rhs.chainHeight {
-            return false
-        }
-        if lhs.syncStatus != rhs.syncStatus {
-            return false
-        }
-        if lhs.peerCount != rhs.peerCount {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(version)
-        hasher.combine(network)
-        hasher.combine(chainHeight)
-        hasher.combine(syncStatus)
-        hasher.combine(peerCount)
-    }
-}
-
+#if compiler(>=6)
+extension NodeStatusInfo: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1188,10 +1240,10 @@ public struct FfiConverterTypeNodeStatusInfo: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NodeStatusInfo {
         return
             try NodeStatusInfo(
-                version: FfiConverterString.read(from: &buf), 
-                network: FfiConverterString.read(from: &buf), 
-                chainHeight: FfiConverterUInt64.read(from: &buf), 
-                syncStatus: FfiConverterString.read(from: &buf), 
+                version: FfiConverterString.read(from: &buf),
+                network: FfiConverterString.read(from: &buf),
+                chainHeight: FfiConverterUInt64.read(from: &buf),
+                syncStatus: FfiConverterString.read(from: &buf),
                 peerCount: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -1224,7 +1276,7 @@ public func FfiConverterTypeNodeStatusInfo_lower(_ value: NodeStatusInfo) -> Rus
 /**
  * Session status information
  */
-public struct SessionStatus {
+public struct SessionStatus: Equatable, Hashable {
     /**
      * Whether wallet is currently unlocked
      */
@@ -1243,10 +1295,10 @@ public struct SessionStatus {
     public init(
         /**
          * Whether wallet is currently unlocked
-         */isUnlocked: Bool, 
+         */isUnlocked: Bool,
         /**
          * Public address if unlocked
-         */address: WalletAddress?, 
+         */address: WalletAddress?,
         /**
          * Seconds until session expires
          */expiresInSeconds: UInt64?) {
@@ -1254,31 +1306,15 @@ public struct SessionStatus {
         self.address = address
         self.expiresInSeconds = expiresInSeconds
     }
+
+
+
+
 }
 
-
-
-extension SessionStatus: Equatable, Hashable {
-    public static func ==(lhs: SessionStatus, rhs: SessionStatus) -> Bool {
-        if lhs.isUnlocked != rhs.isUnlocked {
-            return false
-        }
-        if lhs.address != rhs.address {
-            return false
-        }
-        if lhs.expiresInSeconds != rhs.expiresInSeconds {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(isUnlocked)
-        hasher.combine(address)
-        hasher.combine(expiresInSeconds)
-    }
-}
-
+#if compiler(>=6)
+extension SessionStatus: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1287,8 +1323,8 @@ public struct FfiConverterTypeSessionStatus: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SessionStatus {
         return
             try SessionStatus(
-                isUnlocked: FfiConverterBool.read(from: &buf), 
-                address: FfiConverterOptionTypeWalletAddress.read(from: &buf), 
+                isUnlocked: FfiConverterBool.read(from: &buf),
+                address: FfiConverterOptionTypeWalletAddress.read(from: &buf),
                 expiresInSeconds: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
@@ -1319,7 +1355,7 @@ public func FfiConverterTypeSessionStatus_lower(_ value: SessionStatus) -> RustB
 /**
  * Transaction history entry
  */
-public struct TransactionEntry {
+public struct TransactionEntry: Equatable, Hashable {
     /**
      * Transaction hash
      */
@@ -1350,19 +1386,19 @@ public struct TransactionEntry {
     public init(
         /**
          * Transaction hash
-         */txHash: String, 
+         */txHash: String,
         /**
          * Amount in picocredits (negative for sends)
-         */amount: Int64, 
+         */amount: Int64,
         /**
          * Block height
-         */blockHeight: UInt64, 
+         */blockHeight: UInt64,
         /**
          * Timestamp (Unix seconds)
-         */timestamp: UInt64, 
+         */timestamp: UInt64,
         /**
          * Direction: "send" or "receive"
-         */direction: String, 
+         */direction: String,
         /**
          * Counterparty address (if known)
          */counterparty: String?) {
@@ -1373,43 +1409,15 @@ public struct TransactionEntry {
         self.direction = direction
         self.counterparty = counterparty
     }
+
+
+
+
 }
 
-
-
-extension TransactionEntry: Equatable, Hashable {
-    public static func ==(lhs: TransactionEntry, rhs: TransactionEntry) -> Bool {
-        if lhs.txHash != rhs.txHash {
-            return false
-        }
-        if lhs.amount != rhs.amount {
-            return false
-        }
-        if lhs.blockHeight != rhs.blockHeight {
-            return false
-        }
-        if lhs.timestamp != rhs.timestamp {
-            return false
-        }
-        if lhs.direction != rhs.direction {
-            return false
-        }
-        if lhs.counterparty != rhs.counterparty {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(txHash)
-        hasher.combine(amount)
-        hasher.combine(blockHeight)
-        hasher.combine(timestamp)
-        hasher.combine(direction)
-        hasher.combine(counterparty)
-    }
-}
-
+#if compiler(>=6)
+extension TransactionEntry: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1418,11 +1426,11 @@ public struct FfiConverterTypeTransactionEntry: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TransactionEntry {
         return
             try TransactionEntry(
-                txHash: FfiConverterString.read(from: &buf), 
-                amount: FfiConverterInt64.read(from: &buf), 
-                blockHeight: FfiConverterUInt64.read(from: &buf), 
-                timestamp: FfiConverterUInt64.read(from: &buf), 
-                direction: FfiConverterString.read(from: &buf), 
+                txHash: FfiConverterString.read(from: &buf),
+                amount: FfiConverterInt64.read(from: &buf),
+                blockHeight: FfiConverterUInt64.read(from: &buf),
+                timestamp: FfiConverterUInt64.read(from: &buf),
+                direction: FfiConverterString.read(from: &buf),
                 counterparty: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -1456,7 +1464,7 @@ public func FfiConverterTypeTransactionEntry_lower(_ value: TransactionEntry) ->
 /**
  * Public wallet address (safe to expose)
  */
-public struct WalletAddress {
+public struct WalletAddress: Equatable, Hashable {
     /**
      * View public key (hex)
      */
@@ -1466,7 +1474,7 @@ public struct WalletAddress {
      */
     public var spendPublicKey: String
     /**
-     * Display format (cad:...)
+     * Full v2 receiving address.
      */
     public var display: String
 
@@ -1475,42 +1483,26 @@ public struct WalletAddress {
     public init(
         /**
          * View public key (hex)
-         */viewPublicKey: String, 
+         */viewPublicKey: String,
         /**
          * Spend public key (hex)
-         */spendPublicKey: String, 
+         */spendPublicKey: String,
         /**
-         * Display format (cad:...)
+         * Full v2 receiving address.
          */display: String) {
         self.viewPublicKey = viewPublicKey
         self.spendPublicKey = spendPublicKey
         self.display = display
     }
+
+
+
+
 }
 
-
-
-extension WalletAddress: Equatable, Hashable {
-    public static func ==(lhs: WalletAddress, rhs: WalletAddress) -> Bool {
-        if lhs.viewPublicKey != rhs.viewPublicKey {
-            return false
-        }
-        if lhs.spendPublicKey != rhs.spendPublicKey {
-            return false
-        }
-        if lhs.display != rhs.display {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(viewPublicKey)
-        hasher.combine(spendPublicKey)
-        hasher.combine(display)
-    }
-}
-
+#if compiler(>=6)
+extension WalletAddress: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1519,8 +1511,8 @@ public struct FfiConverterTypeWalletAddress: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WalletAddress {
         return
             try WalletAddress(
-                viewPublicKey: FfiConverterString.read(from: &buf), 
-                spendPublicKey: FfiConverterString.read(from: &buf), 
+                viewPublicKey: FfiConverterString.read(from: &buf),
+                spendPublicKey: FfiConverterString.read(from: &buf),
                 display: FfiConverterString.read(from: &buf)
         )
     }
@@ -1551,7 +1543,7 @@ public func FfiConverterTypeWalletAddress_lower(_ value: WalletAddress) -> RustB
 /**
  * Balance information
  */
-public struct WalletBalance {
+public struct WalletBalance: Equatable, Hashable {
     /**
      * Balance in picocredits (smallest unit)
      */
@@ -1574,13 +1566,13 @@ public struct WalletBalance {
     public init(
         /**
          * Balance in picocredits (smallest unit)
-         */picocredits: UInt64, 
+         */picocredits: UInt64,
         /**
          * Formatted balance (e.g., "1.234567 BTH")
-         */formatted: String, 
+         */formatted: String,
         /**
          * Number of UTXOs
-         */utxoCount: UInt32, 
+         */utxoCount: UInt32,
         /**
          * Last sync block height
          */syncHeight: UInt64) {
@@ -1589,35 +1581,15 @@ public struct WalletBalance {
         self.utxoCount = utxoCount
         self.syncHeight = syncHeight
     }
+
+
+
+
 }
 
-
-
-extension WalletBalance: Equatable, Hashable {
-    public static func ==(lhs: WalletBalance, rhs: WalletBalance) -> Bool {
-        if lhs.picocredits != rhs.picocredits {
-            return false
-        }
-        if lhs.formatted != rhs.formatted {
-            return false
-        }
-        if lhs.utxoCount != rhs.utxoCount {
-            return false
-        }
-        if lhs.syncHeight != rhs.syncHeight {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(picocredits)
-        hasher.combine(formatted)
-        hasher.combine(utxoCount)
-        hasher.combine(syncHeight)
-    }
-}
-
+#if compiler(>=6)
+extension WalletBalance: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1626,9 +1598,9 @@ public struct FfiConverterTypeWalletBalance: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WalletBalance {
         return
             try WalletBalance(
-                picocredits: FfiConverterUInt64.read(from: &buf), 
-                formatted: FfiConverterString.read(from: &buf), 
-                utxoCount: FfiConverterUInt32.read(from: &buf), 
+                picocredits: FfiConverterUInt64.read(from: &buf),
+                formatted: FfiConverterString.read(from: &buf),
+                utxoCount: FfiConverterUInt32.read(from: &buf),
                 syncHeight: FfiConverterUInt64.read(from: &buf)
         )
     }
@@ -1660,10 +1632,11 @@ public func FfiConverterTypeWalletBalance_lower(_ value: WalletBalance) -> RustB
 /**
  * Errors that can occur in mobile wallet operations
  */
-public enum MobileWalletError {
+public
+enum MobileWalletError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
-    
-    
+
+
     case WalletLocked
     case InvalidMnemonic
     case InvalidPassword
@@ -1672,10 +1645,31 @@ public enum MobileWalletError {
     )
     case InvalidAddress
     case InsufficientFunds
+    /**
+     * The node requires a higher fee than the approved `approved_fee`
+     * (#2001). Nothing was submitted. Show `required_fee` to the user and,
+     * on approval, retry with `send_transaction_with_max_fee(..,
+     * required_fee)`.
+     */
+    case FeeAboveApproved(requiredFee: UInt64, approvedFee: UInt64
+    )
     case InternalError(message: String
     )
+
+
+
+
+
+
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+
 }
 
+#if compiler(>=6)
+extension MobileWalletError: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1687,9 +1681,9 @@ public struct FfiConverterTypeMobileWalletError: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        
 
-        
+
+
         case 1: return .WalletLocked
         case 2: return .InvalidMnemonic
         case 3: return .InvalidPassword
@@ -1699,7 +1693,11 @@ public struct FfiConverterTypeMobileWalletError: FfiConverterRustBuffer {
             )
         case 6: return .InvalidAddress
         case 7: return .InsufficientFunds
-        case 8: return .InternalError(
+        case 8: return .FeeAboveApproved(
+            requiredFee: try FfiConverterUInt64.read(from: &buf),
+            approvedFee: try FfiConverterUInt64.read(from: &buf)
+            )
+        case 9: return .InternalError(
             message: try FfiConverterString.read(from: &buf)
             )
 
@@ -1710,54 +1708,66 @@ public struct FfiConverterTypeMobileWalletError: FfiConverterRustBuffer {
     public static func write(_ value: MobileWalletError, into buf: inout [UInt8]) {
         switch value {
 
-        
 
-        
-        
+
+
+
         case .WalletLocked:
             writeInt(&buf, Int32(1))
-        
-        
+
+
         case .InvalidMnemonic:
             writeInt(&buf, Int32(2))
-        
-        
+
+
         case .InvalidPassword:
             writeInt(&buf, Int32(3))
-        
-        
+
+
         case .SessionExpired:
             writeInt(&buf, Int32(4))
-        
-        
+
+
         case let .NetworkError(message):
             writeInt(&buf, Int32(5))
             FfiConverterString.write(message, into: &buf)
-            
-        
+
+
         case .InvalidAddress:
             writeInt(&buf, Int32(6))
-        
-        
+
+
         case .InsufficientFunds:
             writeInt(&buf, Int32(7))
-        
-        
-        case let .InternalError(message):
+
+
+        case let .FeeAboveApproved(requiredFee,approvedFee):
             writeInt(&buf, Int32(8))
+            FfiConverterUInt64.write(requiredFee, into: &buf)
+            FfiConverterUInt64.write(approvedFee, into: &buf)
+
+
+        case let .InternalError(message):
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(message, into: &buf)
-            
+
         }
     }
 }
 
 
-extension MobileWalletError: Equatable, Hashable {}
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMobileWalletError_lift(_ buf: RustBuffer) throws -> MobileWalletError {
+    return try FfiConverterTypeMobileWalletError.lift(buf)
+}
 
-extension MobileWalletError: Foundation.LocalizedError {
-    public var errorDescription: String? {
-        String(reflecting: self)
-    }
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMobileWalletError_lower(_ value: MobileWalletError) -> RustBuffer {
+    return FfiConverterTypeMobileWalletError.lower(value)
 }
 
 #if swift(>=5.8)
@@ -1857,7 +1867,7 @@ fileprivate struct FfiConverterSequenceTypeTransactionEntry: FfiConverterRustBuf
     }
 }
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
-private let UNIFFI_RUST_FUTURE_POLL_MAYBE_READY: Int8 = 1
+private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
 fileprivate let uniffiContinuationHandleMap = UniffiHandleMap<UnsafeContinuation<Int8, Never>>()
 
@@ -1869,9 +1879,9 @@ fileprivate func uniffiRustCallAsync<F, T>(
     liftFunc: (F) throws -> T,
     errorHandler: ((RustBuffer) throws -> Swift.Error)?
 ) async throws -> T {
-    // Make sure to call uniffiEnsureInitialized() since future creation doesn't have a
+    // Make sure to call the ensure init function since future creation doesn't have a
     // RustCallStatus param, so doesn't use makeRustCall()
-    uniffiEnsureInitialized()
+    uniffiEnsureBothoMobileInitialized()
     let rustFuture = rustFutureFunc()
     defer {
         freeFunc(rustFuture)
@@ -1881,7 +1891,9 @@ fileprivate func uniffiRustCallAsync<F, T>(
         pollResult = await withUnsafeContinuation {
             pollFunc(
                 rustFuture,
-                uniffiFutureContinuationCallback,
+                { handle, pollResult in
+                    uniffiFutureContinuationCallback(handle: handle, pollResult: pollResult)
+                },
                 uniffiContinuationHandleMap.insert(obj: $0)
             )
         }
@@ -1902,6 +1914,20 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+public func probeNodeStatus(url: String)async throws  -> NodeStatusInfo  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_func_probe_node_status(FfiConverterString.lower(url)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeNodeStatusInfo_lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
 
 private enum InitializationResult {
     case ok
@@ -1910,55 +1936,63 @@ private enum InitializationResult {
 }
 // Use a global variable to perform the versioning checks. Swift ensures that
 // the code inside is only computed once.
-private var initializationResult: InitializationResult = {
+private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 26
+    let bindings_contract_version = 30
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_botho_mobile_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet() != 41380) {
+    if (uniffi_botho_mobile_checksum_func_probe_node_status() != 6583) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_address() != 6885) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet() != 22737) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_balance() != 65032) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_address() != 53742) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_node_status() != 28927) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_balance() != 47871) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_session_status() != 34409) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_node_status() != 2313) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_transaction_history() != 12335) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_session_status() != 32045) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_lock() != 29855) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_get_transaction_history() != 61571) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_request_faucet() != 41345) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_lock() != 24201) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction() != 55526) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_request_faucet() != 55069) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_set_node_url() != 57649) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction() != 41964) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic() != 46611) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction_with_max_fee() != 49270) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_botho_mobile_checksum_constructor_mobilewallet_new() != 30544) {
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_set_node_url() != 17353) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic() != 35559) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_constructor_mobilewallet_new() != 15416) {
         return InitializationResult.apiChecksumMismatch
     }
 
     return InitializationResult.ok
 }()
 
-private func uniffiEnsureInitialized() {
+// Make the ensure init function public so that other modules which have external type references to
+// our types can call it.
+public func uniffiEnsureBothoMobileInitialized() {
     switch initializationResult {
     case .ok:
         break
