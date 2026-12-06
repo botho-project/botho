@@ -9,9 +9,13 @@ on:
       - 'scripts/research/ct-demurrage/src/**'
       - 'scripts/research/ct-economics/repeat_fee_units.py'
       - 'scripts/research/ct-economics/repeated_purchase_tables.py'
+      - 'scripts/research/ct-economics/funded_market_tables.py'
+      - 'scripts/research/ct-economics/market_receipt_timing.py'
       - 'scripts/research/ct-economics/measured_receipt_windows.py'
       - 'scripts/research/ct-economics/wallet_fee_visibility.py'
       - 'docs/research/ct-wallet-repeat-purchases.md'
+      - 'docs/research/ct-funded-market.md'
+      - 'docs/research/generated/ct-funded-market.csv.gz'
       - 'docs/research/generated/ct-wallet-repeat-purchases.csv.gz'
       - 'docs/research/generated/ct-wallet-fee-limit-quotes.csv'
       - 'docs/research/generated/ct-native-traffic.csv'
@@ -41,3 +45,10 @@ jobs:
           python3 scripts/research/ct-economics/repeated_purchase_tables.py "$csv" --check-report "$report"
           receipt=docs/operations/testnet-stress-evidence/2026-12-06-ct-wallet-fee-ceiling.json
           python3 scripts/research/ct-economics/measured_receipt_windows.py docs/research/generated/ct-native-traffic.csv --customer-receipt "$receipt" --check-report "$report"
+      - name: Reconcile funded markets and verify cohort fee-ceiling controls
+        run: |
+          csv="$RUNNER_TEMP/ct-funded-market.csv"
+          python3 scripts/research/ct-economics/repeat_fee_units.py "$csv" --market --release
+          gzip -dc docs/research/generated/ct-funded-market.csv.gz | cmp - "$csv"
+          python3 scripts/research/ct-economics/funded_market_tables.py "$csv" --check-report docs/research/ct-funded-market.md
+          python3 scripts/research/ct-economics/market_receipt_timing.py "$csv" docs/research/generated/ct-native-traffic.csv --check-report docs/research/ct-funded-market.md

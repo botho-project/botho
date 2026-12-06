@@ -50,6 +50,17 @@ their starting denominations. Both the fee rule and the supply of usable
 decoys after an origin epoch closes affect launch readiness.
 [Repeated-purchase study](../research/ct-wallet-repeat-purchases.md) · [Certified continuation](testnet-stress-evidence/2026-12-06-ct-repeat-purchases.json)
 
+In a market of sixteen funded households, a fee ceiling used only by the
+larger wallets reduced smaller wallets' completed 5 BTH purchases by 253 of
+4,608 at the lowest studied size fee. The smaller wallets had no ceiling in
+this comparison. The effect persisted with passive merchants where only
+the supply of public outputs could affect other buyers. Three of eight
+paired seeds produced eighteen outputs in the first block, two short of
+a single-input ring for the next purchase.
+[Funded market, fees and privacy](../research/ct-funded-market.md)
+
+The private continuation tested two specific old-origin outputs after thirteen funded transfers created twenty-six compatible outputs. The new customer receipt funded its first successful 1 BTH quote at age 220 blocks. It settled after 34.45 seconds of review and one approval. The earlier customer change funded its first successful 1 BTH quote at age 560 blocks. It settled after 33.30 seconds of review and one approval. Two accounts supplied all twenty-six outputs. The rehearsal measures both settlement and how concentrated its decoys were. [Wallet trial and model](../research/ct-funded-market.md#what-two-customers-could-actually-spend-on-the-private-chain) · [Certified ledger evidence](testnet-stress-evidence/2026-12-06-ct-funded-turnover.json)
+
 ## December 5 confidential payment rehearsal
 
 The launch target for an ordinary confidential payment is one approval, with
