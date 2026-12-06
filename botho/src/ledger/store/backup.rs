@@ -54,6 +54,8 @@ fn check(env: &Env, path: &Path, network: Network) -> Result<(u64, [u8; 32])> {
         bridge_import_clusters_db: table("bridge_import_clusters")?,
         contexts_db: table(CONTEXTS_TABLE)?,
         map_full: Default::default(),
+        #[cfg(feature = "ct1")]
+        closed_issuance: Default::default(),
     };
     let genesis = ledger.production_view(&txn).genesis_hash()?;
     ensure!(

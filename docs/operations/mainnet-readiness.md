@@ -74,6 +74,8 @@ When the observed awards were paired with 100 and 200 BTH wallets facing identic
 
 A replay of 329 certified blocks found that a closed-epoch issuance lookup took about 104 ms on Linux. Including it reversed the verification-cost ranking of two ordinary payments. In the 2025 matched lower-group invoices, a simulation charging buyers the higher full-validation price cut coverage for the 100 and 200 BTH wallets from 86.09% and 87.41% to 62.44% and 44.92%. A fee-and-tag observer then identified the sender’s modeled balance group on 73.45% of completions. Holding the two-input price fixed and removing the older-receipt premium restored coverage to 78.87% and 79.93%. Across both mixed-input rules and all 408 comparisons, the smaller wallet retained the higher net fee burden per opening BTH at equal confidential adoption. The economic design and the validator cost basis remain open. [Verification cost and checkout coverage](../research/ct-verification-cost.md)
 
+The closed-epoch cache candidate reduced four-stage Linux validation of two ordinary payments from 595.1 and 567.4 ms to 283.6 and 149.8 ms. All seven archived payments retained their fees and funding digests. Two matched wallets covered 70.02% and 78.03% of 2025 lower-group invoices under the repeat-lookup price, compared with 62.44% and 44.92% under the always-scan price. The smaller wallet retained the higher net fee burden per starting BTH in all 480 comparisons at equal confidential adoption. [Validator replay and economic sensitivity](../research/ct-closed-issuance.md)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee

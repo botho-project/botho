@@ -11,6 +11,8 @@ use heed::{EnvFlags, RoTxn};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+mod closed_issuance;
+pub(super) use closed_issuance::ClosedIssuance;
 mod settlement;
 pub use settlement::{
     CandidateBlock, ConfidentialLedger, DecisionProof, SettledPayment, VerifiedDecisionBlock,
@@ -163,6 +165,7 @@ impl Ledger {
             env: env.clone(),
             network,
             map_full: std::sync::atomic::AtomicBool::new(false),
+            closed_issuance: Default::default(),
         };
         ensure!(
             ledger.production_view(&txn).genesis_hash()?
@@ -237,7 +240,7 @@ impl Ledger {
 
     fn verify_coinbases_in(
         &self,
-        txn: &RoTxn<'_>,
+        txn: &RoTxn<'_, heed::WithTls>,
         parent: &AcceptedParent,
         tx: &[u8],
     ) -> Result<(LedgerAnchor, VerifiedTransfer)> {
@@ -280,21 +283,30 @@ impl Ledger {
         })
     }
 
+    // The environment uses WithTls for committed reads. A write transaction can
+    // coerce to RoTxn<AnyTls>, but its unpublished ID cannot identify a snapshot.
     fn ct_anchor(
         &self,
-        txn: &RoTxn<'_>,
+        txn: &RoTxn<'_, heed::WithTls>,
         parent: &AcceptedParent,
         epoch: u64,
     ) -> Result<LedgerAnchor> {
-        let issued = epoch_total(
-            txn,
-            self.blocks_db,
-            parent.total_mined,
-            self.contexts_db,
-            self.meta_db,
-            &parent.block,
-            epoch,
-        )?;
+        let scan = || {
+            epoch_total(
+                txn,
+                self.blocks_db,
+                parent.total_mined,
+                self.contexts_db,
+                self.meta_db,
+                &parent.block,
+                epoch,
+            )
+        };
+        let issued = if epoch < parent.block.height() / ORIGIN_EPOCH_BLOCKS {
+            self.closed_issuance.get_or_scan(txn.id(), epoch, scan)?
+        } else {
+            scan()?
+        };
         let network = self.network();
         Ok(LedgerAnchor {
             network: u32::from_le_bytes(network.magic_bytes()),
@@ -393,55 +405,33 @@ mod tests {
                 .unwrap();
         }
         txn.commit().unwrap();
-        let read = ledger.env.read_txn().unwrap();
-        let sum = |parent: &Block, epoch| {
-            epoch_total(
-                &read,
-                ledger.blocks_db,
-                issued,
-                ledger.contexts_db,
-                ledger.meta_db,
-                parent,
-                epoch,
-            )
+        let sum = |read: &RoTxn<'_, heed::WithTls>, block: &Block, epoch| {
+            let parent = AcceptedParent {
+                block: block.clone(),
+                genesis: Block::genesis_for_network(ledger.network()).hash(),
+                total_mined: issued,
+            };
+            ledger
+                .ct_anchor(read, &parent, epoch)
+                .map(|a| a.gross_issuance)
         };
+        let read = ledger.env.read_txn().unwrap();
         let tip = block_at(ledger.blocks_db, &read, boundary).unwrap();
         assert_eq!(
-            sum(&tip, 0).unwrap(),
+            sum(&read, &tip, 0).unwrap(),
             u128::from(reward) * u128::from(boundary - 1)
         );
-        assert_eq!(sum(&tip, 1).unwrap(), u128::from(reward));
-        assert_eq!(sum(&block, 1).unwrap(), u128::from(reward) * 12);
-        assert!(sum(&block, 2).is_err());
-        assert!(sum(&block, u64::MAX).is_err());
+        assert_eq!(sum(&read, &tip, 1).unwrap(), u128::from(reward));
+        assert_eq!(sum(&read, &block, 1).unwrap(), u128::from(reward) * 12);
+        assert!(sum(&read, &block, 2).is_err());
+        assert!(sum(&read, &block, u64::MAX).is_err());
         drop(read);
         // A snapshot-restored store may lack an old epoch. It must not invent a total.
         let mut txn = ledger.env.write_txn().unwrap();
         ledger.blocks_db.delete(&mut txn, &(boundary - 1)).unwrap();
         txn.commit().unwrap();
         let read = ledger.env.read_txn().unwrap();
-        assert!(epoch_total(
-            &read,
-            ledger.blocks_db,
-            issued,
-            ledger.contexts_db,
-            ledger.meta_db,
-            &block,
-            0
-        )
-        .is_err());
-        assert_eq!(
-            epoch_total(
-                &read,
-                ledger.blocks_db,
-                issued,
-                ledger.contexts_db,
-                ledger.meta_db,
-                &block,
-                1
-            )
-            .unwrap(),
-            u128::from(reward) * 12
-        );
+        assert!(sum(&read, &block, 0).is_err());
+        assert_eq!(sum(&read, &block, 1).unwrap(), u128::from(reward) * 12);
     }
 }

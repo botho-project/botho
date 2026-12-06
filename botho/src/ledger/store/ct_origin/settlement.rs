@@ -324,7 +324,7 @@ impl ConfidentialLedger {
     }
     fn verify(
         &self,
-        txn: &RoTxn<'_>,
+        txn: &RoTxn<'_, heed::WithTls>,
         p: &AcceptedParent,
         raw: &[u8],
         positions: &mut BTreeMap<u64, Vec<usize>>,
@@ -385,7 +385,7 @@ impl ConfidentialLedger {
 
     fn funding_records(
         &self,
-        txn: &RoTxn<'_>,
+        txn: &RoTxn<'_, heed::WithTls>,
         p: &AcceptedParent,
         refs: &[(Hash, u32)],
         positions: &mut BTreeMap<u64, Vec<usize>>,
@@ -425,7 +425,12 @@ impl ConfidentialLedger {
         let anchor = l.ct_anchor(txn, p, epoch.context("no referenced records")?)?;
         Ok((anchor, records))
     }
-    fn batch(&self, txn: &RoTxn<'_>, block: &Block, txs: &[Vec<u8>]) -> Result<Batch> {
+    fn batch(
+        &self,
+        txn: &RoTxn<'_, heed::WithTls>,
+        block: &Block,
+        txs: &[Vec<u8>],
+    ) -> Result<Batch> {
         let images = block
             .transactions
             .iter()
@@ -441,7 +446,7 @@ impl ConfidentialLedger {
     }
     fn batch_at(
         &self,
-        txn: &RoTxn<'_>,
+        txn: &RoTxn<'_, heed::WithTls>,
         parent: Hash,
         height: u64,
         native_images: &BTreeSet<Hash>,
@@ -610,8 +615,8 @@ impl ConfidentialLedger {
                 "pending proposal limit"
             );
             l.meta_db.put(&mut write, &key, &b.encode()?)?;
+            l.closed_issuance.commit_preserving_history(write)?;
         }
-        write.commit()?;
         Ok(hash)
     }
     fn pending_ids_in(&self, txn: &RoTxn<'_>) -> Result<Vec<Hash>> {
@@ -664,8 +669,9 @@ impl ConfidentialLedger {
             l.meta_db.get(&txn, COMMITTEE)? == Some(committee.as_slice()),
             "signer checkpoint committee differs from ledger"
         );
-        self.put_checkpoint(&mut txn, key, expected, bytes)?;
-        txn.commit()?;
+        if self.put_checkpoint(&mut txn, key, expected, bytes)? {
+            l.closed_issuance.commit_preserving_history(txn)?;
+        }
         Ok(())
     }
     fn put_checkpoint(
@@ -674,19 +680,21 @@ impl ConfidentialLedger {
         key: &Hash,
         expected: Option<Hash>,
         bytes: &[u8],
-    ) -> Result<()> {
+    ) -> Result<bool> {
         ensure!(
             bytes.len() <= crate::consensus::ct::MAX_CHECKPOINT,
             "oversized signer checkpoint"
         );
         let key = [b"ct1/scp/signer/".as_slice(), key].concat();
         let meta = self.inner.meta_db;
-        let current = meta
-            .get(txn, &key)?
-            .map(|raw| Hash::from(Sha256::digest(raw)));
+        let stored = meta.get(txn, &key)?;
+        let current = stored.map(|raw| Hash::from(Sha256::digest(raw)));
         ensure!(current == expected, "durable signer checkpoint changed");
+        if stored == Some(bytes) {
+            return Ok(false);
+        }
         meta.put(txn, &key, bytes)?;
-        Ok(())
+        Ok(true)
     }
     /// Read the static committee bound to this ledger at enrollment.
     pub(crate) fn wallet_committee(&self) -> Result<Hash> {
@@ -744,7 +752,7 @@ impl ConfidentialLedger {
         }
         l.meta_db
             .put(&mut w, &cert_key(cert.height()), cert.bytes())?;
-        w.commit()?;
+        l.closed_issuance.commit_preserving_history(w)?;
         Ok(hash)
     }
     /// Run the entire normal writer against a transaction that is rolled back
@@ -761,7 +769,7 @@ impl ConfidentialLedger {
             "validator ledger requires an SCP certificate"
         );
         let hash = self.stage(candidate, &mut w)?;
-        w.commit()?;
+        l.closed_issuance.commit_preserving_history(w)?;
         Ok(hash)
     }
     fn stage(&self, candidate: &CandidateBlock, write: &mut heed::RwTxn<'_>) -> Result<Hash> {
@@ -852,6 +860,32 @@ impl ConfidentialLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeating_a_signer_checkpoint_preserves_its_committed_revision() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("native");
+        let native = Ledger::open_for_network(&source, Network::Testnet)?;
+        let tip = native.get_chain_state()?.tip_hash;
+        drop(native);
+        let candidate =
+            ConfidentialLedger::fork(&source, &dir.path().join("signer"), Network::Testnet, tip)?;
+        let committee = [3; 32];
+        let key = [5; 32];
+        candidate.enroll(committee, 0, tip, None)?;
+        candidate.store_signer_checkpoint(&key, committee, None, b"first")?;
+        let before = candidate.inner.env.read_txn()?.id();
+        let expected = Some(Sha256::digest(b"first").into());
+        candidate.store_signer_checkpoint(&key, committee, expected, b"first")?;
+        assert_eq!(candidate.inner.env.read_txn()?.id(), before);
+        candidate.store_signer_checkpoint(&key, committee, expected, b"second")?;
+        assert_eq!(candidate.inner.env.read_txn()?.id(), before + 1);
+        assert_eq!(
+            candidate.signer_checkpoint(&key)?.as_deref(),
+            Some(b"second".as_slice())
+        );
+        Ok(())
+    }
+
     #[test]
     fn fork_preserves_checkpoint_and_requires_candidate_schema() {
         let tmp = tempfile::tempdir().unwrap();
