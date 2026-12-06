@@ -21,7 +21,7 @@ fn cert_key(height: u64) -> Vec<u8> {
 fn candidate_schema(value: Option<&[u8]>) -> bool {
     [SCHEMA, OLD_CERTIFIED_SCHEMA, CERTIFIED_SCHEMA].contains(&value.unwrap_or_default())
 }
-const VERSION: u32 = 0x43540101;
+const VERSION: u32 = bth_ct_certificate::CT1_BLOCK_VERSION;
 const MAX_BLOCK: usize = 20 * 1024 * 1024;
 const MAX_NATIVE_BLOCK: usize = 16 * 1024 * 1024; // Native ledger decoder limit.
 const MAX_TX: usize = 102400;

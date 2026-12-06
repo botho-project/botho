@@ -66,20 +66,26 @@ pub struct BlockHeader {
     pub minter_spend_key: [u8; 32],
 }
 
+impl From<&BlockHeader> for bth_ct_certificate::DecisionHeader {
+    fn from(header: &BlockHeader) -> Self {
+        Self {
+            version: header.version,
+            prev_block_hash: header.prev_block_hash,
+            tx_root: header.tx_root,
+            timestamp: header.timestamp,
+            height: header.height,
+            difficulty: header.difficulty,
+            nonce: header.nonce,
+            minter_view_key: header.minter_view_key,
+            minter_spend_key: header.minter_spend_key,
+        }
+    }
+}
+
 impl BlockHeader {
     /// Compute the hash of this block header
     pub fn hash(&self) -> [u8; 32] {
-        let mut hasher = Sha256::new();
-        hasher.update(self.version.to_le_bytes());
-        hasher.update(self.prev_block_hash);
-        hasher.update(self.tx_root);
-        hasher.update(self.timestamp.to_le_bytes());
-        hasher.update(self.height.to_le_bytes());
-        hasher.update(self.difficulty.to_le_bytes());
-        hasher.update(self.nonce.to_le_bytes());
-        hasher.update(self.minter_view_key);
-        hasher.update(self.minter_spend_key);
-        hasher.finalize().into()
+        bth_ct_certificate::DecisionHeader::from(self).hash()
     }
 
     /// Compute the PoW hash (what minters are trying to get below target).

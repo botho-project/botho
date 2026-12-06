@@ -47,6 +47,7 @@ path = "src/bin/ct1_ledger.rs"
 required-features = ["ct1-audit"]
 
 [dependencies]
+bth-ct-certificate = { path = "../consensus/ct-certificate" }
 bth-ct1-archive = { path = "../scripts/research/ct-demurrage/archive", optional = true }
 # CLI
 clap = { version = "4", features = ["derive"] }

@@ -57,32 +57,16 @@ impl WalletCommittee {
         parent: Hash,
         parent_height: u64,
     ) -> Result<VerifiedDecisionBlock> {
-        let height = parent_height
-            .checked_add(1)
-            .context("decision height overflow")?;
         ensure!(
-            parent_height >= self.0.anchor_height
-                && (parent_height != self.0.anchor_height || parent == self.0.anchor),
-            "reviewed parent outside pinned committee"
-        );
-        ensure!(
-            proof.header.version == VERSION
-                && proof.header.height == height
-                && proof.header.prev_block_hash == parent,
-            "wrong decision header for reviewed parent"
-        );
-        ensure!(
-            (4..=MAX_BATCH_BYTES).contains(&proof.batch_bytes)
-                && proof.certificate.len() <= 2 * MAX_CERT,
+            (4..=MAX_BATCH_BYTES).contains(&proof.batch_bytes),
             "decision proof exceeds bounds"
         );
-        let certificate =
-            self.0
-                .verify_certificate(&hex::decode(proof.certificate)?, height, parent)?;
-        ensure!(
-            certificate.block() == proof.header.hash(),
-            "certificate differs from decision header"
-        );
+        self.0.verify_child(
+            parent,
+            parent_height,
+            &(&proof.header).into(),
+            &proof.certificate,
+        )?;
         Ok(VerifiedDecisionBlock {
             header: proof.header,
             native_root: proof.native_root,

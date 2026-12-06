@@ -401,8 +401,11 @@ export interface Ct1PreparedPayment {
     changePicocredits: string
     parent: string
     height: string
+    lastSpendHeight: string
     committee: string
   }
+  /** Consumes both handles. Supply the pinned committee and ordered, untouched wallet_getDecisionProof response bodies. */
+  approveAt(refreshed: Ct1PreparedPayment, committeeJson: string, decisionResponses: string[]): Uint8Array
   approve(): Uint8Array
   free(): void
 }

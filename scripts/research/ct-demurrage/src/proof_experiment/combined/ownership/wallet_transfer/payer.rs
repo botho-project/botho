@@ -34,6 +34,13 @@ impl PreparedWalletPayment {
         self.change
     }
 
+    /// The digest covers the outpoints, creation heights and outputs in every
+    /// reviewed ring.
+    pub fn same_funding_records(&self, other: &Self) -> bool {
+        self.parent.terms.funding_root.is_some()
+            && self.parent.terms.funding_root == other.parent.terms.funding_root
+    }
+
     pub fn sign(self) -> Result<WalletPayment, String> {
         let fee = self.fee();
         let wire = sign_payment(&self.parent, self.prepared)?;

@@ -12,12 +12,12 @@ chrono = []
 std = ["displaydoc/std", "bth-util-serial/std"]
 # Enable tracing-based logging
 log = [
-    "backtrace",
     "bth-util-logger-macros",
     "tracing",
     "tracing-subscriber",
 ]
 loggers = [
+    "backtrace",
     # Features
     "log",
     "std",

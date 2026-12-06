@@ -3,7 +3,7 @@
 use super::*;
 use botho::ledger::DecisionProof;
 
-pub(super) const MAX_ATTEMPTS: u64 = 8;
+pub(super) const MAX_ATTEMPTS: u64 = bth_ct1_archive::wallet_funding::REVIEW_BLOCKS;
 
 pub(super) struct Approval {
     fee: u64,
