@@ -108,14 +108,14 @@ class Note(NamedTuple):
     created: int | None
 
 
-def price(value, amount, unit, ring_factor, output_factor):
+def price(value, amount, unit, ring_factor, output_factor, *, change_floor=None):
     if value <= 0 or amount <= 0:
         return None
     surcharge = quantize(capital(value, ring_factor) - capital(value, output_factor))
     exact = unit + surcharge
     if amount + exact == value:
         return exact, 0
-    fee = 2 * unit + surcharge
+    fee = (2 * unit if change_floor is None else change_floor) + surcharge
     change = value - amount - fee
     return (fee, change) if change > 0 else None
 
