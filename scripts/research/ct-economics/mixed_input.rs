@@ -147,3 +147,6 @@ fn mixed_input_charges() {
         println!("{case} factors={result:?} charges={charges:?}");
     }
 }
+
+#[path = "invoice_quotes.rs"]
+mod invoice_quotes;
