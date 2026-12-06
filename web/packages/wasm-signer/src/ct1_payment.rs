@@ -11,7 +11,7 @@ use bth_address_codec::Network;
 use bth_crypto_keys::{RistrettoPrivate, RistrettoPublic};
 use bth_ct1_archive::{
     prepare_wallet_payment,
-    wallet_funding::{chain_network, FundingContext, Plan, Selection, REVIEW_BLOCKS},
+    wallet_funding::{FundingContext, Plan, Selection, REVIEW_BLOCKS},
     PreparedWalletPayment, SettledRecord,
 };
 use bth_ct_opening_reference::{recover_spend, Opening, Output};
@@ -43,6 +43,8 @@ pub struct Terms {
 }
 
 mod settlement;
+use crate::ct1_recovery::digest;
+pub use crate::ct1_recovery::AttemptReceipt;
 pub use settlement::Authorization;
 
 pub struct Payment {
@@ -190,12 +192,6 @@ impl Payment {
     }
 }
 
-fn digest(value: &str) -> Result<[u8; 32]> {
-    let mut hash = [0; 32];
-    hex::decode_to_slice(value, &mut hash).context("expected a 32-byte hash")?;
-    Ok(hash)
-}
-
 fn recover(
     record: &SettledRecord,
     ciphertext: Option<Vec<u8>>,
@@ -305,6 +301,15 @@ mod wasm {
             self.0
                 .sign_at(next.0, committee, decisions)
                 .map_err(|e| JsError::new(&e.to_string()))
+        }
+
+        #[wasm_bindgen(js_name = pendingReceipt)]
+        pub fn pending_receipt(&self) -> Result<JsValue, JsError> {
+            let receipt = self
+                .0
+                .pending_receipt()
+                .map_err(|e| JsError::new(&e.to_string()))?;
+            serde_wasm_bindgen::to_value(&receipt).map_err(|e| JsError::new(&e.to_string()))
         }
 
         /// Returns true for certified inclusion, false for certified exclusion.

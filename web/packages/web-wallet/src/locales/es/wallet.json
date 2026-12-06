@@ -1,4 +1,11 @@
 {
+  "ct1": {
+    "pending": "Pendiente de verificar si se confirmó tu último pago confidencial.",
+    "confirmed": "Tu último pago confidencial está confirmado.",
+    "excluded": "Tu último pago confidencial caducó sin que se incluyera en el bloque.",
+    "unavailable": "La cartera no pudo verificar el estado del pago.",
+    "check": "Comprobar el estado del pago"
+  },
   "header": {
     "walletNameLong": "Monedero Botho",
     "walletNameShort": "Monedero"

@@ -1,4 +1,11 @@
 {
+  "ct1": {
+    "pending": "上笔保密付款尚待核实。",
+    "confirmed": "上笔保密付款已确认。",
+    "excluded": "上笔保密付款已过期，未被区块收录。",
+    "unavailable": "钱包无法核实付款状态。",
+    "check": "检查付款状态"
+  },
   "header": {
     "walletNameLong": "Botho 钱包",
     "walletNameShort": "钱包"

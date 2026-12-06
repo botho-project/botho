@@ -6,6 +6,7 @@ import { createMnemonic12 } from '@botho/core'
 import { BalanceCard, TransactionList, SendModal, type SendFormData, type SendResult } from '@botho/features'
 import { useWallet } from '../contexts/wallet'
 import { useNetwork } from '../contexts/network'
+import { Ct1PaymentStatus } from '../components/Ct1PaymentStatus'
 import { NetworkSelector } from '../components/NetworkSelector'
 import { LocaleSwitcher } from '../components/LocaleSwitcher'
 import { FaucetButton } from '../components/FaucetButton'
@@ -423,6 +424,7 @@ function WalletDashboard() {
       {/* Custom-node-from-a-link banner (#587): reminds the user they accepted a
           `?rpc=` deep link and are off the default seeds, with a one-tap revert. */}
       <CustomNodeBanner />
+      {address && <Ct1PaymentStatus key={address} address={address} />}
 
       <BalanceCard
         balance={balance}

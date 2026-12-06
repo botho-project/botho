@@ -12,7 +12,8 @@ test = false
 doctest = false
 
 [features]
-wallet-rpc = ["wallet-scan", "wallet-prover", "dep:anyhow", "dep:bth-address-codec", "dep:bth-transaction-types"]
+wallet-network = ["dep:bth-address-codec", "dep:bth-transaction-types"]
+wallet-rpc = ["wallet-scan", "wallet-prover", "wallet-network", "dep:anyhow"]
 wallet-scan = ["dep:bth-account-keys", "dep:bth-crypto-pq", "dep:hex", "dep:serde"]
 wallet-prover = ["dep:bth-account-keys", "dep:bth-util-from-random", "dep:rand"]
 

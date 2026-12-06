@@ -26,6 +26,10 @@ selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
 
+## December 6 browser recovery
+
+On the private five-validator candidate, the browser wallet recovered two interrupted payments after process termination. Unlocking the saved account showed certified exclusion before relay and certified inclusion after admission. Both used one approval. The signing harness supplied the funding rings. Integration into the consumer send screen and mobile recovery remain open. [Browser recovery evidence](testnet-stress-evidence/2026-12-06-ct-browser-recovery.md)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee

@@ -187,6 +187,23 @@ describe('WalletContext', () => {
       return { promise, resolve }
     }
 
+    it('recognizes an encrypted local wallet while the node handshake is pending', async () => {
+      const pending = deferred()
+      lifecycle.connect = () => pending.promise
+      localStorage.setItem('botho-wallet-mnemonic', 'encrypted fixture')
+      localStorage.setItem('botho-wallet-encrypted', 'true')
+      localStorage.setItem('botho-wallet-address', 'saved public address')
+      let wallet!: ReturnType<typeof useWallet>
+      function Account() { wallet = useWallet(); return null }
+      const view = render(<WalletProvider><Account /></WalletProvider>)
+      await waitFor(() => expect(wallet.hasWallet).toBe(true))
+      expect(wallet.isLocked).toBe(true)
+      expect(wallet.address).toBe('saved public address')
+      expect(wallet.isConnected).toBe(false)
+      view.unmount()
+      await act(async () => pending.resolve())
+    })
+
     it('disconnects on unmount and ignores a late connection result', async () => {
       const pending = deferred()
       lifecycle.connect = () => pending.promise

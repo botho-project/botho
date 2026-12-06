@@ -1,4 +1,11 @@
 {
+  "ct1": {
+    "pending": "Your last confidential payment is awaiting a verified result.",
+    "confirmed": "Your last confidential payment was confirmed.",
+    "excluded": "Your last confidential payment expired without being included.",
+    "unavailable": "The wallet could not verify the payment status.",
+    "check": "Check payment status"
+  },
   "header": {
     "walletNameLong": "Botho Wallet",
     "walletNameShort": "Wallet"

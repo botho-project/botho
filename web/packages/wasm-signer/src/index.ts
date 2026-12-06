@@ -22,6 +22,10 @@
  * the wasm module will fail; {@link loadSigner} surfaces a clear error.
  */
 
+import type { Ct1AttemptReceipt } from './ct1-journal'
+export { Ct1BrowserJournal } from './ct1-journal'
+export type { Ct1AttemptReceipt, Ct1JournalEntry } from './ct1-journal'
+
 /**
  * The V2 lottery payout derivation context, exactly as `chain_getOutputs`
  * serves it on a lottery payout row (`lotteryContext`, frozen RPC contract of
@@ -413,6 +417,7 @@ export interface Ct1PreparedPayment {
 }
 
 export interface Ct1PaymentAuthorization {
+  pendingReceipt(): Ct1AttemptReceipt
   signAt(refreshed: Ct1PreparedPayment, committeeJson: string, decisionResponses: string[]): Uint8Array
   /** Certify the pending attempt from the raw RPC reply and complete binary decision batch. */
   settle(committeeJson: string, decisionResponse: string, batch: Uint8Array): boolean
@@ -421,6 +426,9 @@ export interface Ct1PaymentAuthorization {
 
 /** The wasm module's exported surface. */
 export interface WasmSigner {
+  /** Read-only recovery of the original signed attempt after closing the wallet. */
+  verifySavedCt1Attempt?(network: Ct1AttemptReceipt['network'], wallet: string, receiptJson: string,
+    wire: Uint8Array, committeeJson: string, decisionResponse: string, batch: Uint8Array): boolean
   /** Available in ct1-payment builds. The wallet supplies its own network, pins and selection. */
   prepareCt1Payment?(
     network: 'botho-mainnet' | 'botho-testnet',
@@ -523,6 +531,7 @@ export async function loadSigner(): Promise<WasmSigner> {
   cached = (async () => {
     let mod: {
       default: (init?: unknown) => Promise<unknown>
+      verifySavedCt1Attempt?: WasmSigner['verifySavedCt1Attempt']
       prepareCt1Payment?: WasmSigner['prepareCt1Payment']
       openCt1History?: WasmSigner['openCt1History']
       buildAndSign: (request: unknown) => string
@@ -564,6 +573,7 @@ export async function loadSigner(): Promise<WasmSigner> {
     // `default` is the wasm init function; awaiting it instantiates the module.
     await mod.default()
     return {
+      ...(mod.verifySavedCt1Attempt && { verifySavedCt1Attempt: mod.verifySavedCt1Attempt }),
       ...(mod.prepareCt1Payment && { prepareCt1Payment: mod.prepareCt1Payment }),
       ...(mod.openCt1History && { openCt1History: mod.openCt1History }),
       buildAndSign: (request: SignRequest) => mod.buildAndSign(request),

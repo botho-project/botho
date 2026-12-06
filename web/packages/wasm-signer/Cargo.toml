@@ -15,7 +15,8 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [features]
-ct1-payment = ["dep:bth-ct-certificate", "dep:bth-ct1-archive", "bth-ct1-archive/wallet-rpc", "bth-account-keys/pq", "dep:tiny-bip39", "dep:zeroize", "dep:bth-ct-opening-reference", "dep:anyhow", "dep:serde_json"]
+ct1-recovery = ["dep:bth-ct-certificate", "dep:bth-ct1-archive", "bth-ct1-archive/wallet-network", "dep:anyhow", "dep:serde_json"]
+ct1-payment = ["ct1-recovery", "bth-ct1-archive/wallet-rpc", "bth-account-keys/pq", "dep:tiny-bip39", "dep:zeroize", "dep:bth-ct-opening-reference"]
 ct1-history = ["dep:bth-ct1-archive", "bth-account-keys/pq", "dep:tiny-bip39", "dep:zeroize"]
 
 [dependencies]
