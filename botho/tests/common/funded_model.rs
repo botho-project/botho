@@ -111,7 +111,7 @@ impl Model {
     }
     // Source-parity adapter for Ledger's public keyspace rotation. The real
     // ledger test below checks full order, not merely membership.
-    pub(crate) fn candidates(&self, height: u64, hash: &[u8; 32]) -> Vec<LotteryCandidate> {
+    pub(crate) fn candidate_offset(height: u64, hash: &[u8; 32]) -> [u8; 36] {
         let mut h = Sha256::new();
         h.update(b"LOTTERY_CANDIDATE_OFFSET_V1");
         h.update(hash);
@@ -124,6 +124,10 @@ impl Model {
         let mut offset = [0; 36];
         offset[..32].copy_from_slice(&head);
         offset[32..].copy_from_slice(&tail[..4]);
+        offset
+    }
+    pub(crate) fn candidates(&self, height: u64, hash: &[u8; 32]) -> Vec<LotteryCandidate> {
+        let offset = Self::candidate_offset(height, hash);
         let cfg = LotteryDrawConfig::default();
         let result: Vec<_> = self
             .coins

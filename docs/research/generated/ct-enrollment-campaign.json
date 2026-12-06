@@ -1,0 +1,88 @@
+{
+  "firstCampaignPayment": 454,
+  "lastCampaignPayment": 7652,
+  "campaignPayments": 21880,
+  "occupiedBlocks": 6600,
+  "width": 64,
+  "minimum": 16,
+  "results": [
+    {
+      "percentUsingPrivateTransactions": 100,
+      "histories": 1,
+      "sampledTransactions": 21880,
+      "completeWindowTransactions": 21625,
+      "singletonWindowTransactions": 0,
+      "windowBelowSixteenTransactions": 0,
+      "medianPossibleSourceTransactions": 173,
+      "sealedTransactions": 21872,
+      "pendingPerHistory": [
+        8
+      ],
+      "sealWaitBlocksP50": 2,
+      "sealWaitBlocksP95": 5,
+      "sealWaitBlocksMax": 6
+    },
+    {
+      "percentUsingPrivateTransactions": 10,
+      "histories": 16,
+      "sampledTransactions": 34773,
+      "completeWindowTransactions": 34376,
+      "singletonWindowTransactions": 0,
+      "windowBelowSixteenTransactions": 5753,
+      "medianPossibleSourceTransactions": 22,
+      "sealedTransactions": 34656,
+      "pendingPerHistory": [
+        8,
+        7,
+        12,
+        8,
+        7,
+        7,
+        13,
+        0,
+        7,
+        3,
+        7,
+        2,
+        3,
+        14,
+        8,
+        11
+      ],
+      "sealWaitBlocksP50": 20,
+      "sealWaitBlocksP95": 59,
+      "sealWaitBlocksMax": 586
+    },
+    {
+      "percentUsingPrivateTransactions": 1,
+      "histories": 16,
+      "sampledTransactions": 3526,
+      "completeWindowTransactions": 3479,
+      "singletonWindowTransactions": 452,
+      "windowBelowSixteenTransactions": 3479,
+      "medianPossibleSourceTransactions": 3,
+      "sealedTransactions": 3392,
+      "pendingPerHistory": [
+        14,
+        1,
+        1,
+        15,
+        12,
+        14,
+        7,
+        13,
+        11,
+        8,
+        9,
+        3,
+        6,
+        7,
+        10,
+        3
+      ],
+      "sealWaitBlocksP50": 200,
+      "sealWaitBlocksP95": 645,
+      "sealWaitBlocksMax": 1295
+    }
+  ]
+}

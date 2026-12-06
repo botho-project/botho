@@ -53,7 +53,7 @@ The replay authenticates the transfer ID and encrypted outputs against the quoru
 ARM64 macOS and Linux produced identical raw JSON (SHA-256 `8d2397cb1a56a79734526a7a9c233fff339fa6beddb544038409bc5e4771490a`). From the repository root, run the following with the pinned Rust toolchain and Python 3. The CSV records fee burdens, seed ranges, transfer counts and the fraction of private outpoints named by a payout. Add `--plot /tmp/botho-net-cost.png` to the Python command to recreate the figure with matplotlib.
 
 ```sh
-BOTHO_HOUSEHOLD_RESULT=/tmp/botho-household-draws.json cargo test --locked --release -p botho --test ct_household_beneficiaries -- --include-ignored
+BOTHO_HOUSEHOLD_RESULT=/tmp/botho-household-draws.json cargo test --locked --release -p botho --test ct_household_beneficiaries funded_household_draws -- --ignored --exact
 python3 scripts/research/ct-economics/beneficiaries.py /tmp/botho-household-draws.json /tmp/botho-household-draws.csv
 diff -u docs/research/generated/ct-beneficiary-households.csv /tmp/botho-household-draws.csv
 ```
@@ -72,3 +72,5 @@ export BOTHO_BENEFICIARY_RESULT="$workdir/draws.json"
 cargo test --locked --release -p botho --features ct1 --lib beneficiary_replay::certified_fee_beneficiaries -- --ignored
 cmp docs/research/generated/ct-beneficiary-certified.json "$workdir/draws.json"
 ```
+
+The enrollment study measures household payouts and the number of source transactions that could have supplied a winning ticket. [Private payout enrollment](ct-payout-enrollment.md)

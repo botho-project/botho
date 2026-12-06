@@ -1,0 +1,352 @@
+{
+  "committee": "b0dbddc5a5b1287b99eb3ba4cc40606fe9e87dd81358d86fee611f262b70b188",
+  "firstHeight": 17003,
+  "lastHeight": 17802,
+  "signedBlocks": 800,
+  "tipHash": "c3129e85c9647d857ef1576ae7a02a32fec60d06c1ddbe58193db99e819b25f3",
+  "transfers": [
+    {
+      "height": 17013,
+      "outputs": 2,
+      "transaction": "3026d37adef407efec5b36aec312909245a32f5142a9f43234489c7f04402daf"
+    },
+    {
+      "height": 17019,
+      "outputs": 2,
+      "transaction": "959adab93312a1ed8692ca7a6e4516aca28e929b79aa0d28edf7ccac1922a7cb"
+    },
+    {
+      "height": 17025,
+      "outputs": 2,
+      "transaction": "a39a22f49f7734b58f27bf09463f9ef308c123303c1412363b4985d1f1861614"
+    },
+    {
+      "height": 17033,
+      "outputs": 2,
+      "transaction": "e2d5751f127a629362491a0cab1a78693270700e3b1b8fa83011676b7cf25229"
+    },
+    {
+      "height": 17041,
+      "outputs": 2,
+      "transaction": "4ba7d522b5e0abe44f2a2697a9a428fbb1f41b1887d13a5440cf8fcaafc43ecf"
+    },
+    {
+      "height": 17050,
+      "outputs": 2,
+      "transaction": "38639ac94926938dbefc49d4fd85f65ca2bc3fe6c336cd4926b24afa458019ef"
+    },
+    {
+      "height": 17778,
+      "outputs": 2,
+      "transaction": "2ead382a1e6f5ead769a80cce7c60eb1cd72b8afde1deae64cd968fc7c0ee1d0"
+    },
+    {
+      "height": 17781,
+      "outputs": 2,
+      "transaction": "99735a88d365c7de1c7a349226056bbb1fd60894e29491ff39b64c736d46660f"
+    },
+    {
+      "height": 17784,
+      "outputs": 2,
+      "transaction": "e7f5ad7b3249599a26301d61b431c1d4d1e6091c0aa12e5cd6a43c68e3ab1a7a"
+    },
+    {
+      "height": 17787,
+      "outputs": 2,
+      "transaction": "9061b51a3d191dee2541fb776bdc5dcb290f58453cfee9ca26b83048ea03bf6d"
+    },
+    {
+      "height": 17790,
+      "outputs": 2,
+      "transaction": "68c09e4dc633bde7bfff6ca18efef91fe00977bd3d932359f655af2aea6b5e65"
+    },
+    {
+      "height": 17793,
+      "outputs": 2,
+      "transaction": "5ffca1ea75d4d81ebf03dbb35831c9d788c519fe1d623fdc2f4f80075e398215"
+    },
+    {
+      "height": 17794,
+      "outputs": 2,
+      "transaction": "a1ac5192462aff4e79376f78da96f16eab3ad2b357a7ecc26172c36985183de4"
+    },
+    {
+      "height": 17802,
+      "outputs": 2,
+      "transaction": "90316e534a6f2bef0c296d061d022d81def0b063ba1b68297c7b7c9d06215c67"
+    }
+  ],
+  "fixedWindows": [
+    {
+      "widthBlocks": 1,
+      "nonemptyObservedBins": [
+        {
+          "first": 17013,
+          "last": 17013,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17019,
+          "last": 17019,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17025,
+          "last": 17025,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17033,
+          "last": 17033,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17041,
+          "last": 17041,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17050,
+          "last": 17050,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17778,
+          "last": 17778,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17781,
+          "last": 17781,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17784,
+          "last": 17784,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17787,
+          "last": 17787,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17790,
+          "last": 17790,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17793,
+          "last": 17793,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17794,
+          "last": 17794,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        },
+        {
+          "first": 17802,
+          "last": 17802,
+          "complete": true,
+          "observedTransactions": 1,
+          "observedOutputs": 2
+        }
+      ]
+    },
+    {
+      "widthBlocks": 16,
+      "nonemptyObservedBins": [
+        {
+          "first": 17008,
+          "last": 17023,
+          "complete": true,
+          "observedTransactions": 2,
+          "observedOutputs": 4
+        },
+        {
+          "first": 17024,
+          "last": 17039,
+          "complete": true,
+          "observedTransactions": 2,
+          "observedOutputs": 4
+        },
+        {
+          "first": 17040,
+          "last": 17055,
+          "complete": true,
+          "observedTransactions": 2,
+          "observedOutputs": 4
+        },
+        {
+          "first": 17776,
+          "last": 17791,
+          "complete": true,
+          "observedTransactions": 5,
+          "observedOutputs": 10
+        },
+        {
+          "first": 17792,
+          "last": 17807,
+          "complete": false,
+          "observedTransactions": 3,
+          "observedOutputs": 6
+        }
+      ]
+    },
+    {
+      "widthBlocks": 64,
+      "nonemptyObservedBins": [
+        {
+          "first": 16960,
+          "last": 17023,
+          "complete": false,
+          "observedTransactions": 2,
+          "observedOutputs": 4
+        },
+        {
+          "first": 17024,
+          "last": 17087,
+          "complete": true,
+          "observedTransactions": 4,
+          "observedOutputs": 8
+        },
+        {
+          "first": 17728,
+          "last": 17791,
+          "complete": true,
+          "observedTransactions": 5,
+          "observedOutputs": 10
+        },
+        {
+          "first": 17792,
+          "last": 17855,
+          "complete": false,
+          "observedTransactions": 3,
+          "observedOutputs": 6
+        }
+      ]
+    },
+    {
+      "widthBlocks": 256,
+      "nonemptyObservedBins": [
+        {
+          "first": 16896,
+          "last": 17151,
+          "complete": false,
+          "observedTransactions": 6,
+          "observedOutputs": 12
+        },
+        {
+          "first": 17664,
+          "last": 17919,
+          "complete": false,
+          "observedTransactions": 8,
+          "observedOutputs": 16
+        }
+      ]
+    },
+    {
+      "widthBlocks": 1024,
+      "nonemptyObservedBins": [
+        {
+          "first": 16384,
+          "last": 17407,
+          "complete": false,
+          "observedTransactions": 6,
+          "observedOutputs": 12
+        },
+        {
+          "first": 17408,
+          "last": 18431,
+          "complete": false,
+          "observedTransactions": 8,
+          "observedOutputs": 16
+        }
+      ]
+    }
+  ],
+  "minimumTransactionBatches": [
+    {
+      "minimumTransactions": 4,
+      "sealedBatches": [
+        {
+          "firstSource": 17013,
+          "seal": 17033,
+          "maxSealWaitBlocks": 20,
+          "outputs": 8,
+          "eligibleFrom": 17753,
+          "eligibleThrough": 27013
+        },
+        {
+          "firstSource": 17041,
+          "seal": 17781,
+          "maxSealWaitBlocks": 740,
+          "outputs": 8,
+          "eligibleFrom": 18501,
+          "eligibleThrough": 27041
+        },
+        {
+          "firstSource": 17784,
+          "seal": 17793,
+          "maxSealWaitBlocks": 9,
+          "outputs": 8,
+          "eligibleFrom": 18513,
+          "eligibleThrough": 27784
+        }
+      ],
+      "pendingTransactions": 2,
+      "pendingOutputs": 4,
+      "oldestPendingWaitAtTip": 8
+    },
+    {
+      "minimumTransactions": 8,
+      "sealedBatches": [
+        {
+          "firstSource": 17013,
+          "seal": 17781,
+          "maxSealWaitBlocks": 768,
+          "outputs": 16,
+          "eligibleFrom": 18501,
+          "eligibleThrough": 27013
+        }
+      ],
+      "pendingTransactions": 6,
+      "pendingOutputs": 12,
+      "oldestPendingWaitAtTip": 18
+    },
+    {
+      "minimumTransactions": 16,
+      "sealedBatches": [],
+      "pendingTransactions": 14,
+      "pendingOutputs": 28,
+      "oldestPendingWaitAtTip": 789
+    }
+  ]
+}
