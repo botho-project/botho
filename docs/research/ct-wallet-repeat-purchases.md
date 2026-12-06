@@ -33,6 +33,9 @@ Across the eight seeds, the overall paid-rate difference ranged from 2.24 to
 outputs it ranged from 6.10 to 6.75 points. For a single starting output the
 larger wallets paid less under all six seeds where both cohorts completed
 purchases. The other two seeds yielded no paid-rate comparison for that inventory.
+Of the 64 larger wallets that started with a single output, 44 went all
+twelve rounds without making a purchase. All 64 smaller wallets with a
+single output completed at least one.
 
 Changing the population mix can therefore change the conclusion even with
 the same fee rule and purchase amount. Suppose every wallet holds either
@@ -87,6 +90,28 @@ Change retains the spending inputs' origin epoch. A native reward minted after t
 
 A customer previously received 24 BTH and two 0.8 BTH payments. It spent both small receipts on one 1 BTH purchase and the large receipt on a second. Its remaining change totaled **22.490478333952 BTH**. At the closing tip, after twelve additional blocks and after thirty-six additional blocks, the customer could not obtain an uncapped 1 BTH quote. A separately funded wallet obtained a quote from the same relay at all three heights. Each successful control quote was declined before submission. The five validators certified only native rewards during the continuation. After 36 blocks the two change outputs were 37 and 36 blocks old and still unspent. Both belonged to the closed origin epoch. [Certified continuation and snapshot receipt](../operations/testnet-stress-evidence/2026-12-06-ct-repeat-purchases.json)
 
+A scan of the certified funding history from height 16,500 through 17,359
+found 790 outputs from the customer's origin. These comprised 780 mining
+rewards and both outputs of all five payments. The 22.396920784896 BTH
+change was the only remaining customer output large enough to pay 1 BTH on
+its own. It arrived at height 17,323. Excluding that output, the nineteenth
+most recent compatible output dated to height 17,264, a gap of 59 blocks.
+
+If nobody makes another payment from that origin, the wallet's age window
+first spans the gap at age 600. At that age only two of its 61 possible
+positions supply a ring. The table gives the chance for one window drawn
+at each age. The live rehearsal ended at age 36.
+[Funding heights and amounts](../operations/testnet-stress-evidence/2026-12-06-ct-wallet-fee-ceiling.json)
+
+| Age of the larger change in blocks | Eligible window positions | Chance of finding 19 decoys |
+|---:|---:|---:|
+| 36 | 0 / 3 | 0.00% |
+| 599 | 0 / 59 | 0.00% |
+| 600 | 2 / 61 | 3.28% |
+| 720 | 14 / 73 | 19.18% |
+| 1,180 | 60 / 119 | 50.42% |
+| 5,900 | 532 / 591 | 90.02% |
+
 ### Applying the timing of a measured workload
 
 The November 72-hour native rehearsal provides an independent record of payment clustering. Two validator snapshots yielded the same 22,411 indexed transactions over their 7,773 shared blocks. This includes funding and other transactions outside the 21,880 scheduled campaign payments. The busiest block contained 15 transactions and 956 blocks contained none. [Native block counts](generated/ct-native-traffic.csv) · [Endurance evidence](../operations/testnet-stress-evidence/2026-11-26-x2-endurance.json)
@@ -129,7 +154,7 @@ Regenerate the raw data from a committed checkout with the repository's Rust too
 ```sh
 python3 scripts/research/ct-economics/repeat_fee_units.py /tmp/ct-repeat.csv --release
 python3 scripts/research/ct-economics/repeated_purchase_tables.py /tmp/ct-repeat.csv --check-report docs/research/ct-wallet-repeat-purchases.md
-python3 scripts/research/ct-economics/measured_receipt_windows.py docs/research/generated/ct-native-traffic.csv --check-report docs/research/ct-wallet-repeat-purchases.md
+python3 scripts/research/ct-economics/measured_receipt_windows.py docs/research/generated/ct-native-traffic.csv --customer-receipt docs/operations/testnet-stress-evidence/2026-12-06-ct-wallet-fee-ceiling.json --check-report docs/research/ct-wallet-repeat-purchases.md
 ```
 
 The traffic exporter accepts `--from-index` followed by the text output of `mdb_dump -s tx_index` on the archived validator database. It keeps heights 0 through 7,772, checks unique transaction positions and writes only the per-block counts.

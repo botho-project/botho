@@ -1,6 +1,7 @@
 """Estimate ring supply for one old-origin change output under recorded block traffic."""
 import argparse
 import csv
+import json
 import math
 from collections import Counter
 from functools import lru_cache
@@ -10,6 +11,26 @@ from pathlib import Path
 
 BLOCKS = 7_773
 PAYMENTS = 22_411
+
+
+def customer_windows(receipt):
+    """Project the last customer's one-input ring with no more epoch-zero transfers."""
+    payments = json.loads(receipt.read_text())["seededPayments"]
+    birth = payments["uncapped-settled"]["height"]
+    # Wallet funding pages 16,500 through 17,359 had one native reward per
+    # block and two outputs per transfer. Rewards from 17,280 belong to epoch one.
+    members = list(range(16_500, 17_280))
+    for payment in payments.values():
+        assert payment["height"] <= birth
+        members.extend([payment["height"]] * 2)
+    members.remove(birth)  # Exclude the large change itself.
+    gap = birth - sorted(members)[-19]
+    for age in (36, 599, 600, 720, 1_180, 5_900):
+        width = 2 * (age * 500 // 10_000)
+        # Every possible decoy was born at or before the real output. Any
+        # offset reaching the nineteenth most recent member supplies a ring.
+        eligible = max(0, width - gap + 1)
+        yield f"| {age:,} | {eligible} / {width + 1} | {eligible / (width + 1):.2%} |"
 
 
 def export_counts(dump, destination):
@@ -76,11 +97,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("counts", type=Path)
     parser.add_argument("--from-index", type=Path, help="Export counts from an LMDB tx_index dump")
+    parser.add_argument("--customer-receipt", type=Path, help="Also project the certified customer's change")
     parser.add_argument("--check-report", type=Path)
     args = parser.parse_args()
     if args.from_index:
         export_counts(args.from_index, args.counts)
-    result = "\n".join(table(args.counts))
-    print(result)
-    if args.check_report and result not in args.check_report.read_text():
-        raise SystemExit("Published ring-supply table differs from the native traffic trace")
+    tables = [table(args.counts)]
+    if args.customer_receipt:
+        tables.append(customer_windows(args.customer_receipt))
+    for rows in tables:
+        result = "\n".join(rows)
+        print(result)
+        if args.check_report and result not in args.check_report.read_text():
+            raise SystemExit("Published ring-supply table differs from the computed values")
