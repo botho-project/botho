@@ -45,6 +45,36 @@ impl PreparedWalletPayment {
             && self.parent.terms.funding_root == other.parent.terms.funding_root
     }
 
+    /// Evaluate the reviewed inputs and outputs at another parent price. This
+    /// creates no signing witness. The actual signer still prepares a fresh
+    /// body from the accepted funding context before spending.
+    pub fn quote_at_parent(&self, height: u64, issued: u128) -> Result<Option<(u64, u64)>, String> {
+        let terms = self.parent.terms;
+        let anchor = LedgerAnchor {
+            network: terms.network,
+            genesis: terms.genesis,
+            height,
+            tip: self.parent.id,
+            epoch: terms.created / ORIGIN_EPOCH_BLOCKS,
+            gross_issuance: issued,
+        };
+        let witness = &self.prepared.secret.arithmetic;
+        let mut sum = 0u128;
+        let mut charges = 0u128;
+        for (input, owned) in self.prepared.body.inputs.iter().zip(&witness.inputs) {
+            let (weight, oldest) =
+                ring_weight_and_oldest(&self.parent, &self.parent.resolve(&input.refs)?)?;
+            charges += u128::from(wallet_input_charge(anchor, owned.amount, weight, oldest)?);
+            sum += u128::from(owned.amount);
+        }
+        Ok(wallet_quote(
+            sum,
+            witness.outputs[0].value,
+            witness.inputs.len(),
+            charges,
+        ))
+    }
+
     pub fn sign(self) -> Result<WalletPayment, String> {
         let fee = self.fee();
         let wire = sign_payment(&self.parent, self.prepared)?;

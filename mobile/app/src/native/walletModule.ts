@@ -235,14 +235,30 @@ export const NativeWallet: NativeWalletModule = {
   get confidentialCheckout() { return native?.confidentialCheckout === true; },
   get confidentialReceiptEndpoint() { return native?.confidentialReceiptEndpoint; },
   async reviewConfidentialCheckout(recipient, amount) {
-    const { approvalId, terms } = JSON.parse(await requireNative().reviewConfidentialCheckout(recipient, amount.toString()));
+    const { approvalId, terms, feeWindow } = JSON.parse(await requireNative().reviewConfidentialCheckout(recipient, amount.toString()));
     if (typeof approvalId !== "string" || !/^[0-9a-f]{64}$/.test(approvalId)
         || terms.recipient !== recipient || terms.amountPicocredits !== amount.toString()
         || typeof terms.feePicocredits !== "string" || !/^\d+$/.test(terms.feePicocredits)
         || typeof terms.changePicocredits !== "string" || !/^\d+$/.test(terms.changePicocredits)) {
       throw new Error("Invalid confidential payment review.");
     }
-    return { approvalId, recipient, amount, fee: BigInt(terms.feePicocredits), change: BigInt(terms.changePicocredits) };
+    const price = { approvalId, recipient, amount, fee: BigInt(terms.feePicocredits), change: BigInt(terms.changePicocredits) };
+    if (feeWindow === undefined) return price;
+    const decimal = (value: unknown): value is string => typeof value === "string" && /^\d+$/.test(value);
+    if (!feeWindow || !decimal(feeWindow.sameFeeThroughSpendHeight) ||
+        !decimal(feeWindow.projectedThroughSpendHeight) || !decimal(terms.height) ||
+        !decimal(terms.lastSpendHeight) ||
+        (feeWindow.nextFeePicocredits !== null && !decimal(feeWindow.nextFeePicocredits))) {
+      throw new Error("Invalid confidential fee projection.");
+    }
+    const through = BigInt(feeWindow.sameFeeThroughSpendHeight);
+    const projectedThrough = BigInt(feeWindow.projectedThroughSpendHeight);
+    const nextFee = feeWindow.nextFeePicocredits === null ? null : BigInt(feeWindow.nextFeePicocredits);
+    if (through <= BigInt(terms.height) || through > projectedThrough ||
+        projectedThrough > BigInt(terms.lastSpendHeight) || (nextFee !== null && through === projectedThrough)) {
+      throw new Error("Invalid confidential fee projection.");
+    }
+    return { ...price, feeWindow: { through, nextFee } };
   },
   async submitConfidentialCheckout(id) {
     const { txHash, status } = JSON.parse(await requireNative().submitConfidentialCheckout(id));

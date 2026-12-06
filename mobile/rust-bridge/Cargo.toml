@@ -68,6 +68,8 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [dev-dependencies]
+flate2 = "1"
+bth-cluster-tax = { path = "../../cluster-tax" }
 sha2 = { workspace = true }
 # Full tokio for the gated live-testnet end-to-end test (multi-thread + macros).
 tokio = { version = "1", features = ["full"] }

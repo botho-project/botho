@@ -67,8 +67,16 @@ fn ring_terms<O: RingOutput>(
     parent: &Parent<O>,
     records: &[&Record<O>],
 ) -> Result<(u64, u64), String> {
+    let (weight, oldest) = ring_weight_and_oldest(parent, records)?;
+    Ok((parent.terms.factor(weight), parent.height - oldest))
+}
+
+fn ring_weight_and_oldest<O: RingOutput>(
+    parent: &Parent<O>,
+    records: &[&Record<O>],
+) -> Result<(u32, u64), String> {
     let mut weight = 0;
-    let mut oldest = 0;
+    let mut oldest = parent.height;
     for record in records {
         let [entry] = record.output.tags() else {
             return Err("expected one domestic origin".into());
@@ -77,12 +85,12 @@ fn ring_terms<O: RingOutput>(
             return Err("unexpected origin".into());
         }
         weight = weight.max(entry.weight);
-        oldest = oldest.max(parent.height - record.created);
+        oldest = oldest.min(record.created);
     }
     if weight < 950_000 {
         return Err("output exceeds ring origin weight".into());
     }
-    Ok((parent.terms.factor(weight), oldest))
+    Ok((weight, oldest))
 }
 #[cfg(test)]
 fn payment_tag() -> Tag {

@@ -79,6 +79,59 @@ impl Plan {
     }
 }
 
+/// Project local prices through the existing approval window. At an open
+/// tail-emission epoch an older node may lack global issuance. In that case
+/// only include parents whose price can be derived from available data.
+pub fn review_fees(
+    payment: &crate::PreparedWalletPayment,
+    anchor: LedgerAnchor,
+    mut total_mined: Option<u128>,
+) -> Result<Vec<Option<(u64, u64)>>> {
+    ensure!(
+        total_mined.is_none_or(|s| s >= anchor.gross_issuance),
+        "invalid total mined"
+    );
+    if anchor.height < crate::ORIGIN_EPOCH_BLOCKS {
+        ensure!(
+            total_mined.is_none_or(|s| s == anchor.gross_issuance),
+            "inconsistent first-epoch issuance"
+        );
+        total_mined = Some(anchor.gross_issuance);
+    }
+    let policy = bth_cluster_tax::monetary::mainnet_policy_mirror();
+    let mut issued = anchor.gross_issuance;
+    let mut prices = vec![Some((payment.fee(), payment.change()))];
+    for offset in 1..REVIEW_BLOCKS {
+        let height = anchor
+            .height
+            .checked_add(offset)
+            .context("review height overflow")?;
+        if height / crate::ORIGIN_EPOCH_BLOCKS == anchor.epoch {
+            let reward = match total_mined {
+                Some(total) => policy.block_reward_at(height, total),
+                None => match policy.halving_reward(height) {
+                    Some(value) => value,
+                    None => break,
+                },
+            };
+            issued = issued
+                .checked_add(reward.into())
+                .context("origin issuance overflow")?;
+            if let Some(total) = &mut total_mined {
+                *total = total
+                    .checked_add(reward.into())
+                    .context("total issuance overflow")?;
+            }
+        }
+        prices.push(
+            payment
+                .quote_at_parent(height, issued)
+                .map_err(anyhow::Error::msg)?,
+        );
+    }
+    Ok(prices)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FundingContext {
@@ -89,6 +142,7 @@ pub struct FundingContext {
     height: u64,
     origin_epoch: u64,
     gross_issuance: String,
+    pub total_mined: Option<String>,
     records: Vec<Record>,
 }
 #[derive(Deserialize)]

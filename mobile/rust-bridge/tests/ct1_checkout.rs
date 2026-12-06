@@ -41,26 +41,7 @@ fn verify_packaged_checkout() {
     assert_eq!(result["matchingCertificates"], 5);
     assert_eq!(ctx["parent"], parent);
     assert_eq!(ctx["committee"], pin);
-    let anchor = LedgerAnchor {
-        network: ctx["networkMagic"].as_u64().unwrap().try_into().unwrap(),
-        genesis: hex::decode(ctx["genesis"].as_str().unwrap())
-            .unwrap()
-            .try_into()
-            .unwrap(),
-        tip: hex::decode(parent).unwrap().try_into().unwrap(),
-        height: ctx["height"].as_u64().unwrap(),
-        epoch: ctx["originEpoch"].as_u64().unwrap(),
-        gross_issuance: ctx["grossIssuance"].as_str().unwrap().parse().unwrap(),
-    };
-    assert_eq!(hex::encode(anchor.genesis), Network::Mainnet.genesis_hash());
-    let records: Vec<_> = serde_json::from_value::<Vec<Record>>(ctx["records"].clone())
-        .unwrap()
-        .into_iter()
-        .map(|r| {
-            let (point, _) = r.location();
-            r.unpack(&point).unwrap().0
-        })
-        .collect();
+    let (anchor, records) = funding(ctx);
     let wire = hex::decode(submitted["params"]["tx_hex"].as_str().unwrap()).unwrap();
     let txid = bth_ct1_archive::transaction_id(&wire);
     let id = hex::encode(txid);
@@ -111,6 +92,44 @@ fn verify_packaged_checkout() {
         }
     );
     assert_eq!(transfer.outputs, 2);
+    verify_openings(&transfer.encrypted_outputs, txid, anchor, value, change);
+    println!("{} approved once, paid {value} plus {} and recovered {change} change in certified block {}",result["platform"],transfer.fee,anchor.height+1);
+}
+
+fn funding(ctx: &Value) -> (LedgerAnchor, Vec<SettledRecord>) {
+    let anchor = LedgerAnchor {
+        network: ctx["networkMagic"].as_u64().unwrap().try_into().unwrap(),
+        genesis: hex::decode(ctx["genesis"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        tip: hex::decode(ctx["parent"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        height: ctx["height"].as_u64().unwrap(),
+        epoch: ctx["originEpoch"].as_u64().unwrap(),
+        gross_issuance: ctx["grossIssuance"].as_str().unwrap().parse().unwrap(),
+    };
+    assert_eq!(hex::encode(anchor.genesis), Network::Mainnet.genesis_hash());
+    let records: Vec<_> = serde_json::from_value::<Vec<Record>>(ctx["records"].clone())
+        .unwrap()
+        .into_iter()
+        .map(|r| {
+            let (point, _) = r.location();
+            r.unpack(&point).unwrap().0
+        })
+        .collect();
+    (anchor, records)
+}
+
+fn verify_openings(
+    outputs: &[Vec<u8>],
+    txid: [u8; 32],
+    anchor: LedgerAnchor,
+    value: u64,
+    change: u64,
+) {
     let payer = bip39::Mnemonic::from_entropy(&[0; 32]).unwrap().to_string();
     // The rehearsal sender is account zero of the existing SLIP-10 test vector.
     let vectors: Value =
@@ -119,7 +138,7 @@ fn verify_packaged_checkout() {
     for (words, expected) in [(payer.as_str(), value), (customer, change)] {
         let keys = FundingKeys::new(words, &[]).unwrap();
         let mut amounts = vec![];
-        for (i, bytes) in transfer.encrypted_outputs.iter().enumerate() {
+        for (i, bytes) in outputs.iter().enumerate() {
             let record = SettledRecord::Payment {
                 txid,
                 index: i as u32,
@@ -135,5 +154,34 @@ fn verify_packaged_checkout() {
         }
         assert_eq!(amounts, vec![expected]);
     }
-    println!("{} approved once, paid {value} plus {} and recovered {change} change in certified block {}",result["platform"],transfer.fee,anchor.height+1);
+}
+
+#[test]
+#[ignore = "requires the installed Android archived-parent replay packet"]
+fn verify_archived_checkout_outputs() {
+    let dir = PathBuf::from(env::var("BOTHO_REVIEW_CHECKOUT").unwrap());
+    let submitted = read(dir.join("android-submit-0.json"));
+    let ctx = read(dir.join("wire-context.json"));
+    let review = read(dir.join("android-price-at-231.json"));
+    let (anchor, records) = funding(&ctx);
+    assert_eq!(anchor.height, 232);
+    assert_eq!(submitted["params"]["parent"], ctx["parent"]);
+    assert_eq!(submitted["params"]["committee"], ctx["committee"]);
+    let wire = hex::decode(submitted["params"]["tx_hex"].as_str().unwrap()).unwrap();
+    let txid = bth_ct1_archive::transaction_id(&wire);
+    let tx_hash = hex::encode(txid);
+    assert_eq!(
+        submitted["response"]["result"],
+        json!({"status":"accepted","txHash":tx_hash})
+    );
+    let transfer = verify_settled_transfer(anchor, &records, &wire).unwrap();
+    let fee = amount(review["fee"].as_str().unwrap());
+    let change = amount(review["change"].as_str().unwrap());
+    let principal = amount(review["total"].as_str().unwrap()) - fee;
+    assert_eq!(principal, 4_000_000_000_000);
+    assert_eq!(fee, 568_719_476_736);
+    assert_eq!(transfer.fee, fee);
+    assert_eq!(transfer.outputs, 2);
+    verify_openings(&transfer.encrypted_outputs, txid, anchor, principal, change);
+    println!("Verified {tx_hash}, recipient {principal}, fee {fee}, change {change}.");
 }

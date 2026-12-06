@@ -115,9 +115,11 @@ pub(super) fn reviewed(
     session.checkout = None;
     let payment = prepare(session, request, funding_context, subaddresses)?;
     let id = hex::encode(rand::random::<[u8; 32]>());
-    let review =
-        serde_json::to_string(&serde_json::json!({"approvalId": id, "terms": payment.terms()}))
-            .map_err(error)?;
+    let window = payment.fee_window().map_err(error)?;
+    let review = serde_json::to_string(
+        &serde_json::json!({"approvalId": id, "terms": payment.terms(), "feeWindow":window}),
+    )
+    .map_err(error)?;
     session.payment = Some((id.clone(), payment));
     Ok((id, review))
 }

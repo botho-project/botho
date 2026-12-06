@@ -42,6 +42,14 @@ pub struct Terms {
     committee: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeeWindow {
+    pub same_fee_through_spend_height: String,
+    pub projected_through_spend_height: String,
+    pub next_fee_picocredits: Option<String>,
+}
+
 mod settlement;
 use crate::ct1_recovery::digest;
 pub use crate::ct1_recovery::AttemptReceipt;
@@ -50,6 +58,8 @@ pub use settlement::Authorization;
 pub struct Payment {
     scope: Scope,
     body: PreparedWalletPayment,
+    anchor: bth_ct1_archive::LedgerAnchor,
+    total_mined: Option<u128>,
 }
 
 struct Scope {
@@ -79,6 +89,7 @@ impl Payment {
         );
         let request: Request = serde_json::from_str(request)?;
         let context: FundingContext = serde_json::from_str(context)?;
+        let total_mined = context.total_mined.as_deref().map(str::parse).transpose()?;
         let parent = digest(&request.parent)?;
         let committee = digest(&request.committee)?;
         ensure!(
@@ -147,7 +158,30 @@ impl Payment {
             parent,
             committee,
         };
-        Ok(Self { scope, body })
+        Ok(Self {
+            scope,
+            body,
+            anchor,
+            total_mined,
+        })
+    }
+
+    /// How long the current fee and change hold on this fixed funding plan.
+    /// The projection is local information and conveys no signing authority.
+    pub fn fee_window(&self) -> Result<FeeWindow> {
+        let fees = bth_ct1_archive::wallet_funding::review_fees(
+            &self.body,
+            self.anchor,
+            self.total_mined,
+        )?;
+        let prefix = fees.iter().take_while(|fee| **fee == fees[0]).count();
+        Ok(FeeWindow {
+            same_fee_through_spend_height: (self.scope.height + prefix as u64).to_string(),
+            projected_through_spend_height: (self.scope.height + fees.len() as u64).to_string(),
+            next_fee_picocredits: fees
+                .get(prefix)
+                .and_then(|p| p.map(|(fee, _)| fee.to_string())),
+        })
     }
 
     pub fn terms(&self) -> &Terms {

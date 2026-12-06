@@ -110,7 +110,7 @@ jobs:
         run: |
           cargo test --locked -p botho-mobile --test ct1_recovery
           cargo test --locked -p botho-mobile --features mainnet --test ct1_app_recovery
-          cargo test --locked -p botho-mobile --features mainnet,ct1-payment --test ct1_app_recovery
+          cargo test --locked -p botho-mobile --features mainnet,ct1-payment --test ct1_app_recovery --test ct1_review_window
       - name: Test mobile approval ownership and lifetime
         run: cargo test --locked -p botho-mobile --features ct1-payment --test ct1_payment
       - name: Recover a payment with the ordinary release wallet

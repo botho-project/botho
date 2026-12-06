@@ -75,3 +75,26 @@ it("keeps an unresolved receipt visibly pending", async () => {
   expect(text()).toContain("Payment pending");
   expect(text()).not.toContain("Payment confirmed");
 });
+
+it("shows a projected price step while keeping approval at the displayed fee", async () => {
+  mockReview.mockResolvedValue(JSON.stringify({ approvalId: id, terms: { recipient,
+    amountPicocredits: amount, feePicocredits: "551539607552", changePicocredits: "46448460392448",
+    height: "230", lastSpendHeight: "238" }, feeWindow: {
+    sameFeeThroughSpendHeight: "231", projectedThroughSpendHeight: "238", nextFeePicocredits: "568719476736"
+  } }));
+  await press("Review payment");
+  expect(text()).toContain("Network fee: 0.551539607552 BTH");
+  expect(text()).toContain("Fee projected to change to 0.568719476736 BTH at block 232.");
+  expect(mockSubmit).not.toHaveBeenCalled();
+});
+
+it("refuses a fee projection beyond the approved spend heights", async () => {
+  mockReview.mockResolvedValue(JSON.stringify({ approvalId: id, terms: { recipient,
+    amountPicocredits: amount, feePicocredits: "551539607552", changePicocredits: "46448460392448",
+    height: "230", lastSpendHeight: "238" }, feeWindow: {
+    sameFeeThroughSpendHeight: "239", projectedThroughSpendHeight: "239", nextFeePicocredits: null
+  } }));
+  await press("Review payment");
+  expect(text()).toContain("Invalid confidential fee projection.");
+  expect(button("Approve and send")).toBeUndefined();
+});
