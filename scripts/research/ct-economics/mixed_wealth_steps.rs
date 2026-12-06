@@ -60,7 +60,8 @@ fn diary_quote_arithmetic() {
     origins.issue(0, 0, ISSUED[0], None).unwrap();
     origins.issue(0, 17_280, ISSUED[1], None).unwrap();
     let old = origins.factor(&[((0, 0), 950_000)]).unwrap();
-    let new = origins.factor(&[((0, 1), 1_000_000)]).unwrap();
+    let reward_factor = origins.factor(&[((0, 1), 1_000_000)]).unwrap();
+    let receipt_factor = origins.factor(&[((0, 1), 950_000)]).unwrap();
     let curve = ClusterFactorCurve::default_params();
     let mut policies = BTreeSet::new();
     let mut count = 0;
@@ -68,7 +69,14 @@ fn diary_quote_arithmetic() {
         let fields: Vec<_> = row.split(',').collect();
         let number = |i: usize| fields[i].parse::<u64>().unwrap();
         let (a, b) = (number(0), number(1));
-        assert_eq!((number(2), number(3)), (old, new));
+        assert_eq!(number(2), old);
+        let new = number(3);
+        let new_wealth = if new == reward_factor {
+            ISSUED[1]
+        } else {
+            assert_eq!(new, receipt_factor);
+            ISSUED[1] / 100 * 95
+        };
         let unit = number(4);
         let rule = fields[5];
         let ppm = match fields[6] {
@@ -99,7 +107,7 @@ fn diary_quote_arithmetic() {
             },
             Input {
                 amount: b,
-                wealth: ISSUED[1],
+                wealth: new_wealth,
                 factor: new,
             },
         ];
@@ -139,7 +147,23 @@ fn diary_quote_arithmetic() {
         policies.insert((rule.to_owned(), fields[6].to_owned()));
         count += 1;
     }
-    assert_eq!(policies.len(), 22);
+    for rule in [
+        "hidden",
+        "bucket",
+        "declared",
+        "equal",
+        "maximum",
+        "per_input",
+        "wealth_curve",
+        "wealth_factors",
+    ] {
+        for tags in ["equal_tags", "proportional"] {
+            assert!(policies.contains(&(rule.to_owned(), tags.to_owned())));
+        }
+    }
+    for bands in [2, 4, 8, 16, 32, 64] {
+        assert!(policies.contains(&("hidden".to_owned(), format!("bands_{bands}"))));
+    }
     assert!(count > 0);
     println!("Verified {count} distinct mixed quotes with the native curve, ring floor and charge kernel");
 }

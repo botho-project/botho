@@ -18,6 +18,8 @@ on:
       - 'scripts/research/ct-economics/test_mixed_change.py'
       - 'scripts/research/ct-economics/*diary_fee_returns.py'
       - 'docs/research/ct-diary-fee-returns.md'
+      - 'scripts/research/ct-economics/liquid_wallet*.py'
+      - 'docs/research/generated/ct-liquid-wallets.json'
       - 'scripts/research/ct-economics/change_reuse.py'
       - 'scripts/research/ct-economics/checkout_sizes.py'
       - 'scripts/research/ct-economics/payment_surveys.py'
@@ -100,4 +102,6 @@ jobs:
           python3 scripts/research/ct-economics/payment_surveys.py fetch "$RUNNER_TEMP/surveys"
           export BOTHO_CT_MIXED_QUOTE_CASES="$RUNNER_TEMP/mixed-quote-cases.csv"
           python3 scripts/research/ct-economics/mixed_change_study.py "$RUNNER_TEMP/surveys" --check --quote-cases "$BOTHO_CT_MIXED_QUOTE_CASES"
+          python3 scripts/research/ct-economics/liquid_wallets.py "$RUNNER_TEMP/surveys" --check --quote-cases "$RUNNER_TEMP/liquid-wallet-quotes.csv"
+          cat "$RUNNER_TEMP/liquid-wallet-quotes.csv" >> "$BOTHO_CT_MIXED_QUOTE_CASES"
           cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::diary_quote_arithmetic -- --ignored --exact --nocapture

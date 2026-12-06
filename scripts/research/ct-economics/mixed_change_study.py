@@ -116,11 +116,10 @@ def outcomes(groups):
     }
 
 
-def observer(panel):
+def train_observer(years):
     """Freeze all group guesses on the first two years, evaluate on the third."""
     train = [Counter(), Counter()]
-    test = panel[-1]
-    for year in panel[:-1]:
+    for year in years:
         for g, group in enumerate(year):
             train[g].update(group.signals)
     default = int(train[1].total() > train[0].total())
@@ -133,18 +132,29 @@ def observer(panel):
         a, b = freq[0][key], freq[1][key]
         return fallback if a == b else int(b > a)
 
+    def predict(signal):
+        tag_guess = guess(train_tags, (signal.fee, signal.old_ppm), default)
+        return (
+            tag_guess,
+            guess(train, signal, tag_guess),
+            train[0][signal] + train[1][signal] == 0,
+        )
+
+    return default, predict
+
+
+def observer(panel):
+    default, predict = train_observer(panel[:-1])
+    test = panel[-1]
     paid = sum(g.signals.total() for g in test)
     prior = test[default].signals.total() / paid
     score = Counter()
     for g, group in enumerate(test):
         for signal, n in group.signals.items():
-            tag = (signal.fee, signal.old_ppm)
-
-            tag_guess = guess(train_tags, tag, default)
-            full_guess = guess(train, signal, tag_guess)
+            tag_guess, full_guess, unseen = predict(signal)
             score["fee_tags"] += n * (tag_guess == g)
             score["full"] += n * (full_guess == g)
-            score["unseen_full"] += n * ((train[0][signal] + train[1][signal]) == 0)
+            score["unseen_full"] += n * unseen
     return dict(
         prior=fmt(prior), **{k: fmt(v / paid) for k, v in sorted(score.items())}
     )
@@ -286,6 +296,22 @@ def study(folder, quote_pair=mixed_quote):
     )
 
 
+def collect_quotes(build, folder, path):
+    if path:
+        with path.open("w", newline="") as stream:
+            writer = csv.writer(stream)
+
+            @cache
+            def capture(a, b, old_factor, new_factor, unit, rule, tags):
+                inputs = (a, b, old_factor, new_factor, unit, rule, tags)
+                q = mixed_quote(*inputs)
+                writer.writerow((*inputs, q.older_ppm, q.fee, *q.disclosure))
+                return q
+
+            return build(folder, capture)
+    return build(folder)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", type=Path)
@@ -296,20 +322,7 @@ if __name__ == "__main__":
         help="write local inputs for the Rust arithmetic replay",
     )
     args = parser.parse_args()
-    if args.quote_cases:
-        with args.quote_cases.open("w", newline="") as stream:
-            writer = csv.writer(stream)
-
-            @cache
-            def capture(a, b, old_factor, new_factor, unit, rule, tags):
-                inputs = (a, b, old_factor, new_factor, unit, rule, tags)
-                q = mixed_quote(*inputs)
-                writer.writerow((*inputs, q.older_ppm, q.fee, *q.disclosure))
-                return q
-
-            report = study(args.sources, capture)
-    else:
-        report = study(args.sources)
+    report = collect_quotes(study, args.sources, args.quote_cases)
     result = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.check:
         if result != RESULT.read_text():

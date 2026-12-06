@@ -147,7 +147,18 @@ class Payment(NamedTuple):
     old_shift_pico_ppm: int = 0
 
 
-def trajectory(timed, older, newer, unit, rule, tags, supply, quote_pair=mixed_quote):
+def trajectory(
+    timed,
+    older,
+    newer,
+    unit,
+    rule,
+    tags,
+    supply,
+    quote_pair=mixed_quote,
+    *,
+    newer_ring_reward=True,
+):
     notes = [Note(older, None), Note(newer, None)]
     mixed = None
     ppm = None
@@ -167,7 +178,13 @@ def trajectory(timed, older, newer, unit, rule, tags, supply, quote_pair=mixed_q
                     paid = Payment(Signal(fee, ppm, 1))
                     mixed = Note(change, parent + 1) if change else None
         elif choice := single_checkout(
-            notes, amount, unit, parent, (supply.ordinary_age,) * 2, True
+            notes,
+            amount,
+            unit,
+            parent,
+            (supply.ordinary_age,) * 2,
+            newer_ring_reward,
+            initial_new_reward=newer_ring_reward,
         ):
             origin, fee, change, _ = choice
             paid = Payment(Signal(fee, (RETENTION, 0)[origin], 1))
@@ -177,7 +194,13 @@ def trajectory(timed, older, newer, unit, rule, tags, supply, quote_pair=mixed_q
         ):
             a, b = (n.value for n in notes)
             ppm, fee, disclosure = quote_pair(
-                a, b, factors[0], reward, unit, rule, tags
+                a,
+                b,
+                factors[0],
+                reward if newer_ring_reward else factors[1],
+                unit,
+                rule,
+                tags,
             )
             change = a + b - amount - fee
             if change >= 0 and fee * 10 <= amount:
