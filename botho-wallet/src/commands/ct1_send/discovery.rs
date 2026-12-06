@@ -382,7 +382,40 @@ impl History {
         if let Some(fee) = lowest_over_limit {
             limit.check(fee)?;
         }
-        bail!("No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input")
+        let reason = "No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input";
+        if self.owned.is_empty() {
+            bail!("{reason}. This wallet found no unspent inputs in the scanned addresses.");
+        }
+        match self.blocks_until_mature_value(anchor.height, amount) {
+            Some(0) => bail!("{reason}"),
+            Some(wait) => {
+                let blocks = if wait == 1 { "block" } else { "blocks" };
+                bail!("{reason}. At least {wait} more {blocks} must confirm before mature funds from one origin epoch can cover the invoice value. Fees and ring availability also apply.");
+            }
+            None => bail!("{reason}. Each origin epoch's unspent value is below the invoice amount before fees."),
+        }
+    }
+
+    /// A lower bound using face value alone. Sum only within each origin epoch.
+    /// Run after selection fails to avoid changing ordinary quotes or ring
+    /// draws.
+    fn blocks_until_mature_value(&self, height: u64, amount: u64) -> Option<usize> {
+        let mut epochs: BTreeMap<u64, [u128; MIN_DECOY_AGE_BLOCKS as usize + 1]> = BTreeMap::new();
+        for &(epoch, index, value) in self.owned.values() {
+            let age = height - self.epochs[&epoch].members[index].height;
+            let wait = MIN_DECOY_AGE_BLOCKS.saturating_sub(age) as usize;
+            epochs.entry(epoch).or_default()[wait] += u128::from(value);
+        }
+        epochs
+            .values()
+            .filter_map(|buckets| {
+                let mut mature = 0;
+                buckets.iter().position(|value| {
+                    mature += value;
+                    mature >= u128::from(amount)
+                })
+            })
+            .min()
     }
 }
 
@@ -624,6 +657,51 @@ mod tests {
         };
         assert!(Plan::new(vec![selection(0), selection(19)]).is_err());
         assert!(Plan::new(vec![selection(0), selection(20)]).is_ok());
+    }
+
+    #[test]
+    fn maturity_message_uses_the_first_sufficient_epoch() {
+        let mut h = history(4, &[(0, 8), (1, 2), (2, 10)], 950_000);
+        let members = &mut h.epochs.get_mut(&0).unwrap().members;
+        for (member, height) in members.iter_mut().zip([35, 42, 45, 49]) {
+            member.height = height;
+        }
+        // At height 50 the first note is mature. The second matures in two
+        // blocks and the third in five. A different origin matures in one.
+        h.epochs.insert(
+            1,
+            Epoch {
+                issued: 50,
+                members: vec![Member {
+                    id: ([4; 32], 0),
+                    height: 41,
+                    weight: 950_000,
+                }],
+            },
+        );
+        h.owned.insert([4; 32], (1, 0, 15));
+        assert_eq!(h.blocks_until_mature_value(50, 8), Some(0));
+        assert_eq!(h.blocks_until_mature_value(50, 14), Some(1));
+        assert_eq!(h.blocks_until_mature_value(50, 18), Some(5));
+        assert_eq!(h.blocks_until_mature_value(50, 21), None);
+        h.owned.remove(&[4; 32]);
+        assert_eq!(h.blocks_until_mature_value(50, 10), Some(2));
+        assert_eq!(h.blocks_until_mature_value(52, 10), Some(0));
+    }
+
+    #[test]
+    fn failed_checkout_explains_value_or_maturity_without_another_quote() {
+        let reason = |members, notes: &[(usize, u64)], age| {
+            choose(members, notes, age, 25 * BTH, 12)
+                .err()
+                .unwrap()
+                .to_string()
+        };
+        assert!(reason(20, &[(0, 99 * BTH)], 0).contains("At least 10 more blocks"));
+        assert!(reason(20, &[(0, 99 * BTH)], 9).contains("At least 1 more block must"));
+        assert!(reason(20, &[(0, BTH)], 220).contains("below the invoice amount before fees"));
+        assert!(reason(20, &[], 220).contains("no unspent inputs"));
+        assert!(reason(19, &[(0, 99 * BTH)], 220).ends_with("distinct in-window decoys per input"));
     }
 
     #[test]
