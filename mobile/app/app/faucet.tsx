@@ -17,7 +17,8 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { IS_TESTNET } from "../src/config/network";
+import { Redirect, useRouter } from "expo-router";
 import { useWalletStore } from "../src/store/walletStore";
 import { faucetNode } from "../src/config/nodes";
 import type { FaucetResult } from "../src/types/wallet";
@@ -49,6 +50,8 @@ export default function FaucetScreen() {
       if (pollTimer.current) clearInterval(pollTimer.current);
     };
   }, []);
+
+  if (!IS_TESTNET) return <Redirect href="/" />;
 
   const startPolling = (result: FaucetResult, baseline: bigint) => {
     setPhase({ state: "polling", result });

@@ -7,16 +7,11 @@ dist/
 web-build/
 expo-env.d.ts
 
-# Native build outputs from `expo prebuild` (NOT the committed UniFFI bindings
-# under ios/Generated and android/generated, which are kept intentionally).
-/ios/build/
-/ios/Pods/
-/ios/*.xcworkspace
-/ios/*.xcodeproj
-/android/build/
-/android/.gradle/
-/android/app/build/
-/android/local.properties
+# Expo generates both native projects. Wallet sources live under modules/.
+/ios/
+/android/
+/modules/botho-wallet/android/build/
+/modules/botho-wallet/android/.gradle/
 
 # Metro
 .metro-health-check*

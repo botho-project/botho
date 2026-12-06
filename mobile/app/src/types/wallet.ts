@@ -139,7 +139,18 @@ export interface WalletError {
  * This is the full surface exported by the merged rust-bridge (#447). Method
  * names + argument names match the UniFFI-generated Swift/Kotlin bindings.
  */
+export type CtPaymentStatus = "pending" | "confirmed" | "excluded";
+
+export interface CtPaymentReceipt {
+  txHash: string;
+  parentHeight: string;
+  status: CtPaymentStatus;
+}
+
 export interface NativeWalletModule {
+  latestCt1Payment(): Promise<CtPaymentReceipt | null>;
+  refreshCt1Payment(txHash: string, walletRpcUrl: string): Promise<CtPaymentStatus>;
+
   /** Set the node URL for RPC connections */
   setNodeUrl(url: string): Promise<void>;
 
@@ -170,7 +181,8 @@ export interface NativeWalletModule {
   /** Send a transfer (requires unlock); returns the tx hash */
   sendTransaction(
     toAddress: string,
-    amountPicocredits: bigint
+    amountPicocredits: bigint,
+    maximumFee?: bigint
   ): Promise<string>;
 
   /** Request testnet coins from the configured faucet node (requires unlock) */
@@ -178,4 +190,5 @@ export interface NativeWalletModule {
 
   /** Get the configured node's status (height/sync/peers) */
   getNodeStatus(): Promise<NodeStatusInfo>;
+  probeNodeStatus(url: string): Promise<NodeStatusInfo>;
 }

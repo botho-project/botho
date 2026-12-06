@@ -81,7 +81,8 @@ jobs:
       # jest-expo preset: unit tests for keychain, config, store, and unlock
       # flows (all mocked — no native modules, no network).
       - name: Run tests
-        run: pnpm test
+        # Share one React Native transform cache across the small screen suite.
+        run: pnpm test --runInBand
 
       # Fails if any expo-* / react-native-* / react version drifts from the
       # installed Expo SDK's expected set — the check that makes lockstep

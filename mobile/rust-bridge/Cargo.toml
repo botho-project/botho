@@ -33,10 +33,10 @@ bth-util-from-random = { path = "../../util/from-random" }
 bs58 = "0.4"
 
 # UniFFI for generating Swift/Kotlin bindings
-uniffi = { version = "0.32", features = ["cli"] }
+uniffi = { version = "0.32", features = ["tokio"] }
 
 # Async runtime (minimal for mobile)
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 # HTTP client for JSON-RPC against the configured node URL
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -47,6 +47,7 @@ rand = { workspace = true, features = ["std", "thread_rng"] }
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+bincode = { workspace = true }
 hex = "0.4"
 
 # Error handling
@@ -58,6 +59,11 @@ zeroize = { version = "1", features = ["derive"] }
 
 # BIP39 mnemonic generation
 bip39 = { version = "2", features = ["rand"] }
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
 
 [dev-dependencies]
 sha2 = { workspace = true }
@@ -72,12 +78,14 @@ bth-crypto-pq = { path = "../../crypto/pq" }
 uniffi = { version = "0.32", features = ["build"] }
 
 [features]
-default = ["ct1-recovery"]
+default = ["bindgen", "ct1-recovery"]
+mainnet = []
+bindgen = ["uniffi/cli"]
 # Offline, checkpoint-pinned first-epoch testnet receipts.
 ct1-history = ["bth-wasm-signer/ct1-history"]
 ct1-recovery = ["uniffi/tokio", "botho-wallet/ct1-journal", "bth-wasm-signer/ct1-recovery"]
 ct1-payment = ["ct1-recovery", "bth-wasm-signer/ct1-payment"]
 # Enable for iOS builds
-ios = []
+ios = ["ct1-recovery"]
 # Enable for Android builds
-android = []
+android = ["ct1-recovery"]

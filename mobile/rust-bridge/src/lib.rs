@@ -10,7 +10,7 @@
 //! - Only public data crosses FFI boundary
 //! - Session-based access with auto-lock timeout
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
@@ -25,9 +25,10 @@ pub use ct1_history::Ct1TestnetArchive;
 mod rpc;
 mod wallet_ops;
 
+use bth_address_codec::Network;
 use bth_wasm_signer::core::RecipientAddress;
 use rpc::NodeRpc;
-use wallet_ops::{SendError, SignerKeys};
+use wallet_ops::{PaymentDraft, SendError, SignerKeys};
 
 uniffi::setup_scaffolding!();
 
@@ -67,6 +68,27 @@ pub enum MobileWalletError {
 
     #[error("Internal error: {message}")]
     InternalError { message: String },
+}
+
+impl From<SendError> for MobileWalletError {
+    fn from(error: SendError) -> Self {
+        match error {
+            SendError::Insufficient => MobileWalletError::InsufficientFunds,
+            SendError::InputsUnavailable => MobileWalletError::InternalError {
+                message: "The quoted inputs are no longer available. Start a new payment.".into(),
+            },
+            SendError::FeeAboveApproved { required, approved } => {
+                MobileWalletError::FeeAboveApproved {
+                    required_fee: required,
+                    approved_fee: approved,
+                }
+            }
+            SendError::Other(message) if message.contains("decoy") => {
+                MobileWalletError::NetworkError { message }
+            }
+            SendError::Other(message) => MobileWalletError::InternalError { message },
+        }
+    }
 }
 
 /// Result type for mobile wallet operations
@@ -154,6 +176,10 @@ pub struct SessionStatus {
     pub expires_in_seconds: Option<u64>,
 }
 
+/// A wallet session retains each unfinished recipient and amount until
+/// settlement.
+type PendingPayments = Arc<Mutex<HashMap<(String, u64), PaymentDraft>>>;
+
 /// Wallet session state (internal, not exposed)
 struct WalletSession {
     #[cfg(feature = "ct1-payment")]
@@ -162,6 +188,7 @@ struct WalletSession {
     previous_ct1_attempt: Option<String>,
     #[cfg(feature = "ct1-payment")]
     authorization: Option<(String, bth_wasm_signer::ct1_payment::Authorization)>,
+    payments: PendingPayments,
     /// Decrypted mnemonic (zeroized on drop)
     #[allow(dead_code)]
     mnemonic: Zeroizing<String>,
@@ -192,10 +219,10 @@ pub struct MobileWallet {
     #[cfg(feature = "ct1-recovery")]
     ct1_store: Option<ct1_journal::Store>,
     /// Node URL for RPC connections
-    node_url: Arc<Mutex<Option<String>>>,
+    node_url: Arc<Mutex<Option<Arc<NodeRpc>>>>,
 }
 
-#[uniffi::export]
+#[uniffi::export(async_runtime = "tokio")]
 impl MobileWallet {
     /// Create a new mobile wallet instance
     #[uniffi::constructor]
@@ -210,7 +237,8 @@ impl MobileWallet {
 
     /// Set the node URL for RPC connections
     pub async fn set_node_url(&self, url: String) {
-        *self.node_url.lock().await = Some(url);
+        *self.node_url.lock().await =
+            (!url.trim().is_empty()).then(|| Arc::new(NodeRpc::new(&url)));
     }
 
     /// Generate a new wallet with a random mnemonic
@@ -260,7 +288,7 @@ impl MobileWallet {
         let address = WalletAddress {
             view_public_key: hex::encode(view_bytes),
             spend_public_key: hex::encode(spend_bytes),
-            display: encode_testnet_address(&addr)?,
+            display: encode_wallet_address(&addr)?,
         };
 
         // Create session
@@ -271,6 +299,7 @@ impl MobileWallet {
             previous_ct1_attempt: None,
             #[cfg(feature = "ct1-payment")]
             authorization: None,
+            payments: Default::default(),
             mnemonic: Zeroizing::new(mnemonic),
             address: address.clone(),
             last_activity: std::time::Instant::now(),
@@ -333,8 +362,8 @@ impl MobileWallet {
     /// and excludes any already spent on-chain or pending (spent-filter model),
     /// then returns the spendable balance.
     pub async fn get_balance(&self) -> MobileResult<WalletBalance> {
-        let (keys, _addr) = self.signer_keys().await?;
-        let rpc = self.node_rpc().await?;
+        let (keys, _, _) = self.signer_keys().await?;
+        let rpc = self.wallet_rpc().await?;
 
         let synced = wallet_ops::sync(&rpc, &keys)
             .await
@@ -361,8 +390,8 @@ impl MobileWallet {
         limit: u32,
         offset: u32,
     ) -> MobileResult<Vec<TransactionEntry>> {
-        let (keys, _addr) = self.signer_keys().await?;
-        let rpc = self.node_rpc().await?;
+        let (keys, _, _) = self.signer_keys().await?;
+        let rpc = self.wallet_rpc().await?;
 
         let synced = wallet_ops::sync(&rpc, &keys)
             .await
@@ -384,7 +413,7 @@ impl MobileWallet {
             .collect();
 
         // Largest first as a deterministic ordering, then paginate.
-        entries.sort_by(|a, b| b.amount.cmp(&a.amount));
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.amount));
         let start = offset as usize;
         let end = start.saturating_add(limit as usize).min(entries.len());
         if start >= entries.len() {
@@ -395,11 +424,12 @@ impl MobileWallet {
 
     /// Send a transfer of `amount_picocredits` to `to_address`.
     ///
-    /// `to_address` must be a testnet v2 (post-quantum) address
-    /// (`tbotho://2/<base58>`); classical-only forms are rejected because a
-    /// send output on 6.0.0 requires the recipient's published ML-KEM key.
-    /// Syncs, builds a node-valid CLSAG transaction from the wallet's
-    /// spendable outputs, submits it, and returns the transaction hash.
+    /// `to_address` must be a v2 (post-quantum) address for this wallet network
+    /// (`botho://2/<base58>` or `tbotho://2/<base58>`). Classical-only forms
+    /// are rejected because a send output on 6.0.0 requires the recipient's
+    /// published ML-KEM key. Syncs, builds a node-valid CLSAG transaction
+    /// from the wallet's spendable outputs, submits it, and returns the
+    /// transaction hash.
     ///
     /// The fee is capped at `MIN_TX_FEE`, the flat fee this call has always
     /// paid (#2001): when the node's fee floor is higher it fails with
@@ -429,41 +459,77 @@ impl MobileWallet {
         amount_picocredits: u64,
         max_fee_picocredits: u64,
     ) -> MobileResult<String> {
-        let (keys, _addr) = self.signer_keys().await?;
+        #[cfg(feature = "ct1-recovery")]
+        if let Some(store) = &self.ct1_store {
+            let mut session = self.session.lock().await;
+            let active = ct1_journal::active(&mut session)?;
+            store
+                .open(active)
+                .and_then(|j| j.available())
+                .map_err(ct1_journal::error)?;
+        }
+        let (keys, _, payments) = self.signer_keys().await?;
         let recipient = parse_recipient(&to_address)?;
-        let rpc = self.node_rpc().await?;
+        let rpc = self.wallet_rpc().await?;
+        let mut pending = payments
+            .try_lock()
+            .map_err(|_| MobileWalletError::InternalError {
+                message: "A payment is already in progress".into(),
+            })?;
+        let intent = (to_address.trim().to_owned(), amount_picocredits);
+        let draft = pending.entry(intent.clone()).or_default();
 
-        let synced = wallet_ops::sync(&rpc, &keys)
-            .await
-            .map_err(|message| MobileWalletError::NetworkError { message })?;
-
-        match wallet_ops::send(
-            &rpc,
-            &keys,
-            recipient,
-            amount_picocredits,
-            max_fee_picocredits,
-            &synced,
-        )
-        .await
-        {
-            Ok(tx_hash) => Ok(tx_hash),
-            Err(SendError::Insufficient) => Err(MobileWalletError::InsufficientFunds),
-            Err(SendError::FeeAboveApproved { required, approved }) => {
-                Err(MobileWalletError::FeeAboveApproved {
-                    required_fee: required,
-                    approved_fee: approved,
-                })
-            }
-            Err(SendError::Other(message)) => {
-                // Distinguish a few actionable failure classes for the app.
-                if message.contains("decoy") {
-                    Err(MobileWalletError::NetworkError { message })
-                } else {
-                    Err(MobileWalletError::InternalError { message })
-                }
+        if let Some(hash) = &draft.submitted {
+            if rpc
+                .knows_transaction(hash)
+                .await
+                .map_err(|message| MobileWalletError::NetworkError { message })?
+            {
+                let hash = hash.clone();
+                pending.remove(&intent);
+                return Ok(hash);
             }
         }
+
+        let priced = draft
+            .price(
+                &rpc,
+                &keys,
+                &recipient,
+                amount_picocredits,
+                max_fee_picocredits,
+            )
+            .await;
+        let tx_hex = match priced {
+            Ok(tx_hex) => tx_hex,
+            Err(error) => {
+                if !draft.has_inputs() || matches!(error, SendError::InputsUnavailable) {
+                    pending.remove(&intent);
+                }
+                return Err(error.into());
+            }
+        };
+        let bytes = hex::decode(&tx_hex).map_err(|e| MobileWalletError::InternalError {
+            message: e.to_string(),
+        })?;
+        let tx: bth_transaction_clsag::Transaction =
+            bincode::deserialize(&bytes).map_err(|e| MobileWalletError::InternalError {
+                message: e.to_string(),
+            })?;
+        let hash = hex::encode(tx.hash());
+        self.check_payment_session(&payments, &rpc).await?;
+        draft.submitted = Some(hash.clone());
+        let received = rpc
+            .submit_transaction(&tx_hex)
+            .await
+            .map_err(|message| MobileWalletError::NetworkError { message })?;
+        if received != hash {
+            return Err(MobileWalletError::NetworkError {
+                message: "Submission returned a different transaction hash".into(),
+            });
+        }
+        pending.remove(&intent);
+        Ok(hash)
     }
 
     /// Request testnet coins from the faucet for this wallet's address.
@@ -472,8 +538,13 @@ impl MobileWallet {
     /// address. (Point `set_node_url` at the faucet node, e.g.
     /// `https://faucet.botho.io`.)
     pub async fn request_faucet(&self) -> MobileResult<FaucetResult> {
-        let (_keys, address) = self.signer_keys().await?;
-        let rpc = self.node_rpc().await?;
+        if WALLET_NETWORK != Network::Testnet {
+            return Err(MobileWalletError::NetworkError {
+                message: "The faucet is available only on testnet.".into(),
+            });
+        }
+        let (_keys, address, _) = self.signer_keys().await?;
+        let rpc = self.wallet_rpc().await?;
 
         let result = rpc
             .call("faucet_request", serde_json::json!({ "address": address }))
@@ -517,41 +588,7 @@ impl MobileWallet {
     ///
     /// Does not require an unlocked wallet.
     pub async fn get_node_status(&self) -> MobileResult<NodeStatusInfo> {
-        let rpc = self.node_rpc().await?;
-        let result = rpc
-            .call("node_getStatus", serde_json::json!({}))
-            .await
-            .map_err(|message| MobileWalletError::NetworkError { message })?;
-
-        Ok(NodeStatusInfo {
-            version: result
-                .get("nodeVersion")
-                .or_else(|| result.get("version"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            network: result
-                .get("network")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            chain_height: result
-                .get("chainHeight")
-                .or_else(|| result.get("chain_height"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0),
-            sync_status: result
-                .get("syncStatus")
-                .or_else(|| result.get("sync_status"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            peer_count: result
-                .get("peerCount")
-                .or_else(|| result.get("peer_count"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
-        })
+        read_node_status(self.node_rpc().await?.as_ref()).await
     }
 
     /// Get wallet public address
@@ -575,21 +612,63 @@ impl MobileWallet {
 // Internal helpers, kept out of the `#[uniffi::export]` impl block so they are
 // not part of the FFI surface (they return non-FFI types).
 impl MobileWallet {
+    async fn check_payment_session(
+        &self,
+        payments: &PendingPayments,
+        rpc: &NodeRpc,
+    ) -> MobileResult<()> {
+        let session = self.session.lock().await;
+        let active = session.as_ref().ok_or(MobileWalletError::WalletLocked)?;
+        if active.is_expired() || !Arc::ptr_eq(&active.payments, payments) {
+            return Err(MobileWalletError::SessionExpired);
+        }
+        #[cfg(feature = "ct1-recovery")]
+        if let Some(store) = &self.ct1_store {
+            store
+                .open(active)
+                .and_then(|j| j.available())
+                .map_err(ct1_journal::error)?;
+        }
+        if self.node_rpc().await?.endpoint() != rpc.endpoint() {
+            return Err(MobileWalletError::NetworkError {
+                message: "Selected node changed during payment".into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Check the selected endpoint before handing that same client to a wallet
+    /// operation.
+    async fn wallet_rpc(&self) -> MobileResult<Arc<NodeRpc>> {
+        let rpc = self.node_rpc().await?;
+        let status = read_node_status(&rpc).await?;
+        if status.network != WALLET_NETWORK.chain_id() {
+            return Err(MobileWalletError::NetworkError {
+                message: format!(
+                    "Selected node reports '{}', but this wallet uses {}.",
+                    status.network,
+                    WALLET_NETWORK.chain_id()
+                ),
+            });
+        }
+        Ok(rpc)
+    }
+
     /// Build a JSON-RPC client for the currently-configured node URL.
-    async fn node_rpc(&self) -> MobileResult<NodeRpc> {
-        let url =
-            self.node_url
-                .lock()
-                .await
-                .clone()
-                .ok_or_else(|| MobileWalletError::NetworkError {
-                    message: "No node URL configured. Call set_node_url first.".to_string(),
-                })?;
-        Ok(NodeRpc::new(&url))
+    async fn node_rpc(&self) -> MobileResult<Arc<NodeRpc>> {
+        self.node_url
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| MobileWalletError::NetworkError {
+                message: "No node URL configured. Call set_node_url first.".to_owned(),
+            })
     }
 
     /// Take a short-lived, zeroizing copy after checking the session timeout.
-    async fn unlocked_identity(&self) -> MobileResult<(Zeroizing<String>, String)> {
+    async fn unlocked_identity(
+        &self,
+    ) -> MobileResult<(Zeroizing<String>, String, PendingPayments)> {
         let mut session_guard = self.session.lock().await;
         let session = session_guard
             .as_mut()
@@ -601,7 +680,11 @@ impl MobileWallet {
         }
 
         session.touch();
-        Ok((session.mnemonic.clone(), session.address.display.clone()))
+        Ok((
+            session.mnemonic.clone(),
+            session.address.display.clone(),
+            session.payments.clone(),
+        ))
     }
 
     /// Re-derive the wallet's signer keys (hex spend/view private keys) and the
@@ -609,8 +692,8 @@ impl MobileWallet {
     /// session is unlocked and not expired, and refreshes the activity timer.
     ///
     /// Private keys are derived on demand and never stored beyond this call.
-    async fn signer_keys(&self) -> MobileResult<(SignerKeys, String)> {
-        let (mnemonic, address) = self.unlocked_identity().await?;
+    async fn signer_keys(&self) -> MobileResult<(SignerKeys, String, PendingPayments)> {
+        let (mnemonic, address, payments) = self.unlocked_identity().await?;
 
         let keys = botho_wallet::keys::WalletKeys::from_mnemonic(&mnemonic)
             .map_err(|_| MobileWalletError::InvalidMnemonic)?;
@@ -630,8 +713,57 @@ impl MobileWallet {
             // (issue #988). Same feature-independent seed the send path uses.
             seed: hex::encode(seed),
         };
-        Ok((signer, address))
+        Ok((signer, address, payments))
     }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn probe_node_status(url: String) -> MobileResult<NodeStatusInfo> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        read_node_status(&NodeRpc::new(&url)),
+    )
+    .await
+    .map_err(|_| MobileWalletError::NetworkError {
+        message: "Node status request timed out".to_owned(),
+    })?
+}
+
+async fn read_node_status(rpc: &NodeRpc) -> MobileResult<NodeStatusInfo> {
+    let result = rpc
+        .call("node_getStatus", serde_json::json!({}))
+        .await
+        .map_err(|message| MobileWalletError::NetworkError { message })?;
+
+    Ok(NodeStatusInfo {
+        version: result
+            .get("nodeVersion")
+            .or_else(|| result.get("version"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        network: result
+            .get("network")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        chain_height: result
+            .get("chainHeight")
+            .or_else(|| result.get("chain_height"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        sync_status: result
+            .get("syncStatus")
+            .or_else(|| result.get("sync_status"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        peer_count: result
+            .get("peerCount")
+            .or_else(|| result.get("peer_count"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32,
+    })
 }
 
 impl Default for MobileWallet {
@@ -663,13 +795,20 @@ fn parse_u64_value(v: &serde_json::Value) -> u64 {
     }
 }
 
-/// Encode a testnet v2 address as
-/// `tbotho://2/<base58(view||spend||kem||dsa)>` via the shared codec.
-///
-/// The address must carry both post-quantum keys (the wallet's seed-derived
-/// addresses always do).
-fn encode_testnet_address(addr: &bth_account_keys::PublicAddress) -> MobileResult<String> {
-    bth_address_codec::encode_address(addr, bth_address_codec::Network::Testnet)
+const WALLET_NETWORK: Network = if cfg!(feature = "mainnet") {
+    Network::Mainnet
+} else {
+    Network::Testnet
+};
+
+/// Chain identifier selected when building the native wallet.
+#[uniffi::export]
+pub fn wallet_network_id() -> String {
+    WALLET_NETWORK.chain_id().to_owned()
+}
+
+fn encode_wallet_address(addr: &bth_account_keys::PublicAddress) -> MobileResult<String> {
+    bth_address_codec::encode_address(addr, WALLET_NETWORK)
         .map_err(|_| MobileWalletError::InvalidAddress)
 }
 
@@ -694,12 +833,12 @@ fn parse_recipient(address: &str) -> MobileResult<RecipientAddress> {
     if address.starts_with(bth_address_codec::MAINNET_PREFIX)
         || address.starts_with(bth_address_codec::TESTNET_PREFIX)
     {
-        let (addr, _network) = bth_address_codec::decode_address(address)
+        let (addr, network) = bth_address_codec::decode_address(address)
             .map_err(|_| MobileWalletError::InvalidAddress)?;
         // A v2 address must publish well-formed post-quantum keys; a
         // classical-only decode cannot yield the ML-KEM key we must encapsulate
         // against.
-        if !addr.has_pq_keys() {
+        if network != WALLET_NETWORK || !addr.has_pq_keys() {
             return Err(MobileWalletError::InvalidAddress);
         }
         return Ok(RecipientAddress {
@@ -743,19 +882,60 @@ mod tests {
         let wallet = MobileWallet::new();
         let restored = wallet.unlock_with_mnemonic(phrase).await.unwrap();
         assert_eq!(
-            hex::encode(Sha256::digest(&restored.display)),
-            ADDRESS_SHA256
-        );
-        assert_eq!(
             wallet.get_address().await.unwrap().display,
             restored.display
         );
         let (address, network) = bth_address_codec::decode_address(&restored.display).unwrap();
-        assert_eq!(network, bth_address_codec::Network::Testnet);
-        let (signer, _) = wallet.signer_keys().await.unwrap();
+        assert_eq!(network, WALLET_NETWORK);
+        let testnet = bth_address_codec::encode_address(&address, Network::Testnet).unwrap();
+        assert_eq!(hex::encode(Sha256::digest(testnet)), ADDRESS_SHA256);
+        let (signer, _, _) = wallet.signer_keys().await.unwrap();
         assert_eq!(
             signer.sender_kem_public_key,
             hex::encode(address.kem_public_key())
+        );
+    }
+
+    #[tokio::test]
+    async fn pending_payment_belongs_to_the_original_unlocked_session() {
+        let wallet = MobileWallet::new();
+        let phrase = wallet.generate_wallet().await.unwrap();
+        wallet.set_node_url("http://127.0.0.1:18001".into()).await;
+        let rpc = wallet.node_rpc().await.unwrap();
+        let (_, _, payments) = wallet.signer_keys().await.unwrap();
+        wallet.check_payment_session(&payments, &rpc).await.unwrap();
+        wallet.set_node_url("http://127.0.0.1:18002".into()).await;
+        assert!(matches!(
+            wallet.check_payment_session(&payments, &rpc).await,
+            Err(MobileWalletError::NetworkError { .. })
+        ));
+        wallet.lock().await;
+        assert!(matches!(
+            wallet.check_payment_session(&payments, &rpc).await,
+            Err(MobileWalletError::WalletLocked)
+        ));
+        wallet.unlock_with_mnemonic(phrase).await.unwrap();
+        assert!(matches!(
+            wallet.check_payment_session(&payments, &rpc).await,
+            Err(MobileWalletError::SessionExpired)
+        ));
+    }
+
+    #[tokio::test]
+    async fn generated_wallet_restores_on_compiled_network() {
+        let wallet = MobileWallet::new();
+        let mnemonic = wallet.generate_wallet().await.unwrap();
+        let original = wallet.get_address().await.unwrap();
+        let (published, network) = bth_address_codec::decode_address(&original.display).unwrap();
+        assert_eq!(network, WALLET_NETWORK);
+        assert!(published.has_pq_keys());
+        let recovered = MobileWallet::new();
+        let address = recovered.unlock_with_mnemonic(mnemonic).await.unwrap();
+        assert_eq!(address.display, original.display);
+        let (signer, _, _) = recovered.signer_keys().await.unwrap();
+        assert_eq!(
+            signer.sender_kem_public_key,
+            hex::encode(published.kem_public_key())
         );
     }
 
@@ -772,10 +952,10 @@ mod tests {
     }
 
     #[test]
-    fn testnet_address_roundtrip() {
+    fn wallet_network_address_roundtrip() {
         let public = sample_v2_address();
-        let addr = encode_testnet_address(&public).expect("encode v2");
-        assert!(addr.starts_with("tbotho://2/"));
+        let addr = encode_wallet_address(&public).expect("encode v2");
+        assert!(addr.starts_with(WALLET_NETWORK.v2_prefix()));
 
         let parsed = parse_recipient(&addr).expect("parse tbotho");
         assert_eq!(
@@ -799,12 +979,13 @@ mod tests {
         let addr = sample_v2_address();
 
         // NODE path == the shared codec directly (node routes through it).
-        let node = bth_address_codec::encode_address(&addr, bth_address_codec::Network::Testnet)
-            .expect("node encode");
+        let node = bth_address_codec::encode_address(&addr, WALLET_NETWORK).expect("node encode");
         // MOBILE bridge path.
-        let mobile = encode_testnet_address(&addr).expect("mobile encode");
+        let mobile = encode_wallet_address(&addr).expect("mobile encode");
         // WASM-signer path.
-        let wasm = bth_wasm_signer::core::encode_address_string(&addr, true).expect("wasm encode");
+        let wasm =
+            bth_wasm_signer::core::encode_address_string(&addr, WALLET_NETWORK == Network::Testnet)
+                .expect("wasm encode");
 
         assert_eq!(
             node, mobile,
@@ -892,7 +1073,7 @@ mod tests {
 /// and are detected by the node-identical hybrid scanner.
 #[cfg(test)]
 mod send_acceptance_tests {
-    use super::{encode_testnet_address, parse_recipient};
+    use super::{encode_wallet_address, parse_recipient};
     use crate::wallet_ops::SignerKeys;
     use bth_account_keys::AccountKey;
     use bth_crypto_pq::{derive_pq_keys_from_seed, PqKeyMaterial, BIP39_SEED_SIZE};
@@ -946,7 +1127,7 @@ mod send_acceptance_tests {
             recipient_pq.kem_keypair.public_key().as_bytes().to_vec(),
             recipient_pq.sig_keypair.public_key().as_bytes().to_vec(),
         );
-        let recipient_addr_str = encode_testnet_address(&recipient_address).expect("encode v2");
+        let recipient_addr_str = encode_wallet_address(&recipient_address).expect("encode v2");
 
         // MOBILE parse path recovers the recipient's published ML-KEM key.
         let parsed_recipient = parse_recipient(&recipient_addr_str).expect("parse v2 recipient");

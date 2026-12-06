@@ -1,3 +1,4 @@
+import { PaymentRecovery } from "../src/components/PaymentRecovery";
 /**
  * Home Screen
  *
@@ -5,6 +6,7 @@
  * Redirects to setup/unlock if wallet is not available.
  */
 
+import { IS_TESTNET } from "../src/config/network";
 import { useEffect } from "react";
 import {
   View,
@@ -36,31 +38,34 @@ export default function HomeScreen() {
     clearError,
   } = useWalletStore();
 
-  // Check if wallet exists on mount
+  // A newly created or manually restored wallet can be unlocked in memory.
+  // Check secure storage only when choosing where to send a locked session.
   useEffect(() => {
-    const checkWallet = async () => {
-      const hasWallet = await hasStoredWallet();
+    if (isUnlocked) return;
 
-      if (!hasWallet) {
-        // No wallet - go to setup
-        router.replace("/setup");
-      } else if (!isUnlocked) {
-        // Has wallet but locked - go to unlock
+    let active = true;
+    const routeLockedWallet = async () => {
+      const stored = await hasStoredWallet();
+      if (!active || useWalletStore.getState().isUnlocked) return;
+      if (stored) {
         router.push("/unlock");
+      } else {
+        router.replace("/setup");
       }
     };
 
-    checkWallet();
+    void routeLockedWallet();
+    return () => { active = false; };
   }, [isUnlocked, router]);
 
   // Refresh balance + history + node health whenever the wallet is unlocked.
   useEffect(() => {
-    if (isUnlocked) {
+    if (isUnlocked && nodeUrl) {
       refreshBalance();
       refreshTransactions();
       refreshNodeStatus();
     }
-  }, [isUnlocked, refreshBalance, refreshTransactions, refreshNodeStatus]);
+  }, [isUnlocked, nodeUrl, refreshBalance, refreshTransactions, refreshNodeStatus]);
 
   const handleRefresh = () => {
     clearError();
@@ -123,7 +128,7 @@ export default function HomeScreen() {
           ]}
         />
         <Text style={styles.nodeRowText} numberOfLines={1}>
-          {nodeUrl}
+          {nodeUrl || "Select a node"}
           {nodeStatus ? ` • height ${nodeStatus.chainHeight}` : " • offline"}
         </Text>
         <Text style={styles.nodeRowChevron}>Change ›</Text>
@@ -138,6 +143,8 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
       )}
+
+      <PaymentRecovery />
 
       {/* Quick Actions */}
       <View style={styles.actionsRow}>
@@ -158,14 +165,15 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Faucet */}
-      <TouchableOpacity
-        style={styles.faucetButton}
-        onPress={() => router.push("/faucet")}
-      >
-        <Text style={styles.faucetIcon}>🚰</Text>
-        <Text style={styles.faucetLabel}>Get Testnet Coins</Text>
-      </TouchableOpacity>
+      {IS_TESTNET && (
+        <TouchableOpacity
+          style={styles.faucetButton}
+          onPress={() => router.push("/faucet")}
+        >
+          <Text style={styles.faucetIcon}>🚰</Text>
+          <Text style={styles.faucetLabel}>Get Testnet Coins</Text>
+        </TouchableOpacity>
+      )}
 
       {/* Recent Transactions */}
       <View style={styles.section}>
@@ -180,7 +188,7 @@ export default function HomeScreen() {
           <View style={styles.emptyState}>
             <Text style={styles.emptyText}>No transactions yet</Text>
             <Text style={styles.emptySubtext}>
-              Use the faucet to get testnet coins, then send and receive
+              {IS_TESTNET ? "Use the faucet to get testnet coins, then send and receive" : "Share your address to receive BTH."}
             </Text>
           </View>
         ) : (

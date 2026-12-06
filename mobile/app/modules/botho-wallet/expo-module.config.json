@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["BothoWalletModule"] },
+  "android": { "modules": ["expo.modules.bothowallet.BothoWalletModule"] }
+}

@@ -1,13 +1,6 @@
-/**
- * Send Screen
- *
- * Builds + submits a transfer via the bridge's `send_transaction`. Takes a
- * recipient address (testnet `tbotho://1/...` form) and a BTH amount, converts
- * the amount to picocredits, and surfaces the resulting tx hash or a clear
- * error (insufficient funds / invalid address / network).
- */
-
-import { useState } from "react";
+import { PaymentRecovery } from "../src/components/PaymentRecovery";
+import { useRef, useState } from "react";
+import { IS_TESTNET } from "../src/config/network";
 import {
   View,
   Text,
@@ -20,6 +13,7 @@ import {
   ScrollView,
 } from "react-native";
 import { useRouter } from "expo-router";
+import { FeeAboveApprovedError } from "../src/native/walletModule";
 import { useWalletStore } from "../src/store/walletStore";
 
 /** 1 BTH = 1e12 picocredits. */
@@ -44,16 +38,33 @@ function parseBthToPicocredits(input: string): bigint | null {
   return total;
 }
 
+const INITIAL_FEE = 100_000_000n;
+
+function formatBth(value: bigint): string {
+  const whole = value / PICOCREDITS_PER_BTH;
+  const fraction = (value % PICOCREDITS_PER_BTH).toString().padStart(12, "0").replace(/0+$/, "");
+  return (fraction ? whole + "." + fraction : whole.toString()) + " BTH";
+}
+
+type Payment = { recipient: string; amount: bigint };
+
 type SendPhase =
   | { state: "form" }
   | { state: "sending" }
+  | { state: "feeApproval"; payment: Payment; requiredFee: bigint; approvedFee: bigint }
   | { state: "sent"; txHash: string }
   | { state: "error"; message: string };
 
 export default function SendScreen() {
+  return <PaymentRecovery><SendForm /></PaymentRecovery>;
+}
+
+function SendForm() {
   const router = useRouter();
   const { balance, send } = useWalletStore();
 
+  const sending = useRef(false);
+  const [showFullAddress, setShowFullAddress] = useState(false);
   const [recipient, setRecipient] = useState("");
   const [amount, setAmount] = useState("");
   const [phase, setPhase] = useState<SendPhase>({ state: "form" });
@@ -71,31 +82,54 @@ export default function SendScreen() {
     !insufficient &&
     phase.state !== "sending";
 
-  const handleSend = async () => {
-    if (!recipientValid) {
-      setPhase({ state: "error", message: "Enter a recipient address" });
-      return;
-    }
-    if (parsedAmount == null) {
-      setPhase({ state: "error", message: "Enter a valid amount" });
-      return;
-    }
-    if (insufficient) {
-      setPhase({ state: "error", message: "Insufficient balance" });
-      return;
-    }
-
+  const submit = async (payment: Payment, maximumFee: bigint) => {
+    if (sending.current) return;
+    sending.current = true;
+    setShowFullAddress(false);
     setPhase({ state: "sending" });
     try {
-      const txHash = await send(recipient.trim(), parsedAmount);
+      const txHash = await send(payment.recipient, payment.amount, maximumFee);
       setPhase({ state: "sent", txHash });
     } catch (error) {
-      setPhase({
-        state: "error",
-        message: error instanceof Error ? error.message : "Send failed",
-      });
+      if (error instanceof FeeAboveApprovedError) {
+        setPhase({ state: "feeApproval", payment, requiredFee: error.requiredFee, approvedFee: error.approvedFee });
+      } else {
+        setPhase({ state: "error", message: error instanceof Error ? error.message : "Send failed" });
+      }
+    } finally {
+      sending.current = false;
     }
   };
+
+  if (phase.state === "feeApproval") {
+    return (
+      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+        <Text accessibilityRole="header" style={styles.successTitle}>Approve higher network fee?</Text>
+        <Text style={styles.inputLabel}>Payment amount: {formatBth(phase.payment.amount)}</Text>
+        <Text style={styles.inputLabel}>Previously approved fee: {formatBth(phase.approvedFee)}</Text>
+        <Text style={styles.inputLabel}>Required fee: {formatBth(phase.requiredFee)}</Text>
+        <Text style={styles.inputLabel}>Recipient</Text>
+        <Text selectable style={styles.reviewAddress}>
+          {showFullAddress || phase.payment.recipient.length <= 64
+            ? phase.payment.recipient
+            : phase.payment.recipient.slice(0, 28) + "…" + phase.payment.recipient.slice(-24)}
+        </Text>
+        {phase.payment.recipient.length > 64 && (
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: showFullAddress }}
+            onPress={() => setShowFullAddress(!showFullAddress)}>
+            <Text style={styles.addressToggle}>{showFullAddress ? "Collapse address" : "View full address"}</Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity accessibilityRole="button" style={styles.button}
+          onPress={() => submit(phase.payment, phase.requiredFee)}>
+          <Text style={styles.buttonText}>Approve fee and send</Text>
+        </TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" style={styles.cancelButton} onPress={() => setPhase({ state: "form" })}>
+          <Text style={styles.inputLabel}>Cancel</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    );
+  }
 
   if (phase.state === "sent") {
     return (
@@ -123,7 +157,7 @@ export default function SendScreen() {
       style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.balanceBox}>
           <Text style={styles.balanceLabel}>Available</Text>
           <Text style={styles.balanceText}>
@@ -134,12 +168,13 @@ export default function SendScreen() {
         <Text style={styles.inputLabel}>Recipient address</Text>
         <TextInput
           style={styles.input}
+          editable={phase.state !== "sending"}
           value={recipient}
           onChangeText={(v) => {
             setRecipient(v);
             if (phase.state === "error") setPhase({ state: "form" });
           }}
-          placeholder="tbotho://1/…"
+          placeholder={IS_TESTNET ? "tbotho://2/…" : "botho://2/…"}
           placeholderTextColor="#666"
           autoCapitalize="none"
           autoCorrect={false}
@@ -148,6 +183,7 @@ export default function SendScreen() {
         <Text style={styles.inputLabel}>Amount (BTH)</Text>
         <TextInput
           style={styles.input}
+          editable={phase.state !== "sending"}
           value={amount}
           onChangeText={(v) => {
             setAmount(v);
@@ -171,9 +207,15 @@ export default function SendScreen() {
           </View>
         )}
 
+        <Text style={styles.inputLabel}>Maximum network fee: {formatBth(INITIAL_FEE)}</Text>
         <TouchableOpacity
+          accessibilityRole="button"
           style={[styles.button, !canSubmit && styles.buttonDisabled]}
-          onPress={handleSend}
+          onPress={() => {
+            if (canSubmit && parsedAmount !== null) {
+              void submit({ recipient: recipient.trim(), amount: parsedAmount }, INITIAL_FEE);
+            }
+          }}
           disabled={!canSubmit}
         >
           {phase.state === "sending" ? (
@@ -254,6 +296,9 @@ const styles = StyleSheet.create({
     color: "#ff6666",
     fontSize: 14,
   },
+  reviewAddress: { color: "#fff", fontSize: 14, marginBottom: 8 },
+  addressToggle: { color: "#00d9ff", paddingVertical: 8, marginBottom: 8 },
+  cancelButton: { alignItems: "center", padding: 16 },
   button: {
     backgroundColor: "#00d9ff",
     borderRadius: 12,

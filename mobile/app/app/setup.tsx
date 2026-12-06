@@ -11,6 +11,7 @@
  * enough to display it for backup.
  */
 
+import { NETWORK_NAME } from "../src/config/network";
 import { useState } from "react";
 import {
   View,
@@ -79,7 +80,7 @@ export default function SetupScreen() {
           <Text style={styles.icon}>🪙</Text>
           <Text style={styles.title}>Welcome to Botho</Text>
           <Text style={styles.subtitle}>
-            Create a new testnet wallet, or import an existing recovery phrase.
+            Create a new {NETWORK_NAME} wallet, or import an existing recovery phrase.
           </Text>
 
           <TouchableOpacity style={styles.button} onPress={handleGenerate}>

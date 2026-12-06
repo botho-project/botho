@@ -1,5 +1,6 @@
 //! The native bindings sign only the payment retained by the unlocked wallet.
-#![cfg(feature = "ct1-payment")]
+// These approvals use the certified testnet reward and child-block fixtures.
+#![cfg(all(feature = "ct1-payment", not(feature = "mainnet")))]
 
 use botho_mobile::MobileWallet;
 use serde_json::Value;

@@ -1,25 +1,20 @@
-/**
- * Network identity expectations for the thin client.
- *
- * A thin wallet (this app) is a Mode-2 client: it points at *some* node and
- * trusts that node for RPC ingress. Before trusting a node the app must verify
- * that the node belongs to the network the wallet expects and speaks a
- * compatible wire protocol. This module holds those expectations and the pure
- * comparison helpers used by the node-selection / trust UX (epic #441 P3).
- *
- * Keeping these as plain constants + pure functions makes the trust decision
- * unit-testable without any native bridge or network access.
- */
+import { requireOptionalNativeModule } from "expo";
 
-/**
- * The network this build of the wallet is for.
- *
- * The node's `node_getIdentity` reports `network` as `"botho-<name>"`
- * (e.g. `"botho-testnet"` / `"botho-mainnet"`), so this must match exactly.
- * This is currently a testnet build; flipping it to mainnet is the single
- * switch a mainnet build flips.
- */
-export const EXPECTED_NETWORK = "botho-testnet";
+type WalletNetwork = "botho-testnet" | "botho-mainnet";
+
+function buildNetwork(): WalletNetwork {
+  const wallet = requireOptionalNativeModule<{ network?: string }>("BothoWallet");
+  // Expo Go has no wallet module. Earlier native modules supported only testnet.
+  const id = wallet?.network ?? "botho-testnet";
+  if (id !== "botho-testnet" && id !== "botho-mainnet") {
+    throw new Error(`Unrecognized native wallet network: ${id}`);
+  }
+  return id;
+}
+
+export const EXPECTED_NETWORK = buildNetwork();
+export const IS_TESTNET = EXPECTED_NETWORK === "botho-testnet";
+export const NETWORK_NAME = IS_TESTNET ? "testnet" : "mainnet";
 
 /**
  * Wire-protocol version this client speaks. The node advertises its own
@@ -27,7 +22,7 @@ export const EXPECTED_NETWORK = "botho-testnet";
  * we treat a node as compatible when our version is within that node's
  * accepted window (major version match, see `isProtocolCompatible`).
  */
-export const CLIENT_PROTOCOL_VERSION = "4.0.0";
+export const CLIENT_PROTOCOL_VERSION = "10.0.0";
 
 /** Outcome of comparing a node's reported network against this build. */
 export type NetworkMatch = "match" | "mismatch" | "unknown";

@@ -1995,6 +1995,7 @@ name = "botho-mobile"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "bincode",
  "bip39",
  "botho-wallet",
  "bs58 0.4.0",

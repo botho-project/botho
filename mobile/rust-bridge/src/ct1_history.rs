@@ -53,7 +53,7 @@ impl MobileWallet {
         archive: Arc<Ct1TestnetArchive>,
         subaddresses: Vec<u64>,
     ) -> MobileResult<String> {
-        let (phrase, address) = self.unlocked_identity().await?;
+        let (phrase, address, _) = self.unlocked_identity().await?;
         let (_, network) = bth_address_codec::decode_address(&address)
             .map_err(|_| MobileWalletError::InvalidAddress)?;
         if network != bth_address_codec::Network::Testnet {
