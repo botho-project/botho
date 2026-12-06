@@ -24,6 +24,10 @@ on:
       - 'scripts/research/ct-economics/verification*.py'
       - 'scripts/research/ct-economics/*fee_return_budget.py'
       - 'scripts/research/ct-economics/*return_participation.py'
+      - 'scripts/research/ct-economics/*return_spending.py'
+      - 'scripts/research/ct-economics/return_delivery_cost.py'
+      - 'docs/research/generated/ct-return-spending.json'
+      - 'docs/research/ct-return-spending.md'
       - 'docs/research/ct-return-participation.md'
       - 'docs/research/generated/ct-return-*.csv'
       - 'scripts/research/ct-economics/fee_return_cashflow.py'
@@ -105,6 +109,11 @@ jobs:
           python3 scripts/research/ct-economics/fee_return_budget.py --check
           python3 scripts/research/ct-economics/test_return_participation.py
           python3 scripts/research/ct-economics/return_participation.py --check
+      - name: Follow awarded outputs and price periodic confidential payments
+        run: |
+          python3 scripts/research/ct-economics/test_return_spending.py
+          python3 scripts/research/ct-economics/return_spending.py --check
+          python3 scripts/research/ct-economics/return_delivery_cost.py --check
       - name: Reconcile all 64 wallets and replay fee awards by output owner
         run: |
           python3 scripts/research/ct-economics/award_owners.py --check

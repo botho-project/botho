@@ -28,6 +28,8 @@ For independent delivery, the count follows a binomial distribution with per-off
 
 The study leaves the two fee rules open. A private wallet trial can measure delivery by starting balance under matched invoices and record which claim information each participant can see. The results use published rehearsal inputs and projections for candidate taxes. There is no observation of mainnet households in this comparison.
 
+A follow-up reconciles the native awards that rehearsal wallets spent and charges the cost of separate confidential payouts to the award pool. [Delivery costs and award spends](ct-return-spending.md)
+
 ## Reproduce
 
 These commands read the checked-in annual incidence, award budgets and ranked-wallet assignments. They use Python 3.10 or newer and require no network access.

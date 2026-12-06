@@ -38,7 +38,7 @@ def margins(s, q, network, worst, diverted, small_rate, large_rate):
 
 
 def allowed(endpoints):
-    """Intersect three affine inequalities over the same policy parameter."""
+    """Intersect affine inequalities over the same policy parameter."""
     interval = F(0), F(1)
     for a, b in zip(*endpoints, strict=True):
         interval = restrict_interval(interval, a, b)

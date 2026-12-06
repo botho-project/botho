@@ -1,6 +1,5 @@
-//! Offline regression for a certified 16-input payment from the five-validator
-//! mainnet-genesis rehearsal at 92d334d0. The two mnemonics are public
-//! fixtures.
+//! Offline settlement, change reuse and fee-return pricing regressions.
+//! Certified payments and recipient keys use public rehearsal fixtures.
 #![cfg(feature = "ct1-wallet")]
 
 use botho::ledger::{DecisionProof, WalletCommittee};
@@ -128,3 +127,28 @@ fn wallet_recovers_both_outputs_of_certified_maximum_input_payment() {
 
 #[path = "ct1_settlement/change_reuse.rs"]
 mod change_reuse;
+
+#[test]
+fn deferred_per_purchase_returns_cannot_fund_a_standalone_payment() {
+    let study: serde_json::Value = serde_json::from_str(include_str!(
+        "../../docs/research/generated/ct-fee-return-cashflow.json"
+    ))
+    .unwrap();
+    let wallets = study["wallets"].as_array().unwrap();
+    assert_eq!(wallets.len(), 64);
+    for pool in ["return_pico", "wallet_financed_return_pico"] {
+        let mut notes: Vec<_> = wallets
+            .iter()
+            .map(|w| w[pool]["purchase"].as_u64().unwrap())
+            .collect();
+        notes.sort_unstable_by(|a, b| b.cmp(a));
+        assert!(notes.iter().all(|&n| n > 0));
+        // The largest possible sum at each input count still cannot pay one
+        // picocredit with zero origin charge. This even allows pooling wallets.
+        let mut sum = 0u128;
+        for (index, note) in notes.iter().take(16).enumerate() {
+            sum += u128::from(*note);
+            assert!(bth_ct1_archive::wallet_quote(sum, 1, index + 1, 0).is_none());
+        }
+    }
+}
