@@ -36,6 +36,21 @@ For the same-block, single-output, passive-merchant case the table shows exactly
 
 ![Funded first-block outputs and next-round purchases for the same smaller wallets under two fee-ceiling policies](generated/ct-funded-market.png)
 
+## Would these receipts have enough decoys under measured timing?
+
+The native 72-hour rehearsal recorded 22,411 indexed transactions. Its first 7,760 blocks form 97 disjoint 80-block windows. Of those, 88 contained at least sixteen arrivals. One timing control spreads sixteen orders through each window by selecting the midpoints of sixteen equal-count groups of arrivals. Another takes the middle sixteen consecutive arrivals. Both use recorded transaction heights and keep the same orders and first-round funding decisions from the single-output passive-merchant market.
+
+For each smaller customer's change, the calculation enumerates every possible wallet window at age 79. Each cell weights the 88 eligible native windows, the eight market seeds and the eight smaller wallets equally. The two synthetic timing controls each have a single arrival schedule. The table gives the chance that the customer can assemble a one-input ring from these first-round payments.
+
+| Timing of the sixteen orders | Median span in blocks | Neither group capped | Only larger wallets capped |
+|---|---:|---:|---:|
+| Same block | 0 | 100.00% | 62.50% |
+| Five blocks apart | 75 | 0.00% | 0.00% |
+| Spread across native arrivals | 75 | 0.00% | 0.00% |
+| Sixteen consecutive native arrivals | 5 | 72.53% | 26.30% |
+
+The middle sixteen native arrivals typically spanned five blocks. The smaller wallets' chance of forming a ring then fell from 72.53% to 26.30% when larger wallets used their ceiling. Spreading the same sixteen orders through the native window yielded zero under both policies at this age. The native trace measures when a controlled workload arrived. It supplies no observations of confidential origin or buyer wealth. These probabilities condition on the same payments going through, without repricing them at the shifted times or adding later purchases. [Native transaction counts](generated/ct-native-traffic.csv) · [Campaign and workload scope](ct-wallet-repeat-purchases.md#applying-the-timing-of-a-measured-workload)
+
 ## Who pays higher fees and what an observer learns
 
 These markets allow households to sell to one another. Both cohorts use the 10% ceiling. Each cohort tried 1,536 purchases per row. Paid rate is total fees divided by value delivered on paid purchases. The observer knows the purchase amount, opening inventory design, size fee and ceiling. The last two columns measure empirical mutual information about the buyer's opening balance group on one settled payment, using the public fee alone or the fee with input and output counts. The two timing schedules are pooled within each row.
@@ -82,6 +97,18 @@ Over the same twelve rounds, buying and selling also moved coin balances between
 
 With one opening output and same-block orders, the smaller cohort made 32.50 BTH more purchases than sales per market and paid 6.91 BTH in fees. Goods and services received in exchange have no value assignment in this model. Gross trade imbalances alone cannot measure welfare. The fee column measures payments into the protocol before any lottery payout. [Payout ownership study](https://github.com/botho-project/botho/pull/2078)
 
+## What the launch decision can use
+
+Three questions currently have different answers in the evidence.
+
+| Decision | Evidence available before launch |
+|---|---|
+| Publish the proportions of sources in a mixed payment? | In the matched mixed-input study, exact public proportions and hidden amount weights charged identical fees. At a known 10 BTH input total the public proportions revealed all 4.25 modeled bits about the split. The rounded fee under hidden weights revealed 2.72 bits. [Mixed-input comparison](https://github.com/botho-project/botho/blob/d6209420/docs/research/ct-privacy-progressivity.md) |
+| Will larger households pay a higher effective rate? | In this funded domestic market the sign of the difference changed with opening denominations and the size fee. Other customers' fee limits also affected which purchases were possible. Actual household denominations, transaction timing and the relationship between origin and wealth are still unknown. |
+| Does fee collection reduce wealth concentration? | Five-validator draws in the payout study included mature native awards while excluding the mature confidential outputs examined. The separate native simulation attained a 0.05 Gini reduction at both ten and twenty years in zero of twelve paired runs. The funded market here measures gross fees and balances before payouts. [Payout evidence](https://github.com/botho-project/botho/pull/2078) · [Long-run benchmark](https://github.com/botho-project/botho/blob/d6209420/docs/research/ct-privacy-progressivity.md) |
+
+Keeping the exact source split private preserves the measured fee incidence in that mixed-input comparison. Selecting an aggregation rule still requires an authenticated calculation over the inputs and an assessment of the information in the resulting public fee. In the domestic market, smaller households' ability to buy changed even at the same fee rule and starting wealth. Both missing purchases and actual payout recipients matter when comparing progressivity claims.
+
 ## Model and reproduction
 
 The initial public history holds one native reward per block from 15,280 through 17,279. At every other height from 16,480 through 16,678 it also holds sixteen two-output transfers. Households own selected initial receipts from those transfers. The private amounts and ownership of these opening endowments are assumptions. In each pair of households the model uses the same receipt opportunity heights for the two opening wealth levels. The seed varies the ages of their opening receipts. All inventory variants have the same opening output identifiers, heights and weights in the selector. The model prices orders without creating cryptographic commitments or signatures.
@@ -95,6 +122,7 @@ macOS ARM64 and offline Linux ARM64 on the same physical host produced identical
 ```sh
 python3 scripts/research/ct-economics/repeat_fee_units.py /tmp/ct-market.csv --market --release
 python3 scripts/research/ct-economics/funded_market_tables.py /tmp/ct-market.csv --check-report docs/research/ct-funded-market.md
+python3 scripts/research/ct-economics/market_receipt_timing.py /tmp/ct-market.csv docs/research/generated/ct-native-traffic.csv --check-report docs/research/ct-funded-market.md
 ```
 
 The figure uses Matplotlib and can be regenerated with `python3 scripts/research/ct-economics/plot_funded_market.py docs/research/generated/ct-funded-market.csv.gz docs/research/generated/ct-funded-market.png`.

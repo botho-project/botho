@@ -10,6 +10,7 @@ on:
       - 'scripts/research/ct-economics/repeat_fee_units.py'
       - 'scripts/research/ct-economics/repeated_purchase_tables.py'
       - 'scripts/research/ct-economics/funded_market_tables.py'
+      - 'scripts/research/ct-economics/market_receipt_timing.py'
       - 'scripts/research/ct-economics/measured_receipt_windows.py'
       - 'scripts/research/ct-economics/wallet_fee_visibility.py'
       - 'docs/research/ct-wallet-repeat-purchases.md'
@@ -50,3 +51,4 @@ jobs:
           python3 scripts/research/ct-economics/repeat_fee_units.py "$csv" --market --release
           gzip -dc docs/research/generated/ct-funded-market.csv.gz | cmp - "$csv"
           python3 scripts/research/ct-economics/funded_market_tables.py "$csv" --check-report docs/research/ct-funded-market.md
+          python3 scripts/research/ct-economics/market_receipt_timing.py "$csv" docs/research/generated/ct-native-traffic.csv --check-report docs/research/ct-funded-market.md
