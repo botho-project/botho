@@ -1,0 +1,37 @@
+name: CT household origin inventories
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ct-epoch-inventories.yml'
+      - 'botho-wallet/src/commands/ct1_send/**'
+      - 'botho-wallet/src/commands/ct1_send.rs'
+      - 'botho-wallet/src/decoy_selection.rs'
+      - 'scripts/research/ct-demurrage/src/**'
+      - 'scripts/research/ct-economics/epoch_inventories.py'
+      - 'docs/research/ct-epoch-inventories.md'
+      - 'docs/research/generated/ct-epoch-funding.csv'
+      - 'docs/research/generated/ct-epoch-quotes.csv.gz'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  household-quotes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-06-09
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the measured fee on each side of the epoch boundary
+        run: cargo test --release --locked -p botho-wallet --features ct1-wallet --lib commands::ct1_send::discovery::fee_study::epochs::adjacent_reward_quotes -- --exact
+      - name: Rebuild all quote outcomes and the five published tables
+        run: |
+          export BOTHO_CT_EPOCH_CSV="$RUNNER_TEMP/ct-epoch-quotes.csv"
+          cargo test --release --locked -p botho-wallet --features ct1-wallet --lib commands::ct1_send::discovery::fee_study::epochs::two_epoch_wallets -- --ignored --exact
+          gzip -dc docs/research/generated/ct-epoch-quotes.csv.gz | cmp - "$BOTHO_CT_EPOCH_CSV"
+          python3 scripts/research/ct-economics/epoch_inventories.py "$BOTHO_CT_EPOCH_CSV" --check-report docs/research/ct-epoch-inventories.md
