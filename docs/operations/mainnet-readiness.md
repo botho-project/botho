@@ -26,6 +26,10 @@ selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
 
+## Time for one confidential payment approval
+
+A signed wallet candidate reserves twenty possible inclusion heights for the exact payment shown. At a three-second block interval, fifteen new parents can arrive during a 45-second review. The earlier eight-height wallet would expire. On the isolated five-validator committee, a wallet spent a mature 5 BTH receipt on a 2 BTH invoice, with a fee of 0.525769803776 BTH. It approved once after 110.14 seconds and fifteen certified parents, submitted once and reopened the confirmation through a different validator. Fresh macOS and Ubuntu arm64 restores on one physical host verified the fifteen signed decisions, payment and closing balance change. The mobile signing test also signed an unchanged fee after nine recorded descendants and rejected a changed fee. [Payment and closing snapshot](testnet-stress-evidence/2026-12-06-ct-fast-fee-review.json) · [Offline verification](../../scripts/research/ct-economics/verify_fast_review.py)
+
 ## December 6 mobile checkout and opening inventory
 
 The iOS release app paid 3 BTH after one approval and 42.0 seconds to read the fee. The Android release app declined an approval when the 4 BTH invoice’s fee rose from 0.551539607552 BTH to 0.568719476736 BTH. A second review cleared that payment. Both apps showed the certified receipt after restart. One approval across a fee change and qualification on physical devices remain open. [Payments, exact fees and recovery evidence](testnet-stress-evidence/2026-12-06-ct-mobile-checkout.md)
