@@ -1,0 +1,29 @@
+{
+  "walletBuild": {
+    "walletCommit": "53ab4a605ed49047ff7a5b55b3f38511bdb27c61",
+    "sourceDateEpoch": 1796573036,
+    "walletSha256": "a3cfb11b65e617912c93b771dbf5b1f71e4e68aa7f2c6c1d018f226dd9d3b7c3",
+    "platform": "Darwin arm64"
+  },
+  "openingTip": "5a1ee0a50e4ef37ad040422a6c004b6259cc8a12856245d7de1b0a0076ec5bc9",
+  "snapshot": {
+    "height": 17484,
+    "tip": "2c6320593c116ef56c5c818032c1c71c461c2b3513c1932558e650019d89f16d",
+    "state_root": "158d6617f51d28cd62405fa5ac78909867bc258f9aea236b2dbd99ba9dbe11e1",
+    "committee": "1303900f6c6f34c74834438f3377b63b09d49ead16e037be62a2e051bb9ba862"
+  },
+  "tx": "6e3c85d4c28198815072ca4572c338abf0fff0c0f9b1d259bbe39cbf4f55365d",
+  "quoteHeight": 17468,
+  "spendParentHeight": 17483,
+  "confirmedHeight": 17484,
+  "reviewSeconds": 110.14,
+  "certifiedParents": 15,
+  "minimumReviewSigners": 4,
+  "approvals": 1,
+  "submissions": 1,
+  "invoicePico": 2000000000000,
+  "feePico": 525769803776,
+  "changePico": 2474230196224,
+  "fundingPico": 5000000000000,
+  "confirmingReplicas": 5
+}

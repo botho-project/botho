@@ -141,7 +141,7 @@ then displays the parent, exact amount, fee and change. It generates and verifie
 the local proof while the customer reviews those terms. An optional
 `--max-fee <BTH>` applies to the initial payment and every repriced attempt.
 With a pinned committee, one approval covers the displayed amount, fee and change
-through the displayed last spend height (eight blocks after the reviewed parent).
+through the displayed last spend height (twenty blocks after the reviewed parent).
 The wallet keeps the recipient, inputs and rings fixed. Each replacement needs a
 new proof for its exact parent and a chain of committee-signed blocks back to the
 reviewed parent. After a submission, the wallet verifies exclusion from the

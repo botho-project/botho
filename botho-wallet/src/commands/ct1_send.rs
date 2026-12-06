@@ -241,7 +241,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     };
     let mut selected_committee = None;
     let mut approval: Option<approval::Approval> = None;
-    for _ in 0..approval::MAX_ATTEMPTS {
+    for _ in 0..bth_ct1_archive::wallet_funding::MAX_CHECKOUT_ATTEMPTS {
         let parent = node.tip().await?;
         let context: funding::Context = match node
             .call(

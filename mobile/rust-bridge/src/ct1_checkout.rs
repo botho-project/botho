@@ -7,7 +7,7 @@ use super::{
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use botho_wallet::commands::ct1_send::Node;
-use bth_ct1_archive::wallet_funding::{chain_network, Plan, REVIEW_BLOCKS};
+use bth_ct1_archive::wallet_funding::{chain_network, Plan, MAX_CHECKOUT_ATTEMPTS, REVIEW_BLOCKS};
 use bth_ct_certificate::{Committee, DecisionHeader};
 use bth_wasm_signer::ct1_payment::FundingKeys;
 use serde::Deserialize;
@@ -199,7 +199,7 @@ impl MobileWallet {
             amount,
             original: service.tip().await.map_err(error)?,
         };
-        for _ in 0..REVIEW_BLOCKS {
+        for _ in 0..MAX_CHECKOUT_ATTEMPTS {
             let result = service.context(&draft, &draft.original).await;
             let tip = service.tip().await.map_err(error)?;
             if tip.tip != draft.original.tip {
@@ -239,7 +239,7 @@ impl MobileWallet {
             Arc::clone(draft)
         };
         self.authorize_ct1_payment(approval_id.clone()).await?;
-        for _ in 0..REVIEW_BLOCKS {
+        for _ in 0..MAX_CHECKOUT_ATTEMPTS {
             let tip = service.tip().await.map_err(error)?;
             let proofs = service
                 .decisions(&draft.original, &tip)
