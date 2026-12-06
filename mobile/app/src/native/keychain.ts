@@ -19,19 +19,20 @@
 
 import * as SecureStore from "expo-secure-store";
 import * as LocalAuthentication from "expo-local-authentication";
+import { IS_TESTNET } from "../config/network";
 import type { ManagedNode } from "../config/nodes";
 
 /** Keychain key for encrypted wallet data */
-const WALLET_KEY = "botho_encrypted_wallet";
+const WALLET_KEY = IS_TESTNET ? "botho_encrypted_wallet" : "botho_mainnet_encrypted_wallet";
 
 /** Keychain key for sync height */
-const SYNC_HEIGHT_KEY = "botho_sync_height";
+const SYNC_HEIGHT_KEY = IS_TESTNET ? "botho_sync_height" : "botho_mainnet_sync_height";
 
 /** Keychain key for node URL preference (the active/selected node). */
-const NODE_URL_KEY = "botho_node_url";
+const NODE_URL_KEY = IS_TESTNET ? "botho_node_url" : "botho_mainnet_node_url";
 
 /** Keychain key for the user-managed list of trusted nodes. */
-const NODE_LIST_KEY = "botho_node_list";
+const NODE_LIST_KEY = IS_TESTNET ? "botho_node_list" : "botho_mainnet_node_list";
 
 /**
  * RESERVED (not yet used): storage-key namespace for a future encrypted-backup

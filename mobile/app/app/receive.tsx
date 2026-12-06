@@ -7,6 +7,7 @@
  * here to avoid pulling a new native dependency into the demo build.
  */
 
+import { NETWORK_NAME } from "../src/config/network";
 import { useEffect } from "react";
 import {
   View,
@@ -43,7 +44,7 @@ export default function ReceiveScreen() {
     >
       <Text style={styles.title}>Your Address</Text>
       <Text style={styles.subtitle}>
-        Share this address to receive testnet BTH.
+        Share this address to receive {NETWORK_NAME} BTH.
       </Text>
 
       {/* Address placeholder block (stands in for a QR code). */}

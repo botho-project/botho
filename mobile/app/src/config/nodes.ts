@@ -18,6 +18,7 @@
  * such as the faucet flow).
  */
 
+import { IS_TESTNET } from "./network";
 import type { NodeIdentity } from "../types/wallet";
 
 export interface NodeOption {
@@ -87,7 +88,8 @@ export const TESTNET_NODES: NodeOption[] = [
 ];
 
 /** Default node selection (used until the user picks one). */
-export const DEFAULT_NODE = TESTNET_NODES[0];
+const buildNodes: NodeOption[] = IS_TESTNET ? TESTNET_NODES : [];
+export const DEFAULT_NODE: NodeOption | undefined = buildNodes[0];
 
 /**
  * Seed node list used to initialize a user's managed list on first run (or when
@@ -95,12 +97,12 @@ export const DEFAULT_NODE = TESTNET_NODES[0];
  * options — the user can add their own nodes alongside them.
  */
 export function seedNodes(): ManagedNode[] {
-  return TESTNET_NODES.map((n) => ({ ...n, source: "seed" as const }));
+  return buildNodes.map((n) => ({ ...n, source: "seed" as const }));
 }
 
 /** Find a seed node option by its URL. */
 export function findNodeByUrl(url: string): NodeOption | undefined {
-  return TESTNET_NODES.find((n) => n.url === url);
+  return buildNodes.find((n) => n.url === url);
 }
 
 /** Find a managed node by URL within a list. */
@@ -113,7 +115,7 @@ export function findManagedByUrl(
 
 /** The faucet seed node, if configured. */
 export function faucetNode(): NodeOption | undefined {
-  return TESTNET_NODES.find((n) => n.isFaucet);
+  return buildNodes.find((n) => n.isFaucet);
 }
 
 /**

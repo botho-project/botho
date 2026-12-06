@@ -29,6 +29,7 @@ public final class BothoWalletModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("BothoWallet")
+    Constant("network") { walletNetworkId() }
 
     AsyncFunction("setNodeUrl") { (url: String) in
       await self.wallet.setNodeUrl(url: url)

@@ -136,10 +136,10 @@ export default function UnlockScreen() {
     }
 
     const words = mnemonic.trim().split(/\s+/);
-    if (words.length !== 24) {
+    if (words.length !== 12 && words.length !== 24) {
       Alert.alert(
         "Invalid Recovery Phrase",
-        "Please enter all 24 words of your recovery phrase"
+        "Enter your 12- or 24-word recovery phrase"
       );
       return;
     }
@@ -147,7 +147,7 @@ export default function UnlockScreen() {
     try {
       await unlock(mnemonic.trim());
       router.replace("/");
-    } catch (err) {
+    } catch {
       // Error is handled by store
     }
   };
@@ -216,7 +216,7 @@ export default function UnlockScreen() {
               style={styles.mnemonicInput}
               value={mnemonic}
               onChangeText={setMnemonic}
-              placeholder="Enter your 24-word recovery phrase"
+              placeholder="Enter your recovery phrase"
               placeholderTextColor="#666"
               multiline
               returnKeyType="done"

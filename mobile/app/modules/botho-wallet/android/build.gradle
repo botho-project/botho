@@ -21,6 +21,10 @@ android {
   sourceSets.main.jniLibs.srcDir(libraries)
 }
 
+def network = providers.environmentVariable('BOTHO_MOBILE_NETWORK').orElse('testnet').get()
+if (!(network in ['mainnet', 'testnet'])) {
+  throw new GradleException('BOTHO_MOBILE_NETWORK must be testnet or mainnet')
+}
 def ndk = androidComponents.sdkComponents.ndkDirectory
 def buildWallet = tasks.register('buildRustWallet', Exec) {
   workingDir file('../../../../..')
@@ -30,7 +34,7 @@ def buildWallet = tasks.register('buildRustWallet', Exec) {
     commandLine(['cargo', 'ndk', '--platform', android.defaultConfig.minSdk.toString(),
       '-o', nativeBuild.get().asFile.absolutePath] +
       architectures.collectMany { ['-t', it] } +
-      ['build', '--locked', '--release', '--no-default-features', '--lib', '-p', 'botho-mobile'])
+      ['build', '--locked', '--release', '--no-default-features', '--features', network == 'mainnet' ? 'android,mainnet' : 'android', '--lib', '-p', 'botho-mobile'])
   }
 }
 

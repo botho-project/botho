@@ -5,6 +5,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import uniffi.botho_mobile.probeNodeStatus
 import uniffi.botho_mobile.NodeStatusInfo
+import uniffi.botho_mobile.walletNetworkId
 import uniffi.botho_mobile.MobileWallet
 import uniffi.botho_mobile.MobileWalletException
 import uniffi.botho_mobile.WalletAddress
@@ -36,6 +37,7 @@ class BothoWalletModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("BothoWallet")
+    Constant("network") { walletNetworkId() }
     OnDestroy { if (session.isInitialized()) wallet.close() }
 
     AsyncFunction("setNodeUrl") Coroutine { url: String -> wallet.setNodeUrl(url) }

@@ -79,6 +79,7 @@ uniffi = { version = "0.32", features = ["build"] }
 
 [features]
 default = ["bindgen", "ct1-recovery"]
+mainnet = []
 bindgen = ["uniffi/cli"]
 # Offline, checkpoint-pinned first-epoch testnet receipts.
 ct1-history = ["bth-wasm-signer/ct1-history"]

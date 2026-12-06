@@ -26,6 +26,10 @@ on:
       - '**/Cargo.lock'
       - '.cargo/config.toml'
       - 'rust-toolchain'
+      - 'mobile/scripts/wallet-bindings.py'
+      - 'mobile/rust-bridge/uniffi.toml'
+      - 'mobile/app/modules/botho-wallet/ios/Generated/**'
+      - 'mobile/app/modules/botho-wallet/android/src/main/java/uniffi/**'
       - 'crypto/**'
       - 'web/packages/desktop/**'
       - '.github/workflows/workspace-build.yml'
@@ -91,7 +95,13 @@ jobs:
       # is the only job that runs them. Package-only, like the wallet steps.
       - name: Run mobile rust-bridge unit tests
         timeout-minutes: 15
-        run: cargo test --locked -p botho-mobile --lib
+        run: |
+          cargo test --locked -p botho-mobile --tests
+          cargo test --locked -p botho-mobile --features mainnet --test wallet_network
+
+      - name: Verify mobile UniFFI bindings against the Rust interface
+        timeout-minutes: 15
+        run: python3 mobile/scripts/wallet-bindings.py --check
 
       # Compile the ordinary desktop feature set in its own invocation; another
       # workspace package must not supply the PQ features its wallet requires.

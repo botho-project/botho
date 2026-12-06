@@ -686,6 +686,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_botho_mobile_checksum_func_probe_node_status(
     ): Int
+    external fun uniffi_botho_mobile_checksum_func_wallet_network_id(
+    ): Int
     external fun uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet(
     ): Int
     external fun uniffi_botho_mobile_checksum_method_mobilewallet_get_address(
@@ -764,6 +766,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_botho_mobile_fn_func_probe_node_status(`url`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_botho_mobile_fn_func_wallet_network_id(uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun ffi_botho_mobile_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun ffi_botho_mobile_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -886,6 +890,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_botho_mobile_checksum_func_probe_node_status() and 0xFFFF) != 6583) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_botho_mobile_checksum_func_wallet_network_id() and 0xFFFF) != 64243) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet() and 0xFFFF) != 22737) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -910,7 +917,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_request_faucet() and 0xFFFF) != 55069) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction() and 0xFFFF) != 41964) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction() and 0xFFFF) != 34091) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction_with_max_fee() and 0xFFFF) != 49270) {
@@ -1438,11 +1445,12 @@ public interface MobileWalletInterface {
     /**
      * Send a transfer of `amount_picocredits` to `to_address`.
      *
-     * `to_address` must be a testnet v2 (post-quantum) address
-     * (`tbotho://2/<base58>`); classical-only forms are rejected because a
-     * send output on 6.0.0 requires the recipient's published ML-KEM key.
-     * Syncs, builds a node-valid CLSAG transaction from the wallet's
-     * spendable outputs, submits it, and returns the transaction hash.
+     * `to_address` must be a v2 (post-quantum) address for this wallet network
+     * (`botho://2/<base58>` or `tbotho://2/<base58>`). Classical-only forms
+     * are rejected because a send output on 6.0.0 requires the recipient's
+     * published ML-KEM key. Syncs, builds a node-valid CLSAG transaction
+     * from the wallet's spendable outputs, submits it, and returns the
+     * transaction hash.
      *
      * The fee is capped at `MIN_TX_FEE`, the flat fee this call has always
      * paid (#2001): when the node's fee floor is higher it fails with
@@ -1809,11 +1817,12 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface
     /**
      * Send a transfer of `amount_picocredits` to `to_address`.
      *
-     * `to_address` must be a testnet v2 (post-quantum) address
-     * (`tbotho://2/<base58>`); classical-only forms are rejected because a
-     * send output on 6.0.0 requires the recipient's published ML-KEM key.
-     * Syncs, builds a node-valid CLSAG transaction from the wallet's
-     * spendable outputs, submits it, and returns the transaction hash.
+     * `to_address` must be a v2 (post-quantum) address for this wallet network
+     * (`botho://2/<base58>` or `tbotho://2/<base58>`). Classical-only forms
+     * are rejected because a send output on 6.0.0 requires the recipient's
+     * published ML-KEM key. Syncs, builds a node-valid CLSAG transaction
+     * from the wallet's spendable outputs, submits it, and returns the
+     * transaction hash.
      *
      * The fee is capped at `MIN_TX_FEE`, the flat fee this call has always
      * paid (#2001): when the node's fee floor is higher it fails with
@@ -2712,4 +2721,14 @@ public object FfiConverterSequenceTypeTransactionEntry: FfiConverterRustBuffer<L
     )
     }
 
+        /**
+         * Chain identifier selected when building the native wallet.
+         */ fun `walletNetworkId`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_botho_mobile_fn_func_wallet_network_id(
 
+        _status)
+}
+    )
+    }

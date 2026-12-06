@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { IS_TESTNET } from "../src/config/network";
 import {
   View,
   Text,
@@ -173,7 +174,7 @@ function SendForm() {
             setRecipient(v);
             if (phase.state === "error") setPhase({ state: "form" });
           }}
-          placeholder="tbotho://2/…"
+          placeholder={IS_TESTNET ? "tbotho://2/…" : "botho://2/…"}
           placeholderTextColor="#666"
           autoCapitalize="none"
           autoCorrect={false}

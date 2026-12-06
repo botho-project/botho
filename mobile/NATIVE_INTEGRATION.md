@@ -1,15 +1,26 @@
 # Mobile wallet native integration
 
-The React Native app loads the local Expo module in `app/modules/botho-wallet/`.
-Each platform holds one UniFFI `MobileWallet` for the unlocked session. The
-module passes amounts and fees to JavaScript as decimal strings. When Rust
-returns `FeeAboveApproved`, the send screen displays the previous ceiling,
-required fee, recipient and payment amount. Approving retries that payment
-with the displayed ceiling. Cancelling returns to the form.
+The iOS and Android apps register the Expo module `BothoWallet` from
+`app/modules/botho-wallet/`. Each module holds one Rust
+`MobileWallet` for the current session. The TypeScript adapter in
+`app/src/native/walletModule.ts` converts decimal amount strings to and from
+`bigint`. The send screen accepts a maximum fee in BTH. The signer checks that
+cap against the node's quote before submission.
 
-## iOS
+## Select the release network
 
-From the repository root on an Apple Silicon Mac with Xcode and CocoaPods, run
+Set `BOTHO_MOBILE_NETWORK=mainnet` when building the iOS XCFramework or the
+Android app. Omitting the variable builds for testnet. The native binary
+reports its network to Expo. The receive screen, address parser and node
+enrollment use that value. A mainnet install starts offline. Open the node
+picker, enter the operator's RPC URL, verify its identity, then select it.
+The app keeps each network's node choices and wallet storage separate.
+
+## Run on iOS
+
+Use full Xcode with a simulator runtime, CocoaPods, pnpm and the repository's
+pinned Rust toolchain. On an Apple Silicon Mac, run the following from the
+repository root.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -18,14 +29,41 @@ pnpm --dir mobile/app install --frozen-lockfile
 pnpm --dir mobile/app ios
 ```
 
-The build creates a device and simulator XCFramework, then runs Expo. Intel Macs
-use the `x86_64-apple-ios` simulator target. A physical device requires a
-provisioning profile for the app.
+On an Intel Mac, install `x86_64-apple-ios` for the simulator and
+`aarch64-apple-ios` for the device. The build script packages both libraries
+and the C module headers into a local XCFramework. Expo prebuild discovers the
+module under `app/modules/`. CocoaPods selects the library for the build
+destination. A physical device build also needs the project's signing identity.
+Expo Go supports layout work. Wallet operations require the native app.
 
-## Android
+## Refresh mobile bindings
 
-Install JDK 17, the Android SDK and the NDK version selected by React Native.
-With those tools on the build path, run
+After editing an exported Rust interface or its documentation, run
+`python3 mobile/scripts/wallet-bindings.py` on macOS or Linux. The script
+generates the Swift wrapper, header, module map and Kotlin wrapper from the
+same compiled library. Run it with `--check` to verify the committed files.
+Both apps validate the interface checksums when they open the wallet.
+
+## Verify testnet payments
+
+1. Select a protocol-10 testnet node with a funded faucet and record its identity.
+2. Create two wallets. Lock and restore the sender and verify its v2 address.
+3. Request a grant and wait for the sender's confirmed balance.
+4. Send to the recipient's `tbotho://2/…` address with an explicit fee cap.
+5. Check the exact credit, transaction hash and creating block in the recipient's
+   history. Look up the transaction on the node and check the paid fee against
+   the cap. The receive history also retains grants after they have been spent.
+
+The history screen recovers owned outputs from the chain, including change
+returned to the default address. A persistent outgoing
+journal and encrypted backup/restore remain separate work. The backup design
+describes the additional key storage and bridge methods. [Mobile backup design](MOBILE_BACKUP_DESIGN.md)
+
+## Run on Android
+
+Use JDK 17 with Android Studio, the Android SDK and the NDK version declared by the
+app's React Native version. Add the Rust Android targets and cargo-ndk to the
+toolchain that Gradle will use. From the repository root run
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
@@ -34,29 +72,9 @@ pnpm --dir mobile/app install --frozen-lockfile
 pnpm --dir mobile/app android
 ```
 
-Gradle builds the wallet library for each requested ABI and packages JNA with
-the app. Use a development or release build that includes the native module.
-
-## Refresh the bindings
-
-The exported Rust implementation defines the UniFFI interface. The checked-in
-UDL describes that interface. From the repository root on macOS, regenerate
-both languages from the same default-feature library.
-
-```sh
-cargo build --locked -p botho-mobile --lib --bin uniffi-bindgen
-target_dir=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
-module=mobile/app/modules/botho-wallet
-for language in swift kotlin; do
-  case "$language" in
-    swift) output="$module/ios/Generated" ;;
-    kotlin) output="$module/android/src/main/java" ;;
-  esac
-  "$target_dir/debug/uniffi-bindgen" generate --library "$target_dir/debug/libbotho_mobile.dylib" \
-    --language "$language" --no-format --out-dir "$output"
-done
-perl -pi -e 's/[ \t]+$//' "$module"/ios/Generated/*.swift "$module"/ios/Generated/*.h \
-  "$module/android/src/main/java/uniffi/botho_mobile/botho_mobile.kt"
-```
-
-Use `libbotho_mobile.so` as the host library on Linux.
+Gradle builds the wallet shared library for each ABI in
+`reactNativeArchitectures` and packages the Android JNA runtime with the app.
+An emulator-specific release build can select one ABI, for example
+`./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a` from
+`mobile/app/android/` after Expo prebuild. Run the payment checks above with
+the native app installed on the test device.

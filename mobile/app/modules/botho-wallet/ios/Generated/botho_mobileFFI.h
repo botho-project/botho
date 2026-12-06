@@ -324,6 +324,12 @@ uint64_t uniffi_botho_mobile_fn_method_mobilewallet_unlock_with_mnemonic(uint64_
 uint64_t uniffi_botho_mobile_fn_func_probe_node_status(RustBuffer url
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BOTHO_MOBILE_FN_FUNC_WALLET_NETWORK_ID
+#define UNIFFI_FFIDEF_UNIFFI_BOTHO_MOBILE_FN_FUNC_WALLET_NETWORK_ID
+RustBuffer uniffi_botho_mobile_fn_func_wallet_network_id(RustCallStatus *_Nonnull out_status
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_BOTHO_MOBILE_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_BOTHO_MOBILE_RUSTBUFFER_ALLOC
 RustBuffer ffi_botho_mobile_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -590,6 +596,12 @@ uint16_t uniffi_botho_mobile_checksum_func_probe_node_status(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BOTHO_MOBILE_CHECKSUM_FUNC_WALLET_NETWORK_ID
+#define UNIFFI_FFIDEF_UNIFFI_BOTHO_MOBILE_CHECKSUM_FUNC_WALLET_NETWORK_ID
+uint16_t uniffi_botho_mobile_checksum_func_wallet_network_id(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BOTHO_MOBILE_CHECKSUM_METHOD_MOBILEWALLET_GENERATE_WALLET
 #define UNIFFI_FFIDEF_UNIFFI_BOTHO_MOBILE_CHECKSUM_METHOD_MOBILEWALLET_GENERATE_WALLET
 uint16_t uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet(void
@@ -674,4 +686,3 @@ uint32_t ffi_botho_mobile_uniffi_contract_version(void
 
 );
 #endif
-

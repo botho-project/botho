@@ -10,8 +10,13 @@ case "$(uname -m)" in
   x86_64) simulator=x86_64-apple-ios ;;
   *) echo "Unsupported simulator architecture" >&2; exit 1 ;;
 esac
+case "${BOTHO_MOBILE_NETWORK:-testnet}" in
+  testnet) features=ios ;;
+  mainnet) features=ios,mainnet ;;
+  *) echo "BOTHO_MOBILE_NETWORK must be testnet or mainnet" >&2; exit 2 ;;
+esac
 for target in aarch64-apple-ios "$simulator"; do
-  cargo build --locked --release --target "$target" -p botho-mobile --no-default-features --lib
+  cargo build --locked --release --target "$target" -p botho-mobile --no-default-features --features "$features" --lib
 done
 module_dir="$repo/mobile/app/modules/botho-wallet/ios"
 tmp=$(mktemp -d "$module_dir/.build-XXXXXXXX")

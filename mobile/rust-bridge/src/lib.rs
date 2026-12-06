@@ -25,6 +25,7 @@ pub use ct1_history::Ct1TestnetArchive;
 mod rpc;
 mod wallet_ops;
 
+use bth_address_codec::Network;
 use bth_wasm_signer::core::RecipientAddress;
 use rpc::NodeRpc;
 use wallet_ops::{PaymentDraft, SendError, SignerKeys};
@@ -236,7 +237,7 @@ impl MobileWallet {
 
     /// Set the node URL for RPC connections
     pub async fn set_node_url(&self, url: String) {
-        *self.node_url.lock().await = Some(Arc::new(NodeRpc::new(&url)));
+        *self.node_url.lock().await = (!url.trim().is_empty()).then(|| Arc::new(NodeRpc::new(&url)));
     }
 
     /// Generate a new wallet with a random mnemonic
@@ -286,7 +287,7 @@ impl MobileWallet {
         let address = WalletAddress {
             view_public_key: hex::encode(view_bytes),
             spend_public_key: hex::encode(spend_bytes),
-            display: encode_testnet_address(&addr)?,
+            display: encode_wallet_address(&addr)?,
         };
 
         // Create session
@@ -361,7 +362,7 @@ impl MobileWallet {
     /// then returns the spendable balance.
     pub async fn get_balance(&self) -> MobileResult<WalletBalance> {
         let (keys, _, _) = self.signer_keys().await?;
-        let rpc = self.node_rpc().await?;
+        let rpc = self.wallet_rpc().await?;
 
         let synced = wallet_ops::sync(&rpc, &keys)
             .await
@@ -389,7 +390,7 @@ impl MobileWallet {
         offset: u32,
     ) -> MobileResult<Vec<TransactionEntry>> {
         let (keys, _, _) = self.signer_keys().await?;
-        let rpc = self.node_rpc().await?;
+        let rpc = self.wallet_rpc().await?;
 
         let synced = wallet_ops::sync(&rpc, &keys)
             .await
@@ -422,11 +423,12 @@ impl MobileWallet {
 
     /// Send a transfer of `amount_picocredits` to `to_address`.
     ///
-    /// `to_address` must be a testnet v2 (post-quantum) address
-    /// (`tbotho://2/<base58>`); classical-only forms are rejected because a
-    /// send output on 6.0.0 requires the recipient's published ML-KEM key.
-    /// Syncs, builds a node-valid CLSAG transaction from the wallet's
-    /// spendable outputs, submits it, and returns the transaction hash.
+    /// `to_address` must be a v2 (post-quantum) address for this wallet network
+    /// (`botho://2/<base58>` or `tbotho://2/<base58>`). Classical-only forms
+    /// are rejected because a send output on 6.0.0 requires the recipient's
+    /// published ML-KEM key. Syncs, builds a node-valid CLSAG transaction
+    /// from the wallet's spendable outputs, submits it, and returns the
+    /// transaction hash.
     ///
     /// The fee is capped at `MIN_TX_FEE`, the flat fee this call has always
     /// paid (#2001): when the node's fee floor is higher it fails with
@@ -458,7 +460,7 @@ impl MobileWallet {
     ) -> MobileResult<String> {
         let (keys, _, payments) = self.signer_keys().await?;
         let recipient = parse_recipient(&to_address)?;
-        let rpc = self.node_rpc().await?;
+        let rpc = self.wallet_rpc().await?;
         let mut pending = payments
             .try_lock()
             .map_err(|_| MobileWalletError::InternalError {
@@ -526,8 +528,13 @@ impl MobileWallet {
     /// address. (Point `set_node_url` at the faucet node, e.g.
     /// `https://faucet.botho.io`.)
     pub async fn request_faucet(&self) -> MobileResult<FaucetResult> {
+        if WALLET_NETWORK != Network::Testnet {
+            return Err(MobileWalletError::NetworkError {
+                message: "The faucet is available only on testnet.".into(),
+            });
+        }
         let (_keys, address, _) = self.signer_keys().await?;
-        let rpc = self.node_rpc().await?;
+        let rpc = self.wallet_rpc().await?;
 
         let result = rpc
             .call("faucet_request", serde_json::json!({ "address": address }))
@@ -611,6 +618,23 @@ impl MobileWallet {
             });
         }
         Ok(())
+    }
+
+    /// Check the selected endpoint before handing that same client to a wallet
+    /// operation.
+    async fn wallet_rpc(&self) -> MobileResult<Arc<NodeRpc>> {
+        let rpc = self.node_rpc().await?;
+        let status = read_node_status(&rpc).await?;
+        if status.network != WALLET_NETWORK.chain_id() {
+            return Err(MobileWalletError::NetworkError {
+                message: format!(
+                    "Selected node reports '{}', but this wallet uses {}.",
+                    status.network,
+                    WALLET_NETWORK.chain_id()
+                ),
+            });
+        }
+        Ok(rpc)
     }
 
     /// Build a JSON-RPC client for the currently-configured node URL.
@@ -754,13 +778,20 @@ fn parse_u64_value(v: &serde_json::Value) -> u64 {
     }
 }
 
-/// Encode a testnet v2 address as
-/// `tbotho://2/<base58(view||spend||kem||dsa)>` via the shared codec.
-///
-/// The address must carry both post-quantum keys (the wallet's seed-derived
-/// addresses always do).
-fn encode_testnet_address(addr: &bth_account_keys::PublicAddress) -> MobileResult<String> {
-    bth_address_codec::encode_address(addr, bth_address_codec::Network::Testnet)
+const WALLET_NETWORK: Network = if cfg!(feature = "mainnet") {
+    Network::Mainnet
+} else {
+    Network::Testnet
+};
+
+/// Chain identifier selected when building the native wallet.
+#[uniffi::export]
+pub fn wallet_network_id() -> String {
+    WALLET_NETWORK.chain_id().to_owned()
+}
+
+fn encode_wallet_address(addr: &bth_account_keys::PublicAddress) -> MobileResult<String> {
+    bth_address_codec::encode_address(addr, WALLET_NETWORK)
         .map_err(|_| MobileWalletError::InvalidAddress)
 }
 
@@ -785,12 +816,12 @@ fn parse_recipient(address: &str) -> MobileResult<RecipientAddress> {
     if address.starts_with(bth_address_codec::MAINNET_PREFIX)
         || address.starts_with(bth_address_codec::TESTNET_PREFIX)
     {
-        let (addr, _network) = bth_address_codec::decode_address(address)
+        let (addr, network) = bth_address_codec::decode_address(address)
             .map_err(|_| MobileWalletError::InvalidAddress)?;
         // A v2 address must publish well-formed post-quantum keys; a
         // classical-only decode cannot yield the ML-KEM key we must encapsulate
         // against.
-        if !addr.has_pq_keys() {
+        if network != WALLET_NETWORK || !addr.has_pq_keys() {
             return Err(MobileWalletError::InvalidAddress);
         }
         return Ok(RecipientAddress {
@@ -834,15 +865,13 @@ mod tests {
         let wallet = MobileWallet::new();
         let restored = wallet.unlock_with_mnemonic(phrase).await.unwrap();
         assert_eq!(
-            hex::encode(Sha256::digest(&restored.display)),
-            ADDRESS_SHA256
-        );
-        assert_eq!(
             wallet.get_address().await.unwrap().display,
             restored.display
         );
         let (address, network) = bth_address_codec::decode_address(&restored.display).unwrap();
-        assert_eq!(network, bth_address_codec::Network::Testnet);
+        assert_eq!(network, WALLET_NETWORK);
+        let testnet = bth_address_codec::encode_address(&address, Network::Testnet).unwrap();
+        assert_eq!(hex::encode(Sha256::digest(testnet)), ADDRESS_SHA256);
         let (signer, _, _) = wallet.signer_keys().await.unwrap();
         assert_eq!(
             signer.sender_kem_public_key,
@@ -875,6 +904,24 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn generated_wallet_restores_on_compiled_network() {
+        let wallet = MobileWallet::new();
+        let mnemonic = wallet.generate_wallet().await.unwrap();
+        let original = wallet.get_address().await.unwrap();
+        let (published, network) = bth_address_codec::decode_address(&original.display).unwrap();
+        assert_eq!(network, WALLET_NETWORK);
+        assert!(published.has_pq_keys());
+        let recovered = MobileWallet::new();
+        let address = recovered.unlock_with_mnemonic(mnemonic).await.unwrap();
+        assert_eq!(address.display, original.display);
+        let (signer, _, _) = recovered.signer_keys().await.unwrap();
+        assert_eq!(
+            signer.sender_kem_public_key,
+            hex::encode(published.kem_public_key())
+        );
+    }
+
     /// Build a v2 address with dummy-but-correctly-sized PQ payloads.
     fn sample_v2_address() -> bth_account_keys::PublicAddress {
         use bth_account_keys::{AccountKey, ML_DSA_65_PUBLIC_KEY_LEN, ML_KEM_768_PUBLIC_KEY_LEN};
@@ -888,10 +935,10 @@ mod tests {
     }
 
     #[test]
-    fn testnet_address_roundtrip() {
+    fn wallet_network_address_roundtrip() {
         let public = sample_v2_address();
-        let addr = encode_testnet_address(&public).expect("encode v2");
-        assert!(addr.starts_with("tbotho://2/"));
+        let addr = encode_wallet_address(&public).expect("encode v2");
+        assert!(addr.starts_with(WALLET_NETWORK.v2_prefix()));
 
         let parsed = parse_recipient(&addr).expect("parse tbotho");
         assert_eq!(
@@ -915,12 +962,13 @@ mod tests {
         let addr = sample_v2_address();
 
         // NODE path == the shared codec directly (node routes through it).
-        let node = bth_address_codec::encode_address(&addr, bth_address_codec::Network::Testnet)
-            .expect("node encode");
+        let node = bth_address_codec::encode_address(&addr, WALLET_NETWORK).expect("node encode");
         // MOBILE bridge path.
-        let mobile = encode_testnet_address(&addr).expect("mobile encode");
+        let mobile = encode_wallet_address(&addr).expect("mobile encode");
         // WASM-signer path.
-        let wasm = bth_wasm_signer::core::encode_address_string(&addr, true).expect("wasm encode");
+        let wasm =
+            bth_wasm_signer::core::encode_address_string(&addr, WALLET_NETWORK == Network::Testnet)
+                .expect("wasm encode");
 
         assert_eq!(
             node, mobile,
@@ -1008,7 +1056,7 @@ mod tests {
 /// and are detected by the node-identical hybrid scanner.
 #[cfg(test)]
 mod send_acceptance_tests {
-    use super::{encode_testnet_address, parse_recipient};
+    use super::{encode_wallet_address, parse_recipient};
     use crate::wallet_ops::SignerKeys;
     use bth_account_keys::AccountKey;
     use bth_crypto_pq::{derive_pq_keys_from_seed, PqKeyMaterial, BIP39_SEED_SIZE};
@@ -1062,7 +1110,7 @@ mod send_acceptance_tests {
             recipient_pq.kem_keypair.public_key().as_bytes().to_vec(),
             recipient_pq.sig_keypair.public_key().as_bytes().to_vec(),
         );
-        let recipient_addr_str = encode_testnet_address(&recipient_address).expect("encode v2");
+        let recipient_addr_str = encode_wallet_address(&recipient_address).expect("encode v2");
 
         // MOBILE parse path recovers the recipient's published ML-KEM key.
         let parsed_recipient = parse_recipient(&recipient_addr_str).expect("parse v2 recipient");

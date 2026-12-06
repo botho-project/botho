@@ -117,8 +117,8 @@ function sameAccount(current: WalletState, requested: WalletState): boolean {
     current.address?.display === requested.address?.display;
 }
 
-/** Default node URL (first live testnet node). */
-const DEFAULT_NODE_URL = DEFAULT_NODE.url;
+/** Mainnet starts offline until the user enrolls a node. */
+const DEFAULT_NODE_URL = DEFAULT_NODE?.url ?? "";
 
 /**
  * Wallet store instance
@@ -150,7 +150,8 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
       if (get().nodeUrl !== url) {
         set({ nodeUrl: url, balance: null, transactions: [], nodeStatus: null, isConnected: false, error: null });
       }
-      await Promise.all([saveNodeUrl(url), get().refreshNodeStatus(), get().refreshBalance(), get().refreshTransactions()]);
+      await saveNodeUrl(url);
+      if (url) await Promise.all([get().refreshNodeStatus(), get().refreshBalance(), get().refreshTransactions()]);
     } catch (error) {
       set({ error: errorMessage(error, "Failed to set node") });
     }
@@ -213,6 +214,9 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
     result: VerifyNodeResult,
     label?: string
   ): Promise<ManagedNode> => {
+    if (compareNetwork(result.identity.network) !== "match") {
+      throw new Error("This node belongs to a different wallet network.");
+    }
     const entry: ManagedNode = {
       id: nodeIdForUrl(result.url),
       label: label?.trim() || labelFromUrl(result.url),
@@ -254,10 +258,7 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
 
     // If we removed the active node, switch to a remaining one.
     if (target.url === get().nodeUrl) {
-      const fallback = next[0];
-      if (fallback) {
-        await get().setNodeUrl(fallback.url);
-      }
+      await get().setNodeUrl(next[0]?.url ?? "");
     }
 
     try {
@@ -273,7 +274,7 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
     try {
       const status = await NativeWallet.getNodeStatus();
       if (get().nodeUrl !== url) return;
-      set({ nodeStatus: status, isConnected: true });
+      set({ nodeStatus: status, isConnected: compareNetwork(status.network) === "match" });
     } catch (error) {
       if (get().nodeUrl !== url) return;
       set({
@@ -303,8 +304,10 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
       });
 
       // Auto-refresh balance + history after unlock.
-      get().refreshBalance();
-      get().refreshTransactions();
+      if (get().nodeUrl) {
+        get().refreshBalance();
+        get().refreshTransactions();
+      }
     } catch (error) {
       set({
         isLoading: false,

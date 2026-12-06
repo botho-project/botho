@@ -50,8 +50,7 @@ export function normalizeNodeUrl(raw: string): string {
   url = url.replace(/\/+$/, "");
 
   try {
-    // Validate it parses as a URL; throws for garbage input.
-    // eslint-disable-next-line no-new
+    // The URL constructor throws on invalid input.
     new URL(url);
   } catch {
     throw new NodeIdentityError(`"${raw}" is not a valid URL.`);
