@@ -1,0 +1,415 @@
+{
+  "firstRewardHeight": 17087,
+  "lastRewardHeight": 17279,
+  "paymentOutputCounts": [
+    [
+      17246,
+      2
+    ],
+    [
+      17247,
+      2
+    ],
+    [
+      17248,
+      2
+    ],
+    [
+      17263,
+      2
+    ],
+    [
+      17264,
+      2
+    ]
+  ],
+  "grossIssuancePico": "863950000000000000",
+  "wallets": {
+    "small": {
+      "principal": {
+        "tx": "d8732b81be6ae98ea3c29bcc391f297a3dcf326d6a5c0e92b55cd54d8f522c3f",
+        "height": 17247,
+        "amount": 100000000000000
+      },
+      "return": {
+        "tx": "9b0fdb93a7d40f00fbadf9987b4b31e380d7f0481b9b123a43ee893c4cbc0ec1",
+        "height": 17263,
+        "amount": 96599173762
+      }
+    },
+    "large": {
+      "principal": {
+        "tx": "a0490f00db9a0e3a02ba9cc9d5943251801132a6b6a98d1a50825c1064a8ddf5",
+        "height": 17248,
+        "amount": 200000000000000
+      },
+      "return": {
+        "tx": "faf34390f785271845aef80a115dacb5b792a4b04eef4a86f8fabd67239f220b",
+        "height": 17264,
+        "amount": 96599173762
+      }
+    }
+  },
+  "environment": "Isolated five-validator private rehearsal with mainnet genesis and 4-of-5 committee",
+  "opening": {
+    "height": 17002,
+    "pending": 0,
+    "tip": "54d59d52cab2a68a95c443062402334a34450fa6be51ac1e33e650bace9dd6c2"
+  },
+  "walletSource": "0b715784730f27ef3c2d99fdafa088a4ebed1b9e",
+  "prices": [
+    {
+      "age": 100,
+      "group": "small",
+      "surcharges": [
+        412316860416,
+        402653184,
+        412316860416
+      ]
+    },
+    {
+      "age": 100,
+      "group": "large",
+      "surcharges": [
+        824633720832,
+        402653184,
+        824633720832
+      ]
+    },
+    {
+      "age": 200,
+      "group": "small",
+      "surcharges": [
+        412316860416,
+        402653184,
+        412316860416
+      ]
+    },
+    {
+      "age": 200,
+      "group": "large",
+      "surcharges": [
+        824633720832,
+        402653184,
+        824633720832
+      ]
+    },
+    {
+      "age": 400,
+      "group": "small",
+      "surcharges": [
+        412316860416,
+        402653184,
+        412316860416
+      ]
+    },
+    {
+      "age": 400,
+      "group": "large",
+      "surcharges": [
+        824633720832,
+        402653184,
+        824633720832
+      ]
+    },
+    {
+      "age": 720,
+      "group": "small",
+      "surcharges": [
+        412316860416,
+        402653184,
+        412316860416
+      ]
+    },
+    {
+      "age": 720,
+      "group": "large",
+      "surcharges": [
+        824633720832,
+        402653184,
+        824633720832
+      ]
+    },
+    {
+      "age": 1440,
+      "group": "small",
+      "surcharges": [
+        412316860416,
+        402653184,
+        412316860416
+      ]
+    },
+    {
+      "age": 1440,
+      "group": "large",
+      "surcharges": [
+        824633720832,
+        402653184,
+        824633720832
+      ]
+    }
+  ],
+  "quoteParent": {
+    "height": 17464,
+    "tip": "96a8adcaede0b99e65e69454a7120cb4fc1c3ee86c097b63d310c5a41802cc17",
+    "epochZeroRecords": 203
+  },
+  "invoicesPico": {
+    "ordinary": 25000000000000,
+    "small-edge": 99090000000000,
+    "large-edge": 198680000000000,
+    "small-exact": 99337683139584
+  },
+  "at100Blocks": {
+    "small-default": {
+      "height": 17364,
+      "tip": "be7edd9b7e117d50505e1a3a83f5f920854ec9650d26a7e7c7efac5c772fdcb7",
+      "amountPico": 25000000000000,
+      "approvals": 0,
+      "submissions": 0,
+      "scanCalls": 543,
+      "outcome": "no eligible funding set"
+    },
+    "large-default": {
+      "height": 17364,
+      "tip": "be7edd9b7e117d50505e1a3a83f5f920854ec9650d26a7e7c7efac5c772fdcb7",
+      "amountPico": 25000000000000,
+      "approvals": 0,
+      "submissions": 0,
+      "scanCalls": 543,
+      "outcome": "no eligible funding set"
+    }
+  },
+  "unsignedQuotes": {
+    "large-edge/large/default": {
+      "refused": 2,
+      "quote": 1
+    },
+    "large-edge/large/principal-only": {
+      "refused": 3
+    },
+    "large-edge/small/default": {
+      "refused": 3
+    },
+    "large-edge/small/principal-only": {
+      "refused": 3
+    },
+    "ordinary/large/default": {
+      "quote": 1
+    },
+    "ordinary/large/principal-only": {
+      "quote": 1
+    },
+    "ordinary/small/default": {
+      "quote": 1
+    },
+    "ordinary/small/principal-only": {
+      "quote": 1
+    },
+    "small-edge/large/default": {
+      "quote": 3
+    },
+    "small-edge/large/principal-only": {
+      "quote": 3
+    },
+    "small-edge/small/default": {
+      "quote": 3
+    },
+    "small-edge/small/principal-only": {
+      "refused": 3
+    },
+    "small-exact/large/default": {
+      "quote": 1
+    },
+    "small-exact/large/principal-only": {
+      "quote": 1
+    },
+    "small-exact/small/default": {
+      "quote": 1
+    },
+    "small-exact/small/principal-only": {
+      "quote": 1
+    }
+  },
+  "publicFunding": {
+    "small-principal": {
+      "tx": "d8732b81be6ae98ea3c29bcc391f297a3dcf326d6a5c0e92b55cd54d8f522c3f",
+      "valuePico": 100000000000000,
+      "height": 17247,
+      "sponsorFeePico": 1574633720832,
+      "subaddress": 0
+    },
+    "small-return": {
+      "tx": "9b0fdb93a7d40f00fbadf9987b4b31e380d7f0481b9b123a43ee893c4cbc0ec1",
+      "valuePico": 96599173762,
+      "height": 17263,
+      "sponsorFeePico": 706158430208,
+      "subaddress": 17
+    },
+    "large-principal": {
+      "tx": "a0490f00db9a0e3a02ba9cc9d5943251801132a6b6a98d1a50825c1064a8ddf5",
+      "valuePico": 200000000000000,
+      "height": 17248,
+      "sponsorFeePico": 2349511627776,
+      "subaddress": 0
+    },
+    "large-return": {
+      "tx": "faf34390f785271845aef80a115dacb5b792a4b04eef4a86f8fabd67239f220b",
+      "valuePico": 96599173762,
+      "height": 17264,
+      "sponsorFeePico": 706158430208,
+      "subaddress": 17
+    }
+  },
+  "ownedBeforePurchases": {
+    "small-principal": {
+      "nativeRewards": 0,
+      "confidentialReceipts": 1,
+      "valuePico": 100000000000000,
+      "notes": [
+        {
+          "tx": "d8732b81be6ae98ea3c29bcc391f297a3dcf326d6a5c0e92b55cd54d8f522c3f",
+          "index": 0,
+          "height": 17247,
+          "amount": 100000000000000
+        }
+      ]
+    },
+    "small-default": {
+      "nativeRewards": 0,
+      "confidentialReceipts": 2,
+      "valuePico": 100096599173762,
+      "notes": [
+        {
+          "tx": "d8732b81be6ae98ea3c29bcc391f297a3dcf326d6a5c0e92b55cd54d8f522c3f",
+          "index": 0,
+          "height": 17247,
+          "amount": 100000000000000
+        },
+        {
+          "tx": "9b0fdb93a7d40f00fbadf9987b4b31e380d7f0481b9b123a43ee893c4cbc0ec1",
+          "index": 0,
+          "height": 17263,
+          "amount": 96599173762
+        }
+      ]
+    },
+    "large-principal": {
+      "nativeRewards": 0,
+      "confidentialReceipts": 1,
+      "valuePico": 200000000000000,
+      "notes": [
+        {
+          "tx": "a0490f00db9a0e3a02ba9cc9d5943251801132a6b6a98d1a50825c1064a8ddf5",
+          "index": 0,
+          "height": 17248,
+          "amount": 200000000000000
+        }
+      ]
+    },
+    "large-default": {
+      "nativeRewards": 0,
+      "confidentialReceipts": 2,
+      "valuePico": 200096599173762,
+      "notes": [
+        {
+          "tx": "a0490f00db9a0e3a02ba9cc9d5943251801132a6b6a98d1a50825c1064a8ddf5",
+          "index": 0,
+          "height": 17248,
+          "amount": 200000000000000
+        },
+        {
+          "tx": "faf34390f785271845aef80a115dacb5b792a4b04eef4a86f8fabd67239f220b",
+          "index": 0,
+          "height": 17264,
+          "amount": 96599173762
+        }
+      ]
+    }
+  },
+  "inventoryControl": {
+    "small-principal": {
+      "nativeRewards": 17000,
+      "nativeValuePico": "850000000000000000",
+      "confidentialReceipts": 1,
+      "totalPico": "850100000000000000"
+    },
+    "large-principal": {
+      "nativeRewards": 0,
+      "nativeValuePico": "0",
+      "confidentialReceipts": 1,
+      "totalPico": "200000000000000"
+    },
+    "small-default": {
+      "nativeRewards": 17000,
+      "nativeValuePico": "850000000000000000",
+      "confidentialReceipts": 2,
+      "totalPico": "850100096599173762"
+    },
+    "large-default": {
+      "nativeRewards": 0,
+      "nativeValuePico": "0",
+      "confidentialReceipts": 2,
+      "totalPico": "200096599173762"
+    }
+  },
+  "sponsorRecovery": {
+    "tx": "a0490f00db9a0e3a02ba9cc9d5943251801132a6b6a98d1a50825c1064a8ddf5",
+    "submitted": 1,
+    "reopenedSubmissions": 0,
+    "confirmedBy": 5,
+    "height": 17248
+  },
+  "purchases": [
+    {
+      "wallet": "small",
+      "tx": "28cdb5e75acfac6316080649a67b68a6b2f59f71fac5f8de845e77d4c5feee82",
+      "invoicePico": 99090000000000,
+      "feePico": 912316860416,
+      "changePico": 94282313346,
+      "inputs": 2,
+      "approved": 1,
+      "unsignedRefusals": 0,
+      "submissions": 1,
+      "reviewSeconds": 45.01,
+      "quoteParentHeight": 17464,
+      "submittedParentHeight": 17465,
+      "confirmedHeight": 17466,
+      "certifiedBlock": "25b78cfb393ffcdb653e6f44b8e2032fff63a07f3d4c54acbf791ccbb8491962",
+      "minimumCommitteeSigners": 4,
+      "confirmingReplicas": 5,
+      "reopenedViaReplica": 1,
+      "fundingScanCalls": 546,
+      "fundingScanBytes": 47544684
+    },
+    {
+      "wallet": "large",
+      "tx": "0ef99d37a4484925d9a7604c304ebd43990662156e67f79d2c0b5cb38b3c99ca",
+      "invoicePico": 99090000000000,
+      "feePico": 1324633720832,
+      "changePico": 99585366279168,
+      "inputs": 1,
+      "approved": 1,
+      "unsignedRefusals": 0,
+      "submissions": 1,
+      "reviewSeconds": 45.01,
+      "quoteParentHeight": 17466,
+      "submittedParentHeight": 17467,
+      "confirmedHeight": 17468,
+      "certifiedBlock": "5a1ee0a50e4ef37ad040422a6c004b6259cc8a12856245d7de1b0a0076ec5bc9",
+      "minimumCommitteeSigners": 5,
+      "confirmingReplicas": 5,
+      "reopenedViaReplica": 2,
+      "fundingScanCalls": 546,
+      "fundingScanBytes": 47555761
+    }
+  ],
+  "realizedFeesPico": "8279571220480",
+  "burnedFeesPico": "1655914244100",
+  "snapshot": {
+    "height": 17468,
+    "tip": "5a1ee0a50e4ef37ad040422a6c004b6259cc8a12856245d7de1b0a0076ec5bc9",
+    "state_root": "4644eec464e0d5dab917a64323a6fd2a51e4ce7e53799b3c90c2d86965a8c1a4",
+    "committee": "1303900f6c6f34c74834438f3377b63b09d49ead16e037be62a2e051bb9ba862"
+  }
+}

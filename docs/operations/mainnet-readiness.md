@@ -32,6 +32,8 @@ On the private five-validator chain, a customer reviewed a 49.30 BTH payment for
 
 All 64 equally funded native rehearsal wallets spent every award with 1,440 blocks of follow-up. A separate simulation of weekly confidential payouts with sender change found that if 90% of network awards are redirected and 200 BTH wallets can use their entire return, the 100 BTH wallets must be able to use at least 99.63% of theirs to equalize net fees per opening BTH. This uses the lower Linux validator price, individually weighted fee factors and a 0.0025 BTH size unit. At that price, the public fee and origin tag identified the simulated balance group with up to 69.01% balanced accuracy. The mixed-input fee rule and private award delivery remain open. [Award spending, delivery costs and household incidence](../research/ct-return-spending.md)
 
+On a separately keyed five-validator committee anchored at the private checkpoint, ordinary wallets holding 100 and 200 BTH each paid a 99.09 BTH invoice with one approval after 45.01 and 45.01 seconds of fee review. Only the smaller wallet spent its return. Across 2,228 recorded first purchases, giving either wallet this return added zero payable invoices at the installed fee. The public fee and input count distinguished these two concentrated portfolios on every completed 2025 holdout purchase. Under the separate mixed-inventory assumptions, none of 16 prices met the weekly household target after charging both payout delivery and recipient spending. The mixed-input fee decision remains open. [Matched payments, privacy and payout periods](../research/ct-matched-return-use.md)
+
 ## December 6 confidential payments from two origin epochs
 
 A 49.35 BTH payment settled on the private five-validator chain after one

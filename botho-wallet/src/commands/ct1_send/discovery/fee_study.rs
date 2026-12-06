@@ -4,6 +4,7 @@ use rand::{rngs::StdRng, SeedableRng};
 use std::io::{BufWriter, Write};
 
 mod epochs;
+mod matched_returns;
 mod ring_composition;
 
 const BTH: u64 = 1_000_000_000_000;

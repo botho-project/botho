@@ -49,6 +49,8 @@ The frequency comparison assumes full collection, a positive claim for each wall
 
 The same model can price a transfer that is delivered but cannot be used during the period. It charges the sponsor for every transfer and counts only the usable share against each group’s burden. The rest stays with the original recipient. With weekly payouts requiring change and 90% of awards redirected, at least **99.63%** of smaller wallets’ return value must be usable when larger wallets can use all of theirs. If both groups can use the same fraction, the minimum is **99.26%**. Paying every 30 days lowers the two thresholds to **98.24%** and **96.47%**. These are group-level break-even fractions. The native rehearsal had different prices, funding and balances, so its spend frequencies cannot supply the missing fractions. [Usable shares by period and group](generated/ct-return-period-access.csv)
 
+The follow-up prices recipient spending, compares the same invoices for 100 and 200 BTH wallets, and measures what their public fees reveal. [Matched return study](ct-matched-return-use.md)
+
 ## Reproduce
 
 Run the following commands at the repository root. The Python checks use the retained native wallet records, replay inputs and matched-invoice panels. The Rust test calls the candidate wallet’s fee function.
