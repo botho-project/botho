@@ -34,6 +34,8 @@ All 64 equally funded native rehearsal wallets spent every award with 1,440 bloc
 
 On a separately keyed five-validator committee anchored at the private checkpoint, ordinary wallets holding 100 and 200 BTH each paid a 99.09 BTH invoice with one approval after 45.01 and 45.01 seconds of fee review. Only the smaller wallet spent its return. Across 2,228 recorded first purchases, giving either wallet this return added zero payable invoices at the installed fee. The public fee and input count distinguished these two concentrated portfolios on every completed 2025 holdout purchase. Under the separate mixed-inventory assumptions, none of 16 prices met the weekly household target after charging both payout delivery and recipient spending. The mixed-input fee decision remains open. [Matched payments, privacy and payout periods](../research/ct-matched-return-use.md)
 
+At the matched ledger’s closing height, the larger wallet still owned 99.681965452930 BTH and could not quote another 25 BTH payment because nearly all of its balance was newly confirmed change. A replay of 1,193 two-purchase diary days found that two mature receipts could improve access. On the quiet chain they also exposed the modeled payer group through the first fee. [Second checkout and the cost of funding a reserve](../research/ct-second-checkout.md)
+
 ## December 6 confidential payments from two origin epochs
 
 A 49.35 BTH payment settled on the private five-validator chain after one

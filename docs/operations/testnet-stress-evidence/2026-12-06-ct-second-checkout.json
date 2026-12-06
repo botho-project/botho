@@ -1,0 +1,34 @@
+{
+  "snapshot": {
+    "height": 17468,
+    "tip": "5a1ee0a50e4ef37ad040422a6c004b6259cc8a12856245d7de1b0a0076ec5bc9",
+    "state_root": "4644eec464e0d5dab917a64323a6fd2a51e4ce7e53799b3c90c2d86965a8c1a4",
+    "committee": "1303900f6c6f34c74834438f3377b63b09d49ead16e037be62a2e051bb9ba862"
+  },
+  "balancesPico": {
+    "small": 94282313346,
+    "large": 99681965452930
+  },
+  "offers": {
+    "small-default": {
+      "height": 17468,
+      "tip": "5a1ee0a50e4ef37ad040422a6c004b6259cc8a12856245d7de1b0a0076ec5bc9",
+      "amountPico": 25000000000000,
+      "approvals": 0,
+      "submissions": 0,
+      "scanCalls": 546,
+      "outcome": "no eligible funding set"
+    },
+    "large-default": {
+      "height": 17468,
+      "tip": "5a1ee0a50e4ef37ad040422a6c004b6259cc8a12856245d7de1b0a0076ec5bc9",
+      "amountPico": 25000000000000,
+      "approvals": 0,
+      "submissions": 0,
+      "scanCalls": 546,
+      "outcome": "no eligible funding set"
+    }
+  },
+  "nativeRewards": 17468,
+  "paymentOutputs": 14
+}
