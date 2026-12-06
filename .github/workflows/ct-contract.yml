@@ -66,6 +66,7 @@ jobs:
           BOTHO_CT_WALLET_CAP_CSV: ${{ runner.temp }}/wallet-cap-quotes.csv
         run: |
           cargo test --locked -p botho-wallet --features ct1-wallet --bin botho-wallet commands::ct1_send::discovery::fee_study::capped_wallet_inventories -- --exact --ignored
+          cargo test --locked -p botho-wallet --features ct1-wallet --bin botho-wallet commands::ct1_send::discovery::fee_study::single_receipt::sparse_receipt_quotes -- --exact --ignored --nocapture
           echo "64be6d1056eb3df562070f520d8fde1d827b8fbce99a62ff45d9b1c956c84e0b  $BOTHO_CT_WALLET_CAP_CSV" | sha256sum -c -
           cmp "$BOTHO_CT_WALLET_CAP_CSV" docs/research/generated/ct-wallet-fee-limit-quotes.csv
           python3 scripts/research/ct-economics/wallet_fee_visibility.py "$BOTHO_CT_WALLET_CAP_CSV" --check-report docs/research/ct-wallet-fee-limits.md
