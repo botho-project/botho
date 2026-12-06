@@ -26,12 +26,16 @@ fn decode(s: &str) -> Result<[u8; 32]> {
     Ok(hash)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub spend: Outpoint,
     pub ring: Vec<Outpoint>,
 }
+/// Number of consecutive possible inclusion heights in one reviewed payment.
+pub const REVIEW_BLOCKS: u64 = 8;
+
+#[derive(PartialEq, Eq)]
 pub struct Plan {
     rings: Vec<Selection>,
     public: Vec<Outpoint>,

@@ -1826,6 +1826,7 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct-certificate",
  "bth-ct1-archive",
  "bth-gossip",
  "bth-quorum-sim",
@@ -2519,6 +2520,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bth-ct-certificate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bincode",
+ "bth-common",
+ "bth-consensus-scp",
+ "bth-crypto-keys",
+ "bth-transaction-types",
+ "hex",
+ "libp2p-identity",
+ "multiaddr",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "bth-ct-demurrage-reference"
 version = "0.0.0"
 dependencies = [
@@ -2867,6 +2887,7 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct-certificate",
  "bth-ct-opening-reference",
  "bth-ct1-archive",
  "bth-transaction-clsag",

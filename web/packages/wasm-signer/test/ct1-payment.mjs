@@ -29,6 +29,7 @@ for (const [name, network, phrase, f] of [
       amountPicocredits: f.request.amountPicocredits, recipient: f.request.recipient,
       feePicocredits: f.expectedFee, changePicocredits: f.expectedChange,
       committee: f.request.committee, parent: f.request.parent, height: f.request.height,
+      lastSpendHeight: (BigInt(f.request.height) + 8n).toString(),
     })
     terms.feePicocredits = '0'
     assert.equal(p.terms().feePicocredits, f.expectedFee)
@@ -52,4 +53,27 @@ test('local network, committee, parent, real input and review lifetime are enfor
   const cancelled = check(request, context)
   cancelled.free()
   assert.throws(() => cancelled.approve())
+})
+
+test('one review signs on the certified child and preserves a full-width proof nonce', async () => {
+  const archive = new URL('../../../../botho-wallet/tests/fixtures/ct1-portable/', import.meta.url)
+  const committee = await readFile(new URL('committee.json', archive), 'utf8')
+  const raw = await readFile(new URL('browser-decision.json', archive), 'utf8')
+  const response = '{"jsonrpc":"2.0","id":1,"result":' + raw + '}'
+  const parent = '3c01b34b25908ef8cca870470e27e91c1cbb91426d1f35a861aa2187e950efbb'
+  const request = { ...reward.request, height: '36', parent }
+  const context = { ...reward.context, height: 36, grossIssuance: '1800000000000000', parent }
+  const reviewed = () => prepare('botho-testnet', payer, reward.request, reward.context)
+  const refreshed = (r = request, c = context) => prepare('botho-testnet', payer, r, c)
+  const original = reviewed()
+  assert.equal(original.terms().lastSpendHeight, '43')
+  assert.ok(original.approveAt(refreshed(), committee, [response]).length > 0)
+  assert.throws(() => original.approve())
+  assert.throws(() => reviewed().approveAt(refreshed(), committee, []), /one finalized decision/)
+  assert.throws(() => reviewed().approveAt(refreshed(), committee, [JSON.stringify(JSON.parse(response))]), /differs from decision header/)
+  assert.throws(() => reviewed().approveAt(refreshed({ ...request, amountPicocredits: '1' }), committee, [response]), /terms changed/)
+  const alternate = structuredClone(request)
+  alternate.rings[0].spend = alternate.rings[0].ring.find(p => p.id !== alternate.rings[0].spend.id)
+  assert.throws(() => reviewed().approveAt(refreshed(alternate), committee, [response]), /funding changed/)
+  assert.throws(() => reviewed().approveAt(refreshed({ ...request, height: '43' }, { ...context, height: 43 }), committee, [response]), /expired/)
 })

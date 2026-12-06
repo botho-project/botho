@@ -15,10 +15,11 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [features]
-ct1-payment = ["dep:bth-ct1-archive", "bth-ct1-archive/wallet-rpc", "bth-account-keys/pq", "dep:tiny-bip39", "dep:zeroize", "dep:bth-ct-opening-reference", "dep:anyhow", "dep:serde_json"]
+ct1-payment = ["dep:bth-ct-certificate", "dep:bth-ct1-archive", "bth-ct1-archive/wallet-rpc", "bth-account-keys/pq", "dep:tiny-bip39", "dep:zeroize", "dep:bth-ct-opening-reference", "dep:anyhow", "dep:serde_json"]
 ct1-history = ["dep:bth-ct1-archive", "bth-account-keys/pq", "dep:tiny-bip39", "dep:zeroize"]
 
 [dependencies]
+bth-ct-certificate = { path = "../../../consensus/ct-certificate", optional = true }
 anyhow = { workspace = true, optional = true }
 serde_json = { workspace = true, features = ["std"], optional = true }
 bth-ct-opening-reference = { path = "../../../scripts/research/ct-opening", optional = true }

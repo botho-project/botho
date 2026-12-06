@@ -21,6 +21,7 @@ on:
       - 'botho/src/network/ct_sync*'
       - 'botho/src/network/ct_sync/**'
       - 'botho/src/consensus/ct.rs'
+      - 'consensus/ct-certificate/**'
       - 'botho/Cargo.toml'
       - 'Cargo.lock'
       - 'docs/design/ct-transaction-contract.md'
@@ -101,6 +102,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Test shared committee certificate verification
+        run: cargo test --locked -p bth-ct-certificate
       - name: Test mobile approval ownership and lifetime
         run: cargo test --locked -p botho-mobile --features ct1-payment --test ct1_payment
       - name: Sign confidential payments with release WebAssembly

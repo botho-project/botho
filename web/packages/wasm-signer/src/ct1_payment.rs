@@ -4,13 +4,14 @@
 use anyhow::{anyhow, ensure, Context as _, Result};
 use bip39::{Language, Mnemonic};
 use bth_account_keys::{
-    AccountKey, QuantumSafeAccountKey, CHANGE_SUBADDRESS_INDEX, DEFAULT_SUBADDRESS_INDEX,
+    AccountKey, PublicAddress, QuantumSafeAccountKey, CHANGE_SUBADDRESS_INDEX,
+    DEFAULT_SUBADDRESS_INDEX,
 };
 use bth_address_codec::Network;
 use bth_crypto_keys::{RistrettoPrivate, RistrettoPublic};
 use bth_ct1_archive::{
     prepare_wallet_payment,
-    wallet_funding::{FundingContext, Plan, Selection},
+    wallet_funding::{chain_network, FundingContext, Plan, Selection, REVIEW_BLOCKS},
     PreparedWalletPayment, SettledRecord,
 };
 use bth_ct_opening_reference::{recover_spend, Opening, Output};
@@ -37,12 +38,19 @@ pub struct Terms {
     change_picocredits: String,
     parent: String,
     height: String,
+    last_spend_height: String,
     committee: String,
 }
 
 pub struct Payment {
     terms: Terms,
     body: PreparedWalletPayment,
+    network: Network,
+    plan: Plan,
+    change_address: PublicAddress,
+    height: u64,
+    parent: [u8; 32],
+    committee: [u8; 32],
 }
 
 impl Payment {
@@ -62,8 +70,9 @@ impl Payment {
         let request: Request = serde_json::from_str(request)?;
         let context: FundingContext = serde_json::from_str(context)?;
         let parent = digest(&request.parent)?;
+        let committee = digest(&request.committee)?;
         ensure!(
-            digest(&request.committee)? == digest(&context.committee)?,
+            committee == digest(&context.committee)?,
             "funding committee differs from wallet pin"
         );
         let (recipient, address_network) = bth_address_codec::decode_address(&request.recipient)
@@ -101,13 +110,14 @@ impl Payment {
             anchor.height == height,
             "funding height differs from reviewed parent"
         );
+        let change_address = account.default_subaddress();
         let body = prepare_wallet_payment(
             anchor,
             &records,
             inputs,
             &recipient,
             amount,
-            &account.default_subaddress(),
+            &change_address,
         )
         .map_err(anyhow::Error::msg)?;
         ensure!(
@@ -121,13 +131,109 @@ impl Payment {
             change_picocredits: body.change().to_string(),
             parent: hex::encode(parent),
             height: height.to_string(),
+            last_spend_height: height
+                .checked_add(REVIEW_BLOCKS)
+                .context("payment review height overflow")?
+                .to_string(),
             committee: request.committee,
         };
-        Ok(Self { terms, body })
+        Ok(Self {
+            terms,
+            body,
+            network,
+            plan,
+            change_address,
+            height,
+            parent,
+            committee,
+        })
     }
 
     pub fn terms(&self) -> &Terms {
         &self.terms
+    }
+
+    /// Consume both local preparations. Each supplied certificate signs its
+    /// parent, child hash and exact slot. No RPC-supplied header hash is
+    /// trusted.
+    pub fn approve_at(
+        self,
+        next: Self,
+        committee_json: &str,
+        decision_responses: Vec<String>,
+    ) -> Result<Vec<u8>> {
+        use bth_ct_certificate::{Committee, MAX_CERT};
+        let steps = next
+            .height
+            .checked_sub(self.height)
+            .context("payment parent precedes review")?;
+        ensure!(steps < REVIEW_BLOCKS, "payment review expired");
+        ensure!(
+            self.network == next.network && self.committee == next.committee,
+            "wallet network or committee changed"
+        );
+        ensure!(
+            self.terms.recipient == next.terms.recipient
+                && self.terms.amount_picocredits == next.terms.amount_picocredits
+                && self.body.fee() == next.body.fee()
+                && self.body.change() == next.body.change()
+                && self.change_address == next.change_address,
+            "reviewed payment terms changed"
+        );
+        ensure!(
+            self.plan == next.plan && self.body.same_funding_records(&next.body),
+            "reviewed funding changed"
+        );
+        ensure!(
+            committee_json.len() <= 64 * 1024,
+            "committee exceeds wallet limit"
+        );
+        ensure!(
+            decision_responses.len() == steps as usize,
+            "expected one finalized decision per block"
+        );
+        let committee =
+            Committee::from_json(committee_json.as_bytes(), chain_network(self.network))?;
+        ensure!(
+            committee.digest == self.committee
+                && (self.height > committee.anchor_height
+                    || (self.height == committee.anchor_height && self.parent == committee.anchor)),
+            "review outside pinned committee"
+        );
+        #[derive(Deserialize)]
+        #[serde(tag = "status", rename_all = "camelCase")]
+        enum Decision<'a> {
+            Finalized {
+                header: bth_ct_certificate::DecisionHeader,
+                certificate: &'a str,
+            },
+        }
+        #[derive(Deserialize)]
+        struct RpcReply<'a> {
+            #[serde(borrow)]
+            result: Decision<'a>,
+        }
+        let mut parent = self.parent;
+        for (i, response) in decision_responses.iter().enumerate() {
+            ensure!(
+                response.len() <= 2 * MAX_CERT + 4096,
+                "payment decision exceeds limit"
+            );
+            // JavaScript Number cannot represent every nonce. Read the untouched JSON-RPC
+            // body.
+            let reply: RpcReply = serde_json::from_str(response)?;
+            let Decision::Finalized {
+                header,
+                certificate,
+            } = reply.result;
+            parent =
+                committee.verify_child(parent, self.height + i as u64, &header, certificate)?;
+        }
+        ensure!(
+            parent == next.parent,
+            "payment parent differs from certified chain"
+        );
+        next.approve().map_err(anyhow::Error::msg)
     }
 
     /// Consumes exactly the payment whose terms were displayed.
@@ -240,6 +346,17 @@ mod wasm {
     impl Ct1PreparedPayment {
         pub fn terms(&self) -> Result<JsValue, JsError> {
             serde_wasm_bindgen::to_value(self.0.terms()).map_err(|e| JsError::new(&e.to_string()))
+        }
+        #[wasm_bindgen(js_name = approveAt)]
+        pub fn approve_at(
+            self,
+            refreshed: Ct1PreparedPayment,
+            committee_json: &str,
+            decision_responses: Vec<String>,
+        ) -> Result<Vec<u8>, JsError> {
+            self.0
+                .approve_at(refreshed.0, committee_json, decision_responses)
+                .map_err(|e| JsError::new(&e.to_string()))
         }
         pub fn approve(self) -> Result<Vec<u8>, JsError> {
             self.0.approve().map_err(|e| JsError::new(&e))
