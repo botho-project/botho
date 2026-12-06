@@ -26,6 +26,20 @@ selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
 
+## December 6 wallet fee ceilings
+
+In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee
+review and one approval. A 0.51 BTH maximum led the wallet to spend two small
+receipts for a fee of 0.506442450944 BTH. The same customer paid
+0.603079215104 BTH when it used one larger receipt for another 1 BTH
+payment. A certified snapshot restored all five transfers, including the three
+that funded the customer. Across 1,792 simulated attempts the revised wallet
+found 757 quotes within the ceiling, up from 598. Smaller receipts affect
+both the apparent wealth signal in a paid fee and the customer's ability to
+pay while enough age-matched outputs accumulate. Selecting the confidential
+fee rule and validating population incidence remain open.
+[Wallet fee and ring study](../research/ct-wallet-fee-limits.md) · [Rehearsal evidence](testnet-stress-evidence/2026-12-06-ct-wallet-fee-ceiling.json)
+
 ## December 5 confidential payment rehearsal
 
 The launch target for an ordinary confidential payment is one approval, with
