@@ -17,6 +17,7 @@ import type {
   TransactionEntry,
   FaucetResult,
   NodeStatusInfo,
+  NodeIdentity,
 } from "../types/wallet";
 import { FeeAboveApprovedError, NativeWallet } from "../native/walletModule";
 import {
@@ -33,7 +34,6 @@ import {
   loadNodeList,
 } from "../native/keychain";
 import { fetchNodeIdentity, normalizeNodeUrl } from "../native/nodeIdentity";
-import type { NodeIdentity } from "../types/wallet";
 import { compareNetwork, isProtocolCompatible } from "../config/network";
 
 /** Extract a user-facing message from a thrown bridge error. */

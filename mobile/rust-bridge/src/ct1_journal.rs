@@ -30,7 +30,7 @@ pub(super) fn active(session: &mut Option<WalletSession>) -> MobileResult<&mut W
 pub(super) struct Store {
     root: PathBuf,
     #[cfg(feature = "ct1-payment")]
-    pub(super) committee: String,
+    committee: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -71,6 +71,13 @@ pub(super) struct Journal {
 }
 
 impl Store {
+    #[cfg(feature = "ct1-payment")]
+    pub(super) fn signing_committee(&self) -> MobileResult<&str> {
+        self.committee
+            .as_deref()
+            .ok_or_else(|| error("confidential signing requires a trusted committee"))
+    }
+
     pub(super) fn open(&self, session: &WalletSession) -> Result<Journal> {
         let (addr, network) = bth_address_codec::decode_address(&session.address.display)
             .map_err(|_| anyhow::anyhow!("invalid wallet address"))?;
@@ -117,7 +124,6 @@ impl Journal {
         self.disk.write(NAME, &value)
     }
 
-    #[cfg(feature = "ct1-payment")]
     pub(super) fn available(&self) -> Result<Option<String>> {
         let previous = self.read()?;
         if let Some(entry) = &previous {
@@ -188,6 +194,23 @@ impl Journal {
     }
 }
 
+impl MobileWallet {
+    fn with_receipts(directory: String, _signing_committee: Option<String>) -> MobileResult<Self> {
+        let root = PathBuf::from(directory).canonicalize().map_err(error)?;
+        if !root.is_dir() {
+            return Err(error("expected app data directory"));
+        }
+        Ok(Self {
+            ct1_store: Some(Store {
+                root,
+                #[cfg(feature = "ct1-payment")]
+                committee: _signing_committee,
+            }),
+            ..Self::new()
+        })
+    }
+}
+
 #[uniffi::export]
 impl MobileWallet {
     /// Use the application's permanent, private data directory and trusted
@@ -198,18 +221,14 @@ impl MobileWallet {
             return Err(error("committee exceeds wallet limit"));
         }
         serde_json::from_str::<serde_json::Value>(&committee_json).map_err(error)?;
-        let root = PathBuf::from(directory).canonicalize().map_err(error)?;
-        if !root.is_dir() {
-            return Err(error("expected app data directory"));
-        }
-        Ok(Self {
-            ct1_store: Some(Store {
-                root,
-                #[cfg(feature = "ct1-payment")]
-                committee: committee_json,
-            }),
-            ..Self::new()
-        })
+        Self::with_receipts(directory, Some(committee_json))
+    }
+
+    /// Open this installation's receipts. The original signing committee is
+    /// retained with each pending wire and authenticates its terminal decision.
+    #[uniffi::constructor]
+    pub fn with_ct1_recovery(directory: String) -> MobileResult<Self> {
+        Self::with_receipts(directory, None)
     }
 
     /// Last payment for the unlocked account. Does not return signed bytes.
@@ -352,7 +371,7 @@ impl MobileWallet {
         #[cfg(feature = "ct1-payment")]
         if let Some((_, auth)) = session.authorization.as_mut() {
             if auth.pending_receipt().is_ok_and(|r| r.tx_hash == tx_hash) {
-                auth.settle(&store.committee, &decision_response, &batch)
+                auth.settle(store.signing_committee()?, &decision_response, &batch)
                     .map_err(error)?;
             }
         }

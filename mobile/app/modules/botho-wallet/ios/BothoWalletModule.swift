@@ -25,14 +25,19 @@ private func statusFields(_ status: NodeStatusInfo) -> [String: Any] {
 }
 
 public final class BothoWalletModule: Module {
-  private let wallet = MobileWallet()
+  private let session = Result {
+    let directory = try FileManager.default.url(for: .applicationSupportDirectory,
+                                                in: .userDomainMask, appropriateFor: nil, create: true)
+    return try MobileWallet.withCt1Recovery(directory: directory.path)
+  }
+  private var wallet: MobileWallet { get throws { try session.get() } }
 
   public func definition() -> ModuleDefinition {
     Name("BothoWallet")
     Constant("network") { walletNetworkId() }
 
-    AsyncFunction("setNodeUrl") { (url: String) in
-      await self.wallet.setNodeUrl(url: url)
+    AsyncFunction("setNodeUrl") { (url: String) async throws in
+      try await self.wallet.setNodeUrl(url: url)
     }
 
     AsyncFunction("generateWallet") { () async throws -> String in
@@ -43,14 +48,21 @@ public final class BothoWalletModule: Module {
       addressFields(try await self.wallet.unlockWithMnemonic(mnemonic: phrase))
     }
 
-    AsyncFunction("lock") { () async -> Bool in await self.wallet.lock() }
+    AsyncFunction("lock") { () async throws -> Bool in try await self.wallet.lock() }
 
-    AsyncFunction("getSessionStatus") { () async -> [String: Any] in
-      let status = await self.wallet.getSessionStatus()
+    AsyncFunction("getSessionStatus") { () async throws -> [String: Any] in
+      let status = try await self.wallet.getSessionStatus()
       var result: [String: Any] = ["isUnlocked": status.isUnlocked]
       if let address = status.address { result["address"] = addressFields(address) }
       if let remaining = status.expiresInSeconds { result["expiresInSeconds"] = String(remaining) }
       return result
+    }
+
+    AsyncFunction("latestCt1Payment") { () async throws -> String? in
+      try await self.wallet.latestCt1Payment()
+    }
+    AsyncFunction("refreshCt1Payment") { (hash: String, url: String) async throws -> String in
+      try await self.wallet.refreshCt1Payment(txHash: hash, walletRpcUrl: url)
     }
 
     AsyncFunction("getAddress") { () async throws -> [String: String] in

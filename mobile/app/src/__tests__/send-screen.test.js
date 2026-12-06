@@ -6,10 +6,11 @@ import SendScreen from "../../app/send";
 import { useWalletStore } from "../store/walletStore";
 
 const mockSend = jest.fn();
-jest.mock("expo-router", () => ({ useRouter: () => ({ back: jest.fn() }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ back: jest.fn() }), useFocusEffect: fn => require("react").useEffect(fn, [fn]) }));
 jest.mock("../native/keychain", () => ({}));
 jest.mock("expo", () => ({
   requireOptionalNativeModule: () => ({
+    latestCt1Payment: async () => null,
     sendWithFeeApproval: (...args) => mockSend(...args),
     getBalance: async () => ({ picocredits: "10000000000000000", formatted: "10000 BTH", utxoCount: 1, syncHeight: "20" }),
     getTransactionHistory: async () => [],

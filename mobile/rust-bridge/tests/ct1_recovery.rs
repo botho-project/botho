@@ -1,5 +1,5 @@
 //! Recover a previously journaled payment in the normal mobile release.
-#![cfg(feature = "ct1-recovery")]
+#![cfg(all(feature = "ct1-recovery", not(feature = "mainnet")))]
 use botho_mobile::MobileWallet;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,8 +27,7 @@ async fn ordinary_build_recovers_original_payment_after_a_partial_page() {
         hex::encode(rand::random::<[u8; 16]>())
     ));
     std::fs::create_dir(&dir).unwrap();
-    let wallet =
-        MobileWallet::with_ct1_journal(dir.to_str().unwrap().into(), committee.into()).unwrap();
+    let wallet = MobileWallet::with_ct1_recovery(dir.to_str().unwrap().into()).unwrap();
     let addr = wallet
         .unlock_with_mnemonic(format!("{}art", "abandon ".repeat(23)))
         .await
@@ -40,6 +39,12 @@ async fn ordinary_build_recovers_original_payment_after_a_partial_page() {
         "parent":request["parent"],"parentHeight":request["height"],"committee":request["committee"]});
     disk.write("payment.json", &serde_json::to_vec(&json!({"status":"pending","receipt":receipt,"wire":hex::encode(wire),"committee":committee})).unwrap()).unwrap();
     drop(disk);
+    assert!(wallet
+        .send_transaction("unused".into(), 1)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("previous payment attempt needs certified settlement"));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());

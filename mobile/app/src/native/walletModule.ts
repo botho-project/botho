@@ -32,6 +32,8 @@ import type {
   FaucetResult,
   NodeStatusInfo,
   NativeWalletModule,
+  CtPaymentReceipt,
+  CtPaymentStatus,
 } from "../types/wallet";
 
 /**
@@ -98,6 +100,8 @@ export class FeeAboveApprovedError extends Error {
 }
 
 interface RawNativeWalletModule {
+  latestCt1Payment(): Promise<string | null>;
+  refreshCt1Payment(txHash: string, walletRpcUrl: string): Promise<string>;
   setNodeUrl(url: string): Promise<void>;
   generateWallet(): Promise<string>;
   unlockWithMnemonic(mnemonic: string): Promise<WalletAddress>;
@@ -213,11 +217,31 @@ function adaptNodeStatus(raw: RawNodeStatusInfo): NodeStatusInfo {
   };
 }
 
+function ctPaymentStatus(value: unknown): CtPaymentStatus {
+  if (value === "pending" || value === "confirmed" || value === "excluded") return value;
+  throw new Error("Invalid saved payment status.");
+}
+
 /**
  * Typed, adapted view of the rust-bridge wallet. Every method calls the real
  * UniFFI surface; numeric marshalling is normalized to the app's TS types.
  */
 export const NativeWallet: NativeWalletModule = {
+  async latestCt1Payment(): Promise<CtPaymentReceipt | null> {
+    const raw = await requireNative().latestCt1Payment();
+    if (raw === null) return null;
+    const entry = JSON.parse(raw);
+    const { txHash, parentHeight } = entry?.receipt ?? {};
+    if (typeof txHash !== "string" || !/^[0-9a-f]{64}$/.test(txHash) ||
+        typeof parentHeight !== "string" || !/^[0-9]+$/.test(parentHeight)) {
+      throw new Error("Invalid saved payment receipt.");
+    }
+    return { txHash, parentHeight, status: ctPaymentStatus(entry.status) };
+  },
+  async refreshCt1Payment(txHash, walletRpcUrl) {
+    return ctPaymentStatus(await requireNative().refreshCt1Payment(txHash, walletRpcUrl));
+  },
+
   async setNodeUrl(url: string): Promise<void> {
     return requireNative().setNodeUrl(url);
   },

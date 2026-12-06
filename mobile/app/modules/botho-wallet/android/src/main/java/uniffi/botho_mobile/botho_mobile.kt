@@ -712,7 +712,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic(
     ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_latest_ct1_payment(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_recover_ct1_attempt(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_refresh_ct1_payment(
+    ): Int
     external fun uniffi_botho_mobile_checksum_constructor_mobilewallet_new(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_journal(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_recovery(
     ): Int
     external fun ffi_botho_mobile_uniffi_contract_version(
     ): Int
@@ -740,6 +750,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_botho_mobile_fn_constructor_mobilewallet_new(uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_botho_mobile_fn_constructor_mobilewallet_with_ct1_journal(`directory`: RustBuffer.ByValue,`committeeJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_botho_mobile_fn_constructor_mobilewallet_with_ct1_recovery(`directory`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
     external fun uniffi_botho_mobile_fn_method_mobilewallet_generate_wallet(`ptr`: Long,
     ): Long
     external fun uniffi_botho_mobile_fn_method_mobilewallet_get_address(`ptr`: Long,
@@ -763,6 +777,12 @@ internal object UniffiLib {
     external fun uniffi_botho_mobile_fn_method_mobilewallet_set_node_url(`ptr`: Long,`url`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_botho_mobile_fn_method_mobilewallet_unlock_with_mnemonic(`ptr`: Long,`mnemonic`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_latest_ct1_payment(`ptr`: Long,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_recover_ct1_attempt(`ptr`: Long,`txHash`: RustBuffer.ByValue,`decisionResponse`: RustBuffer.ByValue,`batch`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_refresh_ct1_payment(`ptr`: Long,`txHash`: RustBuffer.ByValue,`walletRpcUrl`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_botho_mobile_fn_func_probe_node_status(`url`: RustBuffer.ByValue,
     ): Long
@@ -929,7 +949,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic() and 0xFFFF) != 35559) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_latest_ct1_payment() and 0xFFFF) != 23026) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_recover_ct1_attempt() and 0xFFFF) != 24955) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_refresh_ct1_payment() and 0xFFFF) != 15107) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_botho_mobile_checksum_constructor_mobilewallet_new() and 0xFFFF) != 15416) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_journal() and 0xFFFF) != 47160) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_recovery() and 0xFFFF) != 47093) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1278,6 +1313,25 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
     }
 }
 
+/**
+ * @suppress
+ */
+public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
+    override fun read(buf: ByteBuffer): ByteArray {
+        val len = buf.getInt()
+        val byteArr = ByteArray(len)
+        buf.get(byteArr)
+        return byteArr
+    }
+    override fun allocationSize(value: ByteArray): ULong {
+        return 4UL + value.size.toULong()
+    }
+    override fun write(value: ByteArray, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        buf.put(value)
+    }
+}
+
 
 // This template implements a class for working with a Rust struct via a handle
 // to the live Rust struct on the other side of the FFI.
@@ -1479,6 +1533,24 @@ public interface MobileWalletInterface {
      * The mnemonic is stored in secure memory and zeroized on lock.
      */
     suspend fun `unlockWithMnemonic`(`mnemonic`: kotlin.String): WalletAddress
+
+    /**
+     * Last payment for the unlocked account. Does not return signed bytes.
+     */
+    suspend fun `latestCt1Payment`(): kotlin.String?
+
+    /**
+     * Reconcile the saved payment in a newly unlocked process. Both proof
+     * and batch come from the original parent recorded in latest_ct1_payment.
+     */
+    suspend fun `recoverCt1Attempt`(`txHash`: kotlin.String, `decisionResponse`: kotlin.String, `batch`: kotlin.ByteArray): kotlin.Boolean
+
+    /**
+     * Retrieve the certified decision from the application’s configured wallet
+     * RPC endpoint and refresh one receipt. No wallet file lock is held
+     * across a network request.
+     */
+    suspend fun `refreshCt1Payment`(`txHash`: kotlin.String, `walletRpcUrl`: kotlin.String): kotlin.String
 
     companion object
 }
@@ -1935,16 +2007,129 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface
     }
 
 
+    /**
+     * Last payment for the unlocked account. Does not return signed bytes.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `latestCt1Payment`() : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_latest_ct1_payment(
+                uniffiHandle,
+
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    /**
+     * Reconcile the saved payment in a newly unlocked process. Both proof
+     * and batch come from the original parent recorded in latest_ct1_payment.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `recoverCt1Attempt`(`txHash`: kotlin.String, `decisionResponse`: kotlin.String, `batch`: kotlin.ByteArray) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_recover_ct1_attempt(
+                uniffiHandle,
+
+        FfiConverterString.lower(`txHash`),
+        FfiConverterString.lower(`decisionResponse`),
+        FfiConverterByteArray.lower(`batch`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    /**
+     * Retrieve the certified decision from the application’s configured wallet
+     * RPC endpoint and refresh one receipt. No wallet file lock is held
+     * across a network request.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `refreshCt1Payment`(`txHash`: kotlin.String, `walletRpcUrl`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_refresh_ct1_payment(
+                uniffiHandle,
+
+        FfiConverterString.lower(`txHash`),
+        FfiConverterString.lower(`walletRpcUrl`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
 
 
 
+
+
+
+
+    companion object {
+
+    /**
+     * Use the application's permanent, private data directory and trusted
+     * committee configuration. Reopen this directory after each restart.
+     */
+    @Throws(MobileWalletException::class) fun `withCt1Journal`(`directory`: kotlin.String, `committeeJson`: kotlin.String): MobileWallet {
+            return FfiConverterTypeMobileWallet.lift(
+    uniffiRustCallWithError(MobileWalletException) { _status ->
+    UniffiLib.uniffi_botho_mobile_fn_constructor_mobilewallet_with_ct1_journal(
+
+
+        FfiConverterString.lower(`directory`),
+        FfiConverterString.lower(`committeeJson`),_status)
+}
+    )
+    }
 
 
 
     /**
-     * @suppress
+     * Open this installation's receipts. The original signing committee is
+     * retained with each pending wire and authenticates its terminal decision.
      */
-    companion object
+    @Throws(MobileWalletException::class) fun `withCt1Recovery`(`directory`: kotlin.String): MobileWallet {
+            return FfiConverterTypeMobileWallet.lift(
+    uniffiRustCallWithError(MobileWalletException) { _status ->
+    UniffiLib.uniffi_botho_mobile_fn_constructor_mobilewallet_with_ct1_recovery(
+
+
+        FfiConverterString.lower(`directory`),_status)
+}
+    )
+    }
+
+
+
+    }
 
 }
 

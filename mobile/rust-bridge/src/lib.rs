@@ -237,7 +237,8 @@ impl MobileWallet {
 
     /// Set the node URL for RPC connections
     pub async fn set_node_url(&self, url: String) {
-        *self.node_url.lock().await = (!url.trim().is_empty()).then(|| Arc::new(NodeRpc::new(&url)));
+        *self.node_url.lock().await =
+            (!url.trim().is_empty()).then(|| Arc::new(NodeRpc::new(&url)));
     }
 
     /// Generate a new wallet with a random mnemonic
@@ -458,6 +459,15 @@ impl MobileWallet {
         amount_picocredits: u64,
         max_fee_picocredits: u64,
     ) -> MobileResult<String> {
+        #[cfg(feature = "ct1-recovery")]
+        if let Some(store) = &self.ct1_store {
+            let mut session = self.session.lock().await;
+            let active = ct1_journal::active(&mut session)?;
+            store
+                .open(active)
+                .and_then(|j| j.available())
+                .map_err(ct1_journal::error)?;
+        }
         let (keys, _, payments) = self.signer_keys().await?;
         let recipient = parse_recipient(&to_address)?;
         let rpc = self.wallet_rpc().await?;
@@ -611,6 +621,13 @@ impl MobileWallet {
         let active = session.as_ref().ok_or(MobileWalletError::WalletLocked)?;
         if active.is_expired() || !Arc::ptr_eq(&active.payments, payments) {
             return Err(MobileWalletError::SessionExpired);
+        }
+        #[cfg(feature = "ct1-recovery")]
+        if let Some(store) = &self.ct1_store {
+            store
+                .open(active)
+                .and_then(|j| j.available())
+                .map_err(ct1_journal::error)?;
         }
         if self.node_rpc().await?.endpoint() != rpc.endpoint() {
             return Err(MobileWalletError::NetworkError {

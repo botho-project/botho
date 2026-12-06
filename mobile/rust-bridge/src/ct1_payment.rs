@@ -18,7 +18,8 @@ impl Store {
     fn check_committee(&self, supplied: &str) -> MobileResult<()> {
         if supplied.len() > 64 * 1024
             || serde_json::from_str::<serde_json::Value>(supplied).map_err(error)?
-                != serde_json::from_str::<serde_json::Value>(&self.committee).map_err(error)?
+                != serde_json::from_str::<serde_json::Value>(self.signing_committee()?)
+                    .map_err(error)?
         {
             return Err(error("committee differs from wallet configuration"));
         }
@@ -34,13 +35,13 @@ fn sign_recorded(
     decisions: Vec<String>,
 ) -> MobileResult<(Vec<u8>, String)> {
     let wire = auth
-        .sign_at(next, &store.committee, decisions)
+        .sign_at(next, store.signing_committee()?, decisions)
         .map_err(error)?;
     let id = journal
         .publish(
             auth.pending_receipt().map_err(error)?,
             &wire,
-            &store.committee,
+            store.signing_committee()?,
         )
         .map_err(error)?;
     Ok((wire, id))
@@ -107,6 +108,7 @@ impl MobileWallet {
             return Err(error("Previous payment attempt needs certified settlement"));
         }
         if let Some(store) = &self.ct1_store {
+            store.signing_committee()?;
             session.previous_ct1_attempt = store
                 .open(session)
                 .and_then(|j| j.available())
@@ -131,10 +133,12 @@ impl MobileWallet {
         let payment = take_payment(session, &approval_id)?;
         if let Some(store) = &self.ct1_store {
             let journal = store.reviewed(session)?;
-            let (wire, receipt) = payment.approve_recorded(&store.committee).map_err(error)?;
+            let (wire, receipt) = payment
+                .approve_recorded(store.signing_committee()?)
+                .map_err(error)?;
             session.previous_ct1_attempt = Some(
                 journal
-                    .publish(receipt, &wire, &store.committee)
+                    .publish(receipt, &wire, store.signing_committee()?)
                     .map_err(error)?,
             );
             return Ok(wire);

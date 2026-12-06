@@ -32,7 +32,10 @@ private fun NodeStatusInfo.fields() = mapOf(
 )
 
 class BothoWalletModule : Module() {
-  private val session = lazy { MobileWallet() }
+  private val session = lazy {
+    val directory = requireNotNull(appContext.reactContext).noBackupFilesDir
+    MobileWallet.withCt1Recovery(directory.absolutePath)
+  }
   private val wallet by session
 
   override fun definition() = ModuleDefinition {
@@ -52,6 +55,11 @@ class BothoWalletModule : Module() {
         status.expiresInSeconds?.let { put("expiresInSeconds", it.toString()) }
       }
     }
+    AsyncFunction("latestCt1Payment") Coroutine { -> wallet.latestCt1Payment() }
+    AsyncFunction("refreshCt1Payment") Coroutine { hash: String, url: String ->
+      wallet.refreshCt1Payment(hash, url)
+    }
+
     AsyncFunction("getAddress") Coroutine { -> wallet.getAddress().fields() }
     AsyncFunction("getBalance") Coroutine { ->
       val balance = wallet.getBalance()

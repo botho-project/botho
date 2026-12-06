@@ -1,3 +1,4 @@
+import { PaymentRecovery } from "../src/components/PaymentRecovery";
 import { useRef, useState } from "react";
 import { IS_TESTNET } from "../src/config/network";
 import {
@@ -55,8 +56,7 @@ type SendPhase =
   | { state: "error"; message: string };
 
 export default function SendScreen() {
-  const session = useWalletStore(s => JSON.stringify([s.isUnlocked, s.address?.display, s.nodeUrl]));
-  return <SendForm key={session} />;
+  return <PaymentRecovery><SendForm /></PaymentRecovery>;
 }
 
 function SendForm() {

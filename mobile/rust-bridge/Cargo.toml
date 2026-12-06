@@ -86,6 +86,6 @@ ct1-history = ["bth-wasm-signer/ct1-history"]
 ct1-recovery = ["uniffi/tokio", "botho-wallet/ct1-journal", "bth-wasm-signer/ct1-recovery"]
 ct1-payment = ["ct1-recovery", "bth-wasm-signer/ct1-payment"]
 # Enable for iOS builds
-ios = []
+ios = ["ct1-recovery"]
 # Enable for Android builds
-android = []
+android = ["ct1-recovery"]

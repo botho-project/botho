@@ -4,8 +4,8 @@ The iOS and Android apps register the Expo module `BothoWallet` from
 `app/modules/botho-wallet/`. Each module holds one Rust
 `MobileWallet` for the current session. The TypeScript adapter in
 `app/src/native/walletModule.ts` converts decimal amount strings to and from
-`bigint`. The send screen accepts a maximum fee in BTH. The signer checks that
-cap against the node's quote before submission.
+`bigint`. The protocol 10 send screen checks a quoted fee against the approved maximum
+and asks the customer to approve an increase.
 
 ## Select the release network
 
@@ -15,6 +15,26 @@ reports its network to Expo. The receive screen, address parser and node
 enrollment use that value. A mainnet install starts offline. Open the node
 picker, enter the operator's RPC URL, verify its identity, then select it.
 The app keeps each network's node choices and wallet storage separate.
+
+## Recover an interrupted confidential payment
+
+After unlock, Home and Send look for the last signed confidential attempt for
+this account and network. The native bridge uses Application Support on iOS
+and the app's no-backup directory on Android. Returning to either screen reads
+the account's journal again. A pending or unreadable receipt blocks the payment
+form. The native sender also checks for an unresolved receipt.
+
+For a pending attempt, check the selected node or enter the operator's exact
+confidential receipt service URL and tap **Check again**. A standalone
+`botho-ct1-ledger serve-receipts` accepts a POST at its root. The request
+includes the original committee and block coordinates. The phone verifies the
+certified child and transaction batch before recording **confirmed** or
+**excluded**. An unavailable service leaves the signed attempt pending.
+The archive URL applies to this check and does not enroll a wallet node.
+
+The release app can recover an existing signed attempt. Preparing a new
+confidential payment with automatic input selection still requires integration
+in the customer Send screen.
 
 ## Run on iOS
 
@@ -55,8 +75,8 @@ Both apps validate the interface checksums when they open the wallet.
    the cap. The receive history also retains grants after they have been spent.
 
 The history screen recovers owned outputs from the chain, including change
-returned to the default address. A persistent outgoing
-journal and encrypted backup/restore remain separate work. The backup design
+returned to the default address. Protocol 10 outgoing history and encrypted
+backup of confidential receipts remain open. The backup design
 describes the additional key storage and bridge methods. [Mobile backup design](MOBILE_BACKUP_DESIGN.md)
 
 ## Run on Android

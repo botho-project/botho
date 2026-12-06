@@ -1,3 +1,4 @@
+import { PaymentRecovery } from "../src/components/PaymentRecovery";
 /**
  * Home Screen
  *
@@ -142,6 +143,8 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
       )}
+
+      <PaymentRecovery />
 
       {/* Quick Actions */}
       <View style={styles.actionsRow}>

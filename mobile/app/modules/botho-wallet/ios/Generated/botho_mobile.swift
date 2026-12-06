@@ -580,6 +580,24 @@ fileprivate struct FfiConverterString: FfiConverter {
     }
 }
 
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterData: FfiConverterRustBuffer {
+    typealias SwiftType = Data
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        let len: Int32 = try readInt(&buf)
+        return Data(try readBytes(&buf, count: Int(len)))
+    }
+
+    public static func write(_ value: Data, into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value)
+    }
+}
+
 
 
 
@@ -689,6 +707,24 @@ public protocol MobileWalletProtocol: AnyObject, Sendable {
      */
     func unlockWithMnemonic(mnemonic: String) async throws  -> WalletAddress
 
+    /**
+     * Last payment for the unlocked account. Does not return signed bytes.
+     */
+    func latestCt1Payment() async throws  -> String?
+
+    /**
+     * Reconcile the saved payment in a newly unlocked process. Both proof
+     * and batch come from the original parent recorded in latest_ct1_payment.
+     */
+    func recoverCt1Attempt(txHash: String, decisionResponse: String, batch: Data) async throws  -> Bool
+
+    /**
+     * Retrieve the certified decision from the application’s configured wallet
+     * RPC endpoint and refresh one receipt. No wallet file lock is held
+     * across a network request.
+     */
+    func refreshCt1Payment(txHash: String, walletRpcUrl: String) async throws  -> String
+
 }
 /**
  * Mobile wallet interface
@@ -757,6 +793,33 @@ public convenience init() {
         try! rustCall { uniffi_botho_mobile_fn_free_mobilewallet(handle, $0) }
     }
 
+
+    /**
+     * Use the application's permanent, private data directory and trusted
+     * committee configuration. Reopen this directory after each restart.
+     */
+public static func withCt1Journal(directory: String, committeeJson: String)throws  -> MobileWallet  {
+    return try  FfiConverterTypeMobileWallet_lift(try rustCallWithError(FfiConverterTypeMobileWalletError_lift) {
+        uniffiCallStatus in
+    uniffi_botho_mobile_fn_constructor_mobilewallet_with_ct1_journal(
+        FfiConverterString.lower(directory),
+        FfiConverterString.lower(committeeJson),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Open this installation's receipts. The original signing committee is
+     * retained with each pending wire and authenticates its terminal decision.
+     */
+public static func withCt1Recovery(directory: String)throws  -> MobileWallet  {
+    return try  FfiConverterTypeMobileWallet_lift(try rustCallWithError(FfiConverterTypeMobileWalletError_lift) {
+        uniffiCallStatus in
+    uniffi_botho_mobile_fn_constructor_mobilewallet_with_ct1_recovery(
+        FfiConverterString.lower(directory),uniffiCallStatus
+    )
+})
+}
 
 
 
@@ -1025,6 +1088,66 @@ open func unlockWithMnemonic(mnemonic: String)async throws  -> WalletAddress  {
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeWalletAddress_lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Last payment for the unlocked account. Does not return signed bytes.
+     */
+open func latestCt1Payment()async throws  -> String?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_latest_ct1_payment(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Reconcile the saved payment in a newly unlocked process. Both proof
+     * and batch come from the original parent recorded in latest_ct1_payment.
+     */
+open func recoverCt1Attempt(txHash: String, decisionResponse: String, batch: Data)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_recover_ct1_attempt(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(txHash),FfiConverterString.lower(decisionResponse),FfiConverterData.lower(batch)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_i8,
+            completeFunc: ffi_botho_mobile_rust_future_complete_i8,
+            freeFunc: ffi_botho_mobile_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Retrieve the certified decision from the application’s configured wallet
+     * RPC endpoint and refresh one receipt. No wallet file lock is held
+     * across a network request.
+     */
+open func refreshCt1Payment(txHash: String, walletRpcUrl: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_refresh_ct1_payment(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(txHash),FfiConverterString.lower(walletRpcUrl)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
@@ -1998,7 +2121,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic() != 35559) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_latest_ct1_payment() != 23026) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_recover_ct1_attempt() != 24955) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_refresh_ct1_payment() != 15107) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_botho_mobile_checksum_constructor_mobilewallet_new() != 15416) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_journal() != 47160) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_recovery() != 47093) {
         return InitializationResult.apiChecksumMismatch
     }
 
