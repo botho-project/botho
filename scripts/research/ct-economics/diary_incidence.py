@@ -1,0 +1,202 @@
+"""Apply public payment-frequency estimates to the certified four-draw purchase model."""
+
+import argparse
+from fractions import Fraction as F
+import json
+
+from settled_fee_returns import BUDGET, CAPSULE, STUDIES, baskets, household_costs
+from wealth_source_mix import tagged_checkouts
+
+SURVEY = STUDIES / "ct-payment-surveys.json"
+DOC = STUDIES.parent / "ct-payment-frequency.md"
+BANDS = (250, 500, 1000, 2000, 4000)
+ACTIVITY = (
+    "opportunityAt1Pct",
+    "opportunityAt10Pct",
+    "activeShare",
+    "directActiveShare",
+)
+PRIMARY = "dow_weight"
+YEARS = ("2023", "2024", "2025")
+
+
+def prices():
+    data = json.loads(CAPSULE.read_bytes())
+    checkouts, onward = data["draws"][1:3], data["draws"][3:]
+    assert all(d["basketTickets"] == [0, 0] for d in checkouts)
+    assert all(d["basketTickets"] == [1, 1] and d["members"] == 9361 for d in onward)
+    public = tagged_checkouts()
+    old_model = {
+        (dest, policy): (rates, refund)
+        for dest, policy, rates, refund, _ in household_costs(data)
+    }
+    result = {}
+    for dest, policy, legs in baskets():
+        key = dest, policy
+        for d in checkouts:
+            for fee in legs[:2]:
+                assert sum(d["repriced"][str(fee)]) == fee * 4 // 5 < d["cap"]
+        gross = tuple(legs[i] + legs[i + 2] for i in range(2))
+        returns = []
+        for fee in legs[2:]:
+            rates = [F(sum(d["repriced"][str(fee)]), d["members"]) for d in onward]
+            assert rates[0] == rates[1]
+            returns.append(rates[0])
+        old_rates, old_refund = old_model[key]
+        assert sum(returns) == old_refund
+        assert all(gross[i] - old_refund == BUDGET[i] * old_rates[i] for i in range(2))
+        result[key] = gross, returns, public[key][0] != public[key][1]
+    return result
+
+
+def assignment(costs, active, aligned):
+    gross, refunds, _ = costs
+    i = 0 if aligned else 1
+    # Both tickets remain eligible on both forwarding draws, including on a
+    # day when only the other buyer shops. Active checkouts contribute no rebate.
+    rebate = active[0] * refunds[i] + active[1] * refunds[1 - i]
+    return active[0] * gross[i] - rebate, active[1] * gross[1 - i] - rebate
+
+
+def incidence(costs, active, balance_ratio):
+    # Each endpoint averages the two buyers' independently optional purchases.
+    # Expected fees and rebates depend only on the two marginal activity rates.
+    reverse, aligned = (assignment(costs, active, a) for a in (False, True))
+
+    def gap(pair):
+        return balance_ratio * pair[0] - pair[1]
+
+    midpoint = tuple((a + b) / 2 for a, b in zip(reverse, aligned))
+    if gap(midpoint) <= 0:
+        threshold = F(1, 2)
+    elif gap(aligned) > 0:
+        threshold = None
+    else:
+        threshold = gap(reverse) / (gap(reverse) - gap(aligned))
+        assert F(1, 2) < threshold <= 1
+        assert (
+            gap(
+                tuple(
+                    a * (1 - threshold) + b * threshold
+                    for a, b in zip(reverse, aligned)
+                )
+            )
+            == 0
+        )
+    return threshold, midpoint
+
+
+def observer(active, q, distinguish):
+    small, large = active
+    prior = max(active) / sum(active)
+    if not distinguish:
+        return prior, prior
+    # A random observed checkout draws from the activity-weighted population.
+    success = max(small * q, large * (1 - q)) + max(small * (1 - q), large * q)
+    return prior, success / sum(active)
+
+
+def percent(x):
+    return f"{100 * float(x):.1f}%"
+
+
+def dollars(x):
+    return f"${float(x):,.0f}"
+
+
+def scenario(year, low, weights, activity, ratio, data):
+    cells = [data["diary"][year]["bands"][str(b)][weights] for b in (low, 2 * low)]
+    active = tuple(F(c[activity]) for c in cells)
+    assert all(0 < a < 1 for a in active)
+    k = (
+        F(cells[1]["meanPriorBalance"]) / F(cells[0]["meanPriorBalance"])
+        if ratio == "observed"
+        else F(2)
+    )
+    assert k > 1
+    return active, k
+
+
+def tables(data):
+    costs = prices()
+    yield "| October | Included days / people | $1,000–1,999 days | $2,000–3,999 days | Mean daily payments, lower / higher | Days with a payment, lower / higher |"
+    yield "|---|---:|---:|---:|---:|---:|"
+    for year in YEARS:
+        d = data["diary"][year]
+        a, b = (d["bands"][k] for k in ("1000", "2000"))
+        x, y = a[PRIMARY], b[PRIMARY]
+        yield f"| {year} | {d['counts']['included']:,} / {d['respondents']:,} | {a['days']:,} | {b['days']:,} | {float(x['paymentsPerDay']):.2f} / {float(y['paymentsPerDay']):.2f} | {percent(x['activeShare'])} / {percent(y['activeShare'])} |"
+    yield ""
+    yield "| Oct. 2025, eligible share of payments | Modeled purchase days, lower / higher | Lower / higher fee burden at independent funding | Minimum alignment for parity | Balance-group guess, before / after seeing checkout |"
+    yield "|---|---:|---:|---:|---:|"
+    key = "background", "background"
+    for activity, label in zip(ACTIVITY[:3], ("1%", "10%", "100%")):
+        active, k = scenario("2025", 1000, PRIMARY, activity, "double", data)
+        q, mid = incidence(costs[key], active, k)
+        assert q is not None
+        prior, posterior = observer(active, q, costs[key][2])
+        yield f"| {label} | {percent(active[0])} / {percent(active[1])} | {float(k * mid[0] / mid[1]):.2f}× | {percent(q)} | {percent(prior)} / {percent(posterior)} |"
+    yield ""
+    yield "| Supplier terms | Checkout policy | Feasible settings out of 240 | Minimum alignment across feasible settings | Maximum alignment across feasible settings |"
+    yield "|---|---|---:|---:|---:|"
+    inputs = [
+        scenario(year, low, w, a, ratio, data)
+        for year in YEARS
+        for low in BANDS
+        for w in (PRIMARY, "daily_weight")
+        for a in ACTIVITY
+        for ratio in ("double", "observed")
+    ]
+    assert len(inputs) == 240
+    for (dest, policy), cost in costs.items():
+        qs = [
+            q
+            for active, k in inputs
+            if (q := incidence(cost, active, k)[0]) is not None
+        ]
+        bounds = f"{percent(min(qs))} | {percent(max(qs))}" if qs else "— | —"
+        yield f"| {dest} | {policy} | {len(qs)} | {bounds} |"
+    yield ""
+    family = data["family"]
+    yield "| Primary checking balance | Families per imputation | Median net worth | Share above national median net worth | Median annual spending in scope | Median burden of a 1% charge, positive net worth |"
+    yield "|---|---:|---:|---:|---:|---:|"
+    for low in (*BANDS, 8000):
+        c = family["bands"][str(low)]
+        lo, hi = c["familiesPerImplicate"]
+        yield f"| ${low:,}–{2 * low - 1:,} | {lo}–{hi} | {dollars(c['medianNetWorth'])} | {percent(c['aboveMedian'])} | {dollars(c['medianAnnualSpending'])} | {100 * float(c['medianOnePctRate']):.3f}% |"
+    stats = family["bandComparison"]
+    gain = stats["gain"]
+    delta, se = float(gain["estimate"]), float(gain["standardError"])
+    yield ""
+    yield (
+        f"In an equal mix of families from the two central bands, always guessing below the national net-worth median gives {percent(stats['guessBelow']['estimate'])} accuracy. "
+        f"Guessing below for the lower checking band and above for the higher one gives {percent(stats['guessByBand']['estimate'])}. "
+        f"The gain is {100 * delta:.1f} percentage points (approximate 95% interval {100 * (delta - 1.96 * se):.1f} to {100 * (delta + 1.96 * se):.1f}). "
+        f"The national net-worth median across five imputations is {dollars(family['medianNetWorth'])}."
+    )
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+    report = "\n".join(tables(json.loads(SURVEY.read_bytes())))
+    if args.check:
+        saved = DOC.read_text()
+        names = (
+            "diary-activity",
+            "purchase-frequency",
+            "policy-sensitivity",
+            "family-finances",
+            "family-classification",
+        )
+        for name, block in zip(names, report.split("\n\n"), strict=True):
+            start, end = f"<!-- {name} -->\n", f"\n<!-- /{name} -->"
+            assert saved.count(start) == saved.count(end) == 1
+            assert saved.split(start, 1)[1].split(end, 1)[0] == block, name
+    else:
+        print(report)
+
+
+if __name__ == "__main__":
+    main()

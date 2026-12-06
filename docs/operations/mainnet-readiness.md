@@ -58,6 +58,8 @@ Across 5,580 modeled downstream outcomes, the output tags changed who could pay 
 
 Replaying all five payment-fee draws found that 17 of 20 awards went to the supplier that had mined most of the eligible rewards. The merchant paid two fees and earned no award. For two funded buyers facing the same 45 BTH background supplier bill, none of six modeled alternatives both concealed which of those two baskets was used at checkout and charged the smaller balance an equal or lower expected net rate. When both 100 and 200 BTH households could use either basket, background checkout reached parity only if at least 89.02% of pairs assigned the larger receipt to the larger balance. At 90 of 100 pairs, an observer who knew those frequencies classified the wealth group correctly on 90% of checkouts. The mainnet fee rule remains open. [Settled fee returns and disclosure](../research/ct-settled-fee-returns.md)
 
+Three U.S. payment diaries supplied 26,724 respondent-days to test unequal purchase frequency. At the 2025 central checking bands and an assumed 10% opportunity per recorded payment, the lower group paid 1.76 times the higher group's balance-relative net rate when source and balance were independent. Background checkout reached parity at 82.2% alignment. A separate family survey put the accuracy of a checking-band rule for above-median net worth at 57.0%, against a 52.2% constant guess. Botho acquisition histories, adoption and independent review remain outstanding. [Payment frequency and family wealth](../research/ct-payment-frequency.md)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee

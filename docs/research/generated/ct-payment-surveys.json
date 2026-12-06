@@ -1,0 +1,792 @@
+{
+  "diary": {
+    "2023": {
+      "bands": {
+        "0": {
+          "daily_weight": {
+            "activeShare": "0.444866859",
+            "directActiveShare": "0.330213447",
+            "meanPriorBalance": "-21.502662647",
+            "opportunityAt10Pct": "0.077692718",
+            "opportunityAt1Pct": "0.008312741",
+            "paymentsPerDay": "0.837657135"
+          },
+          "days": 255,
+          "dow_weight": {
+            "activeShare": "0.452977017",
+            "directActiveShare": "0.354442841",
+            "meanPriorBalance": "-38.046030710",
+            "opportunityAt10Pct": "0.076179928",
+            "opportunityAt1Pct": "0.008184672",
+            "paymentsPerDay": "0.825300023"
+          },
+          "missingDirectAnswer": 2,
+          "respondents": 148,
+          "zeroPaymentDays": 136
+        },
+        "1": {
+          "daily_weight": {
+            "activeShare": "0.564158434",
+            "directActiveShare": "0.480981897",
+            "meanPriorBalance": "94.753597059",
+            "opportunityAt10Pct": "0.110287535",
+            "opportunityAt1Pct": "0.012125413",
+            "paymentsPerDay": "1.225892608"
+          },
+          "days": 1349,
+          "dow_weight": {
+            "activeShare": "0.585689404",
+            "directActiveShare": "0.488492520",
+            "meanPriorBalance": "94.514517334",
+            "opportunityAt10Pct": "0.116307976",
+            "opportunityAt1Pct": "0.012939041",
+            "paymentsPerDay": "1.310433053"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 773,
+          "zeroPaymentDays": 544
+        },
+        "1000": {
+          "daily_weight": {
+            "activeShare": "0.683217494",
+            "directActiveShare": "0.599785787",
+            "meanPriorBalance": "1408.301337779",
+            "opportunityAt10Pct": "0.144203684",
+            "opportunityAt1Pct": "0.016097900",
+            "paymentsPerDay": "1.630671849"
+          },
+          "days": 1057,
+          "dow_weight": {
+            "activeShare": "0.689063589",
+            "directActiveShare": "0.586109912",
+            "meanPriorBalance": "1414.012882625",
+            "opportunityAt10Pct": "0.148191110",
+            "opportunityAt1Pct": "0.016621260",
+            "paymentsPerDay": "1.684750815"
+          },
+          "missingDirectAnswer": 1,
+          "respondents": 651,
+          "zeroPaymentDays": 299
+        },
+        "16000": {
+          "daily_weight": {
+            "activeShare": "0.721784134",
+            "directActiveShare": "0.651618974",
+            "meanPriorBalance": "50465.552004153",
+            "opportunityAt10Pct": "0.161430682",
+            "opportunityAt1Pct": "0.018062162",
+            "paymentsPerDay": "1.829765195"
+          },
+          "days": 553,
+          "dow_weight": {
+            "activeShare": "0.733563552",
+            "directActiveShare": "0.630019930",
+            "meanPriorBalance": "51921.702152378",
+            "opportunityAt10Pct": "0.160827174",
+            "opportunityAt1Pct": "0.017844543",
+            "paymentsPerDay": "1.805840670"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 301,
+          "zeroPaymentDays": 135
+        },
+        "2000": {
+          "daily_weight": {
+            "activeShare": "0.732880810",
+            "directActiveShare": "0.662299172",
+            "meanPriorBalance": "2764.501319088",
+            "opportunityAt10Pct": "0.163139485",
+            "opportunityAt1Pct": "0.019146907",
+            "paymentsPerDay": "1.957640422"
+          },
+          "days": 1165,
+          "dow_weight": {
+            "activeShare": "0.739032262",
+            "directActiveShare": "0.672573989",
+            "meanPriorBalance": "2757.515675306",
+            "opportunityAt10Pct": "0.163676639",
+            "opportunityAt1Pct": "0.018676919",
+            "paymentsPerDay": "1.899321891"
+          },
+          "missingDirectAnswer": 2,
+          "respondents": 690,
+          "zeroPaymentDays": 286
+        },
+        "250": {
+          "daily_weight": {
+            "activeShare": "0.649651691",
+            "directActiveShare": "0.563345489",
+            "meanPriorBalance": "351.715643555",
+            "opportunityAt10Pct": "0.134619482",
+            "opportunityAt1Pct": "0.014903629",
+            "paymentsPerDay": "1.507981597"
+          },
+          "days": 627,
+          "dow_weight": {
+            "activeShare": "0.699912731",
+            "directActiveShare": "0.619871506",
+            "meanPriorBalance": "355.164362181",
+            "opportunityAt10Pct": "0.144740653",
+            "opportunityAt1Pct": "0.015998934",
+            "paymentsPerDay": "1.618556824"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 420,
+          "zeroPaymentDays": 191
+        },
+        "4000": {
+          "daily_weight": {
+            "activeShare": "0.734915178",
+            "directActiveShare": "0.640306032",
+            "meanPriorBalance": "5652.101366700",
+            "opportunityAt10Pct": "0.156676821",
+            "opportunityAt1Pct": "0.017658732",
+            "paymentsPerDay": "1.791007405"
+          },
+          "days": 966,
+          "dow_weight": {
+            "activeShare": "0.726989225",
+            "directActiveShare": "0.647445422",
+            "meanPriorBalance": "5524.809424054",
+            "opportunityAt10Pct": "0.161191056",
+            "opportunityAt1Pct": "0.018319349",
+            "paymentsPerDay": "1.859823254"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 549,
+          "zeroPaymentDays": 252
+        },
+        "500": {
+          "daily_weight": {
+            "activeShare": "0.647832670",
+            "directActiveShare": "0.530358351",
+            "meanPriorBalance": "689.423160109",
+            "opportunityAt10Pct": "0.132525233",
+            "opportunityAt1Pct": "0.014523308",
+            "paymentsPerDay": "1.467656763"
+          },
+          "days": 803,
+          "dow_weight": {
+            "activeShare": "0.677266939",
+            "directActiveShare": "0.571410486",
+            "meanPriorBalance": "707.761575359",
+            "opportunityAt10Pct": "0.143404604",
+            "opportunityAt1Pct": "0.015938477",
+            "paymentsPerDay": "1.613573129"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 517,
+          "zeroPaymentDays": 239
+        },
+        "8000": {
+          "daily_weight": {
+            "activeShare": "0.715487655",
+            "directActiveShare": "0.641291683",
+            "meanPriorBalance": "10977.226039018",
+            "opportunityAt10Pct": "0.157304911",
+            "opportunityAt1Pct": "0.017620558",
+            "paymentsPerDay": "1.785590270"
+          },
+          "days": 634,
+          "dow_weight": {
+            "activeShare": "0.754526686",
+            "directActiveShare": "0.680299653",
+            "meanPriorBalance": "11180.228296827",
+            "opportunityAt10Pct": "0.163534215",
+            "opportunityAt1Pct": "0.018237129",
+            "paymentsPerDay": "1.847029148"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 351,
+          "zeroPaymentDays": 154
+        }
+      },
+      "counts": {
+        "included": 7409,
+        "missingPriorBalance": 459,
+        "noConsecutivePriorDay": 3,
+        "noPositiveNationalWeight": 691,
+        "octoberDays2And3": 8562
+      },
+      "respondents": 3825
+    },
+    "2024": {
+      "bands": {
+        "0": {
+          "daily_weight": {
+            "activeShare": "0.376049662",
+            "directActiveShare": "0.228803377",
+            "meanPriorBalance": "-20.494593056",
+            "opportunityAt10Pct": "0.059596165",
+            "opportunityAt1Pct": "0.006306023",
+            "paymentsPerDay": "0.634651267"
+          },
+          "days": 320,
+          "dow_weight": {
+            "activeShare": "0.399972347",
+            "directActiveShare": "0.290180331",
+            "meanPriorBalance": "-40.548458510",
+            "opportunityAt10Pct": "0.075741058",
+            "opportunityAt1Pct": "0.008571561",
+            "paymentsPerDay": "0.871088410"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 197,
+          "zeroPaymentDays": 182
+        },
+        "1": {
+          "daily_weight": {
+            "activeShare": "0.542561902",
+            "directActiveShare": "0.444261153",
+            "meanPriorBalance": "96.015520767",
+            "opportunityAt10Pct": "0.103440383",
+            "opportunityAt1Pct": "0.011472037",
+            "paymentsPerDay": "1.162084762"
+          },
+          "days": 1614,
+          "dow_weight": {
+            "activeShare": "0.608377974",
+            "directActiveShare": "0.503019409",
+            "meanPriorBalance": "91.814974512",
+            "opportunityAt10Pct": "0.120545890",
+            "opportunityAt1Pct": "0.013290149",
+            "paymentsPerDay": "1.344526354"
+          },
+          "missingDirectAnswer": 1,
+          "respondents": 952,
+          "zeroPaymentDays": 595
+        },
+        "1000": {
+          "daily_weight": {
+            "activeShare": "0.740277553",
+            "directActiveShare": "0.656758996",
+            "meanPriorBalance": "1415.775022197",
+            "opportunityAt10Pct": "0.165103549",
+            "opportunityAt1Pct": "0.018544203",
+            "paymentsPerDay": "1.879553144"
+          },
+          "days": 1362,
+          "dow_weight": {
+            "activeShare": "0.735320995",
+            "directActiveShare": "0.644532178",
+            "meanPriorBalance": "1414.878030604",
+            "opportunityAt10Pct": "0.163791785",
+            "opportunityAt1Pct": "0.018368958",
+            "paymentsPerDay": "1.861471623"
+          },
+          "missingDirectAnswer": 1,
+          "respondents": 841,
+          "zeroPaymentDays": 339
+        },
+        "16000": {
+          "daily_weight": {
+            "activeShare": "0.810544645",
+            "directActiveShare": "0.721000447",
+            "meanPriorBalance": "43757.619178055",
+            "opportunityAt10Pct": "0.198717261",
+            "opportunityAt1Pct": "0.022893570",
+            "paymentsPerDay": "2.328048389"
+          },
+          "days": 778,
+          "dow_weight": {
+            "activeShare": "0.791357834",
+            "directActiveShare": "0.717322496",
+            "meanPriorBalance": "46617.118602997",
+            "opportunityAt10Pct": "0.191674483",
+            "opportunityAt1Pct": "0.021995707",
+            "paymentsPerDay": "2.235662930"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 420,
+          "zeroPaymentDays": 165
+        },
+        "2000": {
+          "daily_weight": {
+            "activeShare": "0.723843213",
+            "directActiveShare": "0.637561631",
+            "meanPriorBalance": "2748.508124624",
+            "opportunityAt10Pct": "0.159648213",
+            "opportunityAt1Pct": "0.018044436",
+            "paymentsPerDay": "1.831205802"
+          },
+          "days": 1434,
+          "dow_weight": {
+            "activeShare": "0.724468655",
+            "directActiveShare": "0.623772062",
+            "meanPriorBalance": "2804.906556314",
+            "opportunityAt10Pct": "0.165663371",
+            "opportunityAt1Pct": "0.018798486",
+            "paymentsPerDay": "1.908181687"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 847,
+          "zeroPaymentDays": 350
+        },
+        "250": {
+          "daily_weight": {
+            "activeShare": "0.632278914",
+            "directActiveShare": "0.551120404",
+            "meanPriorBalance": "355.949166095",
+            "opportunityAt10Pct": "0.122895309",
+            "opportunityAt1Pct": "0.013317269",
+            "paymentsPerDay": "1.343890104"
+          },
+          "days": 729,
+          "dow_weight": {
+            "activeShare": "0.681831764",
+            "directActiveShare": "0.574001880",
+            "meanPriorBalance": "360.052495486",
+            "opportunityAt10Pct": "0.135664337",
+            "opportunityAt1Pct": "0.015030106",
+            "paymentsPerDay": "1.521472888"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 483,
+          "zeroPaymentDays": 222
+        },
+        "4000": {
+          "daily_weight": {
+            "activeShare": "0.697600374",
+            "directActiveShare": "0.630070332",
+            "meanPriorBalance": "5711.918584515",
+            "opportunityAt10Pct": "0.152450820",
+            "opportunityAt1Pct": "0.017029191",
+            "paymentsPerDay": "1.724932523"
+          },
+          "days": 1183,
+          "dow_weight": {
+            "activeShare": "0.743666433",
+            "directActiveShare": "0.663779851",
+            "meanPriorBalance": "5696.609507143",
+            "opportunityAt10Pct": "0.163368502",
+            "opportunityAt1Pct": "0.018292764",
+            "paymentsPerDay": "1.853490903"
+          },
+          "missingDirectAnswer": 1,
+          "respondents": 682,
+          "zeroPaymentDays": 301
+        },
+        "500": {
+          "daily_weight": {
+            "activeShare": "0.711895211",
+            "directActiveShare": "0.616782846",
+            "meanPriorBalance": "714.651430397",
+            "opportunityAt10Pct": "0.158149309",
+            "opportunityAt1Pct": "0.017727167",
+            "paymentsPerDay": "1.796595432"
+          },
+          "days": 1076,
+          "dow_weight": {
+            "activeShare": "0.703272970",
+            "directActiveShare": "0.595029003",
+            "meanPriorBalance": "707.048687455",
+            "opportunityAt10Pct": "0.154707095",
+            "opportunityAt1Pct": "0.017303542",
+            "paymentsPerDay": "1.753103156"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 674,
+          "zeroPaymentDays": 293
+        },
+        "8000": {
+          "daily_weight": {
+            "activeShare": "0.747423219",
+            "directActiveShare": "0.697417980",
+            "meanPriorBalance": "10985.835239760",
+            "opportunityAt10Pct": "0.157199752",
+            "opportunityAt1Pct": "0.017529023",
+            "paymentsPerDay": "1.775278692"
+          },
+          "days": 760,
+          "dow_weight": {
+            "activeShare": "0.763840465",
+            "directActiveShare": "0.703560123",
+            "meanPriorBalance": "11070.619404822",
+            "opportunityAt10Pct": "0.176472477",
+            "opportunityAt1Pct": "0.020067995",
+            "paymentsPerDay": "2.037342954"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 430,
+          "zeroPaymentDays": 182
+        }
+      },
+      "counts": {
+        "included": 9256,
+        "missingPriorBalance": 539,
+        "noPositiveNationalWeight": 679,
+        "octoberDays2And3": 10474
+      },
+      "respondents": 4786
+    },
+    "2025": {
+      "bands": {
+        "0": {
+          "daily_weight": {
+            "activeShare": "0.459756401",
+            "directActiveShare": "0.316420520",
+            "meanPriorBalance": "-73.361131061",
+            "opportunityAt10Pct": "0.090057896",
+            "opportunityAt1Pct": "0.009944896",
+            "paymentsPerDay": "1.006077060"
+          },
+          "days": 413,
+          "dow_weight": {
+            "activeShare": "0.473731110",
+            "directActiveShare": "0.314798193",
+            "meanPriorBalance": "-48.382010829",
+            "opportunityAt10Pct": "0.087127602",
+            "opportunityAt1Pct": "0.009767742",
+            "paymentsPerDay": "0.990924501"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 263,
+          "zeroPaymentDays": 216
+        },
+        "1": {
+          "daily_weight": {
+            "activeShare": "0.513404699",
+            "directActiveShare": "0.435464741",
+            "meanPriorBalance": "95.357093875",
+            "opportunityAt10Pct": "0.097885214",
+            "opportunityAt1Pct": "0.010702994",
+            "paymentsPerDay": "1.081480464"
+          },
+          "days": 1827,
+          "dow_weight": {
+            "activeShare": "0.580287588",
+            "directActiveShare": "0.485223533",
+            "meanPriorBalance": "93.380378259",
+            "opportunityAt10Pct": "0.112507316",
+            "opportunityAt1Pct": "0.012316565",
+            "paymentsPerDay": "1.244744736"
+          },
+          "missingDirectAnswer": 1,
+          "respondents": 1083,
+          "zeroPaymentDays": 725
+        },
+        "1000": {
+          "daily_weight": {
+            "activeShare": "0.687145885",
+            "directActiveShare": "0.616733631",
+            "meanPriorBalance": "1435.696351408",
+            "opportunityAt10Pct": "0.143060469",
+            "opportunityAt1Pct": "0.015905620",
+            "paymentsPerDay": "1.610327327"
+          },
+          "days": 1415,
+          "dow_weight": {
+            "activeShare": "0.713134172",
+            "directActiveShare": "0.627450206",
+            "meanPriorBalance": "1445.473906597",
+            "opportunityAt10Pct": "0.153596805",
+            "opportunityAt1Pct": "0.017111063",
+            "paymentsPerDay": "1.732724266"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 885,
+          "zeroPaymentDays": 381
+        },
+        "16000": {
+          "daily_weight": {
+            "activeShare": "0.799166644",
+            "directActiveShare": "0.751135413",
+            "meanPriorBalance": "41595.988154329",
+            "opportunityAt10Pct": "0.184415871",
+            "opportunityAt1Pct": "0.020774024",
+            "paymentsPerDay": "2.106352357"
+          },
+          "days": 879,
+          "dow_weight": {
+            "activeShare": "0.760152702",
+            "directActiveShare": "0.707011244",
+            "meanPriorBalance": "43045.782233960",
+            "opportunityAt10Pct": "0.175444110",
+            "opportunityAt1Pct": "0.019827542",
+            "paymentsPerDay": "2.011386480"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 482,
+          "zeroPaymentDays": 184
+        },
+        "2000": {
+          "daily_weight": {
+            "activeShare": "0.729733436",
+            "directActiveShare": "0.637557301",
+            "meanPriorBalance": "2749.123722118",
+            "opportunityAt10Pct": "0.162910171",
+            "opportunityAt1Pct": "0.018257672",
+            "paymentsPerDay": "1.850160827"
+          },
+          "days": 1461,
+          "dow_weight": {
+            "activeShare": "0.757910244",
+            "directActiveShare": "0.675207970",
+            "meanPriorBalance": "2802.012347549",
+            "opportunityAt10Pct": "0.174594667",
+            "opportunityAt1Pct": "0.019727975",
+            "paymentsPerDay": "2.001371232"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 885,
+          "zeroPaymentDays": 348
+        },
+        "250": {
+          "daily_weight": {
+            "activeShare": "0.708313763",
+            "directActiveShare": "0.606822533",
+            "meanPriorBalance": "363.644868599",
+            "opportunityAt10Pct": "0.144646250",
+            "opportunityAt1Pct": "0.015991457",
+            "paymentsPerDay": "1.617920784"
+          },
+          "days": 750,
+          "dow_weight": {
+            "activeShare": "0.682876580",
+            "directActiveShare": "0.549968912",
+            "meanPriorBalance": "368.384014648",
+            "opportunityAt10Pct": "0.140053915",
+            "opportunityAt1Pct": "0.015432866",
+            "paymentsPerDay": "1.560636293"
+          },
+          "missingDirectAnswer": 2,
+          "respondents": 503,
+          "zeroPaymentDays": 219
+        },
+        "4000": {
+          "daily_weight": {
+            "activeShare": "0.757913266",
+            "directActiveShare": "0.658582144",
+            "meanPriorBalance": "5567.018102155",
+            "opportunityAt10Pct": "0.166176898",
+            "opportunityAt1Pct": "0.018616541",
+            "paymentsPerDay": "1.886463059"
+          },
+          "days": 1339,
+          "dow_weight": {
+            "activeShare": "0.763556569",
+            "directActiveShare": "0.665320767",
+            "meanPriorBalance": "5569.048708204",
+            "opportunityAt10Pct": "0.173886478",
+            "opportunityAt1Pct": "0.019656383",
+            "paymentsPerDay": "1.994170686"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 786,
+          "zeroPaymentDays": 317
+        },
+        "500": {
+          "daily_weight": {
+            "activeShare": "0.711728518",
+            "directActiveShare": "0.632389834",
+            "meanPriorBalance": "711.417642879",
+            "opportunityAt10Pct": "0.155568758",
+            "opportunityAt1Pct": "0.017343174",
+            "paymentsPerDay": "1.756156392"
+          },
+          "days": 1103,
+          "dow_weight": {
+            "activeShare": "0.741610025",
+            "directActiveShare": "0.638089954",
+            "meanPriorBalance": "709.669487676",
+            "opportunityAt10Pct": "0.154858634",
+            "opportunityAt1Pct": "0.017118353",
+            "paymentsPerDay": "1.731708800"
+          },
+          "missingDirectAnswer": 0,
+          "respondents": 697,
+          "zeroPaymentDays": 304
+        },
+        "8000": {
+          "daily_weight": {
+            "activeShare": "0.726468941",
+            "directActiveShare": "0.644512907",
+            "meanPriorBalance": "10959.717937940",
+            "opportunityAt10Pct": "0.166207554",
+            "opportunityAt1Pct": "0.018561737",
+            "paymentsPerDay": "1.879812171"
+          },
+          "days": 872,
+          "dow_weight": {
+            "activeShare": "0.747766330",
+            "directActiveShare": "0.677753383",
+            "meanPriorBalance": "11009.728086565",
+            "opportunityAt10Pct": "0.174453259",
+            "opportunityAt1Pct": "0.019706230",
+            "paymentsPerDay": "1.998760494"
+          },
+          "missingDirectAnswer": 1,
+          "respondents": 503,
+          "zeroPaymentDays": 202
+        }
+      },
+      "counts": {
+        "included": 10059,
+        "missingPriorBalance": 687,
+        "noPositiveNationalWeight": 655,
+        "octoberDays2And3": 11401
+      },
+      "respondents": 5211
+    }
+  },
+  "family": {
+    "bandComparison": {
+      "gain": {
+        "estimate": "0.048205736",
+        "standardError": "0.017885437"
+      },
+      "guessBelow": {
+        "estimate": "0.521905169",
+        "standardError": "0.013949635"
+      },
+      "guessByBand": {
+        "estimate": "0.570110905",
+        "standardError": "0.013536810"
+      },
+      "higherAbove": {
+        "estimate": "0.548205736",
+        "standardError": "0.017885437"
+      },
+      "lowerAbove": {
+        "estimate": "0.407983925",
+        "standardError": "0.020875494"
+      }
+    },
+    "bands": {
+      "0": {
+        "aboveMedian": "0.078145745",
+        "familiesPerImplicate": [
+          341,
+          341
+        ],
+        "medianAnnualSpending": "15000.000000000",
+        "medianNetWorth": "6220.200000000",
+        "medianOnePctRate": "0.011676815",
+        "nonpositive": "0.215790115"
+      },
+      "1": {
+        "aboveMedian": "0.117512229",
+        "familiesPerImplicate": [
+          407,
+          420
+        ],
+        "medianAnnualSpending": "19280.000000000",
+        "medianNetWorth": "18102.000000000",
+        "medianOnePctRate": "0.005730082",
+        "nonpositive": "0.206820203"
+      },
+      "1000": {
+        "aboveMedian": "0.407983925",
+        "familiesPerImplicate": [
+          362,
+          370
+        ],
+        "medianAnnualSpending": "28600.000000000",
+        "medianNetWorth": "139874.000000000",
+        "medianOnePctRate": "0.001779329",
+        "nonpositive": "0.112743978"
+      },
+      "16000": {
+        "aboveMedian": "0.913186389",
+        "familiesPerImplicate": [
+          1083,
+          1090
+        ],
+        "medianAnnualSpending": "66200.000000000",
+        "medianNetWorth": "1852264.000000000",
+        "medianOnePctRate": "0.000360640",
+        "nonpositive": "0.004658342"
+      },
+      "2000": {
+        "aboveMedian": "0.548205736",
+        "familiesPerImplicate": [
+          589,
+          596
+        ],
+        "medianAnnualSpending": "34720.000000000",
+        "medianNetWorth": "258490.000000000",
+        "medianOnePctRate": "0.001168118",
+        "nonpositive": "0.049864039"
+      },
+      "250": {
+        "aboveMedian": "0.191478678",
+        "familiesPerImplicate": [
+          199,
+          213
+        ],
+        "medianAnnualSpending": "25600.000000000",
+        "medianNetWorth": "52198.000000000",
+        "medianOnePctRate": "0.003308359",
+        "nonpositive": "0.141975636"
+      },
+      "4000": {
+        "aboveMedian": "0.694233232",
+        "familiesPerImplicate": [
+          552,
+          572
+        ],
+        "medianAnnualSpending": "44800.000000000",
+        "medianNetWorth": "408160.000000000",
+        "medianOnePctRate": "0.000936638",
+        "nonpositive": "0.034482420"
+      },
+      "500": {
+        "aboveMedian": "0.236359792",
+        "familiesPerImplicate": [
+          269,
+          286
+        ],
+        "medianAnnualSpending": "24400.000000000",
+        "medianNetWorth": "76000.000000000",
+        "medianOnePctRate": "0.002807090",
+        "nonpositive": "0.137207793"
+      },
+      "8000": {
+        "aboveMedian": "0.777072514",
+        "familiesPerImplicate": [
+          514,
+          524
+        ],
+        "medianAnnualSpending": "53200.000000000",
+        "medianNetWorth": "766558.000000000",
+        "medianOnePctRate": "0.000660398",
+        "nonpositive": "0.007062320"
+      }
+    },
+    "families": 4360,
+    "implicates": 5,
+    "medianNetWorth": "215916.000000000",
+    "nonpositive": "0.085795292",
+    "samplingReplicates": 999
+  },
+  "sources": {
+    "diary2023.zip": {
+      "sha256": "0eebff697b11daa2690f3f78770bf67b97ae93f3ab1aa8a8b8cfb0ff08c9703a",
+      "url": "https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/research-and-data/surveys/consumer-payments/survey-diary-consumer-payment-choice/2023/2023-diary-of-consumer-payment-choice.zip"
+    },
+    "diary2024.zip": {
+      "sha256": "9d79244687794da4755494dcf763ddcdb805888ca70ead6edc4fa055717c0a50",
+      "url": "https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/research-and-data/surveys/consumer-payments/survey-diary-consumer-payment-choice/2024/2024-diary-of-consumer-payment-choice.zip"
+    },
+    "diary2025.zip": {
+      "sha256": "75c1456bc4e25761afd157b72e35b362968f07327ebcb1e72fa82c4e6f89e68c",
+      "url": "https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/research-and-data/surveys/consumer-payments/survey-diary-consumer-payment-choice/2025/dcpc-2025-public-csv.zip"
+    },
+    "scfmap.txt": {
+      "sha256": "a105f8445e8e063d3de02be8c6b217d5c443c6cbb33ec9ee90a1654bd01aa30c",
+      "url": "https://www.federalreserve.gov/econres/files/2025map.txt"
+    },
+    "scfraw.zip": {
+      "sha256": "a22070740e1f4e0d11844b9425cabe531dc22dd5b2ca0b8be0915af762a8804f",
+      "url": "https://www.federalreserve.gov/econres/files/scf2025ascii.zip"
+    },
+    "scfrep.zip": {
+      "sha256": "24a91e287a120e82fc1a1fa5521951dc173c72923ae5ed4d7e5c41d3ccc5c6e4",
+      "url": "https://www.federalreserve.gov/econres/files/scf2025rw1s.zip"
+    },
+    "scfsummary.zip": {
+      "sha256": "183d1ecb39c83bd3c5bd7d69ee28ae2f96a23c2d8311650126c3c3bdbc126fb8",
+      "url": "https://www.federalreserve.gov/econres/files/scfp2025excel.zip"
+    }
+  }
+}

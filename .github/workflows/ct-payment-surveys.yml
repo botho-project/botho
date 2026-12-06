@@ -1,0 +1,42 @@
+name: CT payment frequency and family wealth
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ct-payment-surveys.yml'
+      - 'scripts/research/ct-economics/payment_surveys.py'
+      - 'scripts/research/ct-economics/survey_uncertainty.py'
+      - 'scripts/research/ct-economics/diary_incidence.py'
+      - 'scripts/research/ct-economics/test_diary_incidence.py'
+      - 'scripts/research/ct-economics/wealth_source_mix.py'
+      - 'scripts/research/ct-economics/settled_fee_returns.py'
+      - 'scripts/research/ct-economics/merchant_incidence.py'
+      - 'scripts/research/ct-economics/invoice_access.py'
+      - 'docs/research/ct-payment-frequency.md'
+      - 'docs/research/generated/ct-payment-surveys.json'
+      - 'docs/research/generated/ct-merchant-respend.csv.gz'
+      - 'docs/research/generated/ct-mixed-invoice-prices.csv'
+      - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-fee-draws.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey-incidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Check payment scenarios and report
+        run: |
+          python scripts/research/ct-economics/test_diary_incidence.py
+          python scripts/research/ct-economics/diary_incidence.py --check
+      - name: Rebuild aggregate statistics from the Federal Reserve public releases
+        run: |
+          python -m pip install 'numpy==2.2.6' 'pandas==2.3.3'
+          python scripts/research/ct-economics/payment_surveys.py fetch "$RUNNER_TEMP/surveys"
+          python scripts/research/ct-economics/payment_surveys.py aggregate "$RUNNER_TEMP/surveys" > "$RUNNER_TEMP/aggregate.json"
+          cmp "$RUNNER_TEMP/aggregate.json" docs/research/generated/ct-payment-surveys.json
