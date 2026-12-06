@@ -26,6 +26,7 @@ on:
       - 'docs/research/ct-merchant-incidence.md'
       - 'docs/research/generated/ct-merchant-respend.csv.gz'
       - 'scripts/research/ct-economics/settled_fee_returns.py'
+      - 'scripts/research/ct-economics/wealth_source_mix.py'
       - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-fee-draws.json'
       - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-epoch-inventories.json'
       - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-mixed-invoice.json'
@@ -70,4 +71,6 @@ jobs:
           python3 scripts/research/ct-economics/merchant_incidence.py "$BOTHO_CT_MERCHANT_CSV" "$BOTHO_CT_INVOICE_CSV" docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json --check-report docs/research/ct-merchant-incidence.md
 
       - name: Reconcile observed awards and compare household costs and disclosure
-        run: python3 scripts/research/ct-economics/settled_fee_returns.py report --check docs/research/ct-settled-fee-returns.md
+        run: |
+          python3 scripts/research/ct-economics/settled_fee_returns.py report --check docs/research/ct-settled-fee-returns.md
+          python3 scripts/research/ct-economics/wealth_source_mix.py --check-report docs/research/ct-settled-fee-returns.md

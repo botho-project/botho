@@ -54,5 +54,21 @@
     "Household source frequencies, future ticket participation, real-world observer linkage and the mixed-origin fee rule remain open."
   ],
   "signedManifestSha256": "866aea3af6b8a06886ebffde10105c91fc7cb1e8458c3b269674c9ec3e12785d",
-  "signingKey": "73AB23AA31E60B762EE31D79509270807A93B257"
+  "signingKey": "73AB23AA31E60B762EE31D79509270807A93B257",
+  "wealthSourceSensitivity": {
+    "script": "scripts/research/ct-economics/wealth_source_mix.py",
+    "pairedHouseholdsPerGroup": 100,
+    "balancesBth": [
+      100,
+      125,
+      150,
+      200
+    ],
+    "distinctFundingBaskets": 2,
+    "allocationCountsPerScenario": 101,
+    "scenarios": 36,
+    "allocationsChecked": 3636,
+    "identicalTableOutputSha256": "c16ebc66d8be7cb3e650abea79a5217fa4e1607f3b99e6b2ba1bd3869bfa29bd",
+    "assumptions": "One of each basket per pair, the same 45 BTH goods, exogenous source assignment, idle confidential reserves, equal-sized wealth groups, single checkout observed, known frequencies."
+  }
 }

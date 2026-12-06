@@ -65,6 +65,50 @@ The two household mining rewards were too young to enter either checkout draw. B
 
 When a supplier requires background funds, proportional checkout tags give the smaller buyer the higher net rate. To reach parity, the smaller buyer would need a further 15.58% of all awards going elsewhere on those four modeled payments. The equal checkout fee in this case conceals the difference between the budgets, but the public tag proportions distinguish them. Issuing background at checkout reverses the ordering of the net rates. Its fee distinguishes the budgets. Older-only tags and the flat control leave the two checkout observations identical, and each charges a higher fraction of the smaller balance. Across the six alternatives tested with this supplier, none both keeps the two checkout observations identical and gives the smaller budget a rate at or below the larger one. Different supplier terms, acquisition histories, fee rules or household ticket ownership can change this comparison. [Four-amount disclosure experiment](ct-mixed-invoice-access.md)
 
+## How strongly must funding sources track wealth?
+
+A 100 BTH household can afford either spending basket. The same is true of households with 125, 150 or 200 BTH. This second experiment holds the purchase, ticket supply and two baskets fixed while varying which household uses which basket. It puts the rest of each balance in idle confidential savings that earn no tickets on these draws and fixes which two notes fund each purchase. Each pair contains one household from each wealth group, one of each basket and two purchases of the same 45 BTH goods. Changing the assignment preserves both households’ combined fees and awards.
+
+Call a pair *aligned* when the larger-balance household spends the larger of the two older receipts. At 50% alignment, both groups use each basket equally often. The average fee in BTH is then identical. With 100 and 200 BTH balances, the smaller group spends twice the share of its balance and the checkout gives an observer no information about the wealth group. Even a checkout that identifies the funding basket exactly cannot identify wealth when basket and wealth are independent.
+
+The first table gives the minimum alignment needed for the smaller group's average net-fee rate to reach or fall below the larger group's rate. “Unattainable” means even assigning every larger receipt to the higher-balance household fails this test. The second table gives the first passing whole number of aligned pairs in a cohort of 100 pairs. Its observer knows the fee rule, the two possible funding baskets and their frequencies in each wealth group. It sees a single checkout's fee and public output tags. Correct classification is measured against a 50% baseline from equally sized wealth groups.
+
+<!-- mix tables -->
+| Supplier terms | Checkout policy | 100 vs 125 BTH | 100 vs 150 BTH | 100 vs 200 BTH |
+|---|---|---:|---:|---:|
+| retain | equal_tags | Unattainable | Unattainable | Unattainable |
+| retain | proportional | Unattainable | Unattainable | Unattainable |
+| retain | older_only | Unattainable | Unattainable | Unattainable |
+| retain | newer_only | 60.34% | 68.61% | 81.01% |
+| retain | background | 63.01% | 73.41% | 89.02% |
+| retain | flat | Unattainable | Unattainable | Unattainable |
+| background | equal_tags | Unattainable | Unattainable | Unattainable |
+| background | proportional | 86.39% | Unattainable | Unattainable |
+| background | older_only | Unattainable | Unattainable | Unattainable |
+| background | newer_only | 72.19% | 89.94% | Unattainable |
+| background | background | 63.01% | 73.41% | 89.02% |
+| background | flat | Unattainable | Unattainable | Unattainable |
+
+| Supplier terms | Checkout policy | Larger balance | Aligned pairs out of 100 | Wealth guesses correct | Wealth information per checkout |
+|---|---|---:|---:|---:|---:|
+| retain | newer_only | 125 BTH | 61 | 61% | 0.035 bits |
+| retain | newer_only | 150 BTH | 69 | 69% | 0.107 bits |
+| retain | newer_only | 200 BTH | 82 | 82% | 0.320 bits |
+| retain | background | 125 BTH | 64 | 64% | 0.057 bits |
+| retain | background | 150 BTH | 74 | 74% | 0.173 bits |
+| retain | background | 200 BTH | 90 | 90% | 0.531 bits |
+| background | proportional | 125 BTH | 87 | 87% | 0.443 bits |
+| background | newer_only | 125 BTH | 73 | 73% | 0.159 bits |
+| background | newer_only | 150 BTH | 90 | 90% | 0.531 bits |
+| background | background | 125 BTH | 64 | 64% | 0.057 bits |
+| background | background | 150 BTH | 74 | 74% | 0.173 bits |
+| background | background | 200 BTH | 90 | 90% | 0.531 bits |
+<!-- /mix tables -->
+
+For 100 versus 200 BTH households whose suppliers require background funds, only the background checkout reaches parity. It requires 89.02% alignment at continuous frequencies. The first passing whole cohort has 90 aligned pairs, where the observer correctly infers the wealth group on 90% of checkouts. When the supplier accepts the receipt's tags, newer-only checkout tags reach parity with 82 aligned pairs and the observer is correct on 82%. This difference makes supplier acceptance economically material even at the same wealth ratio.
+
+The calculation enumerates 101 allocations, including reversed assignments, for each of six policies, two supplier terms and three wealth ratios. Let the low- and high-receipt baskets cost `L` and `H` BTH after expected awards, let `q` be the aligned fraction, and let `k` be the larger-to-smaller balance ratio. The two groups pay `qL + (1−q)H` and `(1−q)L + qH` on average. When `H > L`, their rates are equal at `q = (kH−L)/((1+k)(H−L))`. The script checks every enumerated result against this equality and counts observer successes directly from public fee-and-tag frequencies. Wealth inference here comes from assumed source frequencies. Population estimates would require independent measurements of acquisition, saving and spending behavior. Identity, repeated-payment linkage, variation in purchase frequency and awards earned by other holdings are outside this experiment.
+
 ## Reproduction and scope
 
 The ledger replay restores the signed checkpoints and applies all 229 intervening candidate blocks and their original quorum certificates. Before applying each fee-bearing block it enumerates the production candidate list, recomputes the pool, reproduces each winning outpoint and compares every award with the certified block. The replayed closing snapshot must match byte for byte. The native-wallet check attempts to recover each of 9,606 distinct candidate or award keys with all four public fixture accounts. Every entry matched exactly one account. The opening inventory scan authenticates the four distinct funded inputs used for the hypothetical budgets. No private validator keys are required. [Ledger verifier](../../botho/src/ledger/store/ct_origin/settlement/fee_returns.rs) · [Wallet verifier](../../botho-wallet/tests/ct_fee_return_owners.rs)
@@ -76,6 +120,8 @@ The macOS and Linux replays use ARM64 on the same physical host. The signed evid
 ```sh
 python3 scripts/research/ct-economics/settled_fee_returns.py report \
   --check docs/research/ct-settled-fee-returns.md
+python3 scripts/research/ct-economics/wealth_source_mix.py \
+  --check-report docs/research/ct-settled-fee-returns.md
 ```
 
 [Public draws and price checks](../operations/testnet-stress-evidence/2026-12-06-ct-fee-draws.json) · [Signed evidence record](../operations/testnet-stress-evidence/2026-12-06-ct-settled-fee-returns.json)
