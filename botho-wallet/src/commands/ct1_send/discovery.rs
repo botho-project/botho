@@ -1,6 +1,6 @@
 //! Recover funding locally from the public committed chain. Keep only the
 //! metadata needed for selection after scanning each page of ciphertexts.
-use super::*;
+use super::{super::send::FeeLimit, *};
 use crate::decoy_selection::{draw_age_similarity_window, MIN_DECOY_AGE_BLOCKS};
 use bth_crypto_ring_signature::KeyImage;
 use bth_ct1_archive::{wallet_input_charge, wallet_quote, ORIGIN_EPOCH_BLOCKS};
@@ -50,6 +50,7 @@ pub(super) async fn discover(
     keys: &WalletKeys,
     scanner: &WalletScanner<'_>,
     amount: u64,
+    limit: &FeeLimit,
 ) -> Result<Plan> {
     #[derive(Deserialize)]
     struct Tip {
@@ -116,9 +117,10 @@ pub(super) async fn discover(
         epoch: 0,
         gross_issuance: 0,
     };
-    history.choose(anchor, amount, &mut OsRng)
+    history.choose(anchor, amount, limit, &mut OsRng)
 }
 
+#[derive(Clone, Copy)]
 struct Choice<'a> {
     real: &'a Member,
     value: u64,
@@ -183,6 +185,59 @@ fn disjoint_decoys<'a>(choices: &[Choice<'a>], rng: &mut impl Rng) -> Option<Vec
     Some(rings)
 }
 
+enum FundingQuote {
+    MissingDecoys,
+    NeedsMoreValue,
+    OverLimit(u64),
+    Funded(Plan),
+}
+
+fn quote_choices(
+    choices: &[Choice<'_>],
+    anchor: LedgerAnchor,
+    amount: u64,
+    max_fee: Option<u64>,
+    rng: &mut impl Rng,
+) -> Result<FundingQuote> {
+    let Some(decoys) = disjoint_decoys(choices, rng) else {
+        return Ok(FundingQuote::MissingDecoys);
+    };
+    let sum = choices.iter().map(|s| u128::from(s.value)).sum();
+    if sum < u128::from(amount) {
+        return Ok(FundingQuote::NeedsMoreValue);
+    }
+    let mut charges = 0u128;
+    for (choice, selected) in choices.iter().zip(&decoys) {
+        let oldest = selected
+            .iter()
+            .fold(choice.real.height, |v, m| v.min(m.height));
+        let weight = selected
+            .iter()
+            .fold(choice.real.weight, |v, m| v.max(m.weight));
+        charges += u128::from(
+            wallet_input_charge(anchor, choice.value, weight, oldest)
+                .map_err(anyhow::Error::msg)?,
+        );
+    }
+    let Some((fee, _)) = wallet_quote(sum, amount, choices.len(), charges) else {
+        return Ok(FundingQuote::NeedsMoreValue);
+    };
+    if max_fee.is_some_and(|max| fee > max) {
+        return Ok(FundingQuote::OverLimit(fee));
+    }
+    let rings = choices
+        .iter()
+        .zip(decoys)
+        .map(|(choice, selected)| {
+            let mut ring: Vec<_> = selected.iter().map(|m| outpoint(m.id)).collect();
+            let spend = outpoint(choice.real.id);
+            ring.push(spend.clone());
+            Selection { spend, ring }
+        })
+        .collect();
+    Ok(FundingQuote::Funded(Plan::new(rings)?))
+}
+
 impl History {
     fn scan_page(
         &mut self,
@@ -244,9 +299,16 @@ impl History {
         Ok(())
     }
 
-    fn choose(self, mut anchor: LedgerAnchor, amount: u64, rng: &mut impl Rng) -> Result<Plan> {
+    fn choose(
+        &self,
+        mut anchor: LedgerAnchor,
+        amount: u64,
+        limit: &FeeLimit,
+        rng: &mut impl Rng,
+    ) -> Result<Plan> {
         let mut groups: BTreeMap<u64, Vec<(usize, u64)>> = BTreeMap::new();
-        for (_, (epoch, index, value)) in self.owned {
+        let mut lowest_over_limit: Option<u64> = None;
+        for &(epoch, index, value) in self.owned.values() {
             groups.entry(epoch).or_default().push((index, value));
         }
         for (epoch, mut owned) in groups {
@@ -256,7 +318,11 @@ impl History {
             // Largest first, oldest first on ties. Stop at the first set that
             // covers the amount and the exact private charge.
             owned.sort_by_key(|&(i, value)| (Reverse(value), pool.members[i].height, i));
-            let mut picked = Vec::new();
+            // With a ceiling, an input that cannot join the first set may still
+            // fund a payment with other smaller outputs. Keep those inputs in
+            // a separate set, reusing each real output's original age window.
+            let mut sets = [Vec::new(), Vec::new()];
+            let mut reached_ceiling = false;
             for (i, value) in owned {
                 let member = &pool.members[i];
                 let age = anchor.height - member.height;
@@ -270,62 +336,56 @@ impl History {
                 let end = pool
                     .members
                     .partition_point(|m| anchor.height - m.height >= low);
-                picked.push(Choice {
+                let choice = Choice {
                     real: member,
                     value,
                     window: &pool.members[first..end],
-                });
-                let Some(decoys) = disjoint_decoys(&picked, rng) else {
-                    picked.pop();
-                    continue;
                 };
-                let sum = picked.iter().map(|s| u128::from(s.value)).sum();
-                if sum >= u128::from(amount) {
-                    let mut rings = Vec::new();
-                    let mut charges = 0u128;
-                    for (choice, selected) in picked.iter().zip(decoys) {
-                        let oldest = selected
-                            .iter()
-                            .fold(choice.real.height, |v, m| v.min(m.height));
-                        let weight = selected
-                            .iter()
-                            .fold(choice.real.weight, |v, m| v.max(m.weight));
-                        charges += u128::from(
-                            wallet_input_charge(anchor, choice.value, weight, oldest)
-                                .map_err(anyhow::Error::msg)?,
-                        );
-                        let mut ring: Vec<_> = selected.iter().map(|m| outpoint(m.id)).collect();
-                        ring.push(outpoint(choice.real.id));
-                        rings.push(Selection {
-                            spend: outpoint(choice.real.id),
-                            ring,
-                        });
+                for (index, picked) in sets.iter_mut().enumerate() {
+                    if index == 1 && !reached_ceiling {
+                        break;
                     }
-                    if wallet_quote(sum, amount, rings.len(), charges).is_some() {
-                        return Plan::new(rings);
+                    if picked.len() == 16 {
+                        continue;
+                    }
+                    picked.push(choice);
+                    match quote_choices(picked, anchor, amount, limit.max_fee, rng)? {
+                        FundingQuote::Funded(plan) => return Ok(plan),
+                        FundingQuote::NeedsMoreValue => break,
+                        FundingQuote::MissingDecoys => {}
+                        FundingQuote::OverLimit(fee) => {
+                            reached_ceiling = true;
+                            lowest_over_limit =
+                                Some(lowest_over_limit.map_or(fee, |prior| prior.min(fee)));
+                        }
+                    }
+                    picked.pop();
+                    if picked.is_empty() {
+                        // The output already failed on its own.
+                        break;
                     }
                 }
-                if picked.len() == 16 {
+                if sets[0].len() == 16 && (!reached_ceiling || sets[1].len() == 16) {
                     break;
                 }
             }
+        }
+        if let Some(fee) = lowest_over_limit {
+            limit.check(fee)?;
         }
         bail!("No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input")
     }
 }
 
 #[cfg(test)]
+mod fee_study;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rand::{rngs::StdRng, SeedableRng};
     const BTH: u64 = 1_000_000_000_000;
-    fn choose(
-        members: usize,
-        owned: &[(usize, u64)],
-        age: u64,
-        amount: u64,
-        seed: u64,
-    ) -> Result<Plan> {
+    fn history(members: usize, owned: &[(usize, u64)], weight: u32) -> History {
         let mut history = History::default();
         let pool = history.epochs.entry(0).or_default();
         pool.issued = 1000 * u128::from(BTH);
@@ -333,24 +393,128 @@ mod tests {
             pool.members.push(Member {
                 id: ([i as u8; 32], 0),
                 height: 40,
-                weight: 950_000,
+                weight,
             });
         }
         for &(i, value) in owned {
             history.owned.insert([i as u8; 32], (0, i, value));
         }
-        history.choose(
-            LedgerAnchor {
-                network: 0,
-                genesis: [0; 32],
-                tip: [1; 32],
-                height: 40 + age,
-                epoch: 0,
-                gross_issuance: 0,
-            },
+        history
+    }
+
+    fn anchor(age: u64) -> LedgerAnchor {
+        LedgerAnchor {
+            network: 0,
+            genesis: [0; 32],
+            tip: [1; 32],
+            height: 40 + age,
+            epoch: 0,
+            gross_issuance: 0,
+        }
+    }
+
+    fn choose(
+        members: usize,
+        owned: &[(usize, u64)],
+        age: u64,
+        amount: u64,
+        seed: u64,
+    ) -> Result<Plan> {
+        history(members, owned, 950_000).choose(
+            anchor(age),
             amount,
+            &FeeLimit { max_fee: None },
             &mut StdRng::seed_from_u64(seed),
         )
+    }
+
+    #[test]
+    fn capped_payment_can_use_two_smaller_inputs_and_accepts_the_exact_fee() {
+        let owned = [(0, 24 * BTH), (1, 8 * BTH / 10), (2, 8 * BTH / 10)];
+        let mut at = anchor(220);
+        at.gross_issuance = 850_100 * u128::from(BTH);
+        let charge = |v| u128::from(wallet_input_charge(at, v, 1_000_000, 40).unwrap());
+        let fee = |total, n, charges| wallet_quote(total, BTH, n, charges).unwrap().0;
+        let high = fee(u128::from(owned[0].1), 1, charge(owned[0].1));
+        let low = fee(u128::from(owned[1].1) * 2, 2, charge(owned[1].1) * 2);
+        assert!(high > low);
+        for seed in 0..8 {
+            let select = |max_fee| {
+                let mut funds = history(60, &owned, 1_000_000);
+                funds.epochs.get_mut(&0).unwrap().issued = at.gross_issuance;
+                funds.choose(
+                    at,
+                    BTH,
+                    &FeeLimit { max_fee },
+                    &mut StdRng::seed_from_u64(seed),
+                )
+            };
+            for limit in [None, Some(high)] {
+                let plan = select(limit).unwrap();
+                assert_eq!(plan.rings.len(), 1);
+                assert_eq!(plan.rings[0].spend.binary().unwrap(), ([0; 32], 0));
+            }
+            let plan = select(Some(low)).unwrap();
+            assert_eq!(plan.public.len(), 40);
+            assert_eq!(
+                plan.rings
+                    .iter()
+                    .map(|r| r.spend.binary().unwrap())
+                    .collect::<Vec<_>>(),
+                [([1; 32], 0), ([2; 32], 0)]
+            );
+            let err = select(Some(low - 1)).err().unwrap();
+            assert!(err.to_string().contains("exceeds --max-fee"));
+        }
+    }
+
+    #[test]
+    fn smaller_inputs_can_fund_each_other_after_a_combination_exceeds_the_limit() {
+        let owned = [(0, 99 * BTH / 10), (1, 54 * BTH / 10), (2, 54 * BTH / 10)];
+        let mut at = anchor(220);
+        at.gross_issuance = 850_100 * u128::from(BTH);
+        let charge = |v| u128::from(wallet_input_charge(at, v, 1_000_000, 40).unwrap());
+        let price = |a: u64, b: u64| {
+            wallet_quote(u128::from(a + b), 10 * BTH, 2, charge(a) + charge(b))
+                .unwrap()
+                .0
+        };
+        let cap = price(owned[1].1, owned[2].1);
+        assert!(price(owned[0].1, owned[1].1) > cap);
+        let mut funds = history(60, &owned, 1_000_000);
+        funds.epochs.get_mut(&0).unwrap().issued = at.gross_issuance;
+        let plan = funds
+            .choose(
+                at,
+                10 * BTH,
+                &FeeLimit { max_fee: Some(cap) },
+                &mut StdRng::seed_from_u64(12),
+            )
+            .unwrap();
+        assert_eq!(
+            plan.rings
+                .iter()
+                .map(|r| r.spend.binary().unwrap())
+                .collect::<Vec<_>>(),
+            [([1; 32], 0), ([2; 32], 0)]
+        );
+    }
+
+    #[test]
+    fn exact_spend_can_fit_a_cap_below_the_change_output_fee() {
+        let owned = [(0, 10 * BTH), (1, BTH + BTH / 4)];
+        let plan = history(40, &owned, 950_000)
+            .choose(
+                anchor(220),
+                BTH,
+                &FeeLimit {
+                    max_fee: Some(BTH / 4),
+                },
+                &mut StdRng::seed_from_u64(9),
+            )
+            .unwrap();
+        assert_eq!(plan.rings.len(), 1);
+        assert_eq!(plan.rings[0].spend.binary().unwrap(), ([1; 32], 0));
     }
 
     #[test]

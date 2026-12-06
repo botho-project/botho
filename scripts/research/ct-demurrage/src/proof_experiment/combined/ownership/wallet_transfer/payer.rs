@@ -17,6 +17,35 @@ pub struct WalletPayment {
     pub change: u64,
 }
 
+/// A parent-bound payment with fixed recipient and change outputs. Proving it
+/// consumes the same body whose fee and change the wallet displays.
+pub struct PreparedWalletPayment {
+    parent: Parent<settled::SettledOutput>,
+    prepared: Prepared,
+    change: u64,
+}
+
+impl PreparedWalletPayment {
+    pub fn fee(&self) -> u64 {
+        self.prepared.body.fee
+    }
+
+    pub fn change(&self) -> u64 {
+        self.change
+    }
+
+    pub fn sign(self) -> Result<WalletPayment, String> {
+        let fee = self.fee();
+        let wire = sign_payment(&self.parent, self.prepared)?;
+        checked_body(&self.parent, &wire)?;
+        Ok(WalletPayment {
+            wire,
+            fee,
+            change: self.change,
+        })
+    }
+}
+
 /// Price an input before the wallet has fetched its final public ring.
 pub fn wallet_input_charge(
     anchor: LedgerAnchor,
@@ -92,6 +121,18 @@ pub fn sign_wallet_payment(
     amount: u64,
     change_address: &PublicAddress,
 ) -> Result<WalletPayment, String> {
+    prepare_wallet_payment(anchor, records, inputs, recipient, amount, change_address)?.sign()
+}
+
+/// Recover and price the selected rings and seal the outputs before review.
+pub fn prepare_wallet_payment(
+    anchor: LedgerAnchor,
+    records: &[settled::SettledRecord],
+    inputs: Vec<WalletInput>,
+    recipient: &PublicAddress,
+    amount: u64,
+    change_address: &PublicAddress,
+) -> Result<PreparedWalletPayment, String> {
     let count = inputs.len();
     if amount == 0 || !(1..=MAX_COUNT).contains(&count) {
         return Err("invalid payment amount or input count".into());
@@ -153,8 +194,9 @@ pub fn sign_wallet_payment(
             vec![(recipient, amount, None), (change_address, change, None)],
         ))
     })?;
-    let fee = prepared.body.fee;
-    let wire = sign_payment(&parent, prepared)?;
-    checked_body(&parent, &wire)?;
-    Ok(WalletPayment { wire, fee, change })
+    Ok(PreparedWalletPayment {
+        parent,
+        prepared,
+        change,
+    })
 }

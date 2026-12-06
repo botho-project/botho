@@ -5,6 +5,7 @@ use bth_account_keys::PublicAddress;
 use std::{
     net::SocketAddr,
     sync::{mpsc::Receiver, Arc},
+    time::{Duration, Instant},
 };
 
 /// Runtime options for an explicitly enrolled confidential validator.
@@ -38,11 +39,17 @@ pub(super) struct MiningOptions {
     payout: Option<PublicAddress>,
     threads: usize,
 }
+// Allow an exact-parent payment to reach an otherwise empty proposal. Mining
+// proceeds during the wait; a funded proposal can be assembled immediately.
+const EMPTY_PROPOSAL_WINDOW: Duration = Duration::from_secs(2);
+
 pub(super) struct Producer {
     worker: Option<Minter>,
     results: Receiver<MintedMintingTx>,
     parent: Hash,
     proposed: bool,
+    propose_empty_at: Instant,
+    ready: Option<MintedMintingTx>,
 }
 impl Producer {
     fn work(l: &ConfidentialLedger) -> Result<MintingWork> {
@@ -72,6 +79,8 @@ impl Producer {
             results,
             parent,
             proposed: false,
+            propose_empty_at: Instant::now() + EMPTY_PROPOSAL_WINDOW,
+            ready: None,
         }))
     }
     pub fn propose(&mut self, l: &ConfidentialLedger, r: &mut Round) -> Result<()> {
@@ -80,15 +89,27 @@ impl Producer {
             worker.update_work(Self::work(l)?);
             self.parent = r.parent;
             self.proposed = false;
+            self.propose_empty_at = Instant::now() + EMPTY_PROPOSAL_WINDOW;
+            self.ready = None;
         }
-        while let Ok(found) = self.results.try_recv() {
-            if self.proposed
-                || found.work_version != worker.current_work_version()
-                || found.minting_tx.prev_block_hash != r.parent
-                || found.minting_tx.block_height != r.height
+        for found in self.results.try_iter() {
+            if !self.proposed
+                && self.ready.is_none()
+                && found.work_version == worker.current_work_version()
+                && found.minting_tx.prev_block_hash == r.parent
+                && found.minting_tx.block_height == r.height
             {
-                continue;
+                self.ready = Some(found);
             }
+        }
+        if self.ready.is_some()
+            && Instant::now() < self.propose_empty_at
+            && l.pool_ids(r.parent)?.is_empty()
+            && l.native_ids(r.parent)?.is_empty()
+        {
+            return Ok(());
+        }
+        if let Some(found) = self.ready.take() {
             let candidate = l.mined_candidate(found.minting_tx)?;
             let hash = r.admit(l, &candidate.encode()?, None)?;
             self.proposed = true;

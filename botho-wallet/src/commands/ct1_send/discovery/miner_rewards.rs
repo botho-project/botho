@@ -120,7 +120,12 @@ fn automatically_selected_mining_rewards_fund_a_post_halving_payment() -> Result
         gross_issuance,
     };
     let amount = 23 * BTH;
-    let plan = history.choose(anchor, amount, &mut StdRng::seed_from_u64(42))?;
+    let plan = history.choose(
+        anchor,
+        amount,
+        &FeeLimit { max_fee: None },
+        &mut StdRng::seed_from_u64(42),
+    )?;
     let records = plan
         .public
         .iter()

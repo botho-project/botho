@@ -122,7 +122,8 @@ pub use super::settled::{
 
 #[cfg(any(test, feature = "wallet-prover"))]
 pub use super::payer::{
-    sign_wallet_payment, wallet_input_charge, wallet_quote, WalletInput, WalletPayment,
+    prepare_wallet_payment, sign_wallet_payment, wallet_input_charge, wallet_quote,
+    PreparedWalletPayment, WalletInput, WalletPayment,
 };
 
 /// Content identifier used for submitted and settled CT1 transactions.
