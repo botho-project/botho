@@ -38,11 +38,9 @@ fn calibrated_wealth_steps() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), table);
 }
 
-/// Read the unrounded inputs encountered by the diary replay. The study
-/// exports these to a temporary file for this test; only aggregates ship.
-#[test]
-#[ignore = "requires the three public diary archives and the study's local quote file"]
-fn diary_quote_arithmetic() {
+/// Replay a study's temporary input file against the native curve and charge
+/// kernel.
+fn verify_quotes(path: &std::ffi::OsStr) -> std::collections::BTreeSet<(String, String)> {
     use super::{
         super::reference::{quantize, Origins},
         factors, gcd, weighted_factor, Input,
@@ -54,7 +52,7 @@ fn diary_quote_arithmetic() {
         io::{BufRead, BufReader},
     };
 
-    let file = File::open(std::env::var_os("BOTHO_CT_MIXED_QUOTE_CASES").unwrap()).unwrap();
+    let file = File::open(path).unwrap();
     const ISSUED: [u64; 2] = [863_950_000_000_000_000, 30_300_000_000_000_000];
     let mut origins = Origins::default();
     origins.issue(0, 0, ISSUED[0], None).unwrap();
@@ -147,6 +145,15 @@ fn diary_quote_arithmetic() {
         policies.insert((rule.to_owned(), fields[6].to_owned()));
         count += 1;
     }
+    assert!(count > 0);
+    println!("Verified {count} mixed quotes with the native curve, ring floor and charge kernel");
+    policies
+}
+
+#[test]
+#[ignore = "requires the three public diary archives and the study's local quote file"]
+fn diary_quote_arithmetic() {
+    let policies = verify_quotes(&std::env::var_os("BOTHO_CT_MIXED_QUOTE_CASES").unwrap());
     for rule in [
         "hidden",
         "bucket",
@@ -164,6 +171,16 @@ fn diary_quote_arithmetic() {
     for bands in [2, 4, 8, 16, 32, 64] {
         assert!(policies.contains(&("hidden".to_owned(), format!("bands_{bands}"))));
     }
-    assert!(count > 0);
-    println!("Verified {count} distinct mixed quotes with the native curve, ring floor and charge kernel");
+}
+
+#[test]
+#[ignore = "requires the temporary reported-balance quote file"]
+fn reported_balance_quote_arithmetic() {
+    let policies = verify_quotes(&std::env::var_os("BOTHO_CT_REPORTED_MIXED_QUOTES").unwrap());
+    assert_eq!(
+        policies,
+        ["wealth_curve", "wealth_factors", "hidden"]
+            .map(|policy| (policy.to_owned(), "bands_8".to_owned()))
+            .into()
+    );
 }

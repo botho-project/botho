@@ -1,0 +1,13 @@
+tariff,rule,previous_training_intervals_millibth,current_training_intervals_millibth,combined_training_intervals_millibth,current_training_cases,minimum_for_parity_bth,parity_year,parity_population,parity_liquid_percent,maximum_for_budget_bth,budget_year,budget_population,budget_liquid_percent,previous_min_cap_millibth,worst_budget_at_previous_min_bth_per_offer,worst_year,worst_population,worst_liquid_percent
+lower,single,239-340,,,12,0.131735292,2024,reported_common,100,0.027179497,2024,reported_common,10,239,-0.007789748,2023,reported_own,50
+lower,wealth_curve,239-340,,,12,0.144517983,2023,reported_common,10,0.099676323,2024,reported_common,10,239,-0.007099147,2023,reported_own,50
+lower,wealth_factors,239-340,,,12,0.132544579,2024,reported_common,100,0.030401405,2024,reported_common,10,239,-0.007746471,2023,reported_own,50
+lower,hidden,239-340,,,12,0.132205678,2024,reported_common,100,0.028782030,2024,reported_common,10,239,-0.007816522,2023,reported_own,50
+cap_half_bth,single,232-316,,,12,0.131790605,2024,reported_common,100,0.027179497,2024,reported_common,10,232,-0.007759912,2023,reported_own,50
+cap_half_bth,wealth_curve,232-316,,,12,0.146278711,2023,reported_common,10,0.095964659,2024,reported_common,10,232,-0.007648476,2023,reported_own,50
+cap_half_bth,wealth_factors,232-316,,,12,0.132550691,2024,reported_common,100,0.030401405,2024,reported_common,10,232,-0.007712191,2023,reported_own,50
+cap_half_bth,hidden,232-316,,,12,0.132261640,2024,reported_common,100,0.028782030,2024,reported_common,10,232,-0.007782299,2023,reported_own,50
+cap_native_100,single,262-291,,,12,0.133110875,2024,reported_common,100,0.027179497,2024,reported_common,10,262,-0.007887781,2023,reported_own,50
+cap_native_100,wealth_curve,262-291,,,12,0.150962223,2023,reported_common,10,0.089431610,2024,reported_common,10,262,-0.007839914,2023,reported_own,50
+cap_native_100,wealth_factors,262-291,,,12,0.133796924,2024,reported_common,100,0.030401405,2024,reported_common,10,262,-0.007859103,2023,reported_own,50
+cap_native_100,hidden,262-291,,,12,0.133578802,2024,reported_common,100,0.028782030,2024,reported_common,10,262,-0.007928966,2023,reported_own,50

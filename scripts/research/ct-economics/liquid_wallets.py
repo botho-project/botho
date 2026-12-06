@@ -26,8 +26,11 @@ RESULT = (
 
 
 def baskets(balance, percent):
+    return receipt_pairs(balance * BTH * percent // 100)
+
+
+def receipt_pairs(total):
     older, newer, _, _ = market()
-    total = balance * BTH * percent // 100
     for measured in older:
         # Keep the same two older-origin fractions in every wallet. Assign the
         # leftover picocredit to the newer origin so funding sums exactly.
