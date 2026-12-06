@@ -1,0 +1,68 @@
+{
+  "source": "2265843623a4caa5754c24d2fa9fe52c170d5c25",
+  "network": "mainnet addresses on an isolated five-validator exercise chain",
+  "case": {
+    "amountPicocredits": "47000000000000",
+    "originalApprovals": 1,
+    "originalReviewSeconds": 39.32546804100275,
+    "txHash": "3962e0b28aefbfdfc1ae5c0b8b1d4be85b894396e2f6002d2d74f907e22de42f",
+    "parent": "0df29f0519ff89a659c2900d58d7b4b025b23ff1172bdb52c96658d45300f072",
+    "confirmedHeight": 18114,
+    "block": "7d9ca5e93a0b9a2a7781765e7b290cbde19ffa09d9dbcc02b06b7d822f1ee437",
+    "stateRoot": "76c82f74a4d1a3e9d9c04a103eded85b27c2a32f7265a949d0a6cdddf08486a6",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec",
+    "wireSha256": "051d5e8907981fc3976c2571189f455ed0dde2c7147574cb027177074505cf18",
+    "snapshotSha256": "70eb7b8286dd66bc526b8851e4f689707e7531fccc0abe34e009eb78f81bac09"
+  },
+  "receiptService": "Unmodified botho-ct1-ledger serve-receipts, reading a verified restore of the certified merchant snapshot over loopback.",
+  "setup": "Same previously signed attempt staged in each private application directory before unlock. The release apps ran with no payment node enrolled.",
+  "platforms": {
+    "ios": {
+      "device": "iPhone 17 simulator, iOS 26.5",
+      "configuration": "Release",
+      "installedHashes": {
+        "executableSha256": "a1ca08cdb159203e1a4e7557d685eeee3585142f3e7c4653da2545e123083f3a",
+        "jsBundleSha256": "90f8fc4b6fdfd85dbe59f580911815a6319ec69cf25b814aa72d562f1d4dfa4c"
+      },
+      "pendingSendFormHidden": true,
+      "certificateChecked": true,
+      "confirmedSendFormVisible": true,
+      "confirmedAfterProcessRestart": true,
+      "screenshotsSha256": {
+        "pending": "137104c232482ba487743896d456b60af5d6a4b98611eafb3f086fca616826fe",
+        "confirmed": "2095893656e91cbf8395e1418c8d954cf58bb5fd01a873516b6598858f7946eb",
+        "restarted": "02ef347d8d2a78d45f34bdb95b14c1b96fccf764c431cf8bf6fcddc50eed3573"
+      }
+    },
+    "android": {
+      "device": "arm64 emulator, Android API 36",
+      "configuration": "Release",
+      "installedHashes": {
+        "apkSha256": "b1c63a25acf678672857a608a066f128c29f9c3e5a8b54de7db596c81f72d5da",
+        "signing": "local Expo rehearsal keystore"
+      },
+      "pendingSendFormHidden": true,
+      "certificateChecked": true,
+      "confirmedSendFormVisible": true,
+      "confirmedAfterProcessRestart": true,
+      "screenshotsSha256": {
+        "pending": "b42effaf24a5ed2e2711d0f42861087b5bd1f4eb249cd3379aa1da6682967c6e",
+        "confirmed": "f0beb6949fbf9ba7c008be4f0550edd8ede2ffc2f3caf523c4051a127dbee5d9",
+        "restarted": "f0beb6949fbf9ba7c008be4f0550edd8ede2ffc2f3caf523c4051a127dbee5d9"
+      }
+    }
+  },
+  "checks": {
+    "appJestPassed": 81,
+    "nativeRustPassed": {
+      "testnetRelease": 44,
+      "mainnetRelease": 44,
+      "testnetWithPayment": 48,
+      "mainnetWithPayment": 45
+    },
+    "skippedInEachRustProfile": "Live public faucet test was disabled.",
+    "appTypecheck": "pass",
+    "appLint": "pass",
+    "regeneratedBindings": "pass"
+  }
+}
