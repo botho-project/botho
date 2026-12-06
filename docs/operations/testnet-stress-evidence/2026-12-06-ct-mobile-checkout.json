@@ -1,0 +1,127 @@
+{
+  "source": "a3046f4edf99019a91eee2903177fef37f34824f",
+  "profile": "isolated mainnet-format ledger",
+  "hardware": "One Apple Silicon host with iOS simulator, Android emulator and five validators",
+  "threshold": 4,
+  "replicas": 5,
+  "installed": {
+    "ios": {
+      "BothoWallet": "a44ce2c2040b3596da2297b2fa66ec456346e4ef49395fdfbccfc6ee0f316637",
+      "main.jsbundle": "e9060cd4dbd9c83d051d581fa75613e676335e57cd801a992b8f9cf7e9a06afc"
+    },
+    "android": "071f7bc8aaa41daa96d916903cc4d09b6d3daadcef6f66ffa464e470df1f3c43"
+  },
+  "earlierAndroidReview": {
+    "approvalTip": {
+      "height": 232,
+      "tip": "dc424e99bfe2f24a365497fb0eb9bb16b40a41d999dcb6cfbfdba440e228b05b"
+    },
+    "approvals": 1,
+    "outcome": {
+      "at": 1796553643.883809,
+      "reason": "reviewed payment terms changed"
+    },
+    "platform": "android",
+    "review": {
+      "at": 1796553594.646702,
+      "change": "Change to your wallet: 45.448460392448 BTH",
+      "fee": "Network fee: 0.551539607552 BTH",
+      "total": "Total: 4.551539607552 BTH"
+    },
+    "reviewSeconds": 44.01773381233215,
+    "reviewTip": {
+      "height": 230,
+      "pending": 0,
+      "tip": "089cd52ed83e9025cc548e8e7a6e2371eeee6bd0009d1aafa8f91717c6f77800"
+    },
+    "submissions": 0
+  },
+  "platforms": {
+    "android": {
+      "acceptance": {
+        "platform": "android",
+        "review": {
+          "at": 1796553654.807006,
+          "change": "Change to your wallet: 45.431280523264 BTH",
+          "fee": "Network fee: 0.568719476736 BTH",
+          "total": "Total: 4.568719476736 BTH"
+        },
+        "approvals": 1,
+        "reviewSeconds": 42.36059331893921,
+        "reviewParent": "dc424e99bfe2f24a365497fb0eb9bb16b40a41d999dcb6cfbfdba440e228b05b",
+        "reviewHeight": 232,
+        "signedParent": "5d474f370dc83aefaaedad7f227223922f8ce88be732d7e51edbe316b8551ec3",
+        "signedHeight": 234,
+        "confirmedHeight": 235,
+        "closingTip": {
+          "height": 236,
+          "tip": "48dde9d84b0c54f55cd87169a887fb8e88b4a6e278de9f8e7cf34e6f0912c0f8"
+        },
+        "matchingCertificates": 5,
+        "submissions": 1,
+        "receipt": {
+          "at": 1796553709.4309928,
+          "hash": "c7ab8e15c3818c9a14f333a223f5143c9d5f37f38737c7e6ba9745c8c48ab615"
+        },
+        "reopened": {
+          "at": 1796553763.643935
+        }
+      },
+      "screenSha256": {
+        "review": "e28495fe564561545b67becbe404429a8d492be140eefe0c46f115c241eeb337",
+        "receipt": "c61cc3c9fb294792f6dab76b2b550d21b879871df71900c4503bc09fbc7a813b",
+        "reopened": "fba9b2bb678aa424ee56ae66d27c9d5c23d640c2559e9c70d5cb78feb3a3fdef"
+      },
+      "wireSha256": "1a2ee137df21f7a418cc4fda13374f2772d624ef8e15cf6c2f35482afd14793b",
+      "batchSha256": "23e2463d1c13acf9477d06f82453402c2d371f93ceab2ed1a79695e4fbab5e2a"
+    },
+    "ios": {
+      "acceptance": {
+        "approvals": 1,
+        "closingTip": {
+          "height": 240,
+          "tip": "f89cafd7f0ea3ba11547d6eab01db72d25fd22453fa7355d29a0d5071dd74345"
+        },
+        "confirmedHeight": 239,
+        "matchingCertificates": 5,
+        "platform": "ios",
+        "receipt": {
+          "at": 1796553880.179616,
+          "hash": "6200f8f0bedf1ea384e3e001e9c7f6ef69003303b1c248b0a9984eda4fd7f9b1"
+        },
+        "reopened": {
+          "at": 1796553928.277421
+        },
+        "review": {
+          "at": 1796553830.774646,
+          "change": "Change to your wallet: 46.431280523264 BTH",
+          "fee": "Network fee: 0.568719476736 BTH",
+          "total": "Total: 3.568719476736 BTH"
+        },
+        "reviewHeight": 236,
+        "reviewParent": "48dde9d84b0c54f55cd87169a887fb8e88b4a6e278de9f8e7cf34e6f0912c0f8",
+        "reviewSeconds": 41.98157095909119,
+        "signedHeight": 238,
+        "signedParent": "2c2e2d332251ec0c94ae7a730cb3b5862c5c04337375541df04317bb55893b97",
+        "submissions": 1
+      },
+      "screenSha256": {
+        "review": "917cf1068d82b4666e924ea033033ffdc3dc96f2eb3d0eb03a5e60ae670756ae",
+        "receipt": "ca4016ee6f68a325b72a5da3292bce55519532410adc494d419606aec58ebe42",
+        "reopened": "397ec5a40335e690e2b9afc25b18651fcd57f186c2fdd5dcb95780509ac3ba29"
+      },
+      "wireSha256": "0066b8a4a73b94d34530e87036bdf603bb4f3a90937439df931bb5b17faf0a49",
+      "batchSha256": "9cc79a21d2bf326dddb40dc3c81dc27aa11e82d4c976ef3d882f31b513a5874b"
+    }
+  },
+  "closing": {
+    "height": 240,
+    "tip": "f89cafd7f0ea3ba11547d6eab01db72d25fd22453fa7355d29a0d5071dd74345",
+    "state_root": "612b84593f8c332f1e2d5e0b50b664cbef6621ce3bcb0cf54dff8eaf30de9dd1",
+    "committee": "b50493ad0a67948bdd0c5e85449458f20c5737a36c0d5f7dca5d8fac1f81ce23"
+  },
+  "closingSnapshotGzipSha256": "b36e61e1dcac0831b2314484aab8c94700f0b4d7a98068d9c5cbf2a6bc18f027",
+  "simulationRows": 60,
+  "draws": 7680,
+  "linuxMacMatch": true
+}
