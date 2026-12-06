@@ -1,0 +1,79 @@
+{
+  "network": "private five-validator testnet",
+  "interruption": "Chromium SIGKILL",
+  "unit": "10^-12 BTH",
+  "passwordOnlyRecovery": [
+    {
+      "interruption": "before",
+      "paid": false,
+      "approvals": 1,
+      "restoredFromTrainingPhrase": false,
+      "transaction": "85b18860d4433c158b6d58ec6594b5d9a90dc9a2dbbe625916ac4d954a1c4654",
+      "parentHeight": 90,
+      "decisionHeight": 91,
+      "decisionBlock": "4f8ffe000799bb63a8e6c206e6b1e220a5dfcaa5d48b750c7bfdd6c9b1d39281",
+      "feePico": 534359738368,
+      "outputsPico": [
+        4000000000000,
+        45465640261632
+      ],
+      "relaySubmissions": 0,
+      "dashboard": "Your last confidential payment expired without being included.",
+      "validatorsAgree": 5
+    },
+    {
+      "interruption": "after",
+      "paid": true,
+      "approvals": 1,
+      "restoredFromTrainingPhrase": false,
+      "transaction": "fc1ef4ac2c181daed7533af37f2797d7ee105fcefd20db09916cdc1431d93fcd",
+      "parentHeight": 92,
+      "decisionHeight": 93,
+      "decisionBlock": "dd6a5b6d2f9e940e50ae7d02806f8a8b61921287e386232504a3b0a5cd418773",
+      "feePico": 534359738368,
+      "outputsPico": [
+        4000000000000,
+        45465640261632
+      ],
+      "relaySubmissions": 1,
+      "dashboard": "Your last confidential payment was confirmed.",
+      "validatorsAgree": 5
+    }
+  ],
+  "initialTrainingWalletReimport": [
+    {
+      "interruption": "before",
+      "paid": false,
+      "approvals": 1,
+      "restoredFromTrainingPhrase": true,
+      "transaction": "b68e08b638560a6d9cbf80cdefe47497b00f4b4e7a4906293f15ed8f1d62e691",
+      "parentHeight": 86,
+      "decisionHeight": 87,
+      "decisionBlock": "2d74e29db62d0710351c26f8817eb64f62ceea600444620d94fe6fb160935cae",
+      "feePico": 534359738368,
+      "outputsPico": [
+        4000000000000,
+        45465640261632
+      ],
+      "relaySubmissions": 0,
+      "dashboard": "Your last confidential payment expired without being included."
+    },
+    {
+      "interruption": "after",
+      "paid": true,
+      "approvals": 1,
+      "restoredFromTrainingPhrase": true,
+      "transaction": "11ae73d51a1c117c12c7036697126a5393da91ee3d184ebf984bc2de65907096",
+      "parentHeight": 88,
+      "decisionHeight": 89,
+      "decisionBlock": "56b779ae1c20ef8a92f49cf2b08da19025b2557e71fa98915a00448057cd2162",
+      "feePico": 534359738368,
+      "outputsPico": [
+        4000000000000,
+        45465640261632
+      ],
+      "relaySubmissions": 1,
+      "dashboard": "Your last confidential payment was confirmed."
+    }
+  ]
+}

@@ -616,6 +616,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setState(s => ({ ...s, isConnecting: true, connectionError: null }))
 
     try {
+      // A saved account can unlock and check its journal while the selected
+      // node is unavailable or has yet to finish its ordinary RPC handshake.
+      const saved = getWalletInfo()
+      if (saved.exists) {
+        setState(s => ({
+          ...s, hasWallet: true, address: saved.address, isEncrypted: saved.isEncrypted,
+          isLocked: saved.isEncrypted && (s.address !== saved.address || !mnemonicRef.current),
+        }))
+      }
       await adapter.connect()
       if (!isCurrent()) return
       setState(s => ({
@@ -625,27 +634,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         nodeInfo: adapter.getNodeInfo(),
       }))
 
-      // Check for stored wallet
       const walletInfo = getWalletInfo()
-      if (walletInfo.exists) {
-        setState(s => ({
-          ...s,
-          hasWallet: true,
-          isEncrypted: walletInfo.isEncrypted,
-          isLocked: walletInfo.isEncrypted, // Encrypted wallets start locked
-          address: walletInfo.address,
-        }))
-
-        // If not encrypted, load balance immediately. Load the (unencrypted)
-        // mnemonic into memory first so the balance is spent-filtered (#392).
-        if (!walletInfo.isEncrypted && walletInfo.address) {
-          if (!mnemonicRef.current) {
-            const stored = await loadWallet()
-            if (!isCurrent()) return
-            if (stored) mnemonicRef.current = stored.mnemonic
-          }
-          await refreshWalletData()
+      // A connected plaintext wallet still needs its local seed to filter spent outputs.
+      if (walletInfo.exists && !walletInfo.isEncrypted && walletInfo.address) {
+        if (!mnemonicRef.current) {
+          const stored = await loadWallet()
+          if (!isCurrent()) return
+          if (stored) mnemonicRef.current = stored.mnemonic
         }
+        await refreshWalletData()
       }
     } catch (err) {
       if (!isCurrent()) return

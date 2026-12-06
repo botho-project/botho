@@ -15,7 +15,7 @@
     "pkg-bundler"
   ],
   "scripts": {
-    "build:wasm": "wasm-pack build --target web --out-dir pkg --out-name bth_wasm_signer",
+    "build:wasm": "wasm-pack build --target web --out-dir pkg --out-name bth_wasm_signer -- --locked --features ct1-recovery",
     "build:wasm:ct1-history": "wasm-pack build --target web --out-dir pkg --out-name bth_wasm_signer -- --locked --features ct1-history",
     "build:wasm:ct1-payment": "wasm-pack build --target web --out-dir pkg --out-name bth_wasm_signer -- --locked --features ct1-payment",
     "test:ct1-payment": "node --test test/ct1-payment.mjs",

@@ -1,0 +1,20 @@
+# Recovering a confidential payment after a browser crash
+
+The standard web wallet recovered two interrupted 4 BTH checkouts on a private five-validator testnet. The customer had fifteen seconds to read each quote and approved it once. We killed Chromium with SIGKILL after the wallet committed the signed attempt to disk. After the chain advanced, a new browser process opened the same profile. The customer unlocked the existing wallet with its password. The dashboard displayed the transaction and its certified outcome without sending another transaction. [Per-payment evidence](2026-12-06-ct-browser-recovery.json)
+
+| Interruption | Signing parent | Relay submissions | Dashboard after unlocking | Transaction |
+|---|---:|---:|---|---|
+| Browser killed before relay | 90 | 0 | Expired, excluded in block 91 | `85b18860d4433c158b6d58ec6594b5d9a90dc9a2dbbe625916ac4d954a1c4654` |
+| Browser killed after validator admission | 92 | 1 | Confirmed in block 93 | `fc1ef4ac2c181daed7533af37f2797d7ee105fcefd20db09916cdc1431d93fcd` |
+
+Before each interruption, a second tab tried to publish an independently prepared payment and found the first attempt pending. The dashboard later requested the exact parent's decision and its complete transfer batch. All five validators returned the same header for each decision. A separately built native reader checked both signed transfers, reproduced both certified outcomes and opened the outputs. The recipient amount was 4 BTH, the exact fee was 0.534359738368 BTH, and change was 45.465640261632 BTH.
+
+Initial trials at parents 86 and 88 recovered the same two kinds of outcome after the training wallet was imported again. They exposed a startup dependency. The web dashboard checked for the encrypted account only after connecting to the ordinary node RPC. The rehearsal relay served confidential payment decisions while that handshake remained unavailable. Wallet startup now reads the stored account before trying the handshake. The repeats at parents 90 and 92 required the password alone. The experiment paused mining around the browser kill to isolate recovery timing. [Continuously mined delivery trials](2026-12-06-ct-portable-settlement.md)
+
+## Browser behavior
+
+On approval, confidential checkout calls `Ct1BrowserJournal.sign` with the receipt ID visible at review (or null for the first payment). A strict-durability IndexedDB transaction checks that wallet's latest attempt, signs and saves the wire, original committee configuration and receipt. It returns bytes for relay only after the transaction commits. A pending attempt or a stale receipt ID stops publication. A write failure returns an error to checkout. The journal is local to this wallet, network and browser profile.
+
+When the dashboard opens, it checks the latest record. For a pending payment it sends only the committee and block coordinates to the selected RPC, retains the raw proof response and reads the batch in bounded pages. The verifier checks the network, wallet identity, locally recorded committee pin, signed wire's transaction ID, parent and eligible height, committee certificate and complete batch commitment. The dashboard rechecks a pending decision every four seconds. A network or proof error leaves the attempt pending. In a separate replay the production dashboard first received a pending response, then fetched and verified each recorded certificate and batch on its next poll without another click. Once verified, it retains the terminal receipt and discards the wire. Reopening the dashboard grants no signing authority.
+
+The standard web signer build includes read-only confidential recovery. In the same local release toolchain its WebAssembly file grew from 387,544 to 854,701 bytes (154,414 to 325,185 bytes gzip). Preparing new confidential payments remains a separate candidate build. The signing driver used locally supplied rings and a trusted committee. The consumer send screen still needs confidential funding discovery and submission integration. Mobile restart recovery and recovery after deleting an entire browser profile remain separate from these results.

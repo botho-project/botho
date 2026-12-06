@@ -26,3 +26,16 @@ pub use wallet_history::WalletHistory;
 
 #[cfg(all(not(test), feature = "wallet-rpc"))]
 pub mod wallet_funding;
+
+#[cfg(feature = "wallet-network")]
+pub fn network_magic(network: bth_address_codec::Network) -> u32 {
+    u32::from_le_bytes(chain_network(network).magic_bytes())
+}
+
+#[cfg(feature = "wallet-network")]
+pub fn chain_network(network: bth_address_codec::Network) -> bth_transaction_types::Network {
+    match network {
+        bth_address_codec::Network::Mainnet => bth_transaction_types::Network::Mainnet,
+        bth_address_codec::Network::Testnet => bth_transaction_types::Network::Testnet,
+    }
+}

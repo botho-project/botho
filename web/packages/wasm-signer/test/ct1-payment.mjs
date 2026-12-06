@@ -103,3 +103,28 @@ test('one approval can sign again only after the exact prior attempt is certifie
     assert.throws(() => auth.settle(committee, response, batch), /wrong decision header/)
   } finally { auth.free() }
 })
+
+test('a new signer can recover the included or excluded attempt using only its public receipt', async () => {
+  const { verifySavedCt1Attempt } = await import('../pkg/bth_wasm_signer.js')
+  const archive = new URL('../../../../botho-wallet/tests/fixtures/ct1-portable/', import.meta.url)
+  const committee = await readFile(new URL('committee.json', archive), 'utf8')
+  const decision = '{"result":' + await readFile(new URL('browser-decision.json', archive), 'utf8') + '}'
+  const batch = await readFile(new URL('browser-batch.bin', archive))
+  const atReview = () => prepare('botho-testnet', payer, reward.request, reward.context)
+  const auth = atReview().authorize()
+  const wire = auth.signAt(atReview(), committee, [])
+  const r = auth.pendingReceipt()
+  auth.free()
+  const check = (receipt, bytes, body = batch) => verifySavedCt1Attempt('botho-testnet', r.wallet,
+    JSON.stringify(receipt), bytes, committee, decision, body)
+  assert.equal(check(r, wire), false)
+  assert.throws(() => check({ ...r, parentHeight: '36' }, wire))
+  assert.throws(() => check({ ...r, parent: '00'.repeat(32) }, wire))
+  assert.throws(() => check({ ...r, wallet: '00'.repeat(32) }, wire), /another wallet/)
+  assert.throws(() => check({ ...r, committee: '00'.repeat(32) }, wire), /wallet pin/)
+  assert.throws(() => check(r, wire, batch.subarray(1)), /differs from certified/)
+  const included = batch.subarray(8, 8 + batch.readUInt32LE(4))
+  const actual = '925c113748f20c95b4223887b52f8a8a4c2f79dcb9af7f6da54f701628099281'
+  assert.throws(() => check(r, included), /saved wire differs/)
+  assert.equal(check({ ...r, txHash: actual }, included), true)
+})

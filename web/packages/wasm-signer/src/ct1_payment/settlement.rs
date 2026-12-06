@@ -1,46 +1,17 @@
 //! Keep one approval through a certified exclusion. An acceptance receipt or
 //! transport error never releases a second signature.
 use super::*;
-use bth_ct_certificate::{batch, Committee, DecisionHeader, MAX_CERT};
+use crate::ct1_recovery::{finalized, pinned_committee, verify_attempt, Decision};
+use bth_ct_certificate::Committee;
 
 type Hash = [u8; 32];
 
-#[derive(Deserialize)]
-#[serde(
-    tag = "status",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-enum Decision<'a> {
-    Finalized {
-        header: DecisionHeader,
-        certificate: &'a str,
-        native_root: Hash,
-        batch_bytes: usize,
-    },
-}
-
-fn finalized(raw: &str) -> Result<Decision<'_>> {
-    #[derive(Deserialize)]
-    struct Reply<'a> {
-        #[serde(borrow)]
-        result: Decision<'a>,
-    }
-    ensure!(
-        raw.len() <= 2 * MAX_CERT + 4096,
-        "payment decision exceeds limit"
-    );
-    Ok(serde_json::from_str::<Reply>(raw)?.result)
-}
-
 impl Scope {
     fn committee(&self, json: &str) -> Result<Committee> {
-        ensure!(json.len() <= 64 * 1024, "committee exceeds wallet limit");
-        let c = Committee::from_json(json.as_bytes(), chain_network(self.network))?;
+        let c = pinned_committee(self.network, self.committee, json)?;
         ensure!(
-            c.digest == self.committee
-                && (self.height > c.anchor_height
-                    || (self.height == c.anchor_height && self.parent == c.anchor)),
+            self.height > c.anchor_height
+                || (self.height == c.anchor_height && self.parent == c.anchor),
             "review outside pinned committee"
         );
         Ok(c)
@@ -94,6 +65,20 @@ impl Authorization {
 
     pub fn pending(&self) -> bool {
         matches!(self.state, State::Pending { .. })
+    }
+
+    pub fn pending_receipt(&self) -> Result<AttemptReceipt> {
+        let State::Pending { id, parent, height } = self.state else {
+            anyhow::bail!("no pending payment attempt")
+        };
+        Ok(AttemptReceipt {
+            network: self.original.network.chain_id().to_owned(),
+            wallet: hex::encode(self.original.change_address.spend_public_key().to_bytes()),
+            committee: hex::encode(self.original.committee),
+            parent: hex::encode(parent),
+            parent_height: height.to_string(),
+            tx_hash: hex::encode(id),
+        })
     }
 
     pub fn sign_at(
@@ -154,28 +139,11 @@ impl Authorization {
             anyhow::bail!("no pending payment attempt")
         };
         let trust = self.original.committee(committee)?;
-        let Decision::Finalized {
-            header,
-            certificate,
-            native_root,
-            batch_bytes,
-        } = finalized(raw)?;
-        let child = trust.verify_child(parent, height, &header, certificate)?;
-        let included = batch::contains_certified(
-            header.tx_root,
-            native_root,
-            batch_bytes,
-            stored,
-            id,
-            bth_ct1_archive::transaction_id,
-        )?;
+        let (included, child, height) = verify_attempt(&trust, id, parent, height, raw, stored)?;
         self.state = if included {
             State::Confirmed
         } else {
-            State::Excluded {
-                child,
-                height: header.height,
-            }
+            State::Excluded { child, height }
         };
         Ok(included)
     }
@@ -184,6 +152,7 @@ impl Authorization {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bth_ct_certificate::batch;
 
     #[test]
     fn certified_inclusion_closes_the_review() {

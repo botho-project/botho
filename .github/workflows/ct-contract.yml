@@ -108,8 +108,22 @@ jobs:
         run: cargo test --locked -p bth-wasm-signer --features ct1-payment --lib ct1_payment::settlement
       - name: Test mobile approval ownership and lifetime
         run: cargo test --locked -p botho-mobile --features ct1-payment --test ct1_payment
+      - name: Recover a payment with the ordinary release wallet
+        working-directory: web/packages/wasm-signer
+        run: |
+          npm run build:wasm
+          node --test test/ct1-recovery.mjs
       - name: Sign confidential payments with release WebAssembly
         working-directory: web/packages/wasm-signer
         run: |
           npm run build:wasm:ct1-payment
           npm run test:ct1-payment
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - name: Recover a browser journal across processes
+        working-directory: web
+        run: |
+          pnpm --filter @botho/wasm-signer... install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          node --test packages/wasm-signer/test/ct1-journal-browser.mjs
