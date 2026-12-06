@@ -264,7 +264,7 @@ impl ConfidentialLedger {
                 .put(&mut w, &[META, &id].concat(), &bincode::serialize(&entry)?)?;
         }
         l.meta_db.put(&mut w, &body_key, &raw)?;
-        w.commit()?;
+        l.closed_issuance.commit_preserving_history(w)?;
         Ok(id)
     }
     fn confirmed_wire(&self, txn: &RoTxn<'_>, id: &Hash, native: bool, raw: &[u8]) -> Result<bool> {

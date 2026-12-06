@@ -96,3 +96,5 @@ cargo test --release --locked -p botho --features ct1 --lib ledger::store::ct_or
 ```
 
 The report builder accepts both platforms’ JSON outputs with `--build` for the wallet verifier and `--build-ledgers` for node validation. Run the economic replay with `--write` to calculate new scenarios after replacing the archived samples.
+
+A follow-up replays the same certified blocks with a validator that retains verified issuance for closed epochs and tests checkout pricing at five assumed frequencies of a historical scan. [Closed-epoch validation and checkout study](ct-closed-issuance.md)

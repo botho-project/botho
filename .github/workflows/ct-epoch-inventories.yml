@@ -22,6 +22,9 @@ on:
       - 'scripts/research/ct-economics/ring_*.py'
       - 'botho/src/ledger/store/ct_origin/settlement/verification_cost.rs'
       - 'scripts/research/ct-economics/verification*.py'
+      - 'scripts/research/ct-economics/closed_issuance.py'
+      - 'docs/research/generated/ct-closed-issuance-*'
+      - 'docs/research/ct-closed-issuance.md'
       - 'docs/research/generated/ct-verification-*'
       - 'docs/research/ct-verification-cost.md'
       - 'scripts/research/ct-economics/*award*.py'
@@ -159,3 +162,4 @@ jobs:
           cargo test --release --locked -p botho-wallet --features ct1-wallet --lib commands::ct1_send::funding::verification_cost::certified_payments -- --ignored --exact
           python3 scripts/research/ct-economics/verification_report.py --check-samples "$BOTHO_CT_COST_SAMPLES"
           python3 scripts/research/ct-economics/verification_incidence.py "$RUNNER_TEMP/surveys" --check
+          python3 scripts/research/ct-economics/closed_issuance.py --check "$RUNNER_TEMP/surveys"

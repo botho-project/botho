@@ -555,6 +555,8 @@ pub struct Ledger {
     /// [`Ledger::storage_usage`]. Node-local observability only: it never
     /// affects what the ledger accepts.
     map_full: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "ct1")]
+    closed_issuance: ct_origin::ClosedIssuance,
 }
 
 /// Serialized width of a `cluster_wealth_db` value: 16-byte little-endian
@@ -920,6 +922,8 @@ impl Ledger {
             bridge_import_clusters_db,
             contexts_db,
             map_full: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "ct1")]
+            closed_issuance: Default::default(),
         })
     }
 
