@@ -236,7 +236,9 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     let scanner = WalletScanner::new(&keys).with_indices(indices.iter().copied())?;
     let plan = match explicit {
         Some(plan) => plan,
-        None => discovery::discover(&node, network, &keys, &scanner, amount).await?,
+        None => {
+            discovery::discover(&node, network, &keys, &scanner, amount, &args.fee_limit).await?
+        }
     };
     let mut selected_committee = None;
     let mut approval: Option<approval::Approval> = None;
