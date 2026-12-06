@@ -379,7 +379,7 @@ impl MintingTx {
     /// The miner's coinbase payout: the block reward minus the lottery
     /// emission share.
     pub fn miner_payout(&self) -> u64 {
-        self.reward.saturating_sub(self.lottery_emission_share())
+        crate::monetary::miner_payout(self.block_height, self.reward)
     }
 
     /// Convert this minting transaction's output into a TxOutput for ledger

@@ -830,6 +830,9 @@ otherwise at offset 0 of the next block. Clients check the links from the
 selected network's genesis through the pinned tip. The method requires
 archival blocks and the local node authenticates each body against its
 commitment. Page requests are independent of wallet keys and ownership.
+For a mining reward, `amount` is the full mint in picocredits. Add it to
+gross epoch issuance. To find the amount available to spend, subtract the
+lottery emission share at the reward's creation height.
 
 For automatic `ct1-send` funding, `--max-fee` is an inclusive limit on
 the total network fee. If a funded combination costs more, the wallet
@@ -849,7 +852,8 @@ including its decoys. The supported range is 20 to 320 distinct outpoints.
 One ledger read returns the network magic, genesis hash, parent hash and
 height, origin epoch, gross epoch issuance and funding records in request
 order. Amounts and gross issuance are decimal strings in picocredits. Mining
-reward records include the public and target keys and the optional KEM
+reward records report the spendable miner payout in `amount` and include
+the public and target keys and the optional KEM
 ciphertext. Settled payment records include the canonical encoded output.
 The node verifies the records' provenance, maturity and common origin epoch.
 A stale parent, unknown outpoint or invalid ring returns an RPC error.

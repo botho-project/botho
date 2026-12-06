@@ -87,53 +87,9 @@ pub(super) async fn discover(
                 "discontinuous funding history"
             );
             block_id = Some(block);
-            for raw in page.records {
-                let (point, created) = raw.location();
-                ensure!(created == height, "funding output at wrong height");
-                let (record, kem) = raw.unpack(&point)?;
-                let (epoch, weight) = match &record {
-                    SettledRecord::Reward(r) => {
-                        ensure!(
-                            offset == 0 && r.block == block && r.amount > 0,
-                            "invalid mining reward in history"
-                        );
-                        let epoch = height / ORIGIN_EPOCH_BLOCKS;
-                        let funds = history.epochs.entry(epoch).or_default();
-                        funds.issued = funds
-                            .issued
-                            .checked_add(r.amount.into())
-                            .context("epoch issuance overflow")?;
-                        (epoch, 1_000_000)
-                    }
-                    SettledRecord::Payment { index, bytes, .. } => (
-                        bth_ct1_archive::payment_epoch(magic, genesis, *index, bytes)
-                            .map_err(anyhow::Error::msg)?,
-                        950_000,
-                    ),
-                };
-                let epoch_members = &mut history.epochs.entry(epoch).or_default().members;
-                if let Some((opening, key)) =
-                    funding::recover_owned(&record, kem, magic, genesis, keys, scanner)?
-                {
-                    let image = *KeyImage::from(&key).as_bytes();
-                    ensure!(
-                        history
-                            .owned
-                            .insert(image, (epoch, epoch_members.len(), opening.amount))
-                            .is_none(),
-                        "repeated owned target"
-                    );
-                }
-                epoch_members.push(Member {
-                    id: point.binary()?,
-                    height,
-                    weight,
-                });
-            }
-            for image in page.key_images {
-                history.owned.remove(&decode(&image)?);
-            }
-            match page.next_offset {
+            let next_offset = page.next_offset;
+            history.scan_page(page, block, magic, genesis, keys, scanner)?;
+            match next_offset {
                 Some(next) => {
                     ensure!(next > offset, "nonadvancing funding page");
                     offset = next;
@@ -283,6 +239,66 @@ fn quote_choices(
 }
 
 impl History {
+    fn scan_page(
+        &mut self,
+        page: Page,
+        block: [u8; 32],
+        magic: u32,
+        genesis: [u8; 32],
+        keys: &WalletKeys,
+        scanner: &WalletScanner<'_>,
+    ) -> Result<()> {
+        for raw in page.records {
+            let (point, created) = raw.location();
+            ensure!(created == page.height, "funding output at wrong height");
+            let (mut record, kem) = raw.unpack(&point)?;
+            let (epoch, weight) = match &mut record {
+                SettledRecord::Reward(r) => {
+                    ensure!(
+                        page.offset == 0 && r.block == block && r.amount > 0,
+                        "invalid mining reward in history"
+                    );
+                    let epoch = page.height / ORIGIN_EPOCH_BLOCKS;
+                    let funds = self.epochs.entry(epoch).or_default();
+                    funds.issued = funds
+                        .issued
+                        .checked_add(r.amount.into())
+                        .context("epoch issuance overflow")?;
+                    // Scan pages carry the entire mint. Only the miner payout can
+                    // fund this input; the lottery share still counts toward issuance.
+                    r.amount = botho::monetary::miner_payout(r.height, r.amount);
+                    (epoch, 1_000_000)
+                }
+                SettledRecord::Payment { index, bytes, .. } => (
+                    bth_ct1_archive::payment_epoch(magic, genesis, *index, bytes)
+                        .map_err(anyhow::Error::msg)?,
+                    950_000,
+                ),
+            };
+            let epoch_members = &mut self.epochs.entry(epoch).or_default().members;
+            if let Some((opening, key)) =
+                funding::recover_owned(&record, kem, magic, genesis, keys, scanner)?
+            {
+                let image = *KeyImage::from(&key).as_bytes();
+                ensure!(
+                    self.owned
+                        .insert(image, (epoch, epoch_members.len(), opening.amount))
+                        .is_none(),
+                    "repeated owned target"
+                );
+            }
+            epoch_members.push(Member {
+                id: point.binary()?,
+                height: page.height,
+                weight,
+            });
+        }
+        for image in page.key_images {
+            self.owned.remove(&decode(&image)?);
+        }
+        Ok(())
+    }
+
     fn choose(
         &self,
         mut anchor: LedgerAnchor,
@@ -571,3 +587,6 @@ mod tests {
         assert!(choose(20, &[(0, 50 * BTH)], 10, BTH, 12).is_ok());
     }
 }
+
+#[cfg(test)]
+mod miner_rewards;

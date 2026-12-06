@@ -2038,6 +2038,14 @@ prototype. Physical phones, accepted ledger state and network inclusion still
 need qualification. The evidence packet is `ct1-wallet-proof-20261120`.
 [Exact-height requirement](../design/ct-transaction-contract.md)
 
+### Confidential payments from mining rewards after the first halving, December 6 UTC
+
+At height 6,307,200 the scheduled block reward falls to 25 BTH. Of that amount, 22.5 BTH belongs to the miner and 2.5 BTH enters the lottery. The wallet now uses the miner payout for input selection and the full reward for gross epoch issuance. The boundary tests check the schedule through the fifth halving and the capped share after it. [Reward accounting and wallet RPC fields](../api.md#confidential-wallet-funding-context)
+
+Two independent five-validator rehearsals each settled a 23 BTH payment from two 22.5 BTH mining outputs. Each customer approved once after 15 seconds. The certified fee was 0.551539607552 BTH and the payer recovered 21.448460392448 BTH in change. With two producers running, the relay advanced three blocks during review. The first accepted submission was excluded by a certified block. The replacement settled five blocks after the quote. Each replica recorded the same burn and lottery reserve.
+
+The rehearsal seeded a synthetic checkpoint before the first halving and validated the next 341 native blocks. A harness ran the wallet’s scanner and automatic selector over that suffix and passed the selected rings to the standalone CLI. The committees ran on one host. A full historical rescan and release-candidate testing remain open. [Certified payments, funding and assumptions](testnet-stress-evidence/2026-12-06-ct-miner-funding.json)
+
 ### Wallet proof timing with rehearsal output weights, November 20
 
 On the same encrypted funding snapshot, local research commit `5249f855`
