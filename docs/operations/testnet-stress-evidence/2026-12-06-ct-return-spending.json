@@ -1,0 +1,103 @@
+{
+  "setting": "Isolated five-validator mainnet-genesis rehearsal on one host, using public training wallets",
+  "nodeSource": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+  "walletSource": "0b715784730f27ef3c2d99fdafa088a4ebed1b9e",
+  "comparisonReward": {
+    "amount": 50000000000000,
+    "block": "edc9ae9eabb70d8000c396b9743f821072705e8ac5811f19c5f24a34573f249e",
+    "height": 17041,
+    "image": "fe97793ce3d613ec0132a2c25dac8bdf9a5732b122b1989b9b762682ac57e769"
+  },
+  "wallets": {
+    "funded-return": {
+      "tx": "e88f414f0e0fa7996a01c5679d46cf422b87a0746393287db0b0abd5be8392ce",
+      "inputs": 1,
+      "quote": {
+        "parent": "54d59d52cab2a68a95c443062402334a34450fa6be51ac1e33e650bace9dd6c2",
+        "height": 17002,
+        "amount": 96599173762,
+        "fee": 706158430208,
+        "change": 49197242396030
+      },
+      "approvedOnce": true,
+      "reviewSeconds": 3.748573362827301e-07,
+      "signedAtHeight": 17002,
+      "height": 17003,
+      "block": "2dbd8efcb557f73a105a4db58f8b979978f1c073706403c0769a3bb36a60442d",
+      "committee": "f636b66e881cd2356f55bc9a7318858d625249c7148f874373ee5cc4a0cc72b6",
+      "replicas": 5
+    },
+    "combined-purchase": {
+      "tx": "ee6d423088acec4d4d83ed74bcfa18fb2f7284126ed595a8bb267bd2e75cafc6",
+      "inputs": 2,
+      "quote": {
+        "parent": "9bf1a0784f0f59b1cce0af31125423db2a2844ce5f79c2493d80eb72c8297177",
+        "height": 17244,
+        "amount": 49300000000000,
+        "fee": 706158430208,
+        "change": 90440743554
+      },
+      "approvedOnce": true,
+      "reviewSeconds": 45.01002383278683,
+      "signedAtHeight": 17245,
+      "height": 17246,
+      "block": "731f75412c38eded55cac4692c3a0c0454728ac3f00a4f922b133214d656979a",
+      "committee": "f636b66e881cd2356f55bc9a7318858d625249c7148f874373ee5cc4a0cc72b6",
+      "replicas": 5
+    }
+  },
+  "invoiceDesign": {
+    "parent": 17244,
+    "returnValue": 96599173762,
+    "rewardValue": 50000000000000,
+    "rewardFee": 706158430208,
+    "jointFee": 706158430208,
+    "maxRewardWithChange": 49293841569791,
+    "maxPair": 49390440743554,
+    "invoice": 49300000000000
+  },
+  "controls": {
+    "return-alone": {
+      "outcome": "refused",
+      "amount": "0.000000000001",
+      "reason": "Insufficient selected value",
+      "approvals": 0
+    },
+    "reward-price": {
+      "outcome": "quote",
+      "quote": {
+        "parent": "9bf1a0784f0f59b1cce0af31125423db2a2844ce5f79c2493d80eb72c8297177",
+        "height": 17244,
+        "amount": 1000000000000,
+        "fee": 706158430208,
+        "change": 48293841569792
+      },
+      "approvals": 0
+    },
+    "pair-price": {
+      "outcome": "quote",
+      "quote": {
+        "parent": "9bf1a0784f0f59b1cce0af31125423db2a2844ce5f79c2493d80eb72c8297177",
+        "height": 17244,
+        "amount": 1000000000000,
+        "fee": 706158430208,
+        "change": 48390440743554
+      },
+      "approvals": 0
+    },
+    "reward-alone-invoice": {
+      "outcome": "refused",
+      "amount": "49.300000000000",
+      "reason": "Insufficient selected value",
+      "approvals": 0
+    }
+  },
+  "marginalQuotedFeePico": 0,
+  "addedCapacityWithChangePico": 96599173762,
+  "restored": {
+    "height": 17246,
+    "tip": "731f75412c38eded55cac4692c3a0c0454728ac3f00a4f922b133214d656979a",
+    "state_root": "1b90a41df89395c27e9c34d120069c8c4ea860312e7cba0c59ed7db664c86e69",
+    "committee": "f636b66e881cd2356f55bc9a7318858d625249c7148f874373ee5cc4a0cc72b6"
+  }
+}

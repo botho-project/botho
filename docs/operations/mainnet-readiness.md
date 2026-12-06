@@ -26,6 +26,12 @@ selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
 
+## December 6 award delivery and spending
+
+On the private five-validator chain, a customer reviewed a 49.30 BTH payment for 45.01 seconds and approved once across one new certified block. A 0.096599173762 BTH receipt made the invoice payable alongside a 50 BTH reward, with no additional fee. Sending that small receipt initially cost its sponsor 0.706158430208 BTH. Readers on macOS and Linux recovered the rebate’s spent image, the native reward’s spent image and the same closing state. [Private payment evidence](testnet-stress-evidence/2026-12-06-ct-return-spending.json)
+
+All 64 equally funded native rehearsal wallets spent every award with 1,440 blocks of follow-up. A separate simulation of weekly confidential payouts with sender change found that if 90% of network awards are redirected and 200 BTH wallets can use their entire return, the 100 BTH wallets must be able to use at least 99.63% of theirs to equalize net fees per opening BTH. This uses the lower Linux validator price, individually weighted fee factors and a 0.0025 BTH size unit. At that price, the public fee and origin tag identified the simulated balance group with up to 69.01% balanced accuracy. The mixed-input fee rule and private award delivery remain open. [Award spending, delivery costs and household incidence](../research/ct-return-spending.md)
+
 ## December 6 confidential payments from two origin epochs
 
 A 49.35 BTH payment settled on the private five-validator chain after one

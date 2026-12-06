@@ -1,0 +1,156 @@
+{
+  "historical_native_awards": {
+    "closing_height": 7772,
+    "awards": 19700,
+    "spent": 17871,
+    "paid_pico": 3085080000000,
+    "spent_pico": 2852900000000,
+    "shortest_observed_spend_lag": 11,
+    "wallets_awarded": 64,
+    "wallets_observed_spending": 64,
+    "wallet_award_ranges": [
+      40000000000,
+      57380000000
+    ],
+    "horizons": [
+      {
+        "blocks": 10,
+        "eligible": 19700,
+        "spent": 0,
+        "eligible_pico": 3085080000000,
+        "spent_pico": 0,
+        "wallets_observed": 64,
+        "wallets_spending_all": 0,
+        "lowest_wallet_value_fraction": [
+          0,
+          46560000000
+        ],
+        "highest_wallet_value_fraction": [
+          0,
+          45800000000
+        ]
+      },
+      {
+        "blocks": 30,
+        "eligible": 19700,
+        "spent": 1540,
+        "eligible_pico": 3085080000000,
+        "spent_pico": 337620000000,
+        "wallets_observed": 64,
+        "wallets_spending_all": 0,
+        "lowest_wallet_value_fraction": [
+          1400000000,
+          55220000000
+        ],
+        "highest_wallet_value_fraction": [
+          7900000000,
+          40000000000
+        ]
+      },
+      {
+        "blocks": 100,
+        "eligible": 19700,
+        "spent": 6991,
+        "eligible_pico": 3085080000000,
+        "spent_pico": 1360900000000,
+        "wallets_observed": 64,
+        "wallets_spending_all": 0,
+        "lowest_wallet_value_fraction": [
+          9880000000,
+          51380000000
+        ],
+        "highest_wallet_value_fraction": [
+          31360000000,
+          44840000000
+        ]
+      },
+      {
+        "blocks": 360,
+        "eligible": 18887,
+        "spent": 14140,
+        "eligible_pico": 2982840000000,
+        "spent_pico": 2375440000000,
+        "wallets_observed": 64,
+        "wallets_spending_all": 0,
+        "lowest_wallet_value_fraction": [
+          29380000000,
+          49760000000
+        ],
+        "highest_wallet_value_fraction": [
+          41420000000,
+          41520000000
+        ]
+      },
+      {
+        "blocks": 720,
+        "eligible": 17685,
+        "spent": 16439,
+        "eligible_pico": 2829860000000,
+        "spent_pico": 2673180000000,
+        "wallets_observed": 64,
+        "wallets_spending_all": 12,
+        "lowest_wallet_value_fraction": [
+          43980000000,
+          53620000000
+        ],
+        "highest_wallet_value_fraction": [
+          41220000000,
+          41220000000
+        ]
+      },
+      {
+        "blocks": 1440,
+        "eligible": 15318,
+        "spent": 15318,
+        "eligible_pico": 2531760000000,
+        "spent_pico": 2531760000000,
+        "wallets_observed": 64,
+        "wallets_spending_all": 64,
+        "lowest_wallet_value_fraction": [
+          38780000000,
+          38780000000
+        ],
+        "highest_wallet_value_fraction": [
+          36740000000,
+          36740000000
+        ]
+      },
+      {
+        "blocks": 2880,
+        "eligible": 10776,
+        "spent": 10776,
+        "eligible_pico": 1918760000000,
+        "spent_pico": 1918760000000,
+        "wallets_observed": 64,
+        "wallets_spending_all": 64,
+        "lowest_wallet_value_fraction": [
+          30860000000,
+          30860000000
+        ],
+        "highest_wallet_value_fraction": [
+          26400000000,
+          26400000000
+        ]
+      }
+    ]
+  },
+  "modeled_confidential_returns": {
+    "network_awards_pico": 6173464438113,
+    "wallet_financed_awards_pico": 4151359999949,
+    "ordinary_purchases": 22240,
+    "wallets": 64,
+    "network_return_range_pico": [
+      96044006096,
+      96599173762
+    ],
+    "wallet_financed_return_range_pico": [
+      64585007193,
+      64958330935
+    ],
+    "unit_pico": 250000000000,
+    "minimum_separate_fees_per_purchase_pico": 5560000000000000,
+    "minimum_separate_fees_per_wallet_pico": 16000000000000,
+    "minimum_separate_fees_with_change_per_wallet_pico": 32000000000000,
+    "returns_covering_one_input_size_unit": 0
+  }
+}
