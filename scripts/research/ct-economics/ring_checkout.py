@@ -47,6 +47,17 @@ def checkout(invoice, notes, unit, state, rule):
     return None
 
 
+def size_charge(paid, notes, invoice, unit):
+    """Size floor on the actual route selected by checkout."""
+    if paid.inputs == 1:
+        index = 0 if paid.old_ppm == RETENTION else 1
+        if notes[index] == invoice + paid.fee:
+            return unit
+    # A single input with change has two outputs. The two-input floor is
+    # two units with or without change.
+    return 2 * unit
+
+
 def portfolio_cells(samples, unit, rule):
     # Price each invoice once in each concrete ring state. Mixing these cell
     # totals later gives the expectation under the joint draw, with no Monte Carlo.
@@ -56,16 +67,20 @@ def portfolio_cells(samples, unit, rule):
         cells = {s: [Portfolio(), Portfolio()] for s in STATES}
         for day in days:
             g = day.group
+            invoice = day.timed[0][1]
             weight = day.weight / (2 * weights[g])
             for notes in baskets(BALANCES[g], 50):
                 for state in STATES:
-                    paid = checkout(day.timed[0][1], notes, unit, state, rule)
+                    paid = checkout(invoice, notes, unit, state, rule)
                     c = cells[state][g]
                     c.counts["attempts"] += weight
-                    c.counts["intended_value"] += weight * day.timed[0][1]
+                    c.counts["intended_value"] += weight * invoice
                     if paid:
                         c.counts["paid"] += weight
-                        c.counts["settled_value"] += weight * day.timed[0][1]
+                        c.counts["settled_value"] += weight * invoice
+                        floor = size_charge(paid, notes, invoice, unit)
+                        assert floor <= paid.fee
+                        c.counts["size_fees"] += weight * floor
                         c.counts["fees"] += weight * paid.fee
                         c.counts["mix"] += weight * (paid.inputs == 2)
                         c.signals[paid] += weight
@@ -97,6 +112,15 @@ def evaluate(cells, masses):
                 ],
                 mixed_share_of_intended=[
                     fmt(g["mix"] / g["attempts"]) for g in (low, high)
+                ],
+                fee_bps_of_opening_per_day=[
+                    dict(
+                        size=fmt(10_000 * g["size_fees"] / (balance * BTH)),
+                        origin=fmt(
+                            10_000 * (g["fees"] - g["size_fees"]) / (balance * BTH)
+                        ),
+                    )
+                    for g, balance in zip((low, high), BALANCES)
                 ],
                 gross_bth_per_100_days=fmt(50 * (low["fees"] + high["fees"]) / BTH),
                 burden_ratio=fmt(

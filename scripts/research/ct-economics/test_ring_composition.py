@@ -3,10 +3,13 @@
 import json
 import math
 import unittest
+from decimal import Decimal
 from fractions import Fraction
 from itertools import product
 from math import comb
 
+from mixed_change import RETENTION, Signal
+from ring_checkout import size_charge
 from ring_composition import DATA, supplier_receipts, width, window
 
 
@@ -64,6 +67,44 @@ class RingComposition(unittest.TestCase):
 
 
 class ReportTables(unittest.TestCase):
+    def test_components_cover_drains_and_change(self):
+        notes = (1000, 625)
+        for invoice, fee, tag, inputs, floor in [
+            (975, 25, RETENTION, 1, 25),
+            (590, 35, 0, 1, 25),
+            (900, 50, RETENTION, 1, 50),
+            (550, 54, 0, 1, 50),
+            (1565, 60, RETENTION // 2, 2, 50),
+            (1050, 54, RETENTION // 2, 2, 50),
+        ]:
+            paid = Signal(fee, tag, inputs)
+            self.assertEqual(size_charge(paid, notes, invoice, 25), floor)
+
+    def test_charge_breakdown_matches_gross_fees(self):
+        result = json.loads((DATA / "ct-ring-checkout.json").read_text())
+        shares = []
+        for case in result["scenarios"] + result["sensitivity"]:
+            for year in case["years"]:
+                lower, higher = year["fee_bps_of_opening_per_day"]
+                size0, origin0 = Decimal(lower["size"]), Decimal(lower["origin"])
+                size1, origin1 = Decimal(higher["size"]), Decimal(higher["origin"])
+                low, high = size0 + origin0, size1 + origin1
+                self.assertGreaterEqual(min(size0, origin0, size1, origin1), 0)
+                self.assertAlmostEqual(
+                    low / high, Decimal(year["burden_ratio"]), places=7
+                )
+                self.assertAlmostEqual(
+                    50 * (100 * low + 200 * high) / 10_000,
+                    Decimal(year["gross_bth_per_100_days"]),
+                    places=7,
+                )
+                if "older_percent" in case and "lag" not in case:
+                    self.assertGreater(low, high)
+                    shares.append((size0 - size1) / (low - high))
+        self.assertEqual(len(shares), 288)
+        report = (DATA.parent / "ct-ring-checkout.md").read_text()
+        self.assertIn(f"{min(shares):.2%} to {max(shares):.2%}", report)
+
     def test_reference_rows(self):
         result = json.loads((DATA / "ct-ring-checkout.json").read_text())
         report = (DATA.parent / "ct-ring-checkout.md").read_text()
