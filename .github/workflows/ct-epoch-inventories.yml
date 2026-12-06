@@ -33,6 +33,10 @@ on:
       - 'docs/research/generated/ct-return-spending.json'
       - 'scripts/research/ct-economics/*matched_return_use.py'
       - 'scripts/research/ct-economics/*second_checkout*.py'
+      - 'scripts/research/ct-economics/*reported_balances.py'
+      - 'scripts/research/ct-economics/checkout_rebate_caps.py'
+      - 'docs/research/generated/ct-reported-balance*.csv'
+      - 'docs/research/ct-reported-balances.md'
       - 'docs/research/generated/ct-second-checkout*.csv'
       - 'docs/research/ct-second-checkout.md'
       - 'botho-wallet/tests/ct1_settlement/return_use.rs'
@@ -217,3 +221,9 @@ jobs:
           cargo test --release --locked -p botho-wallet --features ct1-wallet --test ct1_settlement second_checkout_price_on_reward_and_payment_rings
           python3 scripts/research/ct-economics/verification_incidence.py "$RUNNER_TEMP/surveys" --check
           python3 scripts/research/ct-economics/closed_issuance.py --check "$RUNNER_TEMP/surveys"
+      - name: Check reported balances, fee ceilings and the native wallet charge
+        run: |
+          python3 scripts/research/ct-economics/test_reported_balances.py
+          export BOTHO_CT_SECOND_FEES="$RUNNER_TEMP/reported-balance-amounts.csv"
+          python3 scripts/research/ct-economics/reported_balances.py "$RUNNER_TEMP/surveys" --check --wallet-cases "$BOTHO_CT_SECOND_FEES"
+          cargo test --release --locked -p botho-wallet --features ct1-wallet --test ct1_settlement return_use::second_checkout_price_on_reward_and_payment_rings -- --exact

@@ -46,7 +46,7 @@ class Day(NamedTuple):
     timed: list[tuple[int, int]]
 
 
-def timed_days(rows):
+def timed_days(rows, scale="balance"):
     grouped = defaultdict(list)
     for p in rows:
         grouped[p.person, p.day].append(p)
@@ -59,7 +59,7 @@ def timed_days(rows):
             if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", p.local_time):
                 raise ValueError("uncalibrated local purchase time")
             hour, minute = map(int, p.local_time.split(":"))
-            timed.append((60 * hour + minute, principal(p, "balance")))
+            timed.append((60 * hour + minute, principal(p, scale)))
         for (first, _), (second, _) in zip(timed, timed[1:]):
             assert second >= first
             gaps[second - first] += 1
@@ -108,10 +108,21 @@ class Note(NamedTuple):
     created: int | None
 
 
-def price(value, amount, unit, ring_factor, output_factor, *, change_floor=None):
+def price(
+    value,
+    amount,
+    unit,
+    ring_factor,
+    output_factor,
+    *,
+    change_floor=None,
+    surcharge_cap=None,
+):
     if value <= 0 or amount <= 0:
         return None
     surcharge = quantize(capital(value, ring_factor) - capital(value, output_factor))
+    if surcharge_cap is not None:
+        surcharge = min(surcharge, surcharge_cap)
     exact = unit + surcharge
     if amount + exact == value:
         return exact, 0

@@ -52,11 +52,15 @@ def day_quotes(
     limit,
     floors,
     seconds_per_block=5,
+    *,
+    surcharge_cap=None,
 ):
     (t0, a), (t1, b) = timed[:2]
     native, payment = factors
     first_note = principal // 2 if reserve else principal
-    initial = accepted(first_note, a, native, payment, limit, floors)
+    initial = accepted(
+        first_note, a, native, payment, limit, floors, surcharge_cap=surcharge_cap
+    )
     # The first request is at a block boundary. The next block after review confirms it.
     second_parent = (
         birth + 60 * (t1 - t0) // seconds_per_block - 45 // seconds_per_block - 1
@@ -75,7 +79,9 @@ def day_quotes(
     for prob, f in zip(
         mix(created, second_parent, first_outputs), (payment, native), strict=True
     ):
-        quote = accepted(value, b, f, payment, limit, floors)
+        quote = accepted(
+            value, b, f, payment, limit, floors, surcharge_cap=surcharge_cap
+        )
         if prob and quote:
             second.append((prob, quote[0]))
     return initial[0] if initial else None, second

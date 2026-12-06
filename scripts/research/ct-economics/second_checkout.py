@@ -95,9 +95,24 @@ def tariffs():
     return options
 
 
-def accepted(note, invoice, factor, output_factor, limit, floors=INSTALLED_FLOORS):
+def accepted(
+    note,
+    invoice,
+    factor,
+    output_factor,
+    limit,
+    floors=INSTALLED_FLOORS,
+    *,
+    surcharge_cap=None,
+):
     quoted = price(
-        note, invoice, floors[0], factor, output_factor, change_floor=floors[1]
+        note,
+        invoice,
+        floors[0],
+        factor,
+        output_factor,
+        change_floor=floors[1],
+        surcharge_cap=surcharge_cap,
     )
     if quoted and (not limit or 10 * quoted[0] <= invoice):
         return quoted
