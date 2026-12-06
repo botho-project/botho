@@ -26,6 +26,14 @@ At 1 BTH, even the middle size fee leaves the one-output minimum above the sende
 | 10 BTH per output | 704 / 768 | 768 / 768 | 1.91% | 2.00% |
 | Ten small receipts and a reserve | 384 / 768 | 114 / 768 | 3.12% | 2.69% |
 
+![Purchase access and effective fees for each opening inventory, comparing 100 BTH and 1,000 BTH wallets](generated/ct-wallet-repeat-purchases.png)
+
+Across the eight seeds, the overall paid-rate difference ranged from 2.24 to
+2.89 percentage points, with the larger wallets paying more. For ten equal
+outputs it ranged from 6.10 to 6.75 points. For a single starting output the
+larger wallets paid less under all six seeds where both cohorts completed
+purchases. The other two seeds yielded no paid-rate comparison for that inventory.
+
 ## Information visible in a completed purchase
 
 Every funded 5 BTH purchase under the current size unit and the 10% ceiling paid exactly 0.5 BTH. A different mix of input counts between cohorts still conveyed 0.087 bits. At the lowest size unit, the fee itself conveyed 0.125 bits across the purchases that went through.
@@ -106,3 +114,5 @@ python3 scripts/research/ct-economics/measured_receipt_windows.py docs/research/
 ```
 
 The traffic exporter accepts `--from-index` followed by the text output of `mdb_dump -s tx_index` on the archived validator database. It keeps heights 0 through 7,772, checks unique transaction positions and writes only the per-block counts.
+
+The figure can be regenerated with Matplotlib and `python3 scripts/research/ct-economics/plot_wallet_circulation.py docs/research/generated/ct-wallet-repeat-purchases.csv.gz docs/research/generated/ct-wallet-repeat-purchases.png`.
