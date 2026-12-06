@@ -31,6 +31,27 @@ Each simulated customer received two or twenty distinct 50 BTH notes out of 400 
 
 With a 50% probability per note, the two-note wallet has a 75% chance of owning at least one older note. For twenty notes the chance is 99.999905%. At this checkpoint the older notes cost more for the same invoice. The larger wallet also has more chances to find a younger note when the wallet ranks quotes by price. That reverses the fee difference across the two groups. These calculations compare source selection for one purchase. Coin inventory after a succession of cheapest-first purchases would have to be measured separately.
 
+### Who pays more when wallets choose differently
+
+The current candidate always tries the older epoch first. For this sensitivity check, the same fraction of *each* wealth group chooses the cheaper quote when it has a choice. Every household buys the same 25 BTH item. Each note has an independent 50% chance of coming from either epoch. The two cohorts are equally common. At this checkpoint the public origin and fee identify one another on every funded quote in this comparison.
+
+The final two columns give the information in bits about the buyer's balance group. The first observer sees the fee and origin. The second also knows which selection rule this buyer used, for example from a disclosed wallet setting. The model assigns that setting independently of wealth. The table integrates over its assigned population frequency.
+
+| Buyers choosing lower fee first | 100 BTH wallet fee, BTH | 1,000 BTH wallet fee, BTH | Fee / smaller opening balance | Fee / larger opening balance | Fee and origin, bits | Fee, origin and known rule, bits |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0.00% | 0.680389 | 0.706158 | 0.6804% | 0.0706% | 0.1379 | 0.1379 |
+| 25.00% | 0.668309 | 0.680389 | 0.6683% | 0.0680% | 0.0117 | 0.1428 |
+| 47.06% | 0.657651 | 0.657651 | 0.6577% | 0.0658% | 0.0000 | 0.1470 |
+| 50.00% | 0.656229 | 0.654619 | 0.6562% | 0.0655% | 0.0002 | 0.1476 |
+| 75.00% | 0.644150 | 0.628849 | 0.6441% | 0.0629% | 0.0183 | 0.1524 |
+| 100.00% | 0.632070 | 0.603079 | 0.6321% | 0.0603% | 0.1573 | 0.1573 |
+
+Omitting each of the 64 seeds in turn moved the equal-charge point from 47.02% to 47.73%.
+
+When about 47% choose the cheaper quote, the two groups pay the same average fee. The larger group still spends one tenth as much of its opening balance on the fee. Across the full range of wallet choices, the smaller group always gives up a larger share of its balance to make the same purchase. This comparison measures one gross fee. A household's lifetime purchases, income and lottery proceeds would determine its cumulative burden.
+
+At that equal-charge point the public fee and origin alone reveal zero information about the wealth group in this model. When the observer also knows the buyer's selection rule, the same payment reveals 0.1470 bits. Older-first users and cheaper-first users have fee differences in opposite directions, which cancel when pooled. The equality point is conditional on the acquisition model and on both cohorts adopting each rule equally often.
+
 ## Purchases lost to fragmentation or a fee ceiling
 
 At 50% older probability per note, the table shows the share of invoices with one funded quote and the fee as a percentage of delivered principal. The last column for each cohort counts failed one-payment invoices for which both parts of a split invoice had funded quotes. The split sends the principal and fee budget in proportion to the holdings in each epoch, using two independent disjoint source sets at the same parent. A split quote does not establish two sequential settlements. A dash indicates that no invoice had one funded quote.
@@ -95,4 +116,5 @@ cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_st
 cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::epochs::two_epoch_wallets -- --ignored
 gzip -dc docs/research/generated/ct-epoch-quotes.csv.gz | cmp - "$BOTHO_CT_EPOCH_CSV"
 python3 scripts/research/ct-economics/epoch_inventories.py "$BOTHO_CT_EPOCH_CSV" --check-report docs/research/ct-epoch-inventories.md
+python3 scripts/research/ct-economics/wallet_choice_mix.py "$BOTHO_CT_EPOCH_CSV" --check-report docs/research/ct-epoch-inventories.md
 ```

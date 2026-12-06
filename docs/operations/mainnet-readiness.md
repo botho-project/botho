@@ -33,7 +33,8 @@ approval and 47.04 seconds of fee review. Three new blocks increased issuance in
 the selected epoch while the customer reviewed the 0.603079215104 BTH fee.
 
 Across 27,072 modeled wallet quotes, the funding order changed which household
-group paid more for the same 25 BTH purchase. With equal independent odds for
+group paid more for the same 25 BTH purchase. The smaller households paid more
+as a fraction of their opening balance under either funding order. With equal independent odds for
 each reward's origin, a 0.65 BTH ceiling funded 71.88% of smaller households
 and 99.999905% of larger households. Acquisition frequency also changed what
 the public source epoch revealed. Inferring household incidence requires evidence on how often households receive
