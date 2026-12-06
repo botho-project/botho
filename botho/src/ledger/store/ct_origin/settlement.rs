@@ -899,3 +899,6 @@ mod tests {
 
 #[cfg(test)]
 mod fee_returns;
+
+#[cfg(test)]
+mod verification_cost;

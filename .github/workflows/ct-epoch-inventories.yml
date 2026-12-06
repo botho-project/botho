@@ -20,6 +20,10 @@ on:
       - 'docs/research/ct-diary-fee-returns.md'
       - 'scripts/research/ct-economics/liquid_wallet*.py'
       - 'scripts/research/ct-economics/ring_*.py'
+      - 'botho/src/ledger/store/ct_origin/settlement/verification_cost.rs'
+      - 'scripts/research/ct-economics/verification*.py'
+      - 'docs/research/generated/ct-verification-*'
+      - 'docs/research/ct-verification-cost.md'
       - 'scripts/research/ct-economics/*award*.py'
       - 'scripts/research/ct-economics/award_trace.rs'
       - 'docs/research/ct-award-adoption.md'
@@ -146,3 +150,12 @@ jobs:
           python3 scripts/research/ct-economics/ring_same_invoices.py "$RUNNER_TEMP/surveys" --check
           cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::certified_supplier_receipts
           cargo test --release --locked -p botho-wallet --features ct1-wallet --lib fee_study::ring_composition::traffic_ring_draws -- --ignored --nocapture
+      - name: Check certified payment costs and matched-invoice repricing
+        run: |
+          export BOTHO_CT_COST_FIXTURE="$RUNNER_TEMP/payment-cost-inputs.json"
+          export BOTHO_CT_COST_SAMPLES="$RUNNER_TEMP/payment-cost-samples.json"
+          export BOTHO_CT_COST_ROUNDS=1
+          gzip -dc docs/research/generated/ct-verification-payments.json.gz > "$BOTHO_CT_COST_FIXTURE"
+          cargo test --release --locked -p botho-wallet --features ct1-wallet --lib commands::ct1_send::funding::verification_cost::certified_payments -- --ignored --exact
+          python3 scripts/research/ct-economics/verification_report.py --check-samples "$BOTHO_CT_COST_SAMPLES"
+          python3 scripts/research/ct-economics/verification_incidence.py "$RUNNER_TEMP/surveys" --check

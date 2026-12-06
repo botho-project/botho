@@ -9,7 +9,9 @@ from itertools import product
 from math import comb
 
 from mixed_change import RETENTION, Signal
-from ring_checkout import size_charge
+from ring_checkout import SizeFloors, checkout, size_charge
+from change_reuse import price
+from liquid_wallets import baskets
 from ring_composition import DATA, supplier_receipts, width, window
 
 
@@ -79,6 +81,52 @@ class ReportTables(unittest.TestCase):
         ]:
             paid = Signal(fee, tag, inputs)
             self.assertEqual(size_charge(paid, notes, invoice, 25), floor)
+
+    def test_independent_output_and_two_input_floors(self):
+        # With no origin surcharge the recipient can drain exactly one note.
+        self.assertEqual(price(1000, 963, 37, 1000, 1000, change_floor=51), (37, 0))
+        self.assertIsNone(price(1000, 962, 37, 1000, 1000, change_floor=51))
+        self.assertEqual(price(1000, 948, 37, 1000, 1000, change_floor=51), (51, 1))
+        # A paired receipt loses coverage exactly when the two-input floor
+        # exceeds either the invoice ceiling or the remaining balance.
+        notes = next(baskets(100, 50))
+        state = ("plain", "plain")
+        invoice = max(notes) + 1
+        free = checkout(
+            invoice, notes, 0, state, "wealth_factors", floors=SizeFloors(0, 0, 0)
+        )
+        self.assertIsNotNone(free)
+        self.assertEqual(free.inputs, 2)
+        cap = min(invoice // 10, sum(notes) - invoice) - free.fee
+        accepted = checkout(
+            invoice, notes, 0, state, "wealth_factors", floors=SizeFloors(0, 0, cap)
+        )
+        self.assertEqual(accepted.fee, free.fee + cap)
+        self.assertIsNone(
+            checkout(
+                invoice,
+                notes,
+                0,
+                state,
+                "wealth_factors",
+                floors=SizeFloors(0, 0, cap + 1),
+            )
+        )
+
+    def test_historical_lookup_price_changes_selected_receipt(self):
+        notes = (10000, 10000)
+        invoice = 1000
+        for older, chosen_tag, charged in [(100, RETENTION, 100), (101, 0, 25)]:
+            floors = SizeFloors(10, 25, 50, older)
+            paid = checkout(
+                invoice, notes, 10, ("plain", "plain"), "single", floors=floors
+            )
+            self.assertEqual(
+                (paid.inputs, paid.old_ppm, paid.fee), (1, chosen_tag, charged)
+            )
+            self.assertEqual(
+                size_charge(paid, notes, invoice, 10, floors=floors), charged
+            )
 
     def test_charge_breakdown_matches_gross_fees(self):
         result = json.loads((DATA / "ct-ring-checkout.json").read_text())

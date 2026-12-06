@@ -2,7 +2,9 @@
 
 import argparse
 import json
+from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
 from change_reuse import market, price, timed_days
 from checkout_sizes import BALANCES, BTH, D, UNIT, YEARS, diary, fmt
@@ -28,12 +30,35 @@ RESULT = (
 )
 
 
-def checkout(invoice, notes, unit, state, rule):
+class SizeFloors(NamedTuple):
+    single_exact: int
+    single_change: int
+    two_inputs: int
+    older_change: int | None = None
+
+    def change_for(self, note):
+        return (
+            self.older_change
+            if note == 0 and self.older_change is not None
+            else self.single_change
+        )
+
+
+def checkout(invoice, notes, unit, state, rule, *, floors=None):
+    if floors is None:
+        floors = SizeFloors(unit, 2 * unit, 2 * unit)
     _, _, factors, reward = market()
     ring = (factors[0], reward if state[1] == "reward" else factors[1])
     for i, value in enumerate(notes):
         if state[i] != "missing":
-            offered = price(value, invoice, unit, ring[i], factors[i])
+            offered = price(
+                value,
+                invoice,
+                floors.single_exact,
+                ring[i],
+                factors[i],
+                change_floor=floors.change_for(i),
+            )
             if offered and 10 * offered[0] <= invoice:
                 fee, change = offered
                 assert fee + invoice + change == value
@@ -41,24 +66,33 @@ def checkout(invoice, notes, unit, state, rule):
                     fee, RETENTION if i == 0 else 0, 1, (int(state[i] == "reward"),)
                 )
     if rule != "single" and "missing" not in state:
-        q = mixed_quote(*notes, *ring, unit, rule, "bands_8")
-        if q.fee + invoice <= sum(notes) and 10 * q.fee <= invoice:
-            return Signal(q.fee, q.older_ppm, 2, (int(state[1] == "reward"),))
+        q = mixed_quote(*notes, *ring, 0, rule, "bands_8")
+        fee = q.fee + floors.two_inputs
+        if fee + invoice <= sum(notes) and 10 * fee <= invoice:
+            return Signal(fee, q.older_ppm, 2, (int(state[1] == "reward"),))
     return None
 
 
-def size_charge(paid, notes, invoice, unit):
+def size_charge(paid, notes, invoice, unit, *, floors=None):
     """Size floor on the actual route selected by checkout."""
+    if floors is None:
+        floors = SizeFloors(unit, 2 * unit, 2 * unit)
     if paid.inputs == 1:
         index = 0 if paid.old_ppm == RETENTION else 1
         if notes[index] == invoice + paid.fee:
-            return unit
-    # A single input with change has two outputs. The two-input floor is
-    # two units with or without change.
-    return 2 * unit
+            return floors.single_exact
+        return floors.change_for(index)
+    return floors.two_inputs
 
 
-def portfolio_cells(samples, unit, rule):
+def portfolio_cells(samples, unit, rule, *, floors=None):
+    if floors is None:
+        floors = SizeFloors(unit, 2 * unit, 2 * unit)
+
+    @cache
+    def select(invoice, notes, state):
+        return checkout(invoice, notes, unit, state, rule, floors=floors)
+
     # Price each invoice once in each concrete ring state. Mixing these cell
     # totals later gives the expectation under the joint draw, with no Monte Carlo.
     years = []
@@ -71,18 +105,24 @@ def portfolio_cells(samples, unit, rule):
             weight = day.weight / (2 * weights[g])
             for notes in baskets(BALANCES[g], 50):
                 for state in STATES:
-                    paid = checkout(invoice, notes, unit, state, rule)
+                    paid = select(invoice, notes, state)
                     c = cells[state][g]
                     c.counts["attempts"] += weight
                     c.counts["intended_value"] += weight * invoice
                     if paid:
                         c.counts["paid"] += weight
                         c.counts["settled_value"] += weight * invoice
-                        floor = size_charge(paid, notes, invoice, unit)
+                        floor = size_charge(paid, notes, invoice, unit, floors=floors)
                         assert floor <= paid.fee
                         c.counts["size_fees"] += weight * floor
                         c.counts["fees"] += weight * paid.fee
                         c.counts["mix"] += weight * (paid.inputs == 2)
+                        if paid.inputs == 1:
+                            chosen = 0 if paid.old_ppm == RETENTION else 1
+                            if invoice + paid.fee == notes[chosen]:
+                                c.counts["exact_single_payments"] += weight
+                        if paid.inputs == 2 and invoice + paid.fee == sum(notes):
+                            c.counts["exact_two_input_payments"] += weight
                         c.signals[paid] += weight
         years.append(cells)
     return years
