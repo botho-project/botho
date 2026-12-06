@@ -31,6 +31,8 @@ class Purchase(NamedTuple):
     checking: Decimal
     weight: Decimal
     person: str
+    day: str
+    sequence: str
 
 
 def diary(path, year, strict):
@@ -109,7 +111,9 @@ def diary(path, year, strict):
             if amount is None or amount <= 0:
                 counts["missing_price"] += 1
                 continue
-            purchases.append(Purchase(group, amount, checking, weight, person))
+            purchases.append(
+                Purchase(group, amount, checking, weight, person, index, r["tran"])
+            )
             counts[f"purchases_{group}"] += 1
     assert counts["eligible_days"] == sum(
         counts[k]
