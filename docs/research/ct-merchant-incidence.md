@@ -50,6 +50,38 @@ At the later height the supplier requires exactly 45 or 48 BTH in background fun
 
 For the buyer with 51 BTH, proportional tags require a 50.449023 BTH sale to cover a 48 BTH background bill. Adding the buyer's 0.603079 BTH fee puts the purchase just over balance. Issuing background requires a 48.25 BTH sale, and the buyer can pay the 2.699023 BTH checkout fee on top. This reverses the ranking suggested by the fee visible to the buyer. Other merchant funds or a supplier with different terms would change the transaction.
 
+### How often would suppliers need background funds?
+
+Here the supplier receives exactly 45 BTH. The merchant passes its exact forwarding cost through to the buyer. The buyer has 51 BTH and can afford all the options. The table gives the total debited to the buyer for the goods and both fees. It excludes any future spend of the buyer's remaining change. If a fraction *p* of suppliers require background funds, the expected debit is the first amount multiplied by *1 − p* plus the second amount multiplied by *p*. The last column gives the fraction where that expected debit equals the cost of issuing background at checkout.
+
+| Output tags | Debit if supplier retains tags, BTH | Debit if supplier requires background, BTH | Break-even share requiring background |
+|---|---:|---:|---:|
+| equal_tags | 45.750000 | 49.048535 | 66.67% |
+| proportional | 45.853079 | 48.052102 | 95.31% |
+| older_only | 45.750000 | 50.148047 | 50.00% |
+| newer_only | 45.887439 | 48.086462 | 93.75% |
+| background | 47.949023 | 47.949023 | All shares |
+| Flat size fee | 45.750000 | 45.750000 | Always lower |
+
+For older-only tags the buyer spends less than under direct background issuance if fewer than half of suppliers require background. Above half the buyer spends more. The flat control charges only the same per-input/output size fee, has no origin surcharge or tags, and pays no origin-based redistribution from these transactions. It gives a fixed 45.75 BTH debit for this purchase. A policy comparison needs to value what the additional progressive charges and their redistribution achieve for households as well as what they cost. The fixture does not estimate supplier preferences.
+
+### Which buyer pays more relative to its balance?
+
+Two buyers receive the same goods. Each merchant passes through the exact cost of paying a 45 BTH background bill. The buyers both spend the same 50 BTH newer reward, paired with either a 1 BTH or 48.293842 BTH older receipt. Both purchases fit. Here the starting portfolio is treated as the buyer's whole balance. The figures include the merchant's forwarding fee and the buyer's checkout fee. Change remains available to the buyer.
+
+| Output tags | Fees at 51 BTH | % of balance | Fees at 98.293842 BTH | % of balance | Minimum rebate to smaller buyer, BTH |
+|---|---:|---:|---:|---:|---:|
+| equal_tags | 4.048535 | 7.94% | 4.100074 | 4.17% | 1.921201 |
+| proportional | 3.052102 | 5.98% | 4.151614 | 4.22% | 0.898027 |
+| older_only | 5.148047 | 10.09% | 5.148047 | 5.24% | 2.476970 |
+| newer_only | 3.086462 | 6.05% | 5.148047 | 5.24% | 0.415386 |
+| background | 2.949023 | 5.78% | 7.347070 | 7.47% | 0.000000 |
+| Flat size fee | 0.750000 | 1.47% | 0.750000 | 0.76% | 0.360861 |
+
+The last column asks how much would have to reach the smaller wallet to make its net fee, as a share of starting balance, no higher than the larger wallet's. It sets the larger wallet's rebate to zero. A rebate to the larger wallet lowers its net rate, which can raise the amount the smaller wallet needs for parity. These are bounds for this pair of portfolios. Actual rebates depend on who receives the lottery payments.
+
+This calculation keeps the goods and supplier proceeds fixed. It also couples note composition to wealth because the two portfolios differ in their older receipt. Population progressivity would require the joint distribution of wealth, payment frequency, source composition, supplier terms and payouts. The earlier household experiment varied acquisition patterns, and the redistribution study varied mining and transaction density over ten and twenty years. [Household acquisition experiment](ct-epoch-inventories.md) · [Long-run redistribution study](redistribution-shapes-study.md)
+
 ## How the spending date and ring change the merchant's fee
 
 The older epoch has finished issuing 863,950 BTH. Newer-epoch gross issuance increases from 30,300 BTH at height 17,885 to 41,550 BTH at 18,110. This table forwards the entire 45 BTH receipt less its one-output fee, using either a homogeneous ring or one whose maximum includes a native newer or older reward. The first column holds monetary state at checkout to isolate the effect of later issuance. Actual spendability also requires enough mature ring members. Each quoted fee is in BTH.
@@ -90,7 +122,7 @@ For older-only tags the checkout leaves all 1.469 bits. The merchant's fee revea
 
 ## Reproduction
 
-The Rust simulation calls the production split-rate charge function, uses the candidate's 0.25 BTH size unit and rounds each surcharge upward to two significant bits. Holding accrual is zero and the exit rate is 200 basis points at both heights. Across 155 first quotes, it prices three purchase amounts, two monetary states, three ring maxima and two destination rules. For every funded purchase the first fee, net deliveries, later fees and retained change sum to the original inputs. The independent Python reader checks all 5,580 rows against the earlier checkout data and regenerates the six tables. ARM64 macOS and isolated ARM64 Linux produced byte-identical rows on one host. [Full simulation data](generated/ct-merchant-respend.csv.gz)
+The Rust simulation calls the production split-rate charge function, uses the candidate's 0.25 BTH size unit and rounds each surcharge upward to two significant bits. Holding accrual is zero and the exit rate is 200 basis points at both heights. Across 155 first quotes, it prices three purchase amounts, two monetary states, three ring maxima and two destination rules. For every funded purchase the first fee, net deliveries, later fees and retained change sum to the original inputs. The independent Python reader checks all 5,580 rows against the earlier checkout data and regenerates the eight tables. ARM64 macOS and isolated ARM64 Linux produced byte-identical rows on one host. [Full simulation data](generated/ct-merchant-respend.csv.gz)
 
 ```sh
 export BOTHO_CT_MERCHANT_CSV=/tmp/ct-merchant-respend.csv

@@ -194,9 +194,19 @@ def drift(index):
         yield "| " + p + " | " + " | ".join(cell) + " |"
 
 
+def exact_invoice(bill, ring, destination):
+    # A one-output invoice equals the bill plus the size unit and one allowed
+    # rounded surcharge. Try every two-significant-bit endpoint in a u64.
+    endpoints = {0, 1} | {m << i for i in range(63) for m in (2, 3)}
+    return min(
+        bill + UNIT + s
+        for s in endpoints
+        if bill + UNIT + s < 2**64
+        and payment(bill + UNIT + s, ring, destination)[1] == bill
+    )
+
+
 def seller_prices(index):
-    # For a single exact-drain output, the invoice must equal the supplier's
-    # bill plus one base unit and one allowed surcharge. Check each endpoint.
     for policy in OUTPUTS:
         cells = []
         for older in (BTH, 48_293_841_569_792):
@@ -204,22 +214,68 @@ def seller_prices(index):
                 older, policy, "hidden", 45 * BTH, LATER, "same_tags", "background"
             ]
             total = older + 50 * BTH
-            endpoints = {0, 1} | {
-                m << i for i in range(total.bit_length()) for m in (2, 3)
-            }
             for bill in (45 * BTH, 48 * BTH):
-                prices = [
-                    bill + UNIT + s
-                    for s in sorted(endpoints)
-                    if payment(bill + UNIT + s, row["ring_factor"], 1000)[1] == bill
-                ]
-                assert prices
-                price = min(prices)
+                price = exact_invoice(bill, row["ring_factor"], 1000)
                 affordable = price + row["checkout_quote_pico"] <= total
                 cells.append(
                     bth(price) if affordable else f"{bth(price)} (over balance)"
                 )
         yield "| " + policy + " | " + " | ".join(cells) + " |"
+
+
+def supplier_mix(index):
+    bill = 45 * BTH
+    costs = {}
+    for policy in OUTPUTS:
+        row = index[BTH, policy, "hidden", bill, LATER, "same_tags", "background"]
+        paid = [
+            exact_invoice(bill, row["ring_factor"], target) + row["checkout_quote_pico"]
+            for target in (row["note_factor"], 1000)
+        ]
+        assert max(paid) < 51 * BTH and paid[0] <= paid[1]
+        costs[policy] = paid
+    direct, same = costs["background"]
+    assert direct == same
+    for policy, (retain, convert) in costs.items():
+        crossover = (
+            "All shares"
+            if retain == convert
+            else (f"{100 * (direct - retain) / (convert - retain):.2f}%")
+        )
+        if retain != convert:
+            assert retain < direct < convert
+        yield f"| {policy} | {bth(retain)} | {bth(convert)} | {crossover} |"
+    # Two checkout inputs, one merchant input, one exact supplier output.
+    flat = bill + 3 * UNIT
+    yield f"| Flat size fee | {bth(flat)} | {bth(flat)} | Always lower |"
+
+
+def burden(index):
+    # Compare two starting portfolios for the same goods. If the larger
+    # wallet receives no rebate, the smaller wallet needs at least this much
+    # to bring its fee/balance ratio down to the larger wallet's ratio.
+    older_notes = (BTH, 48_293_841_569_792)
+    small, large = (50 * BTH + n for n in older_notes)
+    bill = 45 * BTH
+    for policy in (*OUTPUTS, "Flat size fee"):
+        charges = []
+        for older in older_notes:
+            if policy == "Flat size fee":
+                charges.append(3 * UNIT)
+                continue
+            row = index[older, policy, "hidden", bill, LATER, "same_tags", "background"]
+            price = exact_invoice(bill, row["ring_factor"], 1000)
+            debit = price + row["checkout_quote_pico"]
+            assert debit < older + 50 * BTH
+            charges.append(debit - bill)
+        a, b = charges
+        rebate = max(0, a - small * b // large)
+        assert (a - rebate) * large <= b * small
+        assert rebate == 0 or (a - rebate + 1) * large > b * small
+        yield (
+            f"| {policy} | {bth(a)} | {100 * a / small:.2f}% | {bth(b)} | "
+            f"{100 * b / large:.2f}% | {bth(rebate)} |"
+        )
 
 
 def near_balance(index):
@@ -292,6 +348,8 @@ def tables(csv_path, checkout_path, rings_path):
             seller_prices(index),
             near_balance(index),
             change_observation(index, prior, checkout_path),
+            supplier_mix(index),
+            burden(index),
         )
     ]
 
