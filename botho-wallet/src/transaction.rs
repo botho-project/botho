@@ -550,7 +550,7 @@ impl TransactionBuilder {
                 output.cluster_tags = tags.clone();
             }
         }
-        self.finish_transfer(outputs, fee, total - needed, selected, rings)
+        self.finish_transfer(outputs, 1, fee, total - needed, selected, rings)
     }
 
     /// Assemble and CLSAG-sign the transaction from pre-fetched decoy rings.
@@ -570,31 +570,50 @@ impl TransactionBuilder {
         total_selected: u64,
         decoy_rings: Vec<Vec<RingMember>>,
     ) -> Result<TransferResult> {
+        self.build_signed_payments(
+            &[(recipient, amount)],
+            fee,
+            selected,
+            total_selected,
+            decoy_rings,
+        )
+    }
+
+    /// Assemble the ordered recipient outputs and sign them together with any
+    /// change.
+    pub(crate) fn build_signed_payments(
+        &self,
+        payments: &[(impl std::borrow::Borrow<PublicAddress>, u64)],
+        fee: u64,
+        selected: Vec<OwnedUtxo>,
+        total_selected: u64,
+        decoy_rings: Vec<Vec<RingMember>>,
+    ) -> Result<TransferResult> {
+        anyhow::ensure!(!payments.is_empty(), "At least one payment is required");
         let rings = Self::assemble_rings(&selected, decoy_rings)?;
-        let total_needed = amount
-            .checked_add(fee)
+        let total_needed = payments
+            .iter()
+            .try_fold(fee, |total, (_, amount)| total.checked_add(*amount))
             .ok_or_else(|| anyhow!("Amount overflow"))?;
         let change = total_selected
             .checked_sub(total_needed)
             .ok_or_else(|| anyhow!("Insufficient funds"))?;
 
-        // All outputs inherit the same merged+decayed cluster-tag vector from
-        // the inputs (matches the node's create_private_transaction).
-        // Recipient output (index 0): a hybrid post-quantum stealth output.
-        // The sender encapsulates a shared secret against the recipient's
-        // published ML-KEM-768 key and attaches the 1,088-byte ciphertext,
-        // folding the secret into the one-time key (issue #958 sub-issue 4,
-        // whitepaper §4.2). Fails loudly if the address is not v2 (post-quantum).
-        let outputs = vec![TxOutput::new_hybrid_to_address(
-            amount,
-            recipient,
-            0,
-            None,
-            inherited_cluster_tags(&selected),
-        )
-        .map_err(|e| anyhow!("recipient address is not post-quantum: {}", e))?];
+        let inherited_tags = inherited_cluster_tags(&selected);
+        let mut outputs = Vec::with_capacity(payments.len() + 1);
+        for (index, (recipient, amount)) in payments.iter().enumerate() {
+            let output = TxOutput::new_hybrid_to_address(
+                *amount,
+                recipient.borrow(),
+                index as u32,
+                None,
+                inherited_tags.clone(),
+            )
+            .map_err(|e| anyhow!("recipient address is not post-quantum: {}", e))?;
+            outputs.push(output);
+        }
 
-        self.finish_transfer(outputs, fee, change, selected, rings)
+        self.finish_transfer(outputs, payments.len(), fee, change, selected, rings)
     }
 
     fn assemble_rings(
@@ -643,28 +662,29 @@ impl TransactionBuilder {
     fn finish_transfer(
         &self,
         mut outputs: Vec<TxOutput>,
+        recipient_count: usize,
         fee: u64,
         change: u64,
         selected: Vec<OwnedUtxo>,
         rings: Vec<Vec<RingMember>>,
     ) -> Result<TransferResult> {
         let (actual_fee, change_output_public_key) = if change >= DUST_THRESHOLD {
-            if let Some(existing) = outputs.get_mut(1) {
+            if let Some(existing) = outputs.get_mut(recipient_count) {
                 existing.amount = change;
             } else {
                 let change_output = TxOutput::new_hybrid_to_address(
                     change,
                     &self.keys.public_address(),
-                    1,
+                    recipient_count as u32,
                     None,
                     outputs[0].cluster_tags.clone(),
                 )
                 .map_err(|e| anyhow!("wallet address is not post-quantum: {}", e))?;
                 outputs.push(change_output);
             }
-            (fee, Some(outputs[1].public_key))
+            (fee, Some(outputs[recipient_count].public_key))
         } else {
-            outputs.truncate(1);
+            outputs.truncate(recipient_count);
             (fee + change, None)
         };
 
