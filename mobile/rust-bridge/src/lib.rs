@@ -16,6 +16,8 @@ use zeroize::Zeroizing;
 
 #[cfg(feature = "ct1-history")]
 mod ct1_history;
+#[cfg(feature = "ct1-recovery")]
+mod ct1_journal;
 #[cfg(feature = "ct1-payment")]
 mod ct1_payment;
 #[cfg(feature = "ct1-history")]
@@ -157,6 +159,8 @@ struct WalletSession {
     #[cfg(feature = "ct1-payment")]
     payment: Option<(String, bth_wasm_signer::ct1_payment::Payment)>,
     #[cfg(feature = "ct1-payment")]
+    previous_ct1_attempt: Option<String>,
+    #[cfg(feature = "ct1-payment")]
     authorization: Option<(String, bth_wasm_signer::ct1_payment::Authorization)>,
     /// Decrypted mnemonic (zeroized on drop)
     #[allow(dead_code)]
@@ -185,6 +189,8 @@ impl WalletSession {
 #[derive(uniffi::Object)]
 pub struct MobileWallet {
     session: Arc<Mutex<Option<WalletSession>>>,
+    #[cfg(feature = "ct1-recovery")]
+    ct1_store: Option<ct1_journal::Store>,
     /// Node URL for RPC connections
     node_url: Arc<Mutex<Option<String>>>,
 }
@@ -197,6 +203,8 @@ impl MobileWallet {
         Self {
             session: Arc::new(Mutex::new(None)),
             node_url: Arc::new(Mutex::new(None)),
+            #[cfg(feature = "ct1-recovery")]
+            ct1_store: None,
         }
     }
 
@@ -259,6 +267,8 @@ impl MobileWallet {
         let session = WalletSession {
             #[cfg(feature = "ct1-payment")]
             payment: None,
+            #[cfg(feature = "ct1-payment")]
+            previous_ct1_attempt: None,
             #[cfg(feature = "ct1-payment")]
             authorization: None,
             mnemonic: Zeroizing::new(mnemonic),

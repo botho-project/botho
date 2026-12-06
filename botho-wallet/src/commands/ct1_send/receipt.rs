@@ -1,7 +1,8 @@
 //! Durable handoff between a send and a later status check. A process lock
 //! serializes publication. The OS releases it if a wallet process exits.
 use super::*;
-use std::{fs, io::ErrorKind};
+#[cfg(test)]
+use std::fs;
 
 #[derive(Deserialize, Serialize, PartialEq, Eq, Debug)]
 #[serde(tag = "status", rename_all = "camelCase", deny_unknown_fields)]
@@ -39,84 +40,22 @@ impl Receipt {
     }
 }
 
-pub(super) struct Journal {
-    dir: PathBuf,
-    _lock: File,
-}
+pub(super) struct Journal(crate::storage::PrivateJournal);
 
 impl Journal {
     pub(super) fn open(wallet: &Path, create: bool) -> Result<Self> {
-        let mut path = wallet.canonicalize()?.into_os_string();
-        path.push(".ct1");
-        let dir = PathBuf::from(path);
-        if create {
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(&dir) {
-                Ok(()) => {
-                    #[cfg(unix)]
-                    File::open(dir.parent().context("missing receipt directory parent")?)?
-                        .sync_all()?;
-                }
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        let metadata =
-            fs::symlink_metadata(&dir).context("opening confidential payment journal directory")?;
-        ensure!(
-            metadata.is_dir(),
-            "invalid confidential payment journal directory"
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            // SAFETY: geteuid takes no arguments and only returns the process identity.
-            ensure!(
-                metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0,
-                "confidential payment journal must be private to its owner"
-            );
-        }
-        let mut options = fs::OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.share_mode(0);
-        }
-        let lock = options
-            .open(dir.join("lock"))
-            .context("opening confidential payment journal lock")?;
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            // SAFETY: lock owns this open descriptor until the Journal is dropped.
-            if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                return Err(std::io::Error::last_os_error())
-                    .context("another process may be using this confidential payment journal");
-            }
-        }
-        Ok(Self { dir, _lock: lock })
+        let mut dir = wallet.canonicalize()?.into_os_string();
+        dir.push(".ct1");
+        Ok(Self(crate::storage::PrivateJournal::open(
+            Path::new(&dir),
+            create,
+        )?))
     }
 
     fn read(&self, name: &str) -> Result<Option<Receipt>> {
-        let path = self.dir.join(name);
-        let mut contents = Vec::new();
-        match File::open(path) {
-            Ok(file) => file.take(4097).read_to_end(&mut contents)?,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
+        let Some(contents) = self.0.read(name, 4096)? else {
+            return Ok(None);
         };
-        ensure!(contents.len() <= 4096, "payment receipt too large");
         let receipt: Receipt = serde_json::from_slice(&contents)?;
         for id in [&receipt.tx_hash, &receipt.committee, &receipt.parent] {
             decode(id)?;
@@ -176,8 +115,7 @@ impl Journal {
     }
 
     fn write(&self, name: &str, receipt: &Receipt) -> Result<()> {
-        crate::storage::publish_private(&self.dir.join(name), &serde_json::to_vec(receipt)?, true)
-            .context("saving confidential payment receipt")
+        self.0.write(name, &serde_json::to_vec(receipt)?)
     }
 }
 
@@ -235,7 +173,7 @@ mod tests {
         let wallet = tmp.path().join("account");
         fs::write(&wallet, []).unwrap();
         let journal = Journal::open(&wallet, true).unwrap();
-        fs::write(journal.dir.join("latest.json"), b"{").unwrap();
+        journal.0.write("latest.json", b"{").unwrap();
         assert!(journal.begin(&attempt(1)).is_err());
         let mut invalid = attempt(1);
         invalid.decision = Decision::Expired {

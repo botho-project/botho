@@ -6,7 +6,30 @@ use bth_ct_certificate::Committee;
 
 type Hash = [u8; 32];
 
+impl Payment {
+    /// Sign the displayed parent after checking the application's pinned
+    /// committee. Return the public coordinates for durable publication.
+    pub fn approve_recorded(self, committee: &str) -> Result<(Vec<u8>, AttemptReceipt)> {
+        self.scope.committee(committee)?;
+        let wire = self.body.sign().map_err(anyhow::Error::msg)?.wire;
+        let id = bth_ct1_archive::transaction_id(&wire);
+        let receipt = self.scope.receipt(id, self.scope.parent, self.scope.height);
+        Ok((wire, receipt))
+    }
+}
+
 impl Scope {
+    fn receipt(&self, id: Hash, parent: Hash, height: u64) -> AttemptReceipt {
+        AttemptReceipt {
+            network: self.network.chain_id().to_owned(),
+            wallet: hex::encode(self.change_address.spend_public_key().to_bytes()),
+            committee: hex::encode(self.committee),
+            parent: hex::encode(parent),
+            parent_height: height.to_string(),
+            tx_hash: hex::encode(id),
+        }
+    }
+
     fn committee(&self, json: &str) -> Result<Committee> {
         let c = pinned_committee(self.network, self.committee, json)?;
         ensure!(
@@ -71,14 +94,7 @@ impl Authorization {
         let State::Pending { id, parent, height } = self.state else {
             anyhow::bail!("no pending payment attempt")
         };
-        Ok(AttemptReceipt {
-            network: self.original.network.chain_id().to_owned(),
-            wallet: hex::encode(self.original.change_address.spend_public_key().to_bytes()),
-            committee: hex::encode(self.original.committee),
-            parent: hex::encode(parent),
-            parent_height: height.to_string(),
-            tx_hash: hex::encode(id),
-        })
+        Ok(self.original.receipt(id, parent, height))
     }
 
     pub fn sign_at(

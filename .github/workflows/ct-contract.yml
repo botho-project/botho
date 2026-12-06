@@ -106,6 +106,8 @@ jobs:
         run: cargo test --locked -p bth-ct-certificate
       - name: Verify that certified inclusion closes the wallet approval
         run: cargo test --locked -p bth-wasm-signer --features ct1-payment --lib ct1_payment::settlement
+      - name: Recover a saved payment in the ordinary mobile release
+        run: cargo test --locked -p botho-mobile --test ct1_recovery
       - name: Test mobile approval ownership and lifetime
         run: cargo test --locked -p botho-mobile --features ct1-payment --test ct1_payment
       - name: Recover a payment with the ordinary release wallet

@@ -98,6 +98,10 @@ impl NodeRpc {
         } else {
             format!("{trimmed}/rpc")
         };
+        Self::at_endpoint(endpoint)
+    }
+
+    pub(super) fn at_endpoint(endpoint: String) -> Self {
         Self {
             client: reqwest::Client::new(),
             endpoint,
@@ -107,25 +111,7 @@ impl NodeRpc {
     /// Execute a JSON-RPC call, returning the `result` value or an error
     /// string.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        let body = json!({
-            "jsonrpc": "2.0",
-            "method": method,
-            "params": params,
-            "id": 1,
-        });
-
-        let resp = self
-            .client
-            .post(&self.endpoint)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("request to {} failed: {e}", self.endpoint))?;
-
-        if !resp.status().is_success() {
-            return Err(format!("node returned HTTP {}", resp.status()));
-        }
-
+        let resp = self.request(method, params, false).await?;
         let value: Value = resp
             .json()
             .await
@@ -145,6 +131,57 @@ impl NodeRpc {
             .get("result")
             .cloned()
             .ok_or_else(|| format!("RPC response for {method} had no result"))
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        params: Value,
+        bounded: bool,
+    ) -> Result<reqwest::Response, String> {
+        let body = json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params,
+            "id": 1,
+        });
+
+        let mut req = self.client.post(&self.endpoint).json(&body);
+        if bounded {
+            req = req.timeout(std::time::Duration::from_secs(30));
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("request to {} failed: {e}", self.endpoint))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("node returned HTTP {}", resp.status()));
+        }
+
+        Ok(resp)
+    }
+
+    #[cfg(feature = "ct1-recovery")]
+    pub(super) async fn bounded_response(
+        &self,
+        method: &str,
+        params: Value,
+        limit: usize,
+    ) -> anyhow::Result<String> {
+        let mut response = self
+            .request(method, params, true)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            anyhow::ensure!(
+                chunk.len() <= limit - bytes.len(),
+                "payment RPC response exceeds limit"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(String::from_utf8(bytes)?)
     }
 
     /// Current chain height (`getChainInfo.height`).

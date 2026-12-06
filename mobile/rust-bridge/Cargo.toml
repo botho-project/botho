@@ -72,10 +72,11 @@ bth-crypto-pq = { path = "../../crypto/pq" }
 uniffi = { version = "0.32", features = ["build"] }
 
 [features]
-default = []
+default = ["ct1-recovery"]
 # Offline, checkpoint-pinned first-epoch testnet receipts.
 ct1-history = ["bth-wasm-signer/ct1-history"]
-ct1-payment = ["bth-wasm-signer/ct1-payment"]
+ct1-recovery = ["uniffi/tokio", "botho-wallet/ct1-journal", "bth-wasm-signer/ct1-recovery"]
+ct1-payment = ["ct1-recovery", "bth-wasm-signer/ct1-payment"]
 # Enable for iOS builds
 ios = []
 # Enable for Android builds

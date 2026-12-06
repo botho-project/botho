@@ -1,22 +1,49 @@
 //! One prepared payment per unlocked session. Locking the wallet or replacing
 //! the session drops its pending approval.
-use super::{MobileResult, MobileWallet, MobileWalletError, WalletSession};
-use bth_wasm_signer::ct1_payment::Payment;
+use super::{
+    ct1_journal::{active, error, Journal, Store},
+    MobileResult, MobileWallet, MobileWalletError, WalletSession,
+};
+use bth_wasm_signer::ct1_payment::{Authorization, Payment};
 
-fn error(message: impl ToString) -> MobileWalletError {
-    MobileWalletError::InternalError {
-        message: message.to_string(),
+impl Store {
+    fn reviewed(&self, session: &WalletSession) -> MobileResult<Journal> {
+        let journal = self.open(session).map_err(error)?;
+        journal
+            .guard(&session.previous_ct1_attempt)
+            .map_err(error)?;
+        Ok(journal)
+    }
+
+    fn check_committee(&self, supplied: &str) -> MobileResult<()> {
+        if supplied.len() > 64 * 1024
+            || serde_json::from_str::<serde_json::Value>(supplied).map_err(error)?
+                != serde_json::from_str::<serde_json::Value>(&self.committee).map_err(error)?
+        {
+            return Err(error("committee differs from wallet configuration"));
+        }
+        Ok(())
     }
 }
 
-fn active(session: &mut Option<WalletSession>) -> MobileResult<&mut WalletSession> {
-    if session.as_ref().is_some_and(WalletSession::is_expired) {
-        *session = None;
-        return Err(MobileWalletError::SessionExpired);
-    }
-    let s = session.as_mut().ok_or(MobileWalletError::WalletLocked)?;
-    s.touch();
-    Ok(s)
+fn sign_recorded(
+    journal: &Journal,
+    auth: &mut Authorization,
+    next: Payment,
+    store: &Store,
+    decisions: Vec<String>,
+) -> MobileResult<(Vec<u8>, String)> {
+    let wire = auth
+        .sign_at(next, &store.committee, decisions)
+        .map_err(error)?;
+    let id = journal
+        .publish(
+            auth.pending_receipt().map_err(error)?,
+            &wire,
+            &store.committee,
+        )
+        .map_err(error)?;
+    Ok((wire, id))
 }
 
 fn take_payment(session: &mut WalletSession, approval_id: &str) -> MobileResult<Payment> {
@@ -79,6 +106,12 @@ impl MobileWallet {
         {
             return Err(error("Previous payment attempt needs certified settlement"));
         }
+        if let Some(store) = &self.ct1_store {
+            session.previous_ct1_attempt = store
+                .open(session)
+                .and_then(|j| j.available())
+                .map_err(error)?;
+        }
         session.authorization = None;
         session.payment = None;
         let payment = prepare(session, &request, &funding_context, &subaddresses)?;
@@ -96,6 +129,16 @@ impl MobileWallet {
         let mut state = self.session.lock().await;
         let session = active(&mut state)?;
         let payment = take_payment(session, &approval_id)?;
+        if let Some(store) = &self.ct1_store {
+            let journal = store.reviewed(session)?;
+            let (wire, receipt) = payment.approve_recorded(&store.committee).map_err(error)?;
+            session.previous_ct1_attempt = Some(
+                journal
+                    .publish(receipt, &wire, &store.committee)
+                    .map_err(error)?,
+            );
+            return Ok(wire);
+        }
         drop(state);
         payment.approve().map_err(error)
     }
@@ -116,6 +159,19 @@ impl MobileWallet {
         let session = active(&mut state)?;
         let original = take_payment(session, &approval_id)?;
         let next = prepare(session, &request, &funding_context, &subaddresses)?;
+        if let Some(store) = &self.ct1_store {
+            store.check_committee(&committee_json)?;
+            let journal = store.reviewed(session)?;
+            let (wire, id) = sign_recorded(
+                &journal,
+                &mut original.authorize(),
+                next,
+                store,
+                decision_responses,
+            )?;
+            session.previous_ct1_attempt = Some(id);
+            return Ok(wire);
+        }
         drop(state);
         original
             .approve_at(next, &committee_json, decision_responses)
@@ -146,6 +202,20 @@ impl MobileWallet {
             return Err(error("Previous payment attempt needs certified settlement"));
         }
         let next = prepare(session, &request, &funding_context, &subaddresses)?;
+        if let Some(store) = &self.ct1_store {
+            store.check_committee(&committee_json)?;
+            let journal = store.reviewed(session)?;
+            let auth = authorization(session, &approval_id)?;
+            let result = sign_recorded(&journal, auth, next, store, decision_responses);
+            // A failed write may already have renamed the file. Close this
+            // authorization and consult the durable record on the next review.
+            if result.is_err() && auth.pending() {
+                session.authorization = None;
+            }
+            let (wire, id) = result?;
+            session.previous_ct1_attempt = Some(id);
+            return Ok(wire);
+        }
         authorization(session, &approval_id)?
             .sign_at(next, &committee_json, decision_responses)
             .map_err(error)
@@ -161,7 +231,19 @@ impl MobileWallet {
         batch: Vec<u8>,
     ) -> MobileResult<bool> {
         let mut state = self.session.lock().await;
-        authorization(active(&mut state)?, &approval_id)?
+        let session = active(&mut state)?;
+        if let Some(store) = &self.ct1_store {
+            store.check_committee(&committee_json)?;
+            let id = authorization(session, &approval_id)?
+                .pending_receipt()
+                .map_err(error)?
+                .tx_hash;
+            store
+                .open(session)
+                .and_then(|j| j.settle(&id, &decision_response, &batch))
+                .map_err(error)?;
+        }
+        authorization(session, &approval_id)?
             .settle(&committee_json, &decision_response, &batch)
             .map_err(error)
     }

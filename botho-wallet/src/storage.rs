@@ -19,8 +19,10 @@ use crate::{discovery::NodeDiscovery, fee_estimation::PendingChangeTags};
 
 mod wallet_file;
 
-#[cfg(feature = "ct1-wallet")]
-pub(crate) use wallet_file::publish as publish_private;
+#[cfg(feature = "ct1-journal")]
+mod journal;
+#[cfg(feature = "ct1-journal")]
+pub use journal::PrivateJournal;
 
 #[cfg(feature = "pq")]
 pub(crate) use wallet_file::write_private_new;

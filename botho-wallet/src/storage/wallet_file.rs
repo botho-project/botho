@@ -29,7 +29,7 @@ pub(crate) fn write_private_new(
     write_private(path, false, write)
 }
 
-fn write_private(
+pub(super) fn write_private(
     destination: &Path,
     overwrite: bool,
     write: impl FnOnce(&mut fs::File) -> Result<()>,

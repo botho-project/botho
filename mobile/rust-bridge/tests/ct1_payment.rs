@@ -185,3 +185,115 @@ async fn pending_attempt_survives_uncertainty_and_retry_needs_certified_absence(
         matches!((a,b),(Ok(wire),Err(_))|(Err(_),Ok(wire)) if !wire.is_empty() && wire != first)
     );
 }
+
+/// Distinct wallet handles model a signer and a restarted reader. A second
+/// outstanding review must stay stale even after the first attempt settles.
+#[tokio::test]
+async fn journal_guards_all_signing_paths_and_survives_a_locked_session() {
+    const COMMITTEE: &str =
+        include_str!("../../../botho-wallet/tests/fixtures/ct1-portable/committee.json");
+    const DECISION: &str =
+        include_str!("../../../botho-wallet/tests/fixtures/ct1-portable/browser-decision.json");
+    const BATCH: &[u8] =
+        include_bytes!("../../../botho-wallet/tests/fixtures/ct1-portable/browser-batch.bin");
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../web/packages/wasm-signer/test/fixtures/ct1-payment-reward.json"
+    ))
+    .unwrap();
+    let phrase = format!("{}art", "abandon ".repeat(23));
+    let dir = std::env::temp_dir().join(format!(
+        "botho-mobile-ct1-{}",
+        hex::encode(rand::random::<[u8; 16]>())
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let open =
+        || MobileWallet::with_ct1_journal(dir.to_str().unwrap().into(), COMMITTEE.into()).unwrap();
+    let q = case["request"].to_string();
+    let c = case["context"].to_string();
+    let approval = |s: String| {
+        serde_json::from_str::<Value>(&s).unwrap()["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let reply = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{DECISION}}}"#);
+    for mode in 0..3 {
+        let first = open();
+        let other = open();
+        for w in [&first, &other] {
+            w.unlock_with_mnemonic(phrase.clone()).await.unwrap();
+        }
+        let id = approval(
+            first
+                .prepare_ct1_payment(q.clone(), c.clone(), vec![])
+                .await
+                .unwrap(),
+        );
+        let stale = approval(
+            other
+                .prepare_ct1_payment(q.clone(), c.clone(), vec![])
+                .await
+                .unwrap(),
+        );
+        let wire = match mode {
+            0 => first.approve_ct1_payment(id).await,
+            1 => {
+                first
+                    .approve_ct1_payment_at(
+                        id,
+                        q.clone(),
+                        c.clone(),
+                        vec![],
+                        COMMITTEE.into(),
+                        vec![],
+                    )
+                    .await
+            }
+            _ => {
+                first.authorize_ct1_payment(id.clone()).await.unwrap();
+                first
+                    .sign_ct1_attempt(id, q.clone(), c.clone(), vec![], COMMITTEE.into(), vec![])
+                    .await
+            }
+        }
+        .unwrap();
+        assert!(!wire.is_empty());
+        first.lock().await;
+        assert!(first.latest_ct1_payment().await.is_err());
+        drop(first);
+        let resumed = open();
+        resumed.unlock_with_mnemonic(phrase.clone()).await.unwrap();
+        let pending: Value =
+            serde_json::from_str(&resumed.latest_ct1_payment().await.unwrap().unwrap()).unwrap();
+        assert_eq!(pending["status"], "pending");
+        assert!(pending.get("wire").is_none());
+        assert!(resumed
+            .prepare_ct1_payment(q.clone(), c.clone(), vec![])
+            .await
+            .is_err());
+        let hash = pending["receipt"]["txHash"].as_str().unwrap().to_owned();
+        assert!(resumed
+            .recover_ct1_attempt("11".repeat(32), reply.clone(), BATCH.to_vec())
+            .await
+            .is_err());
+        assert!(resumed
+            .recover_ct1_attempt(hash.clone(), reply.clone(), vec![])
+            .await
+            .is_err());
+        assert!(!resumed
+            .recover_ct1_attempt(hash.clone(), reply.clone(), BATCH.to_vec())
+            .await
+            .unwrap());
+        assert!(!resumed
+            .recover_ct1_attempt(hash, reply.clone(), BATCH.to_vec())
+            .await
+            .unwrap());
+        assert!(other
+            .approve_ct1_payment(stale)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("changed since review"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
