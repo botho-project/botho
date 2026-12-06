@@ -37,6 +37,10 @@ on:
       - 'scripts/research/ct-economics/reported_balance_resampling.py'
       - 'scripts/research/ct-economics/*reported_mixed*.py'
       - 'scripts/research/ct-economics/reported_fee_refunds.py'
+      - 'scripts/research/ct-economics/*recurring*.py'
+      - 'docs/research/ct-recurring-rebates.md'
+      - 'docs/research/generated/ct-recurring-*.csv'
+      - 'docs/operations/testnet-stress-evidence/2026-12-06-ct-recurring-rebates.json'
       - 'docs/research/generated/ct-reported-fee-refunds.json'
       - 'scripts/research/ct-economics/liquid_wallets.py'
       - 'docs/research/ct-reported-mixed-inputs.md'
@@ -205,6 +209,11 @@ jobs:
           python3 scripts/research/ct-economics/test_reported_mixed_inputs.py
           python3 scripts/research/ct-economics/reported_mixed_inputs.py "$RUNNER_TEMP/surveys" --check --quote-cases "$RUNNER_TEMP/reported-mixed-quotes.csv"
           python3 scripts/research/ct-economics/reported_fee_refunds.py "$RUNNER_TEMP/surveys" --check
+          python3 scripts/research/ct-economics/test_recurring_rebates.py
+          python3 scripts/research/ct-economics/recurring_rebate_traffic.py --check
+          export BOTHO_CT_RECURRING_PRICES="$RUNNER_TEMP/recurring-rebate-prices.csv"
+          python3 scripts/research/ct-economics/recurring_rebates.py "$RUNNER_TEMP/surveys" --check --native-cases "$BOTHO_CT_RECURRING_PRICES"
+          cargo test --release --locked -p botho-wallet --features ct1-wallet --test ct1_settlement return_use::recurring_rebate_prices_match_the_native_wallet -- --exact
           export BOTHO_CT_REPORTED_MIXED_QUOTES="$RUNNER_TEMP/reported-mixed-quotes.csv"
           cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::reported_balance_quote_arithmetic -- --ignored --exact --nocapture
           cargo test --release --locked -p botho --test ct_economics_simulation mixed_input::mixed_wealth_steps::diary_quote_arithmetic -- --ignored --exact --nocapture
