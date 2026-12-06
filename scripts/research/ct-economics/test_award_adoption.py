@@ -1,9 +1,12 @@
 import unittest
 from dataclasses import replace
 from decimal import Decimal
+from fractions import Fraction
+from itertools import combinations
 
 from award_adoption import Block, MAX_CANDIDATES, payment_share_needed, replay, winners
 from award_fixture import MIN_VALUE
+from award_wallet_incidence import allocations, compare
 from award_migration import Draw, Inventory
 from hashlib import sha256
 
@@ -61,6 +64,27 @@ class TestAwardAdoption(unittest.TestCase):
         self.assertEqual(counts["old_direct"], 0)
         self.assertEqual(counts["old_payments"], MIN_VALUE // 2)
         self.assertNotIn(original, inventory.roots)
+
+    def test_award_bounds_and_parity_against_every_assignment(self):
+        private, native = [0, 1, 4, 7], [1, 2, 5, 5]
+        pool, calculated = allocations(private, native)
+        small_fee, large_fee = 15, 22
+        total = small_fee + large_fee
+        gap = Fraction(2 * small_fee - large_fee, total)
+        counts = compare([(pool, calculated)], total, gap)[
+            "parity_seeds_by_private_smaller_count"
+        ]
+        for k, bounds in enumerate(calculated):
+            totals = [
+                sum(a) + sum(b)
+                for a in combinations(private, k)
+                for b in combinations(native, 4 - k)
+            ]
+            actual = (min(totals), Fraction(sum(totals), len(totals)), max(totals))
+            self.assertEqual(actual, bounds)
+            for key, award in zip(("least", "mean", "most"), actual, strict=True):
+                meets_parity = 2 * (small_fee - award) <= large_fee - (pool - award)
+                self.assertEqual(counts[key][k], int(meets_parity))
 
     def test_household_parity_by_direct_balance(self):
         for small_fee, large_fee, pool in ((5, 6, 4), (3, 2, 1)):

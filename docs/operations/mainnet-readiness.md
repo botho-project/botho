@@ -70,6 +70,8 @@ Across the 72-hour native rehearsal, payment outputs and their subsequent awards
 
 The rehearsal controller attributed 1.13740 BTH in awards to ordinary receipts and 1.13682 BTH to ordinary sender change. Across 64 paired simulations, switching a single wallet to confidential sends raised its net fees in every case. With native opening grants the median cost was 0.02508 BTH over 72 hours, or 30.9% of its gross fees. The median reduction in that wallet’s ordinary outputs publicly linked to awards was 92.5. All wallets began with the same 0.8 BTH. These results identify a routing incentive while leaving wealth incidence and the mixed-input pricing rule open. [Wallet-level routing study](../research/ct-award-wallet-routing.md)
 
+When the observed awards were paired with 100 and 200 BTH wallets facing identical 2025 invoices, neither pricing rule equalized their net fees per opening BTH at the reference charge with equal confidential adoption. With the rehearsal funder still paying setup fees, parity in the most favorable assignment allowed at most 12 of 32 smaller wallets to send confidentially, compared with at least 20 of 32 larger wallets. Without the external fee budget the four reference comparisons missed parity at every routing split. These allocations assume that household wealth labels can be assigned to the recorded awards. [Matched-invoice award allocation](../research/ct-award-wallet-routing.md#can-awards-close-the-fee-gap-for-smaller-wallets)
+
 ## December 6 wallet fee ceilings
 
 In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee

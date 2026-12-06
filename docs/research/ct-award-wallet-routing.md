@@ -58,7 +58,28 @@ All 64 balances stayed nonnegative at the end of every block across the 260 grou
 
 ## Implications for the mixed-input rule
 
-Holding gross fees fixed exposed a cost of confidential routing under either grant design. A comparison of the two proposed mixed-input fee formulas would miss that cost if it assigned the same rebate to every wallet. This exercise gives every wallet identical opening funding. It measures a routing incentive and one source of public linkage. It cannot rank small and large households by fee burden or choose a progressive pricing rule. The [matched-invoice study](ct-award-adoption.md#what-would-smaller-wallets-need-to-recover) separately varies balances and invoice histories. The original grants and the 72-hour window influence the estimates here.
+Holding gross fees fixed exposed a cost of confidential routing under either grant design. A comparison of the two proposed mixed-input fee formulas would miss that cost if it assigned the same rebate to every wallet. This exercise gives every wallet identical opening funding. It measures a routing incentive and one source of public linkage. It does not supply household wealth labels or identify a progressive pricing rule. The [matched-invoice study](ct-award-adoption.md#what-would-smaller-wallets-need-to-recover) separately varies balances and invoice histories. The original grants and the 72-hour window influence the estimates here.
+
+## Can awards close the fee gap for smaller wallets?
+
+The matched-invoice simulation assigns 100 BTH to each smaller wallet and 200 BTH to each larger one. Both groups face the same purchases within each case. At the 2025 reference size charge of 0.025 BTH, **neither pricing rule brought smaller wallets down to the larger wallets’ net fee rate when equal proportions of both groups sent confidentially**. That held for both sources of invoices, both opening-grant routes, and every one of the 32 routing assignments. It held even when the smaller wallets received the largest awards available among wallets taking each route.
+
+This calculation combines the [matched-invoice gross fees](ct-ring-checkout.md#giving-both-wallet-sizes-the-same-invoices) with awards from the 32-native, 32-confidential sender replays. The smaller group gets 32 award records, the larger group the other 32. For each possible count of smaller confidential senders from 0 through 32, the **expected** amount assigns the smaller-wallet label uniformly within each route. The **best** amount gives the smaller group the highest recorded award totals available on each route. That bound allows perfect hindsight. The wallets in the rehearsal started equally funded, so assigning household balances and holding award allocations fixed is a modeling assumption.
+
+Two ways to fund the awards give different answers. If the two groups together pay **all network fees**, their available return is the fraction of the 7.71683 BTH in collected fees that reached ordinary wallets. At the 2025 reference charge, even assigning the smaller group any 32 wallets of its choice failed to reach parity for either fee rule or invoice source. Across all 36 comparisons covering three years and three size charges, only 10 reached parity in any assignment for either grant route. None reached parity with 16 confidential senders in each balance group, even under the best assignment.
+
+If an **external funder continues to pay setup fees** in the same proportion as during the rehearsal, the groups pay only the ordinary wallets’ 5.18920 BTH share while collecting the same awards. The table gives the largest number of smaller wallets that can send confidentially and still reach parity. Each range spans the 32 replay assignments. For either invoice source, both groups buy from the same invoice set.
+
+| 2025 invoice source | Fee calculation | With external funding, maximum confidential senders among 32 smaller wallets, native grants (expected / best) | Same maximum, confidential grants (expected / best) |
+| --- | --- | ---: | ---: |
+| Lower | Average wealth first | 4–6 / 7–9 | 4–5 / 6–8 |
+| Lower | Average fee factors | 3–5 / 6–8 | 3–5 / 6–8 |
+| Higher | Average wealth first | 7–8 / 11–12 | 6–7 / 9–11 |
+| Higher | Average fee factors | 5–7 / 9–10 | 5–6 / 7–9 |
+
+Even with that external funding, the most favorable of the four 2025 comparisons allowed **12 of 32 smaller wallets** to send confidentially while reaching parity, against **20 of 32 larger wallets**. Across all four comparisons the maximum under random assignment within each route was **8 of 32** smaller wallets. If an observer knows the outgoing route of one uniformly sampled wallet in those parity cases, guessing “larger” for confidential and “smaller” for native is correct at least **62.5%** of the time, or **75%** under the within-route expectation. The prior is 50%. This conditional calculation uses a known wallet’s route. Measuring what an observer could infer about unidentified transactions would require evidence on wallet linkage and payment frequency.
+
+For gross fees `S` and `L`, combined ordinary-wallet awards `P` and smaller-wallet awards `X`, parity requires `2(S − X) ≤ L − (P − X)`. The simulation scales the matched-invoice gross fees to each combined fee budget, holds their ratio fixed, and tests the inequality using exact rational arithmetic. The [case results](generated/ct-award-wallet-incidence.json) give assignment counts for every number of smaller confidential senders. A result of −1 for the maximum means that no assignment of routing counts reached parity in that seed. Actual household funding sources, mining income, adoption choices and repricing after input selection remain unmeasured.
 
 ## Reproduction
 
@@ -66,6 +87,7 @@ The [numbered test-wallet fixture](generated/ct-award-owners.json.gz) lists gran
 
 ```sh
 python3 scripts/research/ct-economics/award_owners.py --check
+python3 scripts/research/ct-economics/award_wallet_incidence.py --check
 ```
 
 To rebuild the numbered fixture from retained exercise sources, supply the November controller archive and the common public validator export. The reducer checks both against pinned digests before extracting the necessary receipt data.
