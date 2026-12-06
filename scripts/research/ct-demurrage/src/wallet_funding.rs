@@ -26,7 +26,7 @@ fn decode(s: &str) -> Result<[u8; 32]> {
     Ok(hash)
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub spend: Outpoint,

@@ -28,7 +28,7 @@ public final class BothoWalletModule: Module {
   private let session = Result {
     let directory = try FileManager.default.url(for: .applicationSupportDirectory,
                                                 in: .userDomainMask, appropriateFor: nil, create: true)
-    return try MobileWallet.withCt1Recovery(directory: directory.path)
+    return try MobileWallet.forApp(directory: directory.path)
   }
   private var wallet: MobileWallet { get throws { try session.get() } }
 
@@ -58,6 +58,17 @@ public final class BothoWalletModule: Module {
       return result
     }
 
+    Constant("confidentialCheckout") { (try? self.wallet.confidentialCheckout()) ?? false }
+    Constant("confidentialReceiptEndpoint") { try? self.wallet.confidentialReceiptEndpoint() }
+    AsyncFunction("reviewConfidentialCheckout") { (recipient: String, amount: String) async throws -> String in
+      try await self.wallet.reviewConfidentialCheckout(recipient: recipient, amount: picocredits(amount, field: "Amount"))
+    }
+    AsyncFunction("submitConfidentialCheckout") { (id: String) async throws -> String in
+      try await self.wallet.submitConfidentialCheckout(approvalId: id)
+    }
+    AsyncFunction("cancelConfidentialCheckout") { (id: String) async throws in
+      try await self.wallet.cancelCt1Payment(approvalId: id)
+    }
     AsyncFunction("latestCt1Payment") { () async throws -> String? in
       try await self.wallet.latestCt1Payment()
     }

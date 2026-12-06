@@ -40,17 +40,21 @@ struct Page {
     parent: String,
     block: String,
     next_offset: Option<usize>,
-    records: Vec<funding::Record>,
+    records: Vec<bth_ct1_archive::wallet_funding::Record>,
     key_images: Vec<String>,
 }
 
 pub(super) async fn discover(
     node: &Node,
     network: bth_address_codec::Network,
-    keys: &WalletKeys,
-    scanner: &WalletScanner<'_>,
     amount: u64,
     limit: &FeeLimit,
+    mut recover: impl FnMut(
+        &SettledRecord,
+        Option<Vec<u8>>,
+        u32,
+        [u8; 32],
+    ) -> Result<Option<(u64, bth_crypto_keys::RistrettoPrivate)>>,
 ) -> Result<Plan> {
     #[derive(Deserialize)]
     struct Tip {
@@ -59,7 +63,7 @@ pub(super) async fn discover(
     }
     let tip: Tip = node.call("node_getStatus", json!({})).await?;
     let genesis = decode(network.genesis_hash())?;
-    let magic = funding::network_magic(network);
+    let magic = bth_ct1_archive::wallet_funding::network_magic(network);
     let mut previous = genesis;
     let mut history = History::default();
     let mut height = 1u64;
@@ -112,14 +116,12 @@ pub(super) async fn discover(
                     ),
                 };
                 let epoch_members = &mut history.epochs.entry(epoch).or_default().members;
-                if let Some((opening, key)) =
-                    funding::recover_owned(&record, kem, magic, genesis, keys, scanner)?
-                {
+                if let Some((amount, key)) = recover(&record, kem, magic, genesis)? {
                     let image = *KeyImage::from(&key).as_bytes();
                     ensure!(
                         history
                             .owned
-                            .insert(image, (epoch, epoch_members.len(), opening.amount))
+                            .insert(image, (epoch, epoch_members.len(), amount))
                             .is_none(),
                         "repeated owned target"
                     );
@@ -388,6 +390,8 @@ impl History {
 
 #[cfg(test)]
 mod fee_study;
+#[cfg(test)]
+mod launch_sim;
 
 #[cfg(test)]
 mod tests {

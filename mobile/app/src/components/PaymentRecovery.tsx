@@ -20,7 +20,7 @@ export function PaymentRecovery({ children }: { children?: ReactNode }) {
   const account = useWalletStore(s => s.isUnlocked ? s.address?.display : undefined);
   const node = useWalletStore(s => s.nodeUrl);
   if (!account) return null;
-  return <AccountRecovery key={JSON.stringify([account, node])} node={node}>
+  return <AccountRecovery key={JSON.stringify([account, node])} node={NativeWallet.confidentialReceiptEndpoint ?? node}>
     {children}
   </AccountRecovery>;
 }

@@ -712,13 +712,37 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic(
     ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_confidential_checkout(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_confidential_receipt_endpoint(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_review_confidential_checkout(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_submit_confidential_checkout(
+    ): Int
     external fun uniffi_botho_mobile_checksum_method_mobilewallet_latest_ct1_payment(
     ): Int
     external fun uniffi_botho_mobile_checksum_method_mobilewallet_recover_ct1_attempt(
     ): Int
     external fun uniffi_botho_mobile_checksum_method_mobilewallet_refresh_ct1_payment(
     ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_approve_ct1_payment(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_approve_ct1_payment_at(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_authorize_ct1_payment(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_cancel_ct1_payment(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_prepare_ct1_payment(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_settle_ct1_attempt(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_sign_ct1_attempt(
+    ): Int
     external fun uniffi_botho_mobile_checksum_constructor_mobilewallet_new(
+    ): Int
+    external fun uniffi_botho_mobile_checksum_constructor_mobilewallet_for_app(
     ): Int
     external fun uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_journal(
     ): Int
@@ -750,6 +774,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_botho_mobile_fn_constructor_mobilewallet_new(uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_botho_mobile_fn_constructor_mobilewallet_for_app(`directory`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
     external fun uniffi_botho_mobile_fn_constructor_mobilewallet_with_ct1_journal(`directory`: RustBuffer.ByValue,`committeeJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_botho_mobile_fn_constructor_mobilewallet_with_ct1_recovery(`directory`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -778,11 +804,33 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_botho_mobile_fn_method_mobilewallet_unlock_with_mnemonic(`ptr`: Long,`mnemonic`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_confidential_checkout(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_confidential_receipt_endpoint(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_review_confidential_checkout(`ptr`: Long,`recipient`: RustBuffer.ByValue,`amount`: Long,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_submit_confidential_checkout(`ptr`: Long,`approvalId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_botho_mobile_fn_method_mobilewallet_latest_ct1_payment(`ptr`: Long,
     ): Long
     external fun uniffi_botho_mobile_fn_method_mobilewallet_recover_ct1_attempt(`ptr`: Long,`txHash`: RustBuffer.ByValue,`decisionResponse`: RustBuffer.ByValue,`batch`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_botho_mobile_fn_method_mobilewallet_refresh_ct1_payment(`ptr`: Long,`txHash`: RustBuffer.ByValue,`walletRpcUrl`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_approve_ct1_payment(`ptr`: Long,`approvalId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_approve_ct1_payment_at(`ptr`: Long,`approvalId`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,`fundingContext`: RustBuffer.ByValue,`subaddresses`: RustBuffer.ByValue,`committeeJson`: RustBuffer.ByValue,`decisionResponses`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_authorize_ct1_payment(`ptr`: Long,`approvalId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_cancel_ct1_payment(`ptr`: Long,`approvalId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_prepare_ct1_payment(`ptr`: Long,`request`: RustBuffer.ByValue,`fundingContext`: RustBuffer.ByValue,`subaddresses`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_settle_ct1_attempt(`ptr`: Long,`approvalId`: RustBuffer.ByValue,`committeeJson`: RustBuffer.ByValue,`decisionResponse`: RustBuffer.ByValue,`batch`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_sign_ct1_attempt(`ptr`: Long,`approvalId`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,`fundingContext`: RustBuffer.ByValue,`subaddresses`: RustBuffer.ByValue,`committeeJson`: RustBuffer.ByValue,`decisionResponses`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_botho_mobile_fn_func_probe_node_status(`url`: RustBuffer.ByValue,
     ): Long
@@ -949,6 +997,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic() and 0xFFFF) != 35559) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_confidential_checkout() and 0xFFFF) != 47923) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_confidential_receipt_endpoint() and 0xFFFF) != 28241) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_review_confidential_checkout() and 0xFFFF) != 55683) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_submit_confidential_checkout() and 0xFFFF) != 22907) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_latest_ct1_payment() and 0xFFFF) != 23026) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -958,7 +1018,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_refresh_ct1_payment() and 0xFFFF) != 15107) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_approve_ct1_payment() and 0xFFFF) != 44844) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_approve_ct1_payment_at() and 0xFFFF) != 32994) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_authorize_ct1_payment() and 0xFFFF) != 61592) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_cancel_ct1_payment() and 0xFFFF) != 25658) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_prepare_ct1_payment() and 0xFFFF) != 54699) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_settle_ct1_attempt() and 0xFFFF) != 11792) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_sign_ct1_attempt() and 0xFFFF) != 2207) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_botho_mobile_checksum_constructor_mobilewallet_new() and 0xFFFF) != 15416) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_botho_mobile_checksum_constructor_mobilewallet_for_app() and 0xFFFF) != 46426) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_journal() and 0xFFFF) != 47160) {
@@ -1534,6 +1618,21 @@ public interface MobileWalletInterface {
      */
     suspend fun `unlockWithMnemonic`(`mnemonic`: kotlin.String): WalletAddress
 
+    fun `confidentialCheckout`(): kotlin.Boolean
+
+    fun `confidentialReceiptEndpoint`(): kotlin.String?
+
+    /**
+     * Select funds on the phone, then display the locally validated price.
+     */
+    suspend fun `reviewConfidentialCheckout`(`recipient`: kotlin.String, `amount`: kotlin.ULong): kotlin.String
+
+    /**
+     * Consume exactly one approval. Retry an excluded wire only after its
+     * certified batch has resolved the saved attempt.
+     */
+    suspend fun `submitConfidentialCheckout`(`approvalId`: kotlin.String): kotlin.String
+
     /**
      * Last payment for the unlocked account. Does not return signed bytes.
      */
@@ -1551,6 +1650,39 @@ public interface MobileWalletInterface {
      * across a network request.
      */
     suspend fun `refreshCt1Payment`(`txHash`: kotlin.String, `walletRpcUrl`: kotlin.String): kotlin.String
+
+    /**
+     * Consume the displayed approval. The caller submits the returned bytes
+     * only to the reviewed committee at the reviewed parent.
+     */
+    suspend fun `approveCt1Payment`(`approvalId`: kotlin.String): kotlin.ByteArray
+
+    /**
+     * Consume the reviewed session handle and sign at the certified parent.
+     * The wallet supplies the refreshed local request and only public ring
+     * records come from RPC.
+     */
+    suspend fun `approveCt1PaymentAt`(`approvalId`: kotlin.String, `request`: kotlin.String, `fundingContext`: kotlin.String, `subaddresses`: List<kotlin.ULong>, `committeeJson`: kotlin.String, `decisionResponses`: List<kotlin.String>): kotlin.ByteArray
+
+    /**
+     * Call once on the customer's approval. Only the reviewed terms are kept.
+     */
+    suspend fun `authorizeCt1Payment`(`approvalId`: kotlin.String)
+
+    suspend fun `cancelCt1Payment`(`approvalId`: kotlin.String)
+
+    /**
+     * Return exact public review terms and a session-local approval ID.
+     */
+    suspend fun `prepareCt1Payment`(`request`: kotlin.String, `fundingContext`: kotlin.String, `subaddresses`: List<kotlin.ULong>): kotlin.String
+
+    /**
+     * Returns true for inclusion, false for exclusion. Errors preserve the
+     * pending attempt.
+     */
+    suspend fun `settleCt1Attempt`(`approvalId`: kotlin.String, `committeeJson`: kotlin.String, `decisionResponse`: kotlin.String, `batch`: kotlin.ByteArray): kotlin.Boolean
+
+    suspend fun `signCt1Attempt`(`approvalId`: kotlin.String, `request`: kotlin.String, `fundingContext`: kotlin.String, `subaddresses`: List<kotlin.ULong>, `committeeJson`: kotlin.String, `decisionResponses`: List<kotlin.String>): kotlin.ByteArray
 
     companion object
 }
@@ -2006,6 +2138,84 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface
     )
     }
 
+    override fun `confidentialCheckout`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_confidential_checkout(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+    override fun `confidentialReceiptEndpoint`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_confidential_receipt_endpoint(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Select funds on the phone, then display the locally validated price.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `reviewConfidentialCheckout`(`recipient`: kotlin.String, `amount`: kotlin.ULong) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_review_confidential_checkout(
+                uniffiHandle,
+
+        FfiConverterString.lower(`recipient`),
+        FfiConverterULong.lower(`amount`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    /**
+     * Consume exactly one approval. Retry an excluded wire only after its
+     * certified batch has resolved the saved attempt.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `submitConfidentialCheckout`(`approvalId`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_submit_confidential_checkout(
+                uniffiHandle,
+
+        FfiConverterString.lower(`approvalId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
 
     /**
      * Last payment for the unlocked account. Does not return signed bytes.
@@ -2087,12 +2297,218 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface
     }
 
 
+    /**
+     * Consume the displayed approval. The caller submits the returned bytes
+     * only to the reviewed committee at the reviewed parent.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `approveCt1Payment`(`approvalId`: kotlin.String) : kotlin.ByteArray {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_approve_ct1_payment(
+                uniffiHandle,
+
+        FfiConverterString.lower(`approvalId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterByteArray.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    /**
+     * Consume the reviewed session handle and sign at the certified parent.
+     * The wallet supplies the refreshed local request and only public ring
+     * records come from RPC.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `approveCt1PaymentAt`(`approvalId`: kotlin.String, `request`: kotlin.String, `fundingContext`: kotlin.String, `subaddresses`: List<kotlin.ULong>, `committeeJson`: kotlin.String, `decisionResponses`: List<kotlin.String>) : kotlin.ByteArray {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_approve_ct1_payment_at(
+                uniffiHandle,
+
+        FfiConverterString.lower(`approvalId`),
+        FfiConverterString.lower(`request`),
+        FfiConverterString.lower(`fundingContext`),
+        FfiConverterSequenceULong.lower(`subaddresses`),
+        FfiConverterString.lower(`committeeJson`),
+        FfiConverterSequenceString.lower(`decisionResponses`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterByteArray.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    /**
+     * Call once on the customer's approval. Only the reviewed terms are kept.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `authorizeCt1Payment`(`approvalId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_authorize_ct1_payment(
+                uniffiHandle,
+
+        FfiConverterString.lower(`approvalId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_void(future) },
+        // lift function
+        { },
+
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `cancelCt1Payment`(`approvalId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_cancel_ct1_payment(
+                uniffiHandle,
+
+        FfiConverterString.lower(`approvalId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_void(future) },
+        // lift function
+        { },
+
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    /**
+     * Return exact public review terms and a session-local approval ID.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `prepareCt1Payment`(`request`: kotlin.String, `fundingContext`: kotlin.String, `subaddresses`: List<kotlin.ULong>) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_prepare_ct1_payment(
+                uniffiHandle,
+
+        FfiConverterString.lower(`request`),
+        FfiConverterString.lower(`fundingContext`),
+        FfiConverterSequenceULong.lower(`subaddresses`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    /**
+     * Returns true for inclusion, false for exclusion. Errors preserve the
+     * pending attempt.
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `settleCt1Attempt`(`approvalId`: kotlin.String, `committeeJson`: kotlin.String, `decisionResponse`: kotlin.String, `batch`: kotlin.ByteArray) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_settle_ct1_attempt(
+                uniffiHandle,
+
+        FfiConverterString.lower(`approvalId`),
+        FfiConverterString.lower(`committeeJson`),
+        FfiConverterString.lower(`decisionResponse`),
+        FfiConverterByteArray.lower(`batch`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `signCt1Attempt`(`approvalId`: kotlin.String, `request`: kotlin.String, `fundingContext`: kotlin.String, `subaddresses`: List<kotlin.ULong>, `committeeJson`: kotlin.String, `decisionResponses`: List<kotlin.String>) : kotlin.ByteArray {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_sign_ct1_attempt(
+                uniffiHandle,
+
+        FfiConverterString.lower(`approvalId`),
+        FfiConverterString.lower(`request`),
+        FfiConverterString.lower(`fundingContext`),
+        FfiConverterSequenceULong.lower(`subaddresses`),
+        FfiConverterString.lower(`committeeJson`),
+        FfiConverterSequenceString.lower(`decisionResponses`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterByteArray.lift(it) },
+        // Error FFI converter
+        MobileWalletException.ErrorHandler,
+    )
+    }
+
+
 
 
 
 
 
     companion object {
+
+    /**
+     * Open the installation's journal and its build-selected public service.
+     */
+    @Throws(MobileWalletException::class) fun `forApp`(`directory`: kotlin.String): MobileWallet {
+            return FfiConverterTypeMobileWallet.lift(
+    uniffiRustCallWithError(MobileWalletException) { _status ->
+    UniffiLib.uniffi_botho_mobile_fn_constructor_mobilewallet_for_app(
+
+
+        FfiConverterString.lower(`directory`),_status)
+}
+    )
+    }
+
+
 
     /**
      * Use the application's permanent, private data directory and trusted
@@ -2851,6 +3267,62 @@ public object FfiConverterOptionalTypeWalletAddress: FfiConverterRustBuffer<Wall
         } else {
             buf.put(1)
             FfiConverterTypeWalletAddress.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceULong: FfiConverterRustBuffer<List<kotlin.ULong>> {
+    override fun read(buf: ByteBuffer): List<kotlin.ULong> {
+        val len = buf.getInt()
+        return List<kotlin.ULong>(len) {
+            FfiConverterULong.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.ULong>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterULong.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.ULong>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterULong.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
         }
     }
 }

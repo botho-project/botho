@@ -12,9 +12,27 @@ and asks the customer to approve an increase.
 Set `BOTHO_MOBILE_NETWORK=mainnet` when building the iOS XCFramework or the
 Android app. Omitting the variable builds for testnet. The native binary
 reports its network to Expo. The receive screen, address parser and node
-enrollment use that value. A mainnet install starts offline. Open the node
+enrollment use that value. For protocol 10, a mainnet install starts offline. Open the node
 picker, enter the operator's RPC URL, verify its identity, then select it.
 The app keeps each network's node choices and wallet storage separate.
+
+## Build and use confidential checkout
+
+Set `BOTHO_CT_MOBILE_PROFILE` to the absolute path of a JSON file when
+building the Rust libraries for both platforms. Its `rpc` field is the
+HTTPS URL of the confidential wallet service. For an isolated rehearsal,
+it can be a bare loopback socket address such as `127.0.0.1:7400`.
+Its `committee` field is the public committee JSON object for the selected
+network. Both values are bundled into the app. Omit the profile to build
+the protocol 10 Send form with support for checking saved receipts.
+
+Unlock the wallet, open **Send**, enter the recipient and amount, then tap
+**Review payment**. The phone scans the public history for funds and selects
+ring members locally. Check the address, amount, fee, total and change. Tap
+**Approve and send** once. If blocks have advanced, the signer checks the
+certified descendants, the selected inputs and the original terms. A changed
+price or expired review requires a new review. A signed payment with an
+unresolved outcome appears as **pending** and can be checked after restart.
 
 ## Recover an interrupted confidential payment
 
@@ -32,9 +50,8 @@ certified child and transaction batch before recording **confirmed** or
 **excluded**. An unavailable service leaves the signed attempt pending.
 The archive URL applies to this check and does not enroll a wallet node.
 
-The release app can recover an existing signed attempt. Preparing a new
-confidential payment with automatic input selection still requires integration
-in the customer Send screen.
+A build with a confidential checkout profile checks the bundled receipt
+endpoint on unlock. The recorded committee still authenticates the result.
 
 ## Run on iOS
 

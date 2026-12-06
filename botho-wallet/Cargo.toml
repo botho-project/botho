@@ -8,7 +8,8 @@ rust-version = { workspace = true }
 
 [features]
 ct1-journal = []
-ct1-wallet = ["ct1-journal", "ct1-archive", "botho/ct1", "bth-ct1-archive/wallet-rpc"]
+ct1-discovery = ["dep:bth-ct1-archive", "bth-ct1-archive/wallet-rpc"]
+ct1-wallet = ["ct1-discovery", "ct1-journal", "ct1-archive", "botho/ct1", "bth-ct1-archive/wallet-rpc"]
 default = ["pq"]
 ct1-archive = ["pq", "dep:bth-ct1-archive", "bth-ct1-archive/wallet-scan", "dep:bth-ct-opening-reference"]
 pq = ["bth-account-keys/pq", "bth-crypto-ring-signature/pq", "botho/pq", "dep:bth-crypto-pq"]

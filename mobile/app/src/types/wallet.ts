@@ -147,7 +147,20 @@ export interface CtPaymentReceipt {
   status: CtPaymentStatus;
 }
 
+export interface CtCheckoutReview {
+  approvalId: string;
+  recipient: string;
+  amount: bigint;
+  fee: bigint;
+  change: bigint;
+}
+
 export interface NativeWalletModule {
+  readonly confidentialCheckout: boolean;
+  readonly confidentialReceiptEndpoint?: string;
+  reviewConfidentialCheckout(recipient: string, amount: bigint): Promise<CtCheckoutReview>;
+  submitConfidentialCheckout(id: string): Promise<{ txHash: string; status: CtPaymentStatus }>;
+  cancelConfidentialCheckout(id: string): Promise<void>;
   latestCt1Payment(): Promise<CtPaymentReceipt | null>;
   refreshCt1Payment(txHash: string, walletRpcUrl: string): Promise<CtPaymentStatus>;
 

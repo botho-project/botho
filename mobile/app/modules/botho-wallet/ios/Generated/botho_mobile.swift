@@ -707,6 +707,21 @@ public protocol MobileWalletProtocol: AnyObject, Sendable {
      */
     func unlockWithMnemonic(mnemonic: String) async throws  -> WalletAddress
 
+    func confidentialCheckout()  -> Bool
+
+    func confidentialReceiptEndpoint()  -> String?
+
+    /**
+     * Select funds on the phone, then display the locally validated price.
+     */
+    func reviewConfidentialCheckout(recipient: String, amount: UInt64) async throws  -> String
+
+    /**
+     * Consume exactly one approval. Retry an excluded wire only after its
+     * certified batch has resolved the saved attempt.
+     */
+    func submitConfidentialCheckout(approvalId: String) async throws  -> String
+
     /**
      * Last payment for the unlocked account. Does not return signed bytes.
      */
@@ -724,6 +739,39 @@ public protocol MobileWalletProtocol: AnyObject, Sendable {
      * across a network request.
      */
     func refreshCt1Payment(txHash: String, walletRpcUrl: String) async throws  -> String
+
+    /**
+     * Consume the displayed approval. The caller submits the returned bytes
+     * only to the reviewed committee at the reviewed parent.
+     */
+    func approveCt1Payment(approvalId: String) async throws  -> Data
+
+    /**
+     * Consume the reviewed session handle and sign at the certified parent.
+     * The wallet supplies the refreshed local request and only public ring
+     * records come from RPC.
+     */
+    func approveCt1PaymentAt(approvalId: String, request: String, fundingContext: String, subaddresses: [UInt64], committeeJson: String, decisionResponses: [String]) async throws  -> Data
+
+    /**
+     * Call once on the customer's approval. Only the reviewed terms are kept.
+     */
+    func authorizeCt1Payment(approvalId: String) async throws
+
+    func cancelCt1Payment(approvalId: String) async throws
+
+    /**
+     * Return exact public review terms and a session-local approval ID.
+     */
+    func prepareCt1Payment(request: String, fundingContext: String, subaddresses: [UInt64]) async throws  -> String
+
+    /**
+     * Returns true for inclusion, false for exclusion. Errors preserve the
+     * pending attempt.
+     */
+    func settleCt1Attempt(approvalId: String, committeeJson: String, decisionResponse: String, batch: Data) async throws  -> Bool
+
+    func signCt1Attempt(approvalId: String, request: String, fundingContext: String, subaddresses: [UInt64], committeeJson: String, decisionResponses: [String]) async throws  -> Data
 
 }
 /**
@@ -793,6 +841,18 @@ public convenience init() {
         try! rustCall { uniffi_botho_mobile_fn_free_mobilewallet(handle, $0) }
     }
 
+
+    /**
+     * Open the installation's journal and its build-selected public service.
+     */
+public static func forApp(directory: String)throws  -> MobileWallet  {
+    return try  FfiConverterTypeMobileWallet_lift(try rustCallWithError(FfiConverterTypeMobileWalletError_lift) {
+        uniffiCallStatus in
+    uniffi_botho_mobile_fn_constructor_mobilewallet_for_app(
+        FfiConverterString.lower(directory),uniffiCallStatus
+    )
+})
+}
 
     /**
      * Use the application's permanent, private data directory and trusted
@@ -1092,6 +1152,63 @@ open func unlockWithMnemonic(mnemonic: String)async throws  -> WalletAddress  {
         )
 }
 
+open func confidentialCheckout() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_botho_mobile_fn_method_mobilewallet_confidential_checkout(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func confidentialReceiptEndpoint() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_botho_mobile_fn_method_mobilewallet_confidential_receipt_endpoint(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Select funds on the phone, then display the locally validated price.
+     */
+open func reviewConfidentialCheckout(recipient: String, amount: UInt64)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_review_confidential_checkout(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(recipient),FfiConverterUInt64.lower(amount)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Consume exactly one approval. Retry an excluded wire only after its
+     * certified batch has resolved the saved attempt.
+     */
+open func submitConfidentialCheckout(approvalId: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_submit_confidential_checkout(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(approvalId)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
     /**
      * Last payment for the unlocked account. Does not return signed bytes.
      */
@@ -1148,6 +1265,137 @@ open func refreshCt1Payment(txHash: String, walletRpcUrl: String)async throws  -
             completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
             freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Consume the displayed approval. The caller submits the returned bytes
+     * only to the reviewed committee at the reviewed parent.
+     */
+open func approveCt1Payment(approvalId: String)async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_approve_ct1_payment(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(approvalId)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Consume the reviewed session handle and sign at the certified parent.
+     * The wallet supplies the refreshed local request and only public ring
+     * records come from RPC.
+     */
+open func approveCt1PaymentAt(approvalId: String, request: String, fundingContext: String, subaddresses: [UInt64], committeeJson: String, decisionResponses: [String])async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_approve_ct1_payment_at(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(approvalId),FfiConverterString.lower(request),FfiConverterString.lower(fundingContext),FfiConverterSequenceUInt64.lower(subaddresses),FfiConverterString.lower(committeeJson),FfiConverterSequenceString.lower(decisionResponses)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Call once on the customer's approval. Only the reviewed terms are kept.
+     */
+open func authorizeCt1Payment(approvalId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_authorize_ct1_payment(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(approvalId)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_void,
+            completeFunc: ffi_botho_mobile_rust_future_complete_void,
+            freeFunc: ffi_botho_mobile_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+open func cancelCt1Payment(approvalId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_cancel_ct1_payment(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(approvalId)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_void,
+            completeFunc: ffi_botho_mobile_rust_future_complete_void,
+            freeFunc: ffi_botho_mobile_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Return exact public review terms and a session-local approval ID.
+     */
+open func prepareCt1Payment(request: String, fundingContext: String, subaddresses: [UInt64])async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_prepare_ct1_payment(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(request),FfiConverterString.lower(fundingContext),FfiConverterSequenceUInt64.lower(subaddresses)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+    /**
+     * Returns true for inclusion, false for exclusion. Errors preserve the
+     * pending attempt.
+     */
+open func settleCt1Attempt(approvalId: String, committeeJson: String, decisionResponse: String, batch: Data)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_settle_ct1_attempt(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(approvalId),FfiConverterString.lower(committeeJson),FfiConverterString.lower(decisionResponse),FfiConverterData.lower(batch)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_i8,
+            completeFunc: ffi_botho_mobile_rust_future_complete_i8,
+            freeFunc: ffi_botho_mobile_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeMobileWalletError_lift
+        )
+}
+
+open func signCt1Attempt(approvalId: String, request: String, fundingContext: String, subaddresses: [UInt64], committeeJson: String, decisionResponses: [String])async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_botho_mobile_fn_method_mobilewallet_sign_ct1_attempt(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(approvalId),FfiConverterString.lower(request),FfiConverterString.lower(fundingContext),FfiConverterSequenceUInt64.lower(subaddresses),FfiConverterString.lower(committeeJson),FfiConverterSequenceString.lower(decisionResponses)
+                )
+            },
+            pollFunc: ffi_botho_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_botho_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_botho_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
             errorHandler: FfiConverterTypeMobileWalletError_lift
         )
 }
@@ -1970,6 +2218,56 @@ fileprivate struct FfiConverterOptionTypeWalletAddress: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt64]
+
+    public static func write(_ value: [UInt64], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt64.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt64] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt64]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt64.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeTransactionEntry: FfiConverterRustBuffer {
     typealias SwiftType = [TransactionEntry]
 
@@ -2121,6 +2419,18 @@ private let initializationResult: InitializationResult = {
     if (uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic() != 35559) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_confidential_checkout() != 47923) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_confidential_receipt_endpoint() != 28241) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_review_confidential_checkout() != 55683) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_submit_confidential_checkout() != 22907) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_botho_mobile_checksum_method_mobilewallet_latest_ct1_payment() != 23026) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2130,7 +2440,31 @@ private let initializationResult: InitializationResult = {
     if (uniffi_botho_mobile_checksum_method_mobilewallet_refresh_ct1_payment() != 15107) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_approve_ct1_payment() != 44844) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_approve_ct1_payment_at() != 32994) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_authorize_ct1_payment() != 61592) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_cancel_ct1_payment() != 25658) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_prepare_ct1_payment() != 54699) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_settle_ct1_attempt() != 11792) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_method_mobilewallet_sign_ct1_attempt() != 2207) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_botho_mobile_checksum_constructor_mobilewallet_new() != 15416) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_botho_mobile_checksum_constructor_mobilewallet_for_app() != 46426) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_botho_mobile_checksum_constructor_mobilewallet_with_ct1_journal() != 47160) {

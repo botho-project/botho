@@ -34,7 +34,7 @@ private fun NodeStatusInfo.fields() = mapOf(
 class BothoWalletModule : Module() {
   private val session = lazy {
     val directory = requireNotNull(appContext.reactContext).noBackupFilesDir
-    MobileWallet.withCt1Recovery(directory.absolutePath)
+    MobileWallet.forApp(directory.absolutePath)
   }
   private val wallet by session
 
@@ -55,6 +55,13 @@ class BothoWalletModule : Module() {
         status.expiresInSeconds?.let { put("expiresInSeconds", it.toString()) }
       }
     }
+    Constant("confidentialCheckout") { wallet.confidentialCheckout() }
+    Constant("confidentialReceiptEndpoint") { wallet.confidentialReceiptEndpoint() }
+    AsyncFunction("reviewConfidentialCheckout") Coroutine { recipient: String, amount: String ->
+      wallet.reviewConfidentialCheckout(recipient, amount.picocredits("Amount"))
+    }
+    AsyncFunction("submitConfidentialCheckout") Coroutine { id: String -> wallet.submitConfidentialCheckout(id) }
+    AsyncFunction("cancelConfidentialCheckout") Coroutine { id: String -> wallet.cancelCt1Payment(id) }
     AsyncFunction("latestCt1Payment") Coroutine { -> wallet.latestCt1Payment() }
     AsyncFunction("refreshCt1Payment") Coroutine { hash: String, url: String ->
       wallet.refreshCt1Payment(hash, url)

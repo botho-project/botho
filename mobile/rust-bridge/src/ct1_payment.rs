@@ -89,6 +89,39 @@ fn authorization<'a>(
         .ok_or_else(|| error("No matching confidential payment authorization"))
 }
 
+pub(super) fn reviewed(
+    session: &mut WalletSession,
+    store: Option<&Store>,
+    request: &str,
+    funding_context: &str,
+    subaddresses: &[u64],
+) -> MobileResult<(String, String)> {
+    if session
+        .authorization
+        .as_ref()
+        .is_some_and(|(_, a)| a.pending())
+    {
+        return Err(error("Previous payment attempt needs certified settlement"));
+    }
+    if let Some(store) = store {
+        store.signing_committee()?;
+        session.previous_ct1_attempt = store
+            .open(session)
+            .and_then(|j| j.available())
+            .map_err(error)?;
+    }
+    session.authorization = None;
+    session.payment = None;
+    session.checkout = None;
+    let payment = prepare(session, request, funding_context, subaddresses)?;
+    let id = hex::encode(rand::random::<[u8; 32]>());
+    let review =
+        serde_json::to_string(&serde_json::json!({"approvalId": id, "terms": payment.terms()}))
+            .map_err(error)?;
+    session.payment = Some((id.clone(), payment));
+    Ok((id, review))
+}
+
 #[uniffi::export]
 impl MobileWallet {
     /// Return exact public review terms and a session-local approval ID.
@@ -100,29 +133,14 @@ impl MobileWallet {
     ) -> MobileResult<String> {
         let mut state = self.session.lock().await;
         let session = active(&mut state)?;
-        if session
-            .authorization
-            .as_ref()
-            .is_some_and(|(_, a)| a.pending())
-        {
-            return Err(error("Previous payment attempt needs certified settlement"));
-        }
-        if let Some(store) = &self.ct1_store {
-            store.signing_committee()?;
-            session.previous_ct1_attempt = store
-                .open(session)
-                .and_then(|j| j.available())
-                .map_err(error)?;
-        }
-        session.authorization = None;
-        session.payment = None;
-        let payment = prepare(session, &request, &funding_context, &subaddresses)?;
-        let id = hex::encode(rand::random::<[u8; 32]>());
-        let review =
-            serde_json::to_string(&serde_json::json!({"approvalId": id, "terms": payment.terms()}))
-                .map_err(error)?;
-        session.payment = Some((id, payment));
-        Ok(review)
+        reviewed(
+            session,
+            self.ct1_store.as_ref(),
+            &request,
+            &funding_context,
+            &subaddresses,
+        )
+        .map(|(_, review)| review)
     }
 
     /// Consume the displayed approval. The caller submits the returned bytes

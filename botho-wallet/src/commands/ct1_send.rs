@@ -1,31 +1,43 @@
 //! Prepare and approve a parent-bound confidential payment using a trusted
 //! committee validator.
+#[cfg(feature = "ct1-wallet")]
 use super::{decrypt_wallet_with_rate_limiting, prompt_confirm};
+#[cfg(feature = "ct1-wallet")]
 use crate::{
     keys::WalletKeys,
     transaction::{format_amount, parse_amount, WalletScanner},
 };
-use anyhow::{anyhow, bail, ensure, Context, Result};
+#[cfg(feature = "ct1-wallet")]
+use anyhow::anyhow;
+use anyhow::{bail, ensure, Context, Result};
+#[cfg(feature = "ct1-wallet")]
 use botho::ledger::WalletCommittee;
 use bth_ct1_archive::{LedgerAnchor, SettledRecord};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::File,
-    io::Read,
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 
+#[cfg(feature = "ct1-wallet")]
+use serde::Serialize;
+#[cfg(feature = "ct1-wallet")]
+use std::{fs::File, io::Read, path::PathBuf};
+#[cfg(feature = "ct1-wallet")]
 mod approval;
 mod discovery;
+#[cfg(feature = "ct1-wallet")]
 mod funding;
+#[cfg(feature = "ct1-wallet")]
 mod receipt;
 use bth_ct1_archive::wallet_funding::{Outpoint, Plan, Selection};
+#[cfg(feature = "ct1-wallet")]
 use receipt::{Decision, Journal, Receipt};
 
+#[cfg(feature = "ct1-wallet")]
 #[derive(clap::Args)]
 pub struct Args {
     /// Full receiving address on the wallet's network
@@ -59,6 +71,7 @@ pub(super) fn decode(s: &str) -> Result<[u8; 32]> {
     Ok(hash)
 }
 
+#[cfg(feature = "ct1-wallet")]
 fn load_plan(path: &Path) -> Result<Plan> {
     let mut data = Vec::new();
     File::open(path)?
@@ -68,12 +81,12 @@ fn load_plan(path: &Path) -> Result<Plan> {
     Plan::new(serde_json::from_slice(&data)?)
 }
 
-struct Node {
+pub struct Node {
     http: reqwest::Client,
     url: reqwest::Url,
 }
 impl Node {
-    fn connect(endpoint: &str, ca: Option<&Path>) -> Result<Self> {
+    pub fn connect(endpoint: &str, ca: Option<&Path>) -> Result<Self> {
         let mut builder = reqwest::Client::builder()
             .use_rustls_tls()
             .no_proxy()
@@ -117,7 +130,35 @@ impl Node {
         })
     }
 
-    async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
+    pub fn endpoint(&self) -> &str {
+        self.url.as_str()
+    }
+
+    /// Select the ring plan locally. Only public history and unordered ring
+    /// members go over RPC. The caller supplies its own ownership scanner.
+    pub async fn discover_funding(
+        &self,
+        network: bth_address_codec::Network,
+        amount: u64,
+        max_fee: Option<u64>,
+        recover: impl FnMut(
+            &SettledRecord,
+            Option<Vec<u8>>,
+            u32,
+            [u8; 32],
+        ) -> Result<Option<(u64, bth_crypto_keys::RistrettoPrivate)>>,
+    ) -> Result<Plan> {
+        discovery::discover(
+            self,
+            network,
+            amount,
+            &super::send::FeeLimit { max_fee },
+            recover,
+        )
+        .await
+    }
+
+    pub async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
         let mut resp = self
             .http
             .post(self.url.clone())
@@ -153,7 +194,7 @@ impl Node {
             reply.get("result").context("missing result")?.clone(),
         )?)
     }
-    async fn tip(&self) -> Result<[u8; 32]> {
+    pub async fn tip(&self) -> Result<[u8; 32]> {
         #[derive(Deserialize)]
         struct Status {
             tip: String,
@@ -162,6 +203,7 @@ impl Node {
     }
 }
 
+#[cfg(feature = "ct1-wallet")]
 pub async fn run(path: &Path, args: Args) -> Result<()> {
     let node = Node::connect(&args.rpc, args.rpc_ca.as_deref())?;
     let amount = parse_amount(&args.amount)?;
@@ -183,7 +225,18 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     let plan = match explicit {
         Some(plan) => plan,
         None => {
-            discovery::discover(&node, network, &keys, &scanner, amount, &args.fee_limit).await?
+            node.discover_funding(
+                network,
+                amount,
+                args.fee_limit.max_fee,
+                |r, kem, network, genesis| {
+                    Ok(
+                        funding::recover_owned(r, kem, network, genesis, &keys, &scanner)?
+                            .map(|(opening, key)| (opening.amount, key)),
+                    )
+                },
+            )
+            .await?
         }
     };
     let mut selected_committee = None;
@@ -311,6 +364,7 @@ pub async fn run(path: &Path, args: Args) -> Result<()> {
     bail!("The payment could not settle within eight attempts. Check the reported transaction IDs.")
 }
 
+#[cfg(feature = "ct1-wallet")]
 async fn inclusion(
     node: &Node,
     receipt: &Receipt,
@@ -366,6 +420,7 @@ async fn inclusion(
     }
 }
 
+#[cfg(feature = "ct1-wallet")]
 async fn verified_inclusion(
     node: &Node,
     receipt: &Receipt,
@@ -407,6 +462,7 @@ async fn verified_inclusion(
     })
 }
 
+#[cfg(feature = "ct1-wallet")]
 async fn wait_for_inclusion(
     node: &Node,
     receipt: &Receipt,
@@ -426,6 +482,7 @@ async fn wait_for_inclusion(
     }
 }
 
+#[cfg(feature = "ct1-wallet")]
 #[derive(clap::Args)]
 pub struct StatusArgs {
     /// Read a specific saved transaction. Defaults to the most recent approved
@@ -444,6 +501,7 @@ pub struct StatusArgs {
     rpc_ca: Option<PathBuf>,
 }
 
+#[cfg(feature = "ct1-wallet")]
 pub async fn status(path: &Path, args: StatusArgs) -> Result<()> {
     let journal = Journal::open(path, false)?;
     let mut receipt = journal.find(args.tx.as_deref())?;

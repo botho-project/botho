@@ -14,6 +14,8 @@ use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
+#[cfg(feature = "ct1-payment")]
+mod ct1_checkout;
 #[cfg(feature = "ct1-history")]
 mod ct1_history;
 #[cfg(feature = "ct1-recovery")]
@@ -185,6 +187,8 @@ struct WalletSession {
     #[cfg(feature = "ct1-payment")]
     payment: Option<(String, bth_wasm_signer::ct1_payment::Payment)>,
     #[cfg(feature = "ct1-payment")]
+    checkout: Option<(String, Arc<ct1_checkout::Draft>)>,
+    #[cfg(feature = "ct1-payment")]
     previous_ct1_attempt: Option<String>,
     #[cfg(feature = "ct1-payment")]
     authorization: Option<(String, bth_wasm_signer::ct1_payment::Authorization)>,
@@ -218,6 +222,8 @@ pub struct MobileWallet {
     session: Arc<Mutex<Option<WalletSession>>>,
     #[cfg(feature = "ct1-recovery")]
     ct1_store: Option<ct1_journal::Store>,
+    #[cfg(feature = "ct1-payment")]
+    checkout_service: Option<ct1_checkout::Service>,
     /// Node URL for RPC connections
     node_url: Arc<Mutex<Option<Arc<NodeRpc>>>>,
 }
@@ -232,6 +238,8 @@ impl MobileWallet {
             node_url: Arc::new(Mutex::new(None)),
             #[cfg(feature = "ct1-recovery")]
             ct1_store: None,
+            #[cfg(feature = "ct1-payment")]
+            checkout_service: None,
         }
     }
 
@@ -295,6 +303,8 @@ impl MobileWallet {
         let session = WalletSession {
             #[cfg(feature = "ct1-payment")]
             payment: None,
+            #[cfg(feature = "ct1-payment")]
+            checkout: None,
             #[cfg(feature = "ct1-payment")]
             previous_ct1_attempt: None,
             #[cfg(feature = "ct1-payment")]
@@ -459,6 +469,12 @@ impl MobileWallet {
         amount_picocredits: u64,
         max_fee_picocredits: u64,
     ) -> MobileResult<String> {
+        #[cfg(feature = "ct1-payment")]
+        if self.checkout_service.is_some() {
+            return Err(ct1_journal::error(
+                "Use the confidential payment review for this wallet.",
+            ));
+        }
         #[cfg(feature = "ct1-recovery")]
         if let Some(store) = &self.ct1_store {
             let mut session = self.session.lock().await;
