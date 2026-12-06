@@ -43,15 +43,19 @@ def distribution(weights, masks, choices, visible, routing):
     return {k: v / total for k, v in counts.items()}
 
 
+def predict_group(training, symbol):
+    evidence = [
+        sum(pair[group].get(symbol, 0) for pair in training) for group in (0, 1)
+    ]
+    return int(evidence[1] > evidence[0])
+
+
 def held_out(training, test):
     if not all(test) or not all(all(pair) for pair in training):
         return None
     score = F(0)
     for symbol in test[0].keys() | test[1].keys():
-        evidence = [
-            sum(pair[group].get(symbol, 0) for pair in training) for group in (0, 1)
-        ]
-        prediction = int(evidence[1] > evidence[0])
+        prediction = predict_group(training, symbol)
         score += test[prediction].get(symbol, F(0)) / 2
     return score
 
