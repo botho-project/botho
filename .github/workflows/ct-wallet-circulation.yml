@@ -1,0 +1,41 @@
+name: CT repeated wallet purchases
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ct-wallet-circulation.yml'
+      - 'botho-wallet/src/commands/ct1_send/**'
+      - 'botho-wallet/src/commands/ct1_send.rs'
+      - 'botho-wallet/src/decoy_selection.rs'
+      - 'scripts/research/ct-demurrage/src/**'
+      - 'scripts/research/ct-economics/repeat_fee_units.py'
+      - 'scripts/research/ct-economics/repeated_purchase_tables.py'
+      - 'scripts/research/ct-economics/measured_receipt_windows.py'
+      - 'scripts/research/ct-economics/wallet_fee_visibility.py'
+      - 'docs/research/ct-wallet-repeat-purchases.md'
+      - 'docs/research/generated/ct-wallet-repeat-purchases.csv.gz'
+      - 'docs/research/generated/ct-wallet-fee-limit-quotes.csv'
+      - 'docs/research/generated/ct-native-traffic.csv'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repeated-purchases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-06-09
+      - uses: Swatinem/rust-cache@v2
+      - name: Reprice all wallet histories and verify the published tables
+        run: |
+          csv="$RUNNER_TEMP/ct-repeat.csv"
+          report=docs/research/ct-wallet-repeat-purchases.md
+          python3 scripts/research/ct-economics/repeat_fee_units.py "$csv" --release
+          gzip -dc docs/research/generated/ct-wallet-repeat-purchases.csv.gz | cmp - "$csv"
+          python3 scripts/research/ct-economics/repeated_purchase_tables.py "$csv" --check-report "$report"
+          python3 scripts/research/ct-economics/measured_receipt_windows.py docs/research/generated/ct-native-traffic.csv --check-report "$report"

@@ -40,6 +40,16 @@ pay while enough age-matched outputs accumulate. Selecting the confidential
 fee rule and validating population incidence remain open.
 [Wallet fee and ring study](../research/ct-wallet-fee-limits.md) · [Rehearsal evidence](testnet-stress-evidence/2026-12-06-ct-wallet-fee-ceiling.json)
 
+The same customer's wallet held 22.490478333952 BTH in change after those
+two purchases. It could not fund another 1 BTH purchase after 12 or 36 new
+blocks. Five validators agreed that both outputs remained unspent and a
+funded control wallet obtained quotes at both heights. In a separate study
+of 92,160 repeated purchase attempts, lowering the size fee improved purchase
+access. Whether the larger wallets paid a higher fee percentage depended on
+their starting denominations. Both the fee rule and the supply of usable
+decoys after an origin epoch closes affect launch readiness.
+[Repeated-purchase study](../research/ct-wallet-repeat-purchases.md) · [Certified continuation](testnet-stress-evidence/2026-12-06-ct-repeat-purchases.json)
+
 ## December 5 confidential payment rehearsal
 
 The launch target for an ordinary confidential payment is one approval, with
