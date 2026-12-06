@@ -23,6 +23,7 @@ on:
       - 'scripts/research/ct-economics/*award*.py'
       - 'scripts/research/ct-economics/award_trace.rs'
       - 'docs/research/ct-award-adoption.md'
+      - 'docs/research/ct-award-wallet-routing.md'
       - 'docs/research/generated/ct-award-*'
       - 'scripts/research/ct-economics/test_ring_composition.py'
       - 'docs/research/ct-ring-checkout.md'
@@ -79,6 +80,13 @@ jobs:
           python3 scripts/research/ct-economics/test_award_adoption.py
           python3 scripts/research/ct-economics/award_adoption.py --check
           python3 scripts/research/ct-economics/award_migration.py --check
+  award-wallet-routing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Reconcile all 64 wallets and replay fee awards by output owner
+        run: python3 scripts/research/ct-economics/award_owners.py --check
   household-quotes:
     runs-on: ubuntu-latest
     timeout-minutes: 45

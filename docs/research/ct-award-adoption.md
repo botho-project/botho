@@ -35,6 +35,8 @@ After every original payment ticket had expired, its family could still win thro
 
 The opening inventory reproduces every original winning outpoint using the first eight bytes of each transaction or block hash and its output index. The simulator checks for collisions and preserves the original candidate rotation through height 7,772. Each later height uses fresh pseudo-random identifiers and a new synthetic draw seed. A projected winner generates a fresh eligible ticket for the same family once it matures. The synthetic blocks hold late-campaign fees, subsidy policy and payment activity fixed. Actual adoption, future recipients, and equilibrium incidence remain unknown. [Projection results](generated/ct-award-migration.json)
 
+A subsequent study recovered the owners of the rehearsal’s payment and change outputs from the controller’s records and reconciled every test wallet’s closing balance. It measures who gives up awards when only one wallet changes its payment route. [Wallet-level fee returns](ct-award-wallet-routing.md)
+
 ## What would smaller wallets need to recover?
 
 The household comparison uses 100 and 200 BTH opening balances, equal group weights and identical invoices within each of the 36 [matched-invoice cases](ct-ring-checkout.md#giving-both-wallet-sizes-the-same-invoices). The smaller group paid 1.44–2.21 times as much per opening BTH before awards. For each case, assume the groups own all payment-family awards and none of the mining-family awards. Scale the payment-family award pool to the groups' combined gross fees using the fraction of collected fees reaching payment families in the replay. This is a sensitivity calculation combining two data sets. The household owners of the endurance tickets are unknown.
