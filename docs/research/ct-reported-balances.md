@@ -1,6 +1,6 @@
 # Fees across reported balances
 
-A public origin-charge ceiling of 0.412316860416 BTH and a rebate of up to 0.276 BTH per purchase passed the fee-burden and award-budget tests in all six 2025 holdouts before delivery. With a 10% sender fee limit, the remaining budget could pay for a transfer every seven two-purchase days from an existing mature 5 BTH receipt, or every 41 such days using the larger sponsor input. Two linked public fees still distinguished smaller from larger modeled balances with 77.77% balanced accuracy on the common purchase menu. [Net-rate and delivery assumptions](#one-rebate-rule-for-every-wallet)
+A public origin-charge ceiling of 0.412316860416 BTH and a rebate of up to 0.276 BTH per purchase passed the fee-burden and award-budget tests in all six 2025 holdouts before delivery. With a 10% sender fee limit, the remaining budget could pay for a transfer every seven two-purchase days from an existing mature 5 BTH receipt, or every 41 such days using the larger sponsor input. Two linked public fees distinguished the modeled balance groups with 77.77% balanced accuracy on the common purchase menu. Only 513 of 999 whole-respondent resamples preserved both the net fee ordering and funding for one cached 5 BTH delivery every seven qualifying days. [Net-rate and delivery assumptions](#one-rebate-rule-for-every-wallet)
 
 At the lower proposed validator price, smaller wallets paid almost the same fraction of their opening balance as larger wallets. The direction of the difference depended on the year and on whose purchases the wallets faced. With the reported balances and each household's own purchases, the smaller group paid 1.07 basis points more per offered day in 2023, 0.37 basis points less in 2024 and 0.19 basis points more in 2025. In 2025 the gap ranged from −0.25 to +0.62 basis points when we removed one respondent and all their days. At the installed price the same omission check gave +44.41 to +46.60 basis points. These ranges measure the influence of individuals in this sample. [Annual group outcomes](generated/ct-reported-balances.csv)
 
@@ -46,7 +46,21 @@ The sponsor in the earlier private trial paid 0.706158430208 BTH to deliver a re
 
 The longer-review rehearsal supplies a second funding example. An ordinary wallet spent an existing mature 5 BTH receipt, paid 2 BTH to a merchant, returned change and incurred a 0.525769803776 BTH fee. The observed origin charge was 0.025769803776 BTH. Repricing that closed-origin input gives a 0.032241281133 BTH delivery with a cached issuance calculation and 0.083356388181 BTH when a fresh scan is needed. The maximum rebate over seven two-purchase days is 14 × 0.276 = 3.864 BTH, so the 5 BTH input can cover the payout and either fee. [Certified 5 BTH input and actual fee](https://github.com/botho-project/botho/blob/aeb8f89f60efaffefec7dbde1e88868d368770d1/docs/operations/testnet-stress-evidence/2026-12-06-ct-fast-fee-review.json)
 
-Under the 10% sender limit, the common-menu budget leaves 0.036710 BTH per wallet over seven qualifying days. One cached 5 BTH delivery leaves **0.004469 BTH** to obtain that input or meet other costs. If the rest cost 0.211158430208 BTH apiece, at most **2.50%** of payouts could use the larger sponsor input. If all payouts use 5 BTH inputs, at most **8.74%** could require a fresh scan at the measured higher price. These are separate sensitivities with checkout prices held fixed. Buying or splitting funds specifically to supply 5 BTH notes consumes this margin. One mature receipt in a private rehearsal establishes a possible payment, while repeated funding at this price remains unmeasured. [Payout mix and margins](generated/ct-reported-balance-rebates.csv)
+Under the 10% sender limit, the common-menu budget leaves 0.036710 BTH per wallet over seven qualifying days. One cached 5 BTH delivery leaves **0.004469 BTH** to obtain that input or meet other costs. If the rest cost 0.211158430208 BTH apiece, at most **2.50%** of payouts could use the larger sponsor input. If all payouts use 5 BTH inputs, at most **8.74%** could require a fresh scan at the measured higher price. These are separate sensitivities with checkout prices held fixed. Buying or splitting funds specifically to supply 5 BTH notes consumes this margin. On fresh restores of the 17,468-block ledger, ordinary release wallets on macOS and Linux selected the 5 BTH receipt and quoted the maximum 3.864 BTH return at the installed fee of 0.525769803776 BTH, with 0.610230196224 BTH in change. Both runs stopped at review. At the proposed price an additional transfer with change just to obtain each note would cost at least 0.005 BTH, exceeding the 0.004469 BTH margin. Repeated access to suitable receipts remains unmeasured. [Payout mix and margins](generated/ct-reported-balance-rebates.csv)
+
+## How stable is the seven-day payout?
+
+We resampled the 319 respondents who supplied the 378 eligible days in 2025. Each of the 999 draws resampled 319 people with replacement, carrying all their eligible days and original survey weights together. A respondent drawn twice contributes twice to the opening-balance distribution and twice to the invoice menu. The common menu still gives equal weight to each checking-balance group. The rebate ceiling, price and fee-based group predictions stay fixed at their 2023–24 settings. We vary the 2025 respondent mix for the three policies that passed the six original holdouts. The empirical ranges describe sensitivity to that mix. The sample design and the true frequency of linkable purchases introduce further uncertainty. [Respondent resampling](../../scripts/research/ct-economics/reported_balance_resampling.py) · [All six outcomes](generated/ct-reported-balance-resampling.csv)
+
+The table uses a 10%-of-invoice sender fee limit. A successful resample must leave the smaller group paying at most the larger group's net fee rate and finance one cached 5 BTH delivery per wallet every seven qualifying two-purchase days. The final column credits smaller wallets with 99% of their rebates and larger wallets with 100%, while charging the sponsor for the entire award.
+
+| Origin charge at the lower validator price | Linked-fee balanced accuracy, full sample | Middle 95% of resampled scores | Both economic conditions, full rebate use | Both conditions, smaller group uses 99% |
+| --- | ---: | ---: | ---: | ---: |
+| Uncapped | 92.03% | 86.88–96.21% | 961 / 999 | 866 / 999 |
+| Capped at 0.500 BTH | 90.96% | 87.92–93.70% | 991 / 999 | 893 / 999 |
+| Capped at 0.412316860416 BTH | 77.77% | 73.10–81.95% | 513 / 999 | 111 / 999 |
+
+At the 0.412316860416 BTH ceiling, 721 draws preserved the net-rate ordering and 717 could fund the delivery. Only 513 achieved both. The middle 95% of smaller-minus-larger net fee gaps ran from −0.229 to +0.106 basis points per offered day. The seven-day sponsor margin ran from −0.01180 to +0.02178 BTH. With no sender limit all three schedules passed both economic tests on all 999 draws, including at 99% rebate use for the smaller group. These tests price the favorable cached 5 BTH funding case and assume two offered purchases per qualifying day.
 
 ## Funding assumptions
 
@@ -56,11 +70,12 @@ Each group's survey weights sum to one per year. The three populations give each
 
 ## Reproduce
 
-Use the three checksum-pinned public Diary archives. The two CSVs contain group aggregates. The optional wallet comparison writes temporary modeled note amounts and expected native origin charges. The release Rust wallet test checked all 1,445,457 distinct amounts represented in the simulation, including opening notes and first-purchase change. The proposed caps and rebate schedules run in the simulation.
+Use the three checksum-pinned public Diary archives. The three CSVs contain group aggregates. The optional wallet comparison writes temporary modeled note amounts and expected native origin charges. The release Rust wallet test checked all 1,445,457 distinct amounts represented in the simulation, including opening notes and first-purchase change. The proposed caps and rebate schedules run in the simulation.
 
 ```sh
 python3 scripts/research/ct-economics/test_reported_balances.py
 export BOTHO_CT_SECOND_FEES="$(mktemp)"
 python3 scripts/research/ct-economics/reported_balances.py /path/to/diaries --check --wallet-cases "$BOTHO_CT_SECOND_FEES"
+python3 scripts/research/ct-economics/reported_balance_resampling.py /path/to/diaries --check
 cargo test --release --locked -p botho-wallet --features ct1-wallet --test ct1_settlement return_use::second_checkout_price_on_reward_and_payment_rings -- --exact
 ```

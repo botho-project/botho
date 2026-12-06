@@ -34,6 +34,7 @@ on:
       - 'scripts/research/ct-economics/*matched_return_use.py'
       - 'scripts/research/ct-economics/*second_checkout*.py'
       - 'scripts/research/ct-economics/*reported_balances.py'
+      - 'scripts/research/ct-economics/reported_balance_resampling.py'
       - 'scripts/research/ct-economics/checkout_rebate_caps.py'
       - 'docs/research/generated/ct-reported-balance*.csv'
       - 'docs/research/ct-reported-balances.md'
@@ -226,4 +227,5 @@ jobs:
           python3 scripts/research/ct-economics/test_reported_balances.py
           export BOTHO_CT_SECOND_FEES="$RUNNER_TEMP/reported-balance-amounts.csv"
           python3 scripts/research/ct-economics/reported_balances.py "$RUNNER_TEMP/surveys" --check --wallet-cases "$BOTHO_CT_SECOND_FEES"
+          python3 scripts/research/ct-economics/reported_balance_resampling.py "$RUNNER_TEMP/surveys" --check
           cargo test --release --locked -p botho-wallet --features ct1-wallet --test ct1_settlement return_use::second_checkout_price_on_reward_and_payment_rings -- --exact

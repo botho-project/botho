@@ -12,6 +12,7 @@ from checkout_rebate_caps import (
 )
 
 from checkout_sizes import BTH
+from reported_balance_resampling import estimates
 from reported_balances import (
     Basket,
     Bills,
@@ -25,6 +26,47 @@ from second_checkout import accepted
 
 
 class ReportedBalancesTest(unittest.TestCase):
+    def test_crossed_bootstrap_reweights_the_same_person_on_both_sides(self):
+        # One respondent has weights in both panels. Resampling that person twice
+        # changes both the menu probabilities and the opening balance probabilities.
+        weights = [[0.5, 0.5], [0.25, 0.75]]
+        matrices = []
+        for g in range(2):
+            for k in range(2):
+                matrix = []
+                for i in range(2):
+                    row = []
+                    for j in range(2):
+                        mass = weights[g][i] * weights[k][j]
+                        row.append(
+                            (
+                                j,
+                                mass * (1 + i) * (2 + j) * (g + 1),
+                                mass * (i + 1),
+                                mass * (j + 2),
+                                mass * (1 - g),
+                                mass,
+                            )
+                        )
+                    matrix.append((i, row))
+                matrices.append(matrix)
+        copies = [2, 1]
+        # Rebuild each empirical distribution explicitly with duplicate records.
+        means = [
+            [
+                sum(weights[g][i] * (i + offset) for i in (0, 0, 1))
+                / sum(weights[g][i] for i in (0, 0, 1))
+                for offset in (1, 2)
+            ]
+            for g in range(2)
+        ]
+        menu = (means[0][1] + means[1][1]) / 2
+        gap, small_return, cash, accuracy = estimates(matrices, weights, copies)
+        self.assertAlmostEqual(gap, (means[0][0] - 2 * means[1][0]) * menu)
+        self.assertAlmostEqual(small_return, means[0][0])
+        self.assertAlmostEqual(cash, menu)
+        self.assertAlmostEqual(accuracy, 0.5)
+
     def test_rebate_ceiling_cannot_pay_more_than_the_customer_spent(self):
         small, large = Bills(), Bills()
         small.record(100 * BTH, 1, MILLIBTH, [(1, 5 * MILLIBTH)])
