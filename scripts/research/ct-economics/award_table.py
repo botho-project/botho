@@ -1,6 +1,7 @@
 """Render the adoption table from integer award amounts and household thresholds."""
 
 from itertools import groupby
+from statistics import median
 
 
 def span(values, digits=0):
@@ -61,5 +62,75 @@ def reference_table(results):
             f"{float(case['coverage'][0]) * 100:.1f}% | "
             f"{float(case['classifier']) * 100:.1f}% | "
             f"{shares('total')}% | {shares('last_720')}% |"
+        )
+    return "\n".join(lines)
+
+
+def wallet_table(results):
+    lines = [
+        "| Grant route | Confidential senders (of 64) | Net fees / gross fees, confidential senders | Net fees / gross fees, native senders | Ordinary payment outputs linked to awards | Recorded payments needing a different award input |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+
+    def ratio(rows, group):
+        if not rows[0][group]["gross_fees"]:
+            return "—"
+        return (
+            span([100 * r[group]["net_fees"] / r[group]["gross_fees"] for r in rows], 1)
+            + "%"
+        )
+
+    for (private, size), rows in groupby(
+        results["runs"],
+        key=lambda r: (r["confidential_grants"], r["confidential_wallets"]),
+    ):
+        rows = list(rows)
+        links = [
+            sum(
+                r[g]["linked_roots"][k]
+                for g in ("adopters", "others")
+                for k in ("recipient", "sender_change")
+            )
+            for r in rows
+        ]
+        revised = [
+            sum(
+                r[g]["transactions_with_changed_award_inputs"]
+                for g in ("adopters", "others")
+            )
+            for r in rows
+        ]
+        lines.append(
+            f"| {'Confidential' if private else 'Native'} | {size} | {ratio(rows, 'adopters')} | "
+            f"{ratio(rows, 'others')} | {span(links)} | {span(revised)} |"
+        )
+    return "\n".join(lines)
+
+
+def wallet_switch_table(results):
+    lines = [
+        "| Grant route | Wallets paying more net after switching | Median increase in net fees (BTH) | Increase as % of own gross fees, median (range) | Median decrease in linked ordinary outputs owned by switcher |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for private, rows in groupby(
+        results["individual_switches"], key=lambda r: r["confidential_grants"]
+    ):
+        rows = list(rows)
+        differences = [
+            sum(r["before"]["awards"].values()) - sum(r["after"]["awards"].values())
+            for r in rows
+        ]
+        percentages = [
+            100 * amount / r["gross_fees"]
+            for amount, r in zip(differences, rows, strict=True)
+        ]
+        fewer_links = [
+            r["before"]["linked_ordinary_roots"] - r["after"]["linked_ordinary_roots"]
+            for r in rows
+        ]
+        lines.append(
+            f"| {'Confidential' if private else 'Native'} | {sum(x > 0 for x in differences)} / {len(rows)} | "
+            f"{median(differences) / 1e12:.5f} | {median(percentages):.1f}% ({span(percentages, 1)}%) | "
+            f"{median(fewer_links):g} |"
         )
     return "\n".join(lines)

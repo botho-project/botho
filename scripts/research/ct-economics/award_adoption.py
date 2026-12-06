@@ -67,7 +67,9 @@ def winners(eligible, block):
         yield eligible[(start + index) % len(eligible)]
 
 
-def replay(blocks, percent, salt=0, switch=0):
+def replay(blocks, percent, salt=0, switch=0, *, confidential=None, on_award=None):
+    """Use either transaction-level adoption or an explicit routing decision."""
+    assert (percent is None) == (confidential is not None)
     pending = defaultdict(list)
     eligible = []
     # A ticket keeps its family's original source, including awards on awards.
@@ -121,8 +123,10 @@ def replay(blocks, percent, salt=0, switch=0):
                 accounting["nested_count"] += 1
                 accounting["nested_pico"] += amount
             events.append([ticket, amount])
+            award = block.mint * 256 + i + 1
+            if on_award is not None:
+                on_award(height, award, root_id, amount)
             if amount >= MIN_VALUE:
-                award = block.mint * 256 + i + 1
                 pending[height].append(award)
                 family[award] = (root, root_id, depth + 1)
         if percent == 0:
@@ -136,7 +140,11 @@ def replay(blocks, percent, salt=0, switch=0):
             matures = height + MATURITY < len(blocks)
             if matures:
                 mature_original_payments += mask.bit_count()
-            if height >= switch and adoption_bucket(rank, salt) < percent:
+            if height >= switch and (
+                confidential(rank)
+                if confidential is not None
+                else adoption_bucket(rank, salt) < percent
+            ):
                 accounting["ct_payments"] += 1
                 continue
             if matures:
