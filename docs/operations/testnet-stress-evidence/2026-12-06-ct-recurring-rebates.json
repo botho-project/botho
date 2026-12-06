@@ -1,0 +1,342 @@
+{
+  "build": {
+    "validators": {
+      "bin/botho": "2b948822077f80aa975b2d66c3940b9c1228cf48447fdf0e366b1e5a50451735",
+      "bin/botho-ct1-ledger": "017cfea8a01b81e47baedc546773af188cbe7761779a08e53d7ad158334ff484"
+    },
+    "wallet": {
+      "platform": "Darwin arm64",
+      "sourceDateEpoch": 1796573036,
+      "walletCommit": "53ab4a605ed49047ff7a5b55b3f38511bdb27c61",
+      "walletSha256": "a3cfb11b65e617912c93b771dbf5b1f71e4e68aa7f2c6c1d018f226dd9d3b7c3"
+    }
+  },
+  "closing": {
+    "committee": "854d8566a0239b767ea5335022952e75d3071e9a495e68608d7fcfab8033bd46",
+    "height": 18062,
+    "state_root": "d1d225923bb8b8e557ed24972434d64125039a4c8ebbf7259362385b40d54929",
+    "tip": "3a136641fdb39662eb775f3d2eb74c8a82bf16247099fa568e1a6f6f285a75ab"
+  },
+  "closingBalancePico": {
+    "current-default": 0,
+    "large-default": 172874286948,
+    "merchant-default": 3905881867176,
+    "small-default": 568956249605
+  },
+  "oldChangeFirstPossibleAgeWithoutNewOldOutputs": 1840,
+  "oldChangeFirstPossibleWindows": {
+    "age": 1840,
+    "draws": 185,
+    "fundableDraws": 2,
+    "maxMembers": 21,
+    "minMembers": 2
+  },
+  "opening": {
+    "height": 17002,
+    "pending": 0,
+    "tip": "54d59d52cab2a68a95c443062402334a34450fa6be51ac1e33e650bace9dd6c2"
+  },
+  "probes": {
+    "current-first-100": {
+      "age": 100,
+      "draws": 11,
+      "fundableDraws": 0,
+      "maxMembers": 13,
+      "minMembers": 13,
+      "reason": "No fundable same-epoch set",
+      "tipHeight": 17546,
+      "wallet": "refused"
+    },
+    "current-renew-100": {
+      "age": 100,
+      "draws": 11,
+      "fundableDraws": 0,
+      "maxMembers": 13,
+      "minMembers": 13,
+      "reason": "No fundable same-epoch set",
+      "tipHeight": 17750,
+      "wallet": "refused"
+    },
+    "old-first-100": {
+      "age": 100,
+      "draws": 11,
+      "fundableDraws": 0,
+      "maxMembers": 13,
+      "minMembers": 13,
+      "reason": "No fundable same-epoch set",
+      "tipHeight": 17341,
+      "wallet": "refused"
+    },
+    "old-renew-100": {
+      "age": 101,
+      "draws": 11,
+      "fundableDraws": 0,
+      "maxMembers": 2,
+      "minMembers": 2,
+      "reason": "No fundable same-epoch set",
+      "tipHeight": 17546,
+      "wallet": "refused"
+    },
+    "old-renew-200": {
+      "age": 201,
+      "draws": 21,
+      "fundableDraws": 0,
+      "maxMembers": 2,
+      "minMembers": 2,
+      "reason": "No fundable same-epoch set",
+      "tipHeight": 17646,
+      "wallet": "refused"
+    },
+    "old-renew-final": {
+      "age": 609,
+      "draws": 61,
+      "fundableDraws": 0,
+      "maxMembers": 2,
+      "minMembers": 2,
+      "reason": "No fundable same-epoch set",
+      "tipHeight": 18054,
+      "wallet": "refused"
+    },
+    "sweep-quote": {
+      "age": 200,
+      "draws": 21,
+      "fundableDraws": 21,
+      "maxMembers": 23,
+      "minMembers": 23,
+      "tipHeight": 18054,
+      "wallet": "quote"
+    }
+  },
+  "recipientInvoices": {
+    "large": {
+      "capped": {
+        "amountPico": 66666666667,
+        "limitPico": 6666666666,
+        "outcome": "refused",
+        "reason": "No fundable same-epoch set"
+      },
+      "open": {
+        "amountPico": 66666666667,
+        "outcome": "refused",
+        "reason": "No fundable same-epoch set"
+      },
+      "settled": false
+    },
+    "small": {
+      "capped": {
+        "amountPico": 66666666667,
+        "limitPico": 6666666666,
+        "outcome": "refused",
+        "reason": "Minimum fee exceeds sender limit"
+      },
+      "open": {
+        "amountPico": 66666666667,
+        "feePico": 501073741824,
+        "outcome": "quote"
+      },
+      "settled": true
+    }
+  },
+  "transactions": {
+    "current-first": {
+      "amountPico": 568348329048,
+      "approvals": 1,
+      "changePico": 3923061736360,
+      "confirmedHeight": 17650,
+      "feePico": 508589934592,
+      "grossPico": 18500000000000000,
+      "hash": "329ded5371ddf149a7c6969f34d21c8da0443828e2533ef7d150bf63b55493e2",
+      "maxWeight": 1000000,
+      "nativeFactor": 2375,
+      "oldest": 17437,
+      "origin": 1,
+      "parentHeight": 17649,
+      "reviewHeight": 17646,
+      "reviewSeconds": 48.38,
+      "signers": 5,
+      "spentReceipt": {
+        "index": 0,
+        "payment": "current-funding"
+      },
+      "walletWindowsAtReview": {
+        "age": 200,
+        "draws": 21,
+        "fundableDraws": 21,
+        "maxMembers": 23,
+        "minMembers": 23
+      }
+    },
+    "current-funding": {
+      "amountPico": 5000000000000,
+      "approvals": 1,
+      "changePico": 44448460392448,
+      "confirmedHeight": 17446,
+      "feePico": 551539607552,
+      "grossPico": 8300000000000000,
+      "hash": "2ab196ec04215210f38a5b8e3378dc2500cd42e2828073f65040c7e9a1ba2302",
+      "maxWeight": 1000000,
+      "nativeFactor": 1812,
+      "oldest": 17295,
+      "origin": 1,
+      "parentHeight": 17445,
+      "reviewHeight": 17445,
+      "reviewSeconds": 0.0,
+      "signers": 5
+    },
+    "current-second": {
+      "amountPico": 172874286948,
+      "approvals": 1,
+      "changePico": 3241597514820,
+      "confirmedHeight": 17854,
+      "feePico": 508589934592,
+      "grossPico": 28700000000000000,
+      "hash": "95e1f0f15d82a9c29a18909d0ad1838d1399a76b01fd3b46a0add2fc423c6a86",
+      "maxWeight": 1000000,
+      "nativeFactor": 2645,
+      "oldest": 17636,
+      "origin": 1,
+      "parentHeight": 17853,
+      "reviewHeight": 17850,
+      "reviewSeconds": 50.98,
+      "signers": 5,
+      "spentReceipt": {
+        "index": 1,
+        "payment": "current-first"
+      },
+      "walletWindowsAtReview": {
+        "age": 200,
+        "draws": 21,
+        "fundableDraws": 21,
+        "maxMembers": 23,
+        "minMembers": 23
+      }
+    },
+    "current-sweep": {
+      "amountPico": 2985155063876,
+      "approvals": 1,
+      "changePico": 0,
+      "confirmedHeight": 18058,
+      "feePico": 256442450944,
+      "grossPico": 38900000000000000,
+      "hash": "0bc4746fad881a62d8f56732c5b08feb680b6e8be1b8d15cd5a9b8ebe9debd67",
+      "maxWeight": 1000000,
+      "nativeFactor": 2876,
+      "oldest": 17836,
+      "origin": 1,
+      "parentHeight": 18057,
+      "reviewHeight": 18054,
+      "reviewSeconds": 48.55,
+      "signers": 5,
+      "spentReceipt": {
+        "index": 1,
+        "payment": "current-second"
+      },
+      "walletWindowsAtReview": {
+        "age": 200,
+        "draws": 21,
+        "fundableDraws": 21,
+        "maxMembers": 23,
+        "minMembers": 23
+      }
+    },
+    "old-first": {
+      "amountPico": 568348329048,
+      "approvals": 1,
+      "changePico": 3905881867176,
+      "confirmedHeight": 17445,
+      "feePico": 525769803776,
+      "grossPico": 863950000000000000,
+      "hash": "703a86358d47007a82819478ba164d7edd91f169055936a11a1fbc2f67376e3b",
+      "maxWeight": 1000000,
+      "nativeFactor": 4981,
+      "oldest": 17239,
+      "origin": 0,
+      "parentHeight": 17444,
+      "reviewHeight": 17441,
+      "reviewSeconds": 49.76,
+      "signers": 5,
+      "spentReceipt": {
+        "index": 0,
+        "payment": "old-funding"
+      },
+      "walletWindowsAtReview": {
+        "age": 200,
+        "draws": 21,
+        "fundableDraws": 21,
+        "maxMembers": 23,
+        "minMembers": 23
+      }
+    },
+    "old-funding": {
+      "amountPico": 5000000000000,
+      "approvals": 1,
+      "changePico": 44293841569792,
+      "confirmedHeight": 17241,
+      "feePico": 706158430208,
+      "grossPico": 862000000000000000,
+      "hash": "db152ce25be5414c92860f45b85b84d300fbf0866c5c75546819a31f2f466e07",
+      "maxWeight": 1000000,
+      "nativeFactor": 4979,
+      "oldest": 17041,
+      "origin": 0,
+      "parentHeight": 17240,
+      "reviewHeight": 17240,
+      "reviewSeconds": 0.0,
+      "signers": 5
+    },
+    "redeem-small": {
+      "amountPico": 66666666667,
+      "approvals": 1,
+      "changePico": 607920557,
+      "confirmedHeight": 18062,
+      "feePico": 501073741824,
+      "grossPico": 39100000000000000,
+      "hash": "057ceff3fccdd8aeab9c4e45f4924eecfbb1e141aedaace806476307c8d296ea",
+      "maxWeight": 1000000,
+      "nativeFactor": 2879,
+      "oldest": 17626,
+      "origin": 1,
+      "parentHeight": 18061,
+      "reviewHeight": 18058,
+      "reviewSeconds": 48.09,
+      "signers": 5,
+      "spentReceipt": {
+        "index": 0,
+        "payment": "current-first"
+      },
+      "walletWindowsAtReview": {
+        "age": 408,
+        "draws": 41,
+        "fundableDraws": 41,
+        "maxMembers": 43,
+        "minMembers": 43
+      }
+    }
+  },
+  "treasuryOutputsAtClose": {
+    "current-funding": {
+      "age": 616,
+      "amountPico": 44448460392448,
+      "draws": 61,
+      "fundableDraws": 61,
+      "maxMembers": 63,
+      "minMembers": 63
+    },
+    "current-sweep": {
+      "age": 4,
+      "amountPico": 2985155063876,
+      "draws": 1,
+      "fundableDraws": 0,
+      "maxMembers": 0,
+      "minMembers": 0
+    },
+    "old-funding": {
+      "age": 821,
+      "amountPico": 44293841569792,
+      "draws": 83,
+      "fundableDraws": 83,
+      "maxMembers": 85,
+      "minMembers": 41
+    }
+  }
+}

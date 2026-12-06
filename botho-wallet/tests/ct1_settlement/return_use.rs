@@ -119,3 +119,56 @@ fn second_checkout_price_on_reward_and_payment_rings() {
         }
     }
 }
+
+#[test]
+fn recurring_rebate_prices_match_the_native_wallet() {
+    let trace: Value = serde_json::from_str(include_str!(
+        "../../../docs/operations/testnet-stress-evidence/2026-12-06-ct-recurring-rebates.json"
+    ))
+    .unwrap();
+    let mut cases = Vec::new();
+    for row in trace["transactions"].as_object().unwrap().values() {
+        let n = |key: &str| row[key].as_u64().unwrap();
+        let size = if n("changePico") == 0 {
+            250_000_000_000
+        } else {
+            500_000_000_000
+        };
+        cases.push([
+            n("parentHeight"),
+            n("origin"),
+            n("grossPico"),
+            n("oldest"),
+            n("maxWeight"),
+            n("amountPico") + n("feePico") + n("changePico"),
+            n("feePico") - size,
+        ]);
+    }
+    assert!(cases.len() >= 6);
+    if let Some(path) = std::env::var_os("BOTHO_CT_RECURRING_PRICES") {
+        let input = std::fs::read_to_string(path).unwrap();
+        assert!(!input.is_empty());
+        for line in input.lines() {
+            let values = line
+                .split(',')
+                .map(|n| n.parse::<u64>().unwrap())
+                .collect::<Vec<_>>();
+            cases.push(values.try_into().expect("seven fields per price"));
+        }
+    }
+    for [height, epoch, gross, oldest, weight, face, expected] in cases {
+        let anchor = LedgerAnchor {
+            network: u32::from_le_bytes(*b"BTHM"),
+            genesis: [0; 32],
+            tip: [0; 32],
+            height,
+            epoch,
+            gross_issuance: gross.into(),
+        };
+        let raw = wallet_input_charge(anchor, face, weight.try_into().unwrap(), oldest).unwrap();
+        // Extract the installed rounded origin charge using a funded payment with
+        // change.
+        let (fee, _) = wallet_quote(u128::from(u64::MAX), 1, 1, raw.into()).unwrap();
+        assert_eq!(fee - 500_000_000_000, expected);
+    }
+}
