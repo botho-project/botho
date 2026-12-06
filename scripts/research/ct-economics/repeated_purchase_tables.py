@@ -109,11 +109,13 @@ def charged_units_rows(rows):
             panel = [r for r in rows if r["amount_pico"] == amount and r["cap_pico"] == amount // 10
                      and r["unit_pico"] == unit]
             paid = [r for r in panel if r["inputs"]]
+            reasons = Counter(r["result"] for r in panel)
             units = sum(max(r["inputs"], 1 + int(r["change_pico"] > 0)) for r in paid)
             fees = sum(r["fee_pico"] for r in paid)
             surcharge = fees - units * unit
             assert surcharge >= 0
-            yield (f"| {amount // BTH} BTH | {unit / BTH:g} BTH | {len(paid):,} | {units:,}"
+            yield (f"| {amount // BTH} BTH | {unit / BTH:g} BTH | {len(paid):,}"
+                   f" | {reasons['over_ceiling']:,} | {reasons['no_funding_set']:,} | {units:,}"
                    f" | {100 * fees / len(panel) / BTH:.3f} | {100 * surcharge / len(panel) / BTH:.3f} |")
 
 

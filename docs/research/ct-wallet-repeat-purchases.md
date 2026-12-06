@@ -88,14 +88,16 @@ Entries are the probability that a single randomly offset wallet age window cont
 
 For each row, 6,144 purchases were attempted under the 10% ceiling. A chargeable size unit is the larger of the input and output counts. It measures the quantity priced by the fee rule. Independent verifier timings for one- and two-input payments appear in the earlier rehearsal. [Signed payment size and verification times](ct-wallet-fee-limits.md#two-certified-payments-from-the-same-wallet)
 
-| Purchase | Size unit | Funded | Total size units | Total fees per 100 attempts, BTH | Origin surcharge per 100 attempts, BTH |
-|---|---:|---:|---:|---:|---:|
-| 1 BTH | 0.25 BTH | 0 | 0 | 0.000 | 0.000 |
-| 1 BTH | 0.125 BTH | 0 | 0 | 0.000 | 0.000 |
-| 1 BTH | 0.025 BTH | 2,046 | 4,092 | 1.729 | 0.064 |
-| 5 BTH | 0.25 BTH | 1,208 | 2,416 | 9.831 | 0.000 |
-| 5 BTH | 0.125 BTH | 2,633 | 5,266 | 12.381 | 1.668 |
-| 5 BTH | 0.025 BTH | 3,794 | 8,148 | 10.426 | 7.110 |
+| Purchase | Size unit | Funded | Above ceiling | No funding set | Total size units | Total fees per 100 attempts, BTH | Origin surcharge per 100 attempts, BTH |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 BTH | 0.25 BTH | 0 | 6,144 | 0 | 0 | 0.000 | 0.000 |
+| 1 BTH | 0.125 BTH | 0 | 6,144 | 0 | 0 | 0.000 | 0.000 |
+| 1 BTH | 0.025 BTH | 2,046 | 3,864 | 234 | 4,092 | 1.729 | 0.064 |
+| 5 BTH | 0.25 BTH | 1,208 | 4,784 | 152 | 2,416 | 9.831 | 0.000 |
+| 5 BTH | 0.125 BTH | 2,633 | 3,231 | 280 | 5,266 | 12.381 | 1.668 |
+| 5 BTH | 0.025 BTH | 3,794 | 1,218 | 1,132 | 8,148 | 10.426 | 7.110 |
+
+At the lowest size unit, 2,350 of the 5 BTH purchases failed. For 1,218 the wallet found a funded quote above the ceiling. For the other 1,132 it found no set of inputs with eligible rings to cover the amount and fee. These counts distinguish two different obstacles to paying with the selected wallet and recorded ring draw.
 
 For 5 BTH purchases the middle size fee collected the most gross fees of the three while customers accepted more than twice as many payments as under the current unit. The lowest unit admitted the most work and collected the most origin surcharge. Gross fees alone cannot establish validator cost recovery or net household redistribution. The experiment does not allocate the proceeds, model competition for a full block or estimate the response of real customers to lower fees.
 
