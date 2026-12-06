@@ -277,7 +277,6 @@ def first_checkout_control(panels, population, floors, price, factors):
 
 
 def study(folder, cases=None):
-    panels = [annual_baskets(folder, y) for y in YEARS]
     frequencies = joint(counts(), 180, 50)
     floors = validator_floors()
     cashflow = json.loads((DATA / "ct-fee-return-cashflow.json").read_bytes())
@@ -302,6 +301,20 @@ def study(folder, cases=None):
             )
         return result
 
+    tables = [], [], []
+    for sample, require_pair in (
+        ("all_merchant_days", False),
+        ("two_purchase_days", True),
+    ):
+        panels = [annual_baskets(folder, y, require_pair=require_pair) for y in YEARS]
+        for target, source in zip(
+            tables, compare(panels, frequencies, floors, share, quote), strict=True
+        ):
+            target.extend(dict(sample=sample, **row) for row in source)
+    return tables
+
+
+def compare(panels, frequencies, floors, share, quote):
     rows, coexistence = [], []
     _, one_origin_factors = opening_terms(json.loads(EVIDENCE.read_bytes()))
 
@@ -369,6 +382,7 @@ def study(folder, cases=None):
                     liquid_percent=liquidity,
                     tariff=price_name,
                     rule=rule,
+                    survey_days=sum(map(len, panels[YEARS.index(y)])),
                     comparison_rule=COMPARATOR[i],
                     rebate_cap_pico=price.rebate_cap,
                 )
