@@ -1,0 +1,74 @@
+{
+  "date": "2026-12-06",
+  "packet": "ct-settled-fee-returns-3e91ef0d-20261206",
+  "ledgerAndWalletVerifier": "3e91ef0dc678be7db50e06342f1a4ba1b8c5f11d",
+  "reportSource": "624194ed0a43ee0014a69059e0a72243ecd6a56a",
+  "opening": {
+    "height": 17885,
+    "tip": "1fdc0ecb496b4a421009748dc879255179d5ccafc11a9c8171d75e55a4776461",
+    "state_root": "bdb58609eaad5719941c73b712ba847858a33051a1bbe895ee25addf45c04eb5",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+  },
+  "closing": {
+    "height": 18114,
+    "tip": "7d9ca5e93a0b9a2a7781765e7b290cbde19ffa09d9dbcc02b06b7d822f1ee437",
+    "state_root": "76c82f74a4d1a3e9d9c04a103eded85b27c2a32f7265a949d0a6cdddf08486a6",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+  },
+  "replayedCertifiedBlocks": 229,
+  "actualPayments": 5,
+  "actualAwards": 20,
+  "verifiedNativeOutpoints": 9606,
+  "comparison": {
+    "budgetsPico": [
+      51000000000000,
+      98293841569792
+    ],
+    "supplierBillPico": 45000000000000,
+    "distinctLegFees": 10,
+    "repricedDraws": 50,
+    "supplierTerms": 2,
+    "checkoutPolicies": 6
+  },
+  "platforms": [
+    "ARM64 macOS",
+    "Network-isolated ARM64 Linux container on the same physical host"
+  ],
+  "identicalOutputsSha256": {
+    "before.snapshot": "2e6e5c580ec6b562c2835563e99bb61a08007348ad8fedb82aba076ae3a8b5d3",
+    "after.snapshot": "96b263b6d2b2801d238e7b7309e3cce8c80b93cbefdac077ca9073030bb484b3",
+    "replayed.snapshot": "96b263b6d2b2801d238e7b7309e3cce8c80b93cbefdac077ca9073030bb484b3",
+    "fees.json": "fd7e6c2977ea95af174af4e4921dc78fa9ba28b185d00a76b9303e50a4161d7c",
+    "draws.json": "7575b11dba89e51bbcf8c5c69b99847dede60312b19496076dc2d15df0c0b373",
+    "tickets.json": "1ef1ecaebbec1d1c499edd45b400e3f19d64fd68230a3b3b19c940f66f44d927",
+    "owners.json": "186d90c1c42a9bfa9bcdb8e2ba7f02c653ebfc9449cd1bf0b2368899b1946293",
+    "summary.json": "8383112e02b4035b5f65a2cccb20b46c953b57aa45231ee4b9bc9fc3a706b9bf",
+    "payer.csv": "c52295401190fa95eae4785de5b59b5c36c8010fc0fb1ed04a747538d8f78949",
+    "bulk.csv": "8e8ed37c98a4c458e95db8cf0ff2f98b40d08abdf8f3486b3deaf33455dc1992",
+    "customer.csv": "6cb97f0c944e0ec25faa7c4ae9abbb050797a13d1f7d15079f42490792c9f687",
+    "fresh.csv": "a919d87ea5a1228d170d80b89ca0e4745f6f286bd6b0fa4eafd55a552848ee68"
+  },
+  "limitations": [
+    "Public rehearsal accounts on one chain with concentrated production. Net rates use opening spendable balances as a wealth proxy.",
+    "Alternative fee draws condition on the five recorded parents, seeds and eligibility lists. Two-portfolio privacy conditions on the alternative funding baskets and known policy.",
+    "Household source frequencies, future ticket participation, real-world observer linkage and the mixed-origin fee rule remain open."
+  ],
+  "signedManifestSha256": "866aea3af6b8a06886ebffde10105c91fc7cb1e8458c3b269674c9ec3e12785d",
+  "signingKey": "73AB23AA31E60B762EE31D79509270807A93B257",
+  "wealthSourceSensitivity": {
+    "script": "scripts/research/ct-economics/wealth_source_mix.py",
+    "pairedHouseholdsPerGroup": 100,
+    "balancesBth": [
+      100,
+      125,
+      150,
+      200
+    ],
+    "distinctFundingBaskets": 2,
+    "allocationCountsPerScenario": 101,
+    "scenarios": 36,
+    "allocationsChecked": 3636,
+    "identicalTableOutputSha256": "c16ebc66d8be7cb3e650abea79a5217fa4e1607f3b99e6b2ba1bd3869bfa29bd",
+    "assumptions": "One of each basket per pair, the same 45 BTH goods, exogenous source assignment, idle confidential reserves, equal-sized wealth groups, single checkout observed, known frequencies."
+  }
+}

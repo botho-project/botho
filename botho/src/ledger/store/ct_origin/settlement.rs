@@ -896,3 +896,6 @@ mod tests {
         assert!(CandidateBlock::decode(&large).is_err());
     }
 }
+
+#[cfg(test)]
+mod fee_returns;
