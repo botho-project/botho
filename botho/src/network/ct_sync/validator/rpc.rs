@@ -284,7 +284,7 @@ fn funding_context(params: Value, ledger: &ConfidentialLedger) -> Result<Value> 
         .iter()
         .map(|o| Ok((hash(&o.id)?, o.index)))
         .collect::<Result<Vec<_>>>()?;
-    let (anchor, records) = ledger.funding_context(hash(&q.parent)?, &refs)?;
+    let (anchor, records, total_mined) = ledger.funding_context(hash(&q.parent)?, &refs)?;
     let records: Vec<_> = records
         .into_iter()
         .map(|row| match row.record {
@@ -308,6 +308,9 @@ fn funding_context(params: Value, ledger: &ConfidentialLedger) -> Result<Value> 
     Ok(json!({
         "networkMagic":anchor.network, "genesis":hex::encode(anchor.genesis), "committee":hex::encode(ledger.wallet_committee()?),
         "parent":hex::encode(anchor.tip), "height":anchor.height, "originEpoch":anchor.epoch,
-        "grossIssuance":anchor.gross_issuance.to_string(), "records":records,
+        "grossIssuance":anchor.gross_issuance.to_string(), "totalMined":total_mined.to_string(), "records":records,
     }))
 }
+
+#[cfg(test)]
+mod review_replay;

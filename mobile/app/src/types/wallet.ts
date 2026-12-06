@@ -153,6 +153,7 @@ export interface CtCheckoutReview {
   amount: bigint;
   fee: bigint;
   change: bigint;
+  feeWindow?: { through: bigint; nextFee: bigint | null };
 }
 
 export interface NativeWalletModule {

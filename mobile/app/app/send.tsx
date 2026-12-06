@@ -137,6 +137,11 @@ function SendForm() {
       </TouchableOpacity>}
       <Text style={styles.inputLabel}>Payment amount: {formatBth(review.amount)}</Text>
       <Text style={styles.inputLabel}>Network fee: {formatBth(review.fee)}</Text>
+      {review.feeWindow && <Text style={styles.inputLabel}>
+        {review.feeWindow.nextFee === null
+          ? `Fee projected through block ${review.feeWindow.through}.`
+          : `Fee projected to change to ${formatBth(review.feeWindow.nextFee)} at block ${review.feeWindow.through + 1n}.`}
+      </Text>}
       <Text style={styles.inputLabel}>Total: {formatBth(review.amount + review.fee)}</Text>
       <Text style={styles.inputLabel}>Change to your wallet: {formatBth(review.change)}</Text>
       <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => checkout(review)}>

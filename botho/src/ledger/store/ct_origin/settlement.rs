@@ -339,7 +339,7 @@ impl ConfidentialLedger {
         &self,
         parent: Hash,
         refs: &[(Hash, u32)],
-    ) -> Result<(LedgerAnchor, Vec<WalletFundingRecord>)> {
+    ) -> Result<(LedgerAnchor, Vec<WalletFundingRecord>, u128)> {
         ensure!(
             (bth_ct1_archive::MIN_FUNDING_RECORDS..=bth_ct1_archive::MAX_FUNDING_RECORDS)
                 .contains(&refs.len()),
@@ -374,7 +374,7 @@ impl ConfidentialLedger {
                 })
             })
             .collect::<Result<_>>()?;
-        Ok((anchor, records))
+        Ok((anchor, records, p.total_mined))
     }
 
     fn funding_records(
