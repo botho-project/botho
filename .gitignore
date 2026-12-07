@@ -175,3 +175,6 @@ formal/.lake/
 # formal-aeneas/ (#1821): no trailing slash, so a symlinked .lake (to keep the
 # 7 GB Mathlib checkout off the boot disk) is ignored too.
 formal-aeneas/.lake
+
+# Admin SSH sources for infra/aws/node-exposure.sh (never committed)
+infra/aws/*.local
