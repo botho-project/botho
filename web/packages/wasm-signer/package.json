@@ -24,10 +24,10 @@
   },
   "dependencies": {
     "@botho/core": "workspace:*",
-    "@scure/bip39": "^2.4.0"
+    "@scure/bip39": "^2.5.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.12",
     "typescript": "~7.0.2",
     "vitest": "^4.1.12"
   }
