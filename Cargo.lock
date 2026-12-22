@@ -1826,6 +1826,7 @@ dependencies = [
  "bth-crypto-keys",
  "bth-crypto-pq",
  "bth-crypto-ring-signature",
+ "bth-ct-opening-reference",
  "bth-ct1-archive",
  "bth-gossip",
  "bth-quorum-sim",
