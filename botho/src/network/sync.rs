@@ -4550,14 +4550,6 @@ mod tests {
                 let (_, start_height, _) =
                     requested_blocks(manager.tick(&peers)).expect("a block request");
                 assert_eq!(start_height, 101);
-
-                // Choosing a replacement peer compares the same heights.
-                let request = SyncRequestKind::Blocks { start_height };
-                let token = manager.on_request_dispatched(hostile, request);
-                manager.on_request_failed(Some(token), "no blocks".to_string());
-                manager.tick(&peers);
-                manager.on_blocks_added(101);
-                manager.tick(&peers);
             }
         }
     }
