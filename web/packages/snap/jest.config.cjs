@@ -34,10 +34,14 @@ module.exports = {
       },
     ],
   },
-  // Workspace deps (@botho/*) resolve to raw TS via pnpm symlinks, and the
-  // @scure/@noble crypto deps are ESM-only — all must go through the transform.
+  // Workspace deps (@botho/*) resolve to raw TS via pnpm symlinks, the
+  // @scure/@noble crypto deps are ESM-only, and @metamask/snaps-jest >= 10.2.4
+  // pulls in ESM-only @metamask/* controllers/utils (plus lodash-es, nanoid,
+  // and marked) — all must go through @swc/jest under Jest 30's CJS runtime.
   // The `.pnpm` branch lets the check recurse into pnpm's store layout.
-  transformIgnorePatterns: ['node_modules/(?!(\\.pnpm|@scure|@noble|@botho)/)'],
+  transformIgnorePatterns: [
+    'node_modules/(?!(\\.pnpm|@scure|@noble|@botho|@metamask|lodash-es|nanoid|marked)/)',
+  ],
   // Snap install + SES lockdown + wasm instantiation are slow; generous timeout.
   testTimeout: 120_000,
 };
