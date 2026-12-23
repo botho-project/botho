@@ -208,6 +208,9 @@ bth-util-utc.workspace = true
 [dev-dependencies]
 # Self dev-dependency: integration tests see the `test-fixtures` ledger API.
 botho = { path = ".", features = ["test-fixtures"] }
+# Tests sign real confidential payments. Production builds only verify them.
+bth-ct1-archive = { path = "../scripts/research/ct-demurrage/archive", features = ["wallet-prover"] }
+bth-ct-opening-reference = { path = "../scripts/research/ct-opening" }
 botho-wallet = { path = "../botho-wallet" }
 # The privacy simulation's ports of the production decoy pickers live behind
 # cluster-tax's `cli` feature; `tests/privacy_sim_route_parity.rs` pins them to

@@ -25,7 +25,7 @@ use super::{
 pub struct FeeLimit {
     /// Maximum fee for this payment in BTH, inclusive
     #[arg(long, value_name = "BTH", value_parser = parse_amount)]
-    max_fee: Option<u64>,
+    pub(super) max_fee: Option<u64>,
 }
 
 impl FeeLimit {

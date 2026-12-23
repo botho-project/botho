@@ -42,7 +42,7 @@ mod consensus_fee_parity_tests;
 // #1858 end-to-end checks of the mempool cluster-tag gate (relay policy),
 // kept out of the SHA-pinned store.rs.
 #[cfg(test)]
-mod mempool_tag_gate_tests;
+pub(crate) mod mempool_tag_gate_tests;
 
 // #1857 consensus rules on output cluster tags (protocol 8.0.0), kept out of
 // the SHA-pinned store.rs.
