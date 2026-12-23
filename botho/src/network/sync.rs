@@ -553,7 +553,7 @@ pub enum SyncRequestKind {
 ///
 /// Issued by [`ChainSyncManager::on_request_dispatched`]. The run loop maps the
 /// transport's `OutboundRequestId` to this token and hands it back on the
-/// matching response ([`ChainSyncManager::on_request_resolved`]) or failure
+/// matching response ([`ChainSyncManager::accept_reply`]) or failure
 /// ([`ChainSyncManager::on_request_failed`]). Keeping the correlation in the
 /// manager makes it testable without a live swarm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -926,6 +926,41 @@ impl ChainSyncManager {
     pub fn on_request_resolved(&mut self, token: SyncRequestToken) {
         if let Some((peer, SyncRequestKind::Status)) = self.outstanding_requests.remove(&token) {
             self.status_in_flight.remove(&peer);
+        }
+    }
+
+    /// Match a reply to the request it answers (#2139). Returns whether the
+    /// caller should process `response`.
+    ///
+    /// A status reply to a block request, or blocks in reply to a status
+    /// request, counts as a failure of that request. Otherwise a status reply
+    /// would resolve the block request without releasing `pending_request`,
+    /// and nothing would ever ask for blocks again. An error reply is left to
+    /// [`Self::on_request_failed`]. A reply to a request we no longer track
+    /// (its peer disconnected, or its deadline passed) is still processed.
+    pub fn accept_reply(
+        &mut self,
+        token: Option<SyncRequestToken>,
+        response: &SyncResponse,
+    ) -> bool {
+        let Some(token) = token else {
+            return true;
+        };
+        let kind = self.outstanding_requests.get(&token).map(|(_, kind)| *kind);
+        match (kind, response) {
+            (_, SyncResponse::Error(_)) => true,
+            (Some(SyncRequestKind::Blocks { .. }), SyncResponse::Status { .. })
+            | (Some(SyncRequestKind::Status), SyncResponse::Blocks { .. }) => {
+                self.on_request_failed(
+                    Some(token),
+                    "reply does not match the request type".to_string(),
+                );
+                false
+            }
+            _ => {
+                self.on_request_resolved(token);
+                true
+            }
         }
     }
 
@@ -3398,6 +3433,86 @@ mod tests {
         let rep = manager.reputation_mut().get(&peer).expect("tracked");
         assert_eq!(rep.total_requests(), 0);
         assert!(manager.awaiting_apply.is_empty(), "nothing to apply");
+    }
+
+    // ========================================================================
+    // Replies of the wrong type (#2139)
+    // ========================================================================
+
+    fn status_reply(height: u64) -> SyncResponse {
+        SyncResponse::Status {
+            height,
+            tip_hash: [2; 32],
+        }
+    }
+
+    #[test]
+    fn status_reply_to_a_block_request_does_not_freeze_the_download() {
+        let (hostile, honest) = (make_peer_id(), make_peer_id());
+        let peers = [honest, hostile];
+        let mut manager = ChainSyncManager::new(100);
+        for failures in 1..=3 {
+            manager.on_status(hostile, 1_000_000, [2; 32]);
+            manager.on_status(honest, 150, [1; 32]);
+            let (peer, start_height, _) =
+                requested_blocks(manager.tick(&peers)).expect("a block request");
+            assert_eq!(peer, hostile);
+            let token =
+                manager.on_request_dispatched(peer, SyncRequestKind::Blocks { start_height });
+            assert!(!manager.accept_reply(Some(token), &status_reply(1_000_000)));
+            assert!(matches!(manager.state(), SyncState::Failed { .. }));
+            assert_eq!(manager.pending_request, None);
+            assert_eq!(manager.reputation.get(&hostile).unwrap().failures, failures);
+        }
+
+        // The hostile peer is banned, and the honest one supplies the blocks.
+        manager.on_status(honest, 150, [1; 32]);
+        let (peer, ..) = requested_blocks(manager.tick(&peers)).expect("a block request");
+        assert_eq!(peer, honest);
+    }
+
+    #[test]
+    fn blocks_reply_to_a_status_request_fails_that_request() {
+        let peer = make_peer_id();
+        let mut manager = ChainSyncManager::new(100);
+        assert!(matches!(
+            manager.tick(&[peer]),
+            Some(SyncAction::RequestStatus(asked)) if asked == peer
+        ));
+        let token = manager.on_request_dispatched(peer, SyncRequestKind::Status);
+        let empty = SyncResponse::Blocks {
+            blocks: vec![],
+            has_more: false,
+        };
+        assert!(!manager.accept_reply(Some(token), &empty));
+        assert!(!manager.status_in_flight.contains(&peer));
+        assert_eq!(manager.reputation.get(&peer).unwrap().failures, 1);
+        // The peer counts as unresponsive, so the round ends.
+        manager.tick(&[peer]);
+        assert!(matches!(manager.state(), SyncState::Failed { .. }));
+    }
+
+    #[test]
+    fn matching_and_untracked_replies_are_processed() {
+        let peer = make_peer_id();
+        let mut manager = ChainSyncManager::new(100);
+        let status = manager.on_request_dispatched(peer, SyncRequestKind::Status);
+        assert!(manager.accept_reply(Some(status), &status_reply(150)));
+        assert!(!manager.status_in_flight.contains(&peer));
+        let blocks =
+            manager.on_request_dispatched(peer, SyncRequestKind::Blocks { start_height: 101 });
+        let reply = SyncResponse::Blocks {
+            blocks: vec![],
+            has_more: false,
+        };
+        assert!(manager.accept_reply(Some(blocks), &reply));
+        // Both tokens are resolved, so a late duplicate is untracked.
+        assert!(manager.accept_reply(Some(blocks), &status_reply(150)));
+        assert!(manager.accept_reply(None, &status_reply(150)));
+        assert!(manager
+            .reputation
+            .get(&peer)
+            .is_none_or(|r| r.failures == 0));
     }
 
     // ========================================================================
