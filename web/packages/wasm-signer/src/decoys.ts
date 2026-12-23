@@ -10,16 +10,19 @@
  * This module ports the native policy from `botho/src/decoy_selection.rs`:
  *
  * - candidates younger than {@link MIN_DECOY_AGE_BLOCKS} are never decoys;
- * - each ring draws ONE random-offset age window
- *   ({@link drawAgeSimilarityWindow}, #1692 / #1755): width 10% of the real
- *   input's age (2 × {@link AGE_SIMILARITY_SPREAD_BPS} bps), positioned so the
- *   real input's age is uniform inside it, lower bound floored at the
- *   confirmation minimum. Identical integer math to the Rust
+ * - each ring draws ONE fixed log-width (geometric) age window
+ *   ({@link drawAgeSimilarityWindow}, #1692 / #1755 / #1862): sub-block
+ *   parameter `u` in `[10000·real, (10000 + 2·spread)·real)` drawn with weight
+ *   `∝ 1 / (2u + 1)` (exact integer rejection sampling, ~1.05 iterations),
+ *   yielding window `[max(floor, floor(u / (10000 + 2·spread)) + 1),
+ *   floor(u / 10000)]`. Unlike #1809's linear window (`W = 2·floor(real·5%)`,
+ *   whose real-age-dependent width leaked ~8.5% to a picker-aware likelihood
+ *   adversary), the window's width is determined by its lower edge, so every
+ *   ring member is exchangeable given the ring apart from the spend-age prior,
+ *   while keeping `oldest / real <= 1.10`. Identical integer math to the Rust
  *   `age_similarity_window`; a shared fixture
  *   (`test/fixtures/decoy-age-band.json`) is checked by BOTH the vitest suite
- *   and a Rust unit test so the two cannot drift. A window centred on the real
- *   input (the pre-#1692 {@link ageSimilarityBand}) made the real input the
- *   median-age ring member;
+ *   and Rust unit tests so they cannot drift;
  * - decoys are a uniform sample without replacement from the window, driven by
  *   a CSPRNG (`crypto.getRandomValues` with rejection sampling — never
  *   `Math.random`). The node, CLI and web pickers all use this rule;
@@ -66,52 +69,75 @@ export function ageSimilarityBand(realInputAge: number): [number, number] {
   return [Number(min), Number(max)]
 }
 
+const BPS_DENOM = 10_000n
+const WINDOW_SPREAD_SUB_BLOCKS = 2n * BigInt(AGE_SIMILARITY_SPREAD_BPS)
+const WINDOW_RATIO_NUM = BPS_DENOM + WINDOW_SPREAD_SUB_BLOCKS
+
 /**
- * Total width `W = 2 × delta` of the decoy age window (blocks). Port of the
- * Rust `age_similarity_window_width`.
+ * Tight upper bound `floor(real * 2 * spreadBps / 10000)` on `maxAge - minAge`
+ * across every geometric window {@link drawAgeSimilarityWindow} can draw for
+ * `realInputAge` (blocks). Port of the Rust `age_similarity_window_width`.
  */
 export function ageSimilarityWindowWidth(realInputAge: number): number {
   if (!Number.isSafeInteger(realInputAge) || realInputAge < 0) {
     throw new Error(`Invalid real input age: ${realInputAge}`)
   }
-  const delta = (BigInt(realInputAge) * BigInt(AGE_SIMILARITY_SPREAD_BPS)) / 10_000n
-  return Number(2n * delta)
+  return Number((BigInt(realInputAge) * WINDOW_SPREAD_SUB_BLOCKS) / BPS_DENOM)
 }
 
-/**
- * Inclusive `[minAge, maxAge]` decoy-age window `offset` blocks below the real
- * input's age: `[real − offset, real − offset + W]`, `offset` clamped to
- * `0..=W`, lower bound floored at {@link MIN_DECOY_AGE_BLOCKS}. A byte-for-byte
- * port of the Rust `age_similarity_window` (#1692). `offset = W / 2` is
- * {@link ageSimilarityBand}. Degenerate (`minAge > maxAge`) exactly when the
- * real age is below the confirmation floor.
- */
-export function ageSimilarityWindow(realInputAge: number, offset: number): [number, number] {
-  if (!Number.isSafeInteger(offset) || offset < 0) {
-    throw new Error(`Invalid window offset: ${offset}`)
-  }
-  const width = BigInt(ageSimilarityWindowWidth(realInputAge))
-  let o = BigInt(offset)
-  if (o > width) o = width
-  const start = BigInt(realInputAge) - o
-  const min = start < BigInt(MIN_DECOY_AGE_BLOCKS) ? BigInt(MIN_DECOY_AGE_BLOCKS) : start
-  const max = start + width
+function ageSimilarityWindowFromSubOffset(realAge: bigint, subOffset: bigint): [number, number] {
+  const uMin = BPS_DENOM * realAge
+  const uSpan = WINDOW_SPREAD_SUB_BLOCKS * realAge
+  const uMax = uMin + uSpan - 1n
+  const clamped = subOffset >= uSpan ? uSpan - 1n : subOffset
+  const u = uMax - clamped
+  let min = u / WINDOW_RATIO_NUM + 1n
+  if (min < BigInt(MIN_DECOY_AGE_BLOCKS)) min = BigInt(MIN_DECOY_AGE_BLOCKS)
+  const max = u / BPS_DENOM
   if (max > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error(`Real input age ${realInputAge} is too large for an age window`)
+    throw new Error(`Real input age ${realAge} is too large for an age window`)
   }
   return [Number(min), Number(max)]
 }
 
 /**
- * Union of every window {@link drawAgeSimilarityWindow} can return:
- * `[real − W, real + W]` (lower bound floored at the confirmation minimum).
+ * Inclusive `[minAge, maxAge]` fixed log-width (geometric) decoy-age window at
+ * sub-block `offset` (`0..2*spreadBps*realInputAge`, clamped; `offset = 0`
+ * places `realInputAge` at the window's young edge and `offset = max` at its
+ * old edge), lower bound floored at {@link MIN_DECOY_AGE_BLOCKS}. Byte-for-byte
+ * port of the Rust `age_similarity_window` (#1862). Degenerate (`minAge > maxAge`)
+ * exactly when `realInputAge` is below the confirmation floor.
+ */
+export function ageSimilarityWindow(realInputAge: number, offset: number): [number, number] {
+  if (!Number.isSafeInteger(realInputAge) || realInputAge < 0) {
+    throw new Error(`Invalid real input age: ${realInputAge}`)
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error(`Invalid window offset: ${offset}`)
+  }
+  if (realInputAge < MIN_DECOY_AGE_BLOCKS) {
+    return [MIN_DECOY_AGE_BLOCKS, realInputAge]
+  }
+  return ageSimilarityWindowFromSubOffset(BigInt(realInputAge), BigInt(offset))
+}
+
+/**
+ * Union of every geometric window {@link drawAgeSimilarityWindow} can return
+ * for `realInputAge`. Degenerate (`minAge > maxAge`) below the confirmation
+ * floor.
  */
 export function ageSimilarityEnvelope(realInputAge: number): [number, number] {
-  const width = ageSimilarityWindowWidth(realInputAge)
-  return [
-    Math.max(realInputAge - width, MIN_DECOY_AGE_BLOCKS),
-    ageSimilarityWindow(realInputAge, 0)[1],
-  ]
+  if (!Number.isSafeInteger(realInputAge) || realInputAge < 0) {
+    throw new Error(`Invalid real input age: ${realInputAge}`)
+  }
+  if (realInputAge < MIN_DECOY_AGE_BLOCKS) {
+    return [MIN_DECOY_AGE_BLOCKS, realInputAge]
+  }
+  const age = BigInt(realInputAge)
+  const uSpan = WINDOW_SPREAD_SUB_BLOCKS * age
+  const [lo] = ageSimilarityWindowFromSubOffset(age, uSpan - 1n)
+  const [, hi] = ageSimilarityWindowFromSubOffset(age, 0n)
+  return [lo, hi]
 }
 
 /** Source of cryptographically secure random bytes. */
@@ -168,16 +194,61 @@ export function randomInteger(n: number, fill: RandomFill = defaultRandomFill): 
 }
 
 /**
- * Draw the random-offset decoy-age window for one ring (#1692): the offset is
- * uniform in `0..=W` (one {@link randomInteger} draw of bound `W + 1`), so the
- * real input's age is uniform among the window's ages.
+ * Uniform BigInt in `[0n, bound)` for `1n <= bound <= 2^64`. Bounds up to `2^32`
+ * delegate to {@link randomIndex} and bounds up to `2^53 - 1` delegate to
+ * {@link randomInteger}; larger bounds draw a 64-bit word from two `u32` words
+ * (`(w0 << 32) | w1`) with rejection sampling so huge safe-integer ages up to
+ * `Number.MAX_SAFE_INTEGER` have zero modulo bias or float rounding.
+ */
+function randomBigInt(bound: bigint, fill: RandomFill): bigint {
+  if (bound < 1n || bound > 0x1_0000_0000_0000_0000n) {
+    throw new Error(`randomBigInt: invalid bound ${bound}`)
+  }
+  if (bound <= 0x1_0000_0000n) {
+    return BigInt(randomIndex(Number(bound), fill))
+  }
+  if (bound <= BigInt(Number.MAX_SAFE_INTEGER)) {
+    return BigInt(randomInteger(Number(bound), fill))
+  }
+  const range = 0x1_0000_0000_0000_0000n
+  const limit = range - (range % bound)
+  const buf = new Uint32Array(2)
+  for (;;) {
+    fill(buf)
+    const v = (BigInt(buf[0]) << 32n) | BigInt(buf[1])
+    if (v < limit) return v % bound
+  }
+}
+
+/**
+ * Draw the fixed log-width (geometric) decoy-age window for one ring (#1862):
+ * sub-block `u` in `[10000·real, (10000 + 2·spread)·real)` is drawn with weight
+ * `∝ 1 / (2u + 1)` via exact integer rejection sampling (`accept >= 10/11` per
+ * iteration), making every ring member exchangeable given the ring while
+ * bounding `maxAge / realInputAge <= 1.10`.
  */
 export function drawAgeSimilarityWindow(
   realInputAge: number,
   fill: RandomFill = defaultRandomFill,
 ): [number, number] {
-  const width = ageSimilarityWindowWidth(realInputAge)
-  return ageSimilarityWindow(realInputAge, randomInteger(width + 1, fill))
+  if (!Number.isSafeInteger(realInputAge) || realInputAge < 0) {
+    throw new Error(`Invalid real input age: ${realInputAge}`)
+  }
+  if (realInputAge < MIN_DECOY_AGE_BLOCKS) {
+    return [MIN_DECOY_AGE_BLOCKS, realInputAge]
+  }
+  const age = BigInt(realInputAge)
+  const uMin = BPS_DENOM * age
+  const uSpan = WINDOW_SPREAD_SUB_BLOCKS * age
+  const uMax = uMin + uSpan - 1n
+  const acceptThreshold = 2n * uMin + 1n
+  for (;;) {
+    const offset = randomBigInt(uSpan, fill)
+    const u = uMax - offset
+    if (randomBigInt(2n * u + 1n, fill) < acceptThreshold) {
+      return ageSimilarityWindowFromSubOffset(age, offset)
+    }
+  }
 }
 
 /** In-place Fisher-Yates shuffle driven by {@link randomIndex}. */

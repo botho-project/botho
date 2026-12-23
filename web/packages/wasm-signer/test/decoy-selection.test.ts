@@ -24,6 +24,7 @@ const fixture = JSON.parse(
   minDecoyAgeBlocks: number
   ageSimilaritySpreadBps: number
   bands: Array<{ realAge: number; minAge: number; maxAge: number; degenerate: boolean }>
+  envelopes: Array<{ realAge: number; minAge: number; maxAge: number; degenerate: boolean }>
   windows: Array<{
     realAge: number
     offset: number
@@ -31,6 +32,13 @@ const fixture = JSON.parse(
     minAge: number
     maxAge: number
     degenerate: boolean
+  }>
+  draws: Array<{
+    name: string
+    realAge: number
+    words: number[]
+    minAge: number
+    maxAge: number
   }>
   fallback: Array<{
     name: string
@@ -65,13 +73,38 @@ describe('ageSimilarityBand matches the native age_similarity_band (shared fixtu
     expect(lo > hi).toBe(degenerate)
   })
 
+  it.each(fixture.envelopes)(
+    'envelope for real age $realAge',
+    ({ realAge, minAge, maxAge, degenerate }) => {
+      const [lo, hi] = ageSimilarityEnvelope(realAge)
+      expect([lo, hi]).toEqual([minAge, maxAge])
+      expect(lo > hi).toBe(degenerate)
+    },
+  )
+
   it.each(fixture.windows)(
-    'random-offset window for real age $realAge at offset $offset',
+    'geometric window for real age $realAge at sub-offset $offset',
     ({ realAge, offset, width, minAge, maxAge, degenerate }) => {
       expect(ageSimilarityWindowWidth(realAge)).toBe(width)
       const [lo, hi] = ageSimilarityWindow(realAge, offset)
       expect([lo, hi]).toEqual([minAge, maxAge])
       expect(lo > hi).toBe(degenerate)
+    },
+  )
+
+  it.each(fixture.draws)(
+    'deterministic draw: $name',
+    ({ realAge, words, minAge, maxAge }) => {
+      const queue = [...words]
+      const fill = (buf: Uint32Array) => {
+        for (let i = 0; i < buf.length; i++) {
+          if (queue.length === 0) throw new Error('drawAgeSimilarityWindow over-consumed words')
+          buf[i] = queue.shift() as number
+        }
+        return buf
+      }
+      expect(drawAgeSimilarityWindow(realAge, fill)).toEqual([minAge, maxAge])
+      expect(queue).toHaveLength(0)
     },
   )
 
@@ -157,7 +190,7 @@ describe('selectDecoysForInput', () => {
 })
 
 describe('drawAgeSimilarityWindow', () => {
-  it('always contains the real age and spans the window width', () => {
+  it('always contains the real age, stays inside the 1.10x @max cap, and spans <= width', () => {
     for (const realAge of [10, 11, 50, 1000, 1_000_000]) {
       const width = ageSimilarityWindowWidth(realAge)
       const [envLo, envHi] = ageSimilarityEnvelope(realAge)
@@ -168,9 +201,12 @@ describe('drawAgeSimilarityWindow', () => {
         expect(lo).toBeGreaterThanOrEqual(envLo)
         expect(hi).toBeLessThanOrEqual(envHi)
         expect(hi - lo).toBeLessThanOrEqual(width)
+        expect(hi * 10_000).toBeLessThan(lo * 11_000)
       }
     }
-    expect(ageSimilarityWindow(1000, 50)).toEqual(ageSimilarityBand(1000))
+    expect(ageSimilarityWindow(1000, 0)).toEqual([1000, 1099])
+    expect(ageSimilarityWindow(1000, 499_999)).toEqual([955, 1050])
+    expect(ageSimilarityWindow(1000, 999_999)).toEqual([910, 1000])
   })
 })
 

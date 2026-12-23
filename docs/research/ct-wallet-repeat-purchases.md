@@ -1,6 +1,6 @@
 # Repeated confidential purchases under three size fees
 
-At the candidate size fee of 0.25 BTH, 1,208 of 6,144 modeled 5 BTH purchases fit a 10% fee ceiling. Halving the size fee raised that count to 2,633. Reducing it to 0.025 BTH raised it to 3,794. Under the lowest fee, the 1,000 BTH wallets paid 4.77% on completed purchases and the 100 BTH wallets paid 2.28%. That ordering reversed for wallets that started with their balance in one output. The larger wallets in that group could make only 64 of 768 purchases.
+At the candidate size fee of 0.25 BTH, 1,246 of 6,144 modeled 5 BTH purchases fit a 10% fee ceiling. Halving the size fee raised that count to 2,640. Reducing it to 0.025 BTH raised it to 3,751. Under the lowest fee, the 1,000 BTH wallets paid 4.79% on completed purchases and the 100 BTH wallets paid 2.33%. That ordering reversed for wallets that started with their balance in one output. The larger wallets in that group could make only 53 of 768 purchases.
 
 Each simulated wallet tried twelve purchases, retained its exact change and removed the inputs it spent. A declined purchase left its balance intact. Across 7,680 wallet histories the study recorded 92,160 attempts. Only the 0.25 BTH unit is the current confidential candidate. Both reduced units were priced in temporary research builds. All three used the ordinary wallet selector, origin charge, rounding, exact-spend rule and ring requirements. [All purchase attempts, compressed CSV](generated/ct-wallet-repeat-purchases.csv.gz) · [Single-purchase comparison](ct-wallet-fee-limits.md)
 
@@ -12,28 +12,28 @@ Both cohorts attempted the same number of purchases. Each cell counts funded pur
 |---|---:|---:|---:|---:|---:|---:|
 | 1 BTH | 0.25 BTH | 0 / 3,072 | 0 / 3,072 | — | — | — |
 | 1 BTH | 0.125 BTH | 0 / 3,072 | 0 / 3,072 | — | — | — |
-| 1 BTH | 0.025 BTH | 946 / 3,072 | 1,100 / 3,072 | 5.21% | 5.18% | 0.002 |
-| 5 BTH | 0.25 BTH | 482 / 3,072 | 726 / 3,072 | 10.00% | 10.00% | 0.087 |
-| 5 BTH | 0.125 BTH | 1,522 / 3,072 | 1,111 / 3,072 | 5.84% | 5.69% | 0.089 |
-| 5 BTH | 0.025 BTH | 2,128 / 3,072 | 1,666 / 3,072 | 2.28% | 4.77% | 0.138 |
+| 1 BTH | 0.025 BTH | 980 / 3,072 | 1,116 / 3,072 | 5.21% | 5.18% | 0.002 |
+| 5 BTH | 0.25 BTH | 506 / 3,072 | 740 / 3,072 | 10.00% | 10.00% | 0.100 |
+| 5 BTH | 0.125 BTH | 1,516 / 3,072 | 1,124 / 3,072 | 5.85% | 5.68% | 0.098 |
+| 5 BTH | 0.025 BTH | 2,092 / 3,072 | 1,659 / 3,072 | 2.33% | 4.79% | 0.134 |
 
 At 1 BTH, even the middle size fee leaves the one-output minimum above the sender's 0.1 BTH ceiling. At 5 BTH, cutting the size unit from 0.25 to 0.125 BTH changes which cohort can buy more often. Under the 0.025 BTH unit, holding ten equal notes produced the largest observed difference in paid rates. For holders with 10 BTH in every note, the rates were close. The two balance cohorts always had equal representation before payment selection.
 
 | Opening inventory at the 0.025 BTH unit | Funded, 100 BTH | Funded, 1,000 BTH | Paid rate, 100 BTH | Paid rate, 1,000 BTH |
 |---|---:|---:|---:|---:|
-| One output | 336 / 768 | 64 / 768 | 2.89% | 1.00% |
-| Ten equal outputs | 704 / 768 | 720 / 768 | 1.91% | 8.40% |
-| 10 BTH per output | 704 / 768 | 768 / 768 | 1.91% | 2.00% |
-| Ten small receipts and a reserve | 384 / 768 | 114 / 768 | 3.12% | 2.69% |
+| One output | 318 / 768 | 53 / 768 | 3.18% | 1.00% |
+| Ten equal outputs | 704 / 768 | 720 / 768 | 1.92% | 8.40% |
+| 10 BTH per output | 704 / 768 | 768 / 768 | 1.92% | 2.00% |
+| Ten small receipts and a reserve | 366 / 768 | 118 / 768 | 3.20% | 2.61% |
 
 ![Purchase access and effective fees for each opening inventory, comparing 100 BTH and 1,000 BTH wallets](generated/ct-wallet-repeat-purchases.png)
 
-Across the eight seeds, the overall paid-rate difference ranged from 2.24 to
-2.89 percentage points, with the larger wallets paying more. For ten equal
-outputs it ranged from 6.10 to 6.75 points. For a single starting output the
-larger wallets paid less under all six seeds where both cohorts completed
-purchases. The other two seeds yielded no paid-rate comparison for that inventory.
-Of the 64 larger wallets that started with a single output, 44 went all
+Across the eight seeds, the overall paid-rate difference ranged from 2.29 to
+2.65 percentage points, with the larger wallets paying more. For ten equal
+outputs it ranged from 6.25 to 6.75 points. For a single starting output the
+larger wallets paid less under all seven seeds where both cohorts completed
+purchases. The other seed yielded no paid-rate comparison for that inventory.
+Of the 64 larger wallets that started with a single output, 46 went all
 twelve rounds without making a purchase. All 64 smaller wallets with a
 single output completed at least one.
 
@@ -56,13 +56,13 @@ inventories. Their prevalence among actual users is unknown.
 
 ## Information visible in a completed purchase
 
-Every funded 5 BTH purchase under the current size unit and the 10% ceiling paid exactly 0.5 BTH. A different mix of input counts between cohorts still conveyed 0.087 bits. At the lowest size unit, the fee itself conveyed 0.125 bits across the purchases that went through.
+Every funded 5 BTH purchase under the current size unit and the 10% ceiling paid exactly 0.5 BTH. A different mix of input counts between cohorts still conveyed 0.100 bits. At the lowest size unit, the fee itself conveyed 0.121 bits across the purchases that went through.
 
 | Size unit | Funded purchases | Fee alone, bits | Input and output counts, bits | Fee and counts together, bits |
 |---|---:|---:|---:|---:|
-| 0.25 BTH | 1,208 | 0.000 | 0.087 | 0.087 |
-| 0.125 BTH | 2,633 | 0.029 | 0.040 | 0.089 |
-| 0.025 BTH | 3,794 | 0.125 | 0.030 | 0.138 |
+| 0.25 BTH | 1,246 | 0.000 | 0.100 | 0.100 |
+| 0.125 BTH | 2,640 | 0.034 | 0.040 | 0.098 |
+| 0.025 BTH | 3,751 | 0.121 | 0.030 | 0.134 |
 
 These values describe single transactions in this finite set of hypothetical wallets. The ledger cannot observe a local refusal. The study measures neither an observer's ability to connect several purchases to one wallet nor privacy against an observer who knows its starting inventory. Conditioning on a funded purchase changes the relative frequency of each cohort.
 
@@ -72,19 +72,19 @@ An uncapped first 1 BTH purchase could spend a large reserve note. Subsequent pu
 
 | Sender ceiling at the 0.25 BTH unit | Attempts | Funded, 100 BTH | Funded, 1,000 BTH | Paid rate, 100 BTH | Paid rate, 1,000 BTH | Wealth information, bits |
 |---|---|---:|---:|---:|---:|---:|
-| No ceiling | First | 256 / 256 | 256 / 256 | 72.39% | 273.90% | 0.303 |
-| No ceiling | Following eleven | 2,096 / 2,816 | 2,144 / 2,816 | 53.58% | 69.95% | 0.141 |
-| 0.51 BTH | First | 92 / 256 | 112 / 256 | 50.42% | 50.35% | 0.012 |
-| 0.51 BTH | Following eleven | 794 / 2,816 | 930 / 2,816 | 50.20% | 50.17% | 0.002 |
+| No ceiling | First | 256 / 256 | 256 / 256 | 72.55% | 274.63% | 0.300 |
+| No ceiling | Following eleven | 2,060 / 2,816 | 2,108 / 2,816 | 53.75% | 71.46% | 0.138 |
+| 0.51 BTH | First | 104 / 256 | 116 / 256 | 50.36% | 50.32% | 0.003 |
+| 0.51 BTH | Following eleven | 815 / 2,816 | 939 / 2,816 | 50.20% | 50.17% | 0.001 |
 
 Change retains the spending inputs' origin epoch. A native reward minted after that epoch closed cannot supply a decoy for this change. Among 1,536 attempted 1 BTH purchases per cell, the availability of third-party outputs from the old epoch made the following difference. A payment that reused change may also have used initial receipts.
 
 | Blocks between purchases | Additional old-origin payments per block | Funded, no ceiling | Used prior change | Funded, 0.51 BTH ceiling | Used prior change |
 |---:|---:|---:|---:|---:|---:|
-| 12 | 0 | 896 | 0 | 379 | 0 |
-| 12 | 3 | 1,312 | 416 | 557 | 178 |
-| 200 | 0 | 1,008 | 112 | 389 | 5 |
-| 200 | 3 | 1,536 | 800 | 603 | 227 |
+| 12 | 0 | 896 | 0 | 397 | 0 |
+| 12 | 3 | 1,240 | 344 | 563 | 166 |
+| 200 | 0 | 1,008 | 112 | 393 | 9 |
+| 200 | 3 | 1,536 | 800 | 621 | 247 |
 
 ### What happened on five validators
 
@@ -134,12 +134,12 @@ For each row, 6,144 purchases were attempted under the 10% ceiling. A chargeable
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 1 BTH | 0.25 BTH | 0 | 6,144 | 0 | 0 | 0.000 | 0.000 |
 | 1 BTH | 0.125 BTH | 0 | 6,144 | 0 | 0 | 0.000 | 0.000 |
-| 1 BTH | 0.025 BTH | 2,046 | 3,864 | 234 | 4,092 | 1.729 | 0.064 |
-| 5 BTH | 0.25 BTH | 1,208 | 4,784 | 152 | 2,416 | 9.831 | 0.000 |
-| 5 BTH | 0.125 BTH | 2,633 | 3,231 | 280 | 5,266 | 12.381 | 1.668 |
-| 5 BTH | 0.025 BTH | 3,794 | 1,218 | 1,132 | 8,148 | 10.426 | 7.110 |
+| 1 BTH | 0.025 BTH | 2,096 | 3,764 | 284 | 4,192 | 1.772 | 0.066 |
+| 5 BTH | 0.25 BTH | 1,246 | 4,720 | 178 | 2,492 | 10.140 | 0.000 |
+| 5 BTH | 0.125 BTH | 2,640 | 3,198 | 306 | 5,280 | 12.417 | 1.674 |
+| 5 BTH | 0.025 BTH | 3,751 | 1,182 | 1,211 | 8,057 | 10.435 | 7.156 |
 
-At the lowest size unit, 2,350 of the 5 BTH purchases failed. For 1,218 the wallet found a funded quote above the ceiling. For the other 1,132 it found no set of inputs with eligible rings to cover the amount and fee. These counts distinguish two different obstacles to paying with the selected wallet and recorded ring draw.
+At the lowest size unit, 2,393 of the 5 BTH purchases failed. For 1,182 the wallet found a funded quote above the ceiling. For the other 1,211 it found no set of inputs with eligible rings to cover the amount and fee. These counts distinguish two different obstacles to paying with the selected wallet and recorded ring draw.
 
 For 5 BTH purchases the middle size fee collected the most gross fees of the three while customers accepted more than twice as many payments as under the current unit. The lowest unit admitted the most work and collected the most origin surcharge. Gross fees alone cannot establish validator cost recovery or net household redistribution. The experiment does not allocate the proceeds, model competition for a full block or estimate the response of real customers to lower fees.
 
@@ -149,7 +149,7 @@ The starting inventory, ring randomization and origin-epoch issuance match the [
 
 The study independently varies prior traffic and ongoing traffic between zero and three additional two-output payments per block. Ongoing traffic represents a supply of compatible old-origin outputs from other wallets. Their funding and future behavior are assumptions. No new native reward enters the closed origin's pool. The only budgets are no ceiling, 10% of the purchase, and a separate 0.51 BTH ceiling on 1 BTH purchases. All results weight the stated scenarios equally. Customer income, merchant refunds, real-world wealth and the frequency of these inventories are outside the model. The hypotheses concern domestic payments funded from one origin. The separate decision about combining different hidden source classes is still open. [Mixed-input policy study](https://github.com/botho-project/botho/pull/2077)
 
-Regenerate the raw data from a committed checkout with the repository's Rust toolchain. The runner exports that revision to a temporary directory and changes the single wallet fee-unit constant there for the two alternatives. It invokes only the research test. The table checker independently reconciles each balance, checks the twelve heights per history and matches every current-price first purchase against the earlier one-shot data. macOS ARM64 and network-isolated Linux ARM64 produced identical CSV bytes with SHA-256 `44c7fdee3256d9e0e522849047f073c3309c8f46ccde63f2589c492bc48ab685`.
+Regenerate the raw data from a committed checkout with the repository's Rust toolchain. The runner exports that revision to a temporary directory and changes the single wallet fee-unit constant there for the two alternatives. It invokes only the research test. The table checker independently reconciles each balance, checks the twelve heights per history and matches every current-price first purchase against the earlier one-shot data. macOS ARM64 and network-isolated Linux ARM64 produced identical CSV bytes with SHA-256 `9c87dab4502848749378513d4c0474b16773a3b69a18e6fd3f6b73e273f57b75`.
 
 ```sh
 python3 scripts/research/ct-economics/repeat_fee_units.py /tmp/ct-repeat.csv --release

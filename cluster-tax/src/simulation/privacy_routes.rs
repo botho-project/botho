@@ -53,19 +53,26 @@
 //!
 //! Adversaries: `Naive` (uniform), `Age-Heuristic` (gamma spend pdf),
 //! `Age-Rank` (picker-aware: always guesses the age rank that was most often
-//! the real input's on an independent set of training rings),
-//! `Cluster-Fingerprint` (matches each member's tags against the output's
-//! published tags) and `Combined` (age-heuristic × cluster, as in the legacy
-//! model).
+//! the real input's on an independent set of training rings), `Band-Center`
+//! (closest to midrange), `Window-Likelihood` (Bayes-optimal picker-aware
+//! likelihood incorporating the window-width and decoy-combinatorial terms,
+//! #1862), `Cluster-Fingerprint` (matches each member's tags against the
+//! output's published tags) and `Combined` (age-heuristic × cluster, as in the
+//! legacy model).
 //!
-//! # Placement rule (#1692 / #1755)
+//! # Placement rule (#1692 / #1755 / #1862)
 //!
-//! All three production pickers draw one random-offset age window per ring
-//! (width 10% of the real age, real age uniform inside it) and sample decoys
-//! uniformly inside it. Before #1692 the node clamped a gamma target into a
-//! band centred on the real age (real input youngest/oldest at most ages), and
-//! the CLI and web sampled that centred band uniformly (real input the median
-//! member, #1755).
+//! All three production pickers draw one fixed log-width (geometric) age window
+//! per ring (ratio `1 + 2 × spread` = `1.10×`, lower edge log-uniform over
+//! windows covering the real age) and sample decoys uniformly inside it.
+//! #1809's linear-width offset window (`W = 2 × floor(real × 5%)`) made the
+//! real input's rank uniform, but its real-age-dependent width let
+//! `Window-Likelihood` score ~8.5% vs 5.0% (#1862). Setting the width from the
+//! window's lower edge makes ring members exchangeable given the ring apart
+//! from the spend-age prior. Before #1692 the node clamped a gamma target into
+//! a band centred on the real age (real input youngest/oldest at most ages),
+//! and the CLI and web sampled that centred band uniformly (real input the
+//! median member, #1755).
 //!
 //! The native producers stamp every output with the REAL input's tags decayed
 //! one hop, in plaintext (`ClusterTagVector::merge_weighted`; decoys never
@@ -118,39 +125,83 @@ pub fn age_similarity_band(real_input_age: u64) -> (u64, u64) {
     (min_age, max_age)
 }
 
-/// Port of `age_similarity_window_width`: the window's total width
-/// `W = 2 × delta` in blocks.
+const BPS_DENOM: u128 = 10_000;
+const WINDOW_SPREAD_SUB_BLOCKS: u128 = 2 * AGE_SIMILARITY_SPREAD_BPS as u128;
+const WINDOW_RATIO_NUM: u128 = BPS_DENOM + WINDOW_SPREAD_SUB_BLOCKS;
+const MAX_U64_WINDOW_AGE: u64 = (u64::MAX - 1) / (2 * WINDOW_RATIO_NUM as u64);
+
+fn age_similarity_window_sub(real_input_age: u64, sub_offset: u128) -> (u64, u64) {
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let u = u_max - sub_offset.min(u_span - 1);
+    let lo = ((u / WINDOW_RATIO_NUM) + 1).max(MIN_DECOY_AGE_BLOCKS as u128) as u64;
+    let hi = (u / BPS_DENOM).min(u64::MAX as u128) as u64;
+    (lo, hi)
+}
+
+/// Port of `age_similarity_window_width`: tight upper bound `floor(real_age ×
+/// 2 × spread / 10_000)` on `max_age − min_age` across every geometric window
+/// drawable for `real_input_age`.
 pub fn age_similarity_window_width(real_input_age: u64) -> u64 {
-    2 * (real_input_age as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64
+    ((real_input_age as u128 * WINDOW_SPREAD_SUB_BLOCKS) / BPS_DENOM) as u64
 }
 
-/// Port of `age_similarity_window`: `[real − offset, real − offset + W]`,
-/// `offset` clamped to `0..=W`, lower bound floored at
-/// [`MIN_DECOY_AGE_BLOCKS`].
+/// Port of `age_similarity_window` (#1862): inclusive fixed log-width
+/// (geometric) window at sub-block `offset` (`0..2*spread*real_age`, clamped),
+/// lower bound floored at [`MIN_DECOY_AGE_BLOCKS`].
 pub fn age_similarity_window(real_input_age: u64, offset: u64) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    let start = real_input_age - offset.min(width);
-    (start.max(MIN_DECOY_AGE_BLOCKS), start + width)
+    age_similarity_window_sub(real_input_age, offset as u128)
 }
 
-/// Port of `draw_age_similarity_window` (node and `botho-wallet`): one
-/// `rng.random_range(0..=W)` offset draw per ring (#1692 / #1755).
+/// Port of `draw_age_similarity_window` (node and `botho-wallet`, #1862):
+/// sub-block `u` in `[10_000·real, (10_000 + 2·spread)·real)` drawn with weight
+/// `∝ 1 / (2u + 1)` via exact integer rejection sampling.
 pub fn draw_age_similarity_window<R: Rng + ?Sized>(real_input_age: u64, rng: &mut R) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    let offset = rng.random_range(0..=width);
-    age_similarity_window(real_input_age, offset)
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    if real_input_age <= MAX_U64_WINDOW_AGE {
+        let u_min = (BPS_DENOM as u64) * real_input_age;
+        let u_span = (WINDOW_SPREAD_SUB_BLOCKS as u64) * real_input_age;
+        let u_max = u_min + u_span - 1;
+        let threshold = 2 * u_min + 1;
+        loop {
+            let offset = rng.random_range(0..u_span);
+            let u = u_max - offset;
+            if rng.random_range(0..(2 * u + 1)) < threshold {
+                return age_similarity_window_sub(real_input_age, offset as u128);
+            }
+        }
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let threshold = 2 * u_min + 1;
+    loop {
+        let offset = rng.random_range(0..u_span);
+        let u = u_max - offset;
+        if rng.random_range(0..(2 * u + 1)) < threshold {
+            return age_similarity_window_sub(real_input_age, offset);
+        }
+    }
 }
 
-/// Port of `age_similarity_envelope`: the union `[real − W, real + W]` of
-/// every window (lower bound floored at [`MIN_DECOY_AGE_BLOCKS`]).
+/// Port of `age_similarity_envelope`: the union of every geometric window
+/// [`draw_age_similarity_window`] can return for `real_input_age`.
 pub fn age_similarity_envelope(real_input_age: u64) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    (
-        real_input_age
-            .saturating_sub(width)
-            .max(MIN_DECOY_AGE_BLOCKS),
-        real_input_age.saturating_add(width),
-    )
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * (real_input_age as u128);
+    let (lo, _) = age_similarity_window_sub(real_input_age, u_span - 1);
+    let (_, hi) = age_similarity_window_sub(real_input_age, 0);
+    (lo, hi)
 }
 
 /// The members of an age-sorted candidate list inside `window` (inclusive),
@@ -360,6 +411,60 @@ pub fn node_select_decoys_banded<R: Rng>(
     Some(Ok(picked.into_iter().map(|i| window_band[i].key).collect()))
 }
 
+/// Simulation stand-in for the thin-window case (`band.len() < count`) on the
+/// node route over [`ChainModel`], where [`node_select_decoys_in_window`] would
+/// materialize, shuffle, and sort the entire out-of-window UTXO set per ring.
+///
+/// Exact same output distribution (selection order included) as
+/// [`node_select_decoys_in_window`] over the full chain: phase 1 takes all
+/// in-window candidates in uniformly shuffled order, and phase 2 walks outward
+/// by distance `d = 0, 1, ...`, shuffling each equal-distance group uniformly
+/// (what `eligible.shuffle(rng)` followed by a stable `sort_by_key` produces)
+/// and taking `need` elements from the straddling group.
+fn node_fill_nearest<R: Rng>(
+    chain: &ChainModel,
+    band: &[RouteCandidate],
+    (min_age, max_age): (u64, u64),
+    real_key: [u8; 32],
+    real_age: u64,
+    count: usize,
+    rng: &mut R,
+) -> Result<Vec<[u8; 32]>, RouteError> {
+    let in_band = |a: u64| min_age <= max_age && a >= min_age && a <= max_age;
+    let mut selected: Vec<[u8; 32]> = band.iter().map(|c| c.key).collect();
+    selected.shuffle(rng);
+    let mut d = 0u64;
+    while selected.len() < count {
+        if d > real_age && real_age.saturating_add(d) > chain.max_age() {
+            return Err(RouteError::InsufficientCandidates {
+                required: count,
+                available: selected.len(),
+            });
+        }
+        let mut group: Vec<[u8; 32]> = Vec::new();
+        let below = (d <= real_age).then(|| real_age - d);
+        let above = (d > 0).then(|| real_age + d);
+        for age in below.into_iter().chain(above) {
+            if age < MIN_DECOY_AGE_BLOCKS || age > chain.max_age() || in_band(age) {
+                continue;
+            }
+            for j in 0..chain.outputs_per_block {
+                let key = ChainModel::key(chain.id_at(age, j));
+                if key != real_key {
+                    group.push(key);
+                }
+            }
+        }
+        if !group.is_empty() {
+            group.shuffle(rng);
+            let need = count - selected.len();
+            selected.extend(group.into_iter().take(need));
+        }
+        d += 1;
+    }
+    Ok(selected)
+}
+
 // ============================================================================
 // Route `cli`: botho-wallet select_rpc_decoys_from_history
 // ============================================================================
@@ -519,12 +624,52 @@ pub fn web_random_integer<F: FnMut() -> u32>(n: u64, next_u32: &mut F) -> u64 {
     }
 }
 
-/// Port of `drawAgeSimilarityWindow` (`decoys.ts`, #1692): offset =
-/// `randomInteger(W + 1)`, window = [`age_similarity_window`].
+/// Port of `randomBigInt` (`decoys.ts`): `bound <= 2^32` delegates to
+/// [`web_random_index`], `bound <= 2^53 - 1` delegates to
+/// [`web_random_integer`], and larger bounds up to `2^64` draw a 64-bit value
+/// from two u32 words (`(w0 << 32) | w1`) with rejection sampling.
+fn web_random_u128<F: FnMut() -> u32>(bound: u128, next_u32: &mut F) -> u128 {
+    assert!(
+        (1..=(1u128 << 64)).contains(&bound),
+        "web_random_u128: invalid bound {bound}"
+    );
+    if bound <= 1u128 << 32 {
+        return web_random_index(bound as usize, next_u32) as u128;
+    }
+    if bound < (1u128 << 53) {
+        return web_random_integer(bound as u64, next_u32) as u128;
+    }
+    let range = 1u128 << 64;
+    let limit = range - (range % bound);
+    loop {
+        let w0 = next_u32() as u128;
+        let w1 = next_u32() as u128;
+        let v = (w0 << 32) | w1;
+        if v < limit {
+            return v % bound;
+        }
+    }
+}
+
+/// Port of `drawAgeSimilarityWindow` (`decoys.ts`, #1862): exact integer
+/// rejection sampling over `u in [10_000·real, (10_000 + 2·spread)·real)` with
+/// weight `∝ 1 / (2u + 1)`.
 pub fn web_draw_window<F: FnMut() -> u32>(real_input_age: u64, next_u32: &mut F) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    let offset = web_random_integer(width + 1, next_u32);
-    age_similarity_window(real_input_age, offset)
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let threshold = 2 * u_min + 1;
+    loop {
+        let offset = web_random_u128(u_span, next_u32);
+        let u = u_max - offset;
+        if web_random_u128(2 * u + 1, next_u32) < threshold {
+            return age_similarity_window_sub(real_input_age, offset);
+        }
+    }
 }
 
 /// Port of the in-place `shuffle` (`decoys.ts`): Fisher–Yates from the end.
@@ -928,11 +1073,12 @@ impl Default for RouteSimConfig {
 }
 
 /// Adversaries reported, in column order.
-pub const ROUTE_ADVERSARIES: [&str; 6] = [
+pub const ROUTE_ADVERSARIES: [&str; 7] = [
     "Naive",
     "Age-Heuristic",
     "Age-Rank",
     "Band-Center",
+    "Window-Likelihood",
     "Cluster-Fingerprint",
     "Combined",
 ];
@@ -956,7 +1102,7 @@ pub struct RouteRowResult {
     pub age_rank_guess: usize,
     /// Argmax identification rate per adversary, in [`ROUTE_ADVERSARIES`]
     /// order.
-    pub id_rates: [f64; 6],
+    pub id_rates: [f64; 7],
 }
 
 impl RouteRowResult {
@@ -1083,17 +1229,7 @@ fn build_ring<R: Rng>(
             match node_select_decoys_banded(&band, eligible_total, DECOY_COUNT, rng) {
                 Some(result) => result?,
                 None => {
-                    // Thin/degenerate window: run the literal port over the
-                    // whole (age-sorted) UTXO set with the SAME window.
-                    let all = chain.candidates_by_age(0, chain.max_age());
-                    node_select_decoys_in_window(
-                        &all,
-                        DECOY_COUNT,
-                        &[real_key],
-                        real_age,
-                        window,
-                        rng,
-                    )?
+                    node_fill_nearest(chain, &band, window, real_key, real_age, DECOY_COUNT, rng)?
                 }
             }
         }
@@ -1161,6 +1297,182 @@ fn band_center_scores(ring: &[SimulatedOutput]) -> Vec<f64> {
         .collect()
 }
 
+fn log_gamma_spend_prior(age_blocks: u64) -> f64 {
+    let age = (age_blocks as f64).clamp(1.0, super::privacy::MAX_AGE_BLOCKS as f64);
+    let k = NODE_GAMMA_SHAPE;
+    let theta = NODE_GAMMA_SCALE_DAYS * NODE_BLOCKS_PER_DAY;
+    (k - 1.0) * age.ln() - age / theta
+}
+
+/// Exact normalizing constant `Z(a) = Σ_{u = DEN·a}^{NUM·a - 1} 2 / (2u + 1)`
+/// of [`draw_age_similarity_window`] via the 3-term Euler–Maclaurin midpoint
+/// expansion (`< 1e-16` error for every `a >= MIN_DECOY_AGE_BLOCKS`).
+fn geometric_window_norm(real_age: u64) -> f64 {
+    let a = (BPS_DENOM * real_age as u128) as f64;
+    let b = (WINDOW_RATIO_NUM * real_age as u128) as f64;
+    let ratio_ln = (WINDOW_RATIO_NUM as f64 / BPS_DENOM as f64).ln();
+    let inv_a2 = 1.0 / (a * a);
+    let inv_b2 = 1.0 / (b * b);
+    ratio_ln + (inv_b2 - inv_a2) / 24.0 - 7.0 * (inv_b2 * inv_b2 - inv_a2 * inv_a2) / 960.0
+}
+
+fn log_probs_to_weights(logs: &[f64]) -> Vec<f64> {
+    let max_log = logs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !max_log.is_finite() {
+        return vec![1.0 / logs.len() as f64; logs.len()];
+    }
+    logs.iter().map(|&l| (l - max_log).exp()).collect()
+}
+
+/// `Window-Likelihood` adversary (#1862): Bayes-optimal picker-aware posterior
+/// `L(a) ∝ prior(a) × P_window(ring_ages | real = a)` under the production
+/// fixed log-width (geometric) window.
+///
+/// For any ring whose `[a_min, a_max]` fits inside at least one
+/// `DECOY_COUNT`-full geometric window, the valid sub-block range `u ∈
+/// [DEN·a_max, NUM·a_min − 1]` and per-window decoy combinatorial density `1 /
+/// C(n_window(u), 19)` are identical across all hypotheses `a ∈ ring`, leaving
+/// only `prior(a) / Z(a)`. When no single phase-1 geometric window covers the
+/// ring (e.g. nearest-age fallback on a thin young window, or `web-pre-1735`),
+/// falls back to the spend-age prior `prior(a)`.
+pub fn window_likelihood_scores(chain: &ChainModel, ring: &[SimulatedOutput]) -> Vec<f64> {
+    let a_min = ring.iter().map(|o| o.age_blocks).min().unwrap_or(0);
+    let a_max = ring.iter().map(|o| o.age_blocks).max().unwrap_or(0);
+    let max_chain_age = chain.max_age();
+    let window_cands = |u: u128| -> u64 {
+        let lo = ((u / WINDOW_RATIO_NUM) + 1).max(MIN_DECOY_AGE_BLOCKS as u128) as u64;
+        let hi = ((u / BPS_DENOM) as u64).min(max_chain_age);
+        if lo > hi {
+            0
+        } else {
+            ((hi - lo + 1) * chain.outputs_per_block).saturating_sub(1)
+        }
+    };
+    let phase1_feasible = a_min >= MIN_DECOY_AGE_BLOCKS && a_max <= max_chain_age && {
+        let u_lo = BPS_DENOM * (a_max as u128);
+        let u_hi = (WINDOW_RATIO_NUM * (a_min as u128)).saturating_sub(1);
+        if u_lo > u_hi {
+            false
+        } else {
+            let u_top_mult = (u_hi / BPS_DENOM) * BPS_DENOM;
+            window_cands(u_hi) >= DECOY_COUNT as u64
+                || window_cands(u_lo) >= DECOY_COUNT as u64
+                || (u_top_mult >= u_lo && window_cands(u_top_mult) >= DECOY_COUNT as u64)
+        }
+    };
+    let logs: Vec<f64> = ring
+        .iter()
+        .map(|o| {
+            let lp = log_gamma_spend_prior(o.age_blocks);
+            if phase1_feasible && o.age_blocks >= MIN_DECOY_AGE_BLOCKS {
+                lp - geometric_window_norm(o.age_blocks).ln()
+            } else {
+                lp
+            }
+        })
+        .collect();
+    log_probs_to_weights(&logs)
+}
+
+fn ln_factorial(n: u64) -> f64 {
+    if n <= 1 {
+        return 0.0;
+    }
+    if n <= 64 {
+        return (2..=n).map(|x| (x as f64).ln()).sum();
+    }
+    // Stirling + Bernoulli B2, B4 terms (< 1e-13 for n > 64).
+    let x = n as f64;
+    0.5 * (2.0 * std::f64::consts::PI * x).ln() + x * (x.ln() - 1.0) + 1.0 / (12.0 * x)
+        - 1.0 / (360.0 * x * x * x)
+}
+
+fn log_binom(n: u64, k: u64) -> f64 {
+    if k > n {
+        return f64::NEG_INFINITY;
+    }
+    ln_factorial(n) - ln_factorial(k) - ln_factorial(n - k)
+}
+
+/// Exact Bayes-optimal picker-aware posterior for the pre-#1862 (#1809) linear
+/// random-offset window `W(a) = 2 × floor(a × spread / 10_000)`:
+///
+/// `L(a) ∝ prior(a) × Σ_{s ∈ valid(a)} 1 / ((W(a) + 1) × C(n_window(s, s +
+/// W(a)), 19))`
+///
+/// When `use_gamma_prior` is `true`, `prior(a)` is the node's gamma spend pdf;
+/// when `false`, `prior(a) ∝ 1 / a` (scale-invariant log-uniform prior). Kept
+/// so unit tests can pin the ~8.5% leak on #1809 linear-window rings and verify
+/// it disappears on the fixed log-width geometric replacement (#1862).
+pub fn linear_1809_window_likelihood_scores(
+    chain: &ChainModel,
+    ring_ages: &[u64],
+    use_gamma_prior: bool,
+) -> Vec<f64> {
+    let a_min = ring_ages.iter().copied().min().unwrap_or(0);
+    let a_max = ring_ages.iter().copied().max().unwrap_or(0);
+    let max_chain_age = chain.max_age();
+    let prior_log = |a: u64| -> f64 {
+        if use_gamma_prior {
+            log_gamma_spend_prior(a)
+        } else {
+            -(a.max(1) as f64).ln()
+        }
+    };
+    if a_min < MIN_DECOY_AGE_BLOCKS || a_max > max_chain_age {
+        let logs: Vec<f64> = ring_ages.iter().map(|&a| prior_log(a)).collect();
+        return log_probs_to_weights(&logs);
+    }
+    let logs: Vec<f64> = ring_ages
+        .iter()
+        .map(|&a| {
+            if a < MIN_DECOY_AGE_BLOCKS {
+                return f64::NEG_INFINITY;
+            }
+            let w = 2 * ((a as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64);
+            let s_min = (a as i128 - w as i128).max(a_max as i128 - w as i128);
+            let s_max = (a as i128).min(a_min as i128);
+            if s_min > s_max {
+                return f64::NEG_INFINITY;
+            }
+            let lp = prior_log(a);
+            let log_w1 = ((w + 1) as f64).ln();
+            if s_min >= MIN_DECOY_AGE_BLOCKS as i128 && (s_max as u64) + w <= max_chain_age {
+                let n_win = ((w + 1) * chain.outputs_per_block).saturating_sub(1);
+                if n_win < DECOY_COUNT as u64 {
+                    return f64::NEG_INFINITY;
+                }
+                let count_s = (s_max - s_min + 1) as f64;
+                lp + count_s.ln() - log_w1 - log_binom(n_win, DECOY_COUNT as u64)
+            } else {
+                let mut terms = Vec::with_capacity((s_max - s_min + 1) as usize);
+                for s in s_min..=s_max {
+                    let lo = s.max(MIN_DECOY_AGE_BLOCKS as i128) as u64;
+                    let hi = ((s + w as i128) as u64).min(max_chain_age);
+                    if lo <= hi {
+                        let n_win = ((hi - lo + 1) * chain.outputs_per_block).saturating_sub(1);
+                        if n_win >= DECOY_COUNT as u64 {
+                            terms.push(-log_binom(n_win, DECOY_COUNT as u64));
+                        }
+                    }
+                }
+                if terms.is_empty() {
+                    f64::NEG_INFINITY
+                } else {
+                    let m = terms.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let sum_exp: f64 = terms.iter().map(|&t| (t - m).exp()).sum();
+                    lp + m + sum_exp.ln() - log_w1
+                }
+            }
+        })
+        .collect();
+    if logs.iter().all(|l| !l.is_finite()) {
+        let fallback: Vec<f64> = ring_ages.iter().map(|&a| prior_log(a)).collect();
+        return log_probs_to_weights(&fallback);
+    }
+    log_probs_to_weights(&logs)
+}
+
 /// Add the real input's (fractional, tie-split) age rank to `hist`.
 fn add_rank(hist: &mut [f64; RING_SIZE], real_age: u64, decoy_ages: &[u64]) {
     let younger = decoy_ages.iter().filter(|&&a| a < real_age).count();
@@ -1183,7 +1495,7 @@ fn chi_squared(hist: &[f64; RING_SIZE], n: usize) -> f64 {
 
 struct RingScore {
     hist: [f64; RING_SIZE],
-    id: [f64; 6],
+    id: [f64; 7],
 }
 
 /// Simulate `n` rings and accumulate rank histogram plus per-adversary argmax
@@ -1223,7 +1535,7 @@ fn simulate_rings(
 
     let mut score = RingScore {
         hist: [0.0; RING_SIZE],
-        id: [0.0; 6],
+        id: [0.0; 7],
     };
     let mut ok = 0usize;
     let mut failures = 0usize;
@@ -1265,8 +1577,9 @@ fn simulate_rings(
         score.id[0] += argmax_share(&NaiveAdversary.analyze(&ring, &output_tags));
         score.id[1] += argmax_share(&age_adv.analyze(&ring, &output_tags));
         score.id[3] += argmax_share(&band_center_scores(&ring));
-        score.id[4] += argmax_share(&cluster_adv.analyze(&ring, &output_tags));
-        score.id[5] += argmax_share(&combined_adv.analyze(&ring, &output_tags));
+        score.id[4] += argmax_share(&window_likelihood_scores(chain, &ring));
+        score.id[5] += argmax_share(&cluster_adv.analyze(&ring, &output_tags));
+        score.id[6] += argmax_share(&combined_adv.analyze(&ring, &output_tags));
     }
     (score, ok, failures)
 }
@@ -1289,7 +1602,7 @@ pub fn run_route_row(
     let mut eval_rng = ChaCha8Rng::seed_from_u64(row_seed(config.seed, route, spec, 1));
     let (eval, rings, failures) = simulate_rings(config, route, spec, config.rings, &mut eval_rng);
 
-    let mut id_rates = [0.0; 6];
+    let mut id_rates = [0.0; 7];
     if rings > 0 {
         for (i, rate) in id_rates.iter_mut().enumerate() {
             *rate = eval.id[i] / rings as f64;
@@ -1420,12 +1733,12 @@ pub fn format_route_report(config: &RouteSimConfig, results: &[RouteRowResult]) 
         });
         s.push_str(
             "| real age | rings | fail | youngest | oldest | rank χ² | ID Naive | ID Age-Heuristic \
-             | ID Age-Rank (guess) | ID Band-Center | ID Cluster-Fingerprint | ID Combined |\n",
+             | ID Age-Rank (guess) | ID Band-Center | ID Window-Likelihood | ID Cluster-Fingerprint | ID Combined |\n",
         );
-        s.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        s.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         for r in results.iter().filter(|r| r.route == route) {
             s.push_str(&format!(
-                "| {} | {} | {} | {} | {} | {:.0} | {} | {} | {} (r{}) | {} | {} | {} |\n",
+                "| {} | {} | {} | {} | {} | {:.0} | {} | {} | {} (r{}) | {} | {} | {} | {} |\n",
                 r.real_age.label(),
                 r.rings,
                 r.failures,
@@ -1439,6 +1752,7 @@ pub fn format_route_report(config: &RouteSimConfig, results: &[RouteRowResult]) 
                 pct(r.id_rates[3]),
                 pct(r.id_rates[4]),
                 pct(r.id_rates[5]),
+                pct(r.id_rates[6]),
             ));
         }
     }
@@ -1478,13 +1792,13 @@ mod tests {
         assert_eq!(age_similarity_band(1_000_000), (950_000, 1_050_000));
         // Degenerate band for an input below the confirmation floor.
         assert_eq!(age_similarity_band(5), (10, 5));
-        // Random-offset window (#1692).
+        // Fixed log-width (geometric) window (#1862).
         assert_eq!(age_similarity_window_width(100), 10);
-        assert_eq!(age_similarity_window(100, 0), (100, 110));
-        assert_eq!(age_similarity_window(100, 10), (90, 100));
-        assert_eq!(age_similarity_window(100, 5), age_similarity_band(100));
-        assert_eq!(age_similarity_window(100, 99), (90, 100));
-        assert_eq!(age_similarity_envelope(100), (90, 110));
+        assert_eq!(age_similarity_window(100, 0), (100, 109));
+        assert_eq!(age_similarity_window(100, 99_999), (91, 100));
+        assert_eq!(age_similarity_window(100, 49_999), (96, 105));
+        assert_eq!(age_similarity_window(100, 999_999), (91, 100));
+        assert_eq!(age_similarity_envelope(100), (91, 109));
         assert!(age_similarity_window(5, 0).0 > age_similarity_window(5, 0).1);
     }
 
@@ -1785,31 +2099,37 @@ mod tests {
     fn cluster_fingerprint_depends_on_background_fraction() {
         let tagged = run_route_row(&small_config(), DecoyRoute::Cli, RealAgeSpec::Fixed(5_000));
         assert!(
-            tagged.id_rates[4] > 0.95,
+            tagged.id_rate("Cluster-Fingerprint").unwrap() > 0.95,
             "cluster ID {}",
-            tagged.id_rates[4]
+            tagged.id_rate("Cluster-Fingerprint").unwrap()
         );
         let half = RouteSimConfig {
             background_fraction: 0.5,
             ..small_config()
         };
         let diluted = run_route_row(&half, DecoyRoute::Cli, RealAgeSpec::Fixed(5_000));
-        assert!(diluted.id_rates[4] < tagged.id_rates[4]);
         assert!(
-            diluted.id_rates[4] > 0.4,
+            diluted.id_rate("Cluster-Fingerprint").unwrap()
+                < tagged.id_rate("Cluster-Fingerprint").unwrap()
+        );
+        assert!(
+            diluted.id_rate("Cluster-Fingerprint").unwrap() > 0.4,
             "cluster ID {}",
-            diluted.id_rates[4]
+            diluted.id_rate("Cluster-Fingerprint").unwrap()
         );
         // The web signer publishes empty output tags: nothing to match.
         let web = run_route_row(&small_config(), DecoyRoute::Web, RealAgeSpec::Fixed(5_000));
-        assert!(web.id_rates[4] < 0.2, "web cluster ID {}", web.id_rates[4]);
+        assert!(
+            web.id_rate("Cluster-Fingerprint").unwrap() < 0.2,
+            "web cluster ID {}",
+            web.id_rate("Cluster-Fingerprint").unwrap()
+        );
     }
 
-    /// #1692 / #1755: with the random-offset window the real input's age rank
-    /// is uniform on every production route, and the midrange of the ring's
-    /// ages no longer points at it. (Before #1692 the CLI and web routes made
-    /// the real input the median member, χ² in the hundreds and Band-Center
-    /// ID > 20% here; the node made it the youngest member at age 1000.)
+    /// #1692 / #1755 / #1862: with the fixed log-width geometric window the
+    /// real input's age rank is uniform on every production route, neither
+    /// `Band-Center` nor `Window-Likelihood` beats the `Age-Heuristic` floor,
+    /// and the ~8.5% width-likelihood leak of #1809's linear window is gone.
     #[test]
     fn production_routes_rank_is_uniform() {
         for (route, age) in [
@@ -1845,10 +2165,158 @@ mod tests {
                 "{name}: Band-Center ID {}",
                 r.id_rates[3]
             );
+            assert!(
+                (r.id_rate("Window-Likelihood").unwrap() - r.id_rate("Age-Heuristic").unwrap())
+                    .abs()
+                    < 1e-9,
+                "{name}: Window-Likelihood {} must equal Age-Heuristic {}",
+                r.id_rate("Window-Likelihood").unwrap(),
+                r.id_rate("Age-Heuristic").unwrap()
+            );
         }
         // Empty web output tags: the cluster adversary has nothing to match.
         let web = run_route_row(&small_config(), DecoyRoute::Web, RealAgeSpec::Fixed(5_000));
-        assert!(web.id_rates[4] < 0.2, "cluster ID {}", web.id_rates[4]);
+        assert!(
+            web.id_rate("Cluster-Fingerprint").unwrap() < 0.2,
+            "cluster ID {}",
+            web.id_rate("Cluster-Fingerprint").unwrap()
+        );
+    }
+
+    /// #1862 acceptance: the picker-aware likelihood adversary scores ~8.5% on
+    /// #1809's linear-width window (`W = 2 × floor(real × 500 / 10_000)`) under
+    /// both the gamma spend model and a log-uniform prior, and collapses to the
+    /// Age-Heuristic prior floor (~5.5% gamma, ~5.1% log-uniform) on the fixed
+    /// log-width geometric replacement.
+    #[test]
+    fn picker_likelihood_scores_8_5_pct_on_1809_linear_and_collapses_on_geometric() {
+        let chain = ChainModel::default();
+        let gamma = node_gamma().unwrap();
+        let trials = 12_000usize;
+        let mut rng = ChaCha8Rng::seed_from_u64(1862);
+
+        let mut linear_gamma_lik = 0.0;
+        let mut linear_gamma_prior = 0.0;
+        let mut linear_logunif_lik = 0.0;
+        let mut geom_gamma_lik = 0.0;
+        let mut geom_gamma_prior = 0.0;
+        let mut geom_flat_lik = 0.0;
+
+        for _ in 0..trials {
+            // 1. Gamma spend prior: compare #1809 linear vs #1862 geometric.
+            let real_g = (gamma.sample(&mut rng) as u64).clamp(1_000, chain.max_age() - 150_000);
+            let w_lin = 2 * ((real_g as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64);
+            let o_lin = rng.random_range(0..=w_lin);
+            let lo_lin = real_g - o_lin;
+            let picked_lin = sparse_partial_fisher_yates(w_lin as usize, DECOY_COUNT, |n| {
+                rng.random_range(0..n)
+            });
+            let mut ring_lin = Vec::with_capacity(RING_SIZE);
+            ring_lin.push(real_g);
+            for idx in picked_lin {
+                let cand = lo_lin + idx as u64;
+                ring_lin.push(if cand >= real_g { cand + 1 } else { cand });
+            }
+            linear_gamma_lik += argmax_share(&linear_1809_window_likelihood_scores(
+                &chain, &ring_lin, true,
+            ));
+            let prior_scores: Vec<f64> =
+                ring_lin.iter().map(|&a| log_gamma_spend_prior(a)).collect();
+            linear_gamma_prior += argmax_share(&log_probs_to_weights(&prior_scores));
+
+            // 2. Log-uniform over [1e4, 1e6] on #1809 linear window.
+            let u01: f64 = rng.random();
+            let real_lu = (1e4_f64.ln() + u01 * (1e6_f64.ln() - 1e4_f64.ln())).exp() as u64;
+            let w_lu = 2 * ((real_lu as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64);
+            let lo_lu = real_lu - rng.random_range(0..=w_lu);
+            let picked_lu =
+                sparse_partial_fisher_yates(w_lu as usize, DECOY_COUNT, |n| rng.random_range(0..n));
+            let mut ring_lu = Vec::with_capacity(RING_SIZE);
+            ring_lu.push(real_lu);
+            for idx in picked_lu {
+                let cand = lo_lu + idx as u64;
+                ring_lu.push(if cand >= real_lu { cand + 1 } else { cand });
+            }
+            linear_logunif_lik += argmax_share(&linear_1809_window_likelihood_scores(
+                &chain, &ring_lu, false,
+            ));
+
+            // 3. Geometric window (#1862) on the same gamma real age `real_g`.
+            let (lo_g, hi_g) = draw_age_similarity_window(real_g, &mut rng);
+            let n_g = (hi_g - lo_g) as usize;
+            let picked_g =
+                sparse_partial_fisher_yates(n_g, DECOY_COUNT, |n| rng.random_range(0..n));
+            let mut ring_g = Vec::with_capacity(RING_SIZE);
+            ring_g.push(SimulatedOutput {
+                id: 0,
+                age_blocks: real_g,
+                output_type: super::super::privacy::OutputType::Standard,
+                cluster_tags: HashMap::new(),
+                hops_since_mint: 1,
+            });
+            for idx in picked_g {
+                let cand = lo_g + idx as u64;
+                let age = if cand >= real_g { cand + 1 } else { cand };
+                ring_g.push(SimulatedOutput {
+                    id: 1,
+                    age_blocks: age,
+                    output_type: super::super::privacy::OutputType::Standard,
+                    cluster_tags: HashMap::new(),
+                    hops_since_mint: 1,
+                });
+            }
+            geom_gamma_lik += argmax_share(&window_likelihood_scores(&chain, &ring_g));
+            let g_prior: Vec<f64> = ring_g
+                .iter()
+                .map(|o| log_gamma_spend_prior(o.age_blocks))
+                .collect();
+            geom_gamma_prior += argmax_share(&log_probs_to_weights(&g_prior));
+            let g_flat: Vec<f64> = ring_g
+                .iter()
+                .map(|o| -geometric_window_norm(o.age_blocks).ln())
+                .collect();
+            geom_flat_lik += argmax_share(&log_probs_to_weights(&g_flat));
+        }
+
+        let lin_g = linear_gamma_lik / trials as f64;
+        let lin_gp = linear_gamma_prior / trials as f64;
+        let lin_lu = linear_logunif_lik / trials as f64;
+        let geo_g = geom_gamma_lik / trials as f64;
+        let geo_gp = geom_gamma_prior / trials as f64;
+        let geo_flat = geom_flat_lik / trials as f64;
+
+        eprintln!(
+            "linear #1809: gamma lik {:.2}% (prior {:.2}%), log-uniform lik {:.2}% | \
+             geometric #1862: gamma lik {:.2}% (prior {:.2}%), prior-free lik {:.2}%",
+            lin_g * 100.0,
+            lin_gp * 100.0,
+            lin_lu * 100.0,
+            geo_g * 100.0,
+            geo_gp * 100.0,
+            geo_flat * 100.0,
+        );
+
+        assert!(
+            (0.078..=0.092).contains(&lin_g),
+            "expected ~8.5% on #1809 linear window (gamma prior), got {:.2}%",
+            lin_g * 100.0
+        );
+        assert!(
+            (0.078..=0.092).contains(&lin_lu),
+            "expected ~8.5% on #1809 linear window (log-uniform prior), got {:.2}%",
+            lin_lu * 100.0
+        );
+        assert!(
+            (geo_g - geo_gp).abs() < 1e-12,
+            "geometric window likelihood {:.4}% must collapse to Age-Heuristic floor {:.4}%",
+            geo_g * 100.0,
+            geo_gp * 100.0
+        );
+        assert!(
+            (0.043..=0.057).contains(&geo_flat),
+            "prior-free geometric window likelihood {:.2}% must stay at uniform 5.0%",
+            geo_flat * 100.0
+        );
     }
 
     /// The pre-#1735 web route always uses the chain's oldest outputs.
@@ -1993,6 +2461,69 @@ mod tests {
                     real_age,
                     DECOY_COUNT,
                     &mut || b.next_u32(),
+                )
+                .unwrap();
+                assert_eq!(fast.iter().collect::<HashSet<_>>().len(), DECOY_COUNT);
+                assert!(!fast.contains(&real_key));
+                assert_eq!(dists(fast), dists(literal), "age {real_age} seed {seed}");
+            }
+        }
+    }
+
+    /// Thin window on the chain model (node route): given the same drawn
+    /// window, `node_fill_nearest` selects the exact same multiset of age
+    /// distances as the literal `node_select_decoys_in_window` port over
+    /// the full chain.
+    #[test]
+    fn node_thin_band_fill_matches_literal_distances() {
+        let chain = ChainModel {
+            tip_height: 400,
+            outputs_per_block: 2,
+        };
+        let all = chain.candidates_by_age(0, chain.max_age());
+        for real_age in [0u64, 5, 9, 10, 12, 20, 40] {
+            let real_key = ChainModel::key(chain.id_at(real_age, 0));
+            for seed in 0..5u64 {
+                let mut r_win = StdRng::seed_from_u64(seed);
+                let window = draw_age_similarity_window(real_age, &mut r_win);
+                let (lo, hi) = window;
+                let band: Vec<RouteCandidate> = all
+                    .iter()
+                    .filter(|c| {
+                        c.key != real_key
+                            && c.age_blocks >= MIN_DECOY_AGE_BLOCKS
+                            && lo <= hi
+                            && c.age_blocks >= lo
+                            && c.age_blocks <= hi
+                    })
+                    .copied()
+                    .collect();
+                assert!(band.len() < DECOY_COUNT, "age {real_age} window not thin");
+                let dists = |keys: Vec<[u8; 32]>| {
+                    let mut d: Vec<u64> = keys
+                        .iter()
+                        .map(|key| chain.age_of(ChainModel::id_of(key)).abs_diff(real_age))
+                        .collect();
+                    d.sort();
+                    d
+                };
+                let literal = node_select_decoys_in_window(
+                    &all,
+                    DECOY_COUNT,
+                    &[real_key],
+                    real_age,
+                    window,
+                    &mut StdRng::seed_from_u64(seed ^ 0xA5A5),
+                )
+                .unwrap();
+                let fast = node_fill_nearest(
+                    &chain,
+                    &band,
+                    window,
+                    real_key,
+                    real_age,
+                    DECOY_COUNT,
+                    &mut StdRng::seed_from_u64(seed ^ 0x5A5A),
                 )
                 .unwrap();
                 assert_eq!(fast.iter().collect::<HashSet<_>>().len(), DECOY_COUNT);

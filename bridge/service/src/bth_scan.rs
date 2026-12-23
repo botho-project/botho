@@ -362,44 +362,90 @@ pub fn age_similarity_band(real_input_age: u64) -> (u64, u64) {
     (min_age, max_age)
 }
 
-/// Total width `W = 2 × floor(real_input_age * 500 / 10_000)` of the decoy age
-/// window, in blocks. Mirrors
+const BPS_DENOM: u128 = 10_000;
+const WINDOW_SPREAD_SUB_BLOCKS: u128 = 2 * AGE_SIMILARITY_SPREAD_BPS as u128;
+const WINDOW_RATIO_NUM: u128 = BPS_DENOM + WINDOW_SPREAD_SUB_BLOCKS;
+const MAX_U64_WINDOW_AGE: u64 = (u64::MAX - 1) / (2 * WINDOW_RATIO_NUM as u64);
+
+fn age_similarity_window_sub(real_input_age: u64, sub_offset: u128) -> (u64, u64) {
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let u = u_max - sub_offset.min(u_span - 1);
+    let lo = ((u / WINDOW_RATIO_NUM) + 1).max(MIN_DECOY_AGE_BLOCKS as u128) as u64;
+    let hi = (u / BPS_DENOM).min(u64::MAX as u128) as u64;
+    (lo, hi)
+}
+
+/// Tight upper bound `floor(real_input_age * 2 * spread / 10_000)` on `max_age
+/// − min_age` across every geometric window [`draw_age_similarity_window`] can
+/// draw for `real_input_age`, in blocks. Mirrors
 /// `botho_wallet::decoy_selection::age_similarity_window_width`.
+#[cfg(test)]
 pub fn age_similarity_window_width(real_input_age: u64) -> u64 {
-    2 * (real_input_age as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64
+    ((real_input_age as u128 * WINDOW_SPREAD_SUB_BLOCKS) / BPS_DENOM) as u64
 }
 
-/// Inclusive decoy-age window at `offset` blocks below `real_input_age`:
-/// `[max(MIN_DECOY_AGE_BLOCKS, real − o), real − o + W]`, `o = min(offset, W)`.
-/// Mirrors `botho_wallet::decoy_selection::age_similarity_window`.
+/// Inclusive fixed log-width (geometric) decoy-age window at sub-block `offset`
+/// (`0..2*spread_bps*real_input_age`, clamped) below the young-edge placement
+/// (#1862), lower bound floored at [`MIN_DECOY_AGE_BLOCKS`]. Mirrors
+/// `botho_wallet::decoy_selection::age_similarity_window`.
+#[cfg(test)]
 pub fn age_similarity_window(real_input_age: u64, offset: u64) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    let start = real_input_age - offset.min(width);
-    (start.max(MIN_DECOY_AGE_BLOCKS), start.saturating_add(width))
+    age_similarity_window_sub(real_input_age, offset as u128)
 }
 
-/// Draw the random-offset decoy-age window for one ring (#1692 / #1809 /
-/// #1898): `offset` uniform in `0..=W`, so the real input's age sits uniformly
-/// inside the window. Mirrors
+/// Draw the fixed log-width (geometric) decoy-age window for one ring (#1862 /
+/// #1898): sub-block `u` in `[10_000·real, (10_000 + 2·spread)·real)` weighted
+/// by `1 / (2u + 1)` via exact integer rejection sampling. Mirrors
 /// `botho_wallet::decoy_selection::draw_age_similarity_window`.
 pub fn draw_age_similarity_window<R: Rng + ?Sized>(real_input_age: u64, rng: &mut R) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    let offset = uniform_inclusive(width, rng);
-    age_similarity_window(real_input_age, offset)
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    if real_input_age <= MAX_U64_WINDOW_AGE {
+        let u_min = (BPS_DENOM as u64) * real_input_age;
+        let u_span = (WINDOW_SPREAD_SUB_BLOCKS as u64) * real_input_age;
+        let u_max = u_min + u_span - 1;
+        let threshold = 2 * u_min + 1;
+        loop {
+            let offset = uniform_below(u_span, rng);
+            let u = u_max - offset;
+            if uniform_below(2 * u + 1, rng) < threshold {
+                return age_similarity_window_sub(real_input_age, offset as u128);
+            }
+        }
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let threshold = 2 * u_min + 1;
+    loop {
+        let offset = uniform_below_u128(u_span, rng);
+        let u = u_max - offset;
+        if uniform_below_u128(2 * u + 1, rng) < threshold {
+            return age_similarity_window_sub(real_input_age, offset);
+        }
+    }
 }
 
-/// Union `[max(MIN_DECOY_AGE_BLOCKS, real − W), real + W]` of every window
-/// [`draw_age_similarity_window`] can return. Used by the release scanner to
-/// ensure `chain_getOutputs` covers the full age envelope of every selected
-/// reserve input (#1898).
+/// Union of every geometric window [`draw_age_similarity_window`] can return
+/// for `real_input_age`. Used by the release scanner to ensure
+/// `chain_getOutputs` covers the full age envelope of every selected reserve
+/// input (#1898 / #1862).
 pub fn age_similarity_envelope(real_input_age: u64) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    (
-        real_input_age
-            .saturating_sub(width)
-            .max(MIN_DECOY_AGE_BLOCKS),
-        real_input_age.saturating_add(width),
-    )
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * (real_input_age as u128);
+    let (lo, _) = age_similarity_window_sub(real_input_age, u_span - 1);
+    let (_, hi) = age_similarity_window_sub(real_input_age, 0);
+    (lo, hi)
 }
 
 /// Why decoy selection could not fill a ring (#1898).
@@ -957,12 +1003,20 @@ fn uniform_below<R: Rng + ?Sized>(bound: u64, rng: &mut R) -> u64 {
     }
 }
 
-/// Unbiased uniform integer in `0..=max`.
-fn uniform_inclusive<R: Rng + ?Sized>(max: u64, rng: &mut R) -> u64 {
-    if max == u64::MAX {
-        return rng.next_u64();
+/// Unbiased uniform integer in `0..bound` (`bound >= 1`) via rejection
+/// sampling over 128-bit draws (no modulo bias, no `rand` dependency).
+fn uniform_below_u128<R: Rng + ?Sized>(bound: u128, rng: &mut R) -> u128 {
+    debug_assert!(bound >= 1);
+    if bound <= 1 {
+        return 0;
     }
-    uniform_below(max + 1, rng)
+    let threshold = bound.wrapping_neg() % bound;
+    loop {
+        let r = ((rng.next_u64() as u128) << 64) | (rng.next_u64() as u128);
+        if r >= threshold {
+            return r % bound;
+        }
+    }
 }
 
 /// Fisher-Yates shuffle (mirrors the wasm-signer core so the real-input
@@ -1904,6 +1958,15 @@ mod tests {
                 age_similarity_band(real),
                 (b["minAge"].as_u64().unwrap(), b["maxAge"].as_u64().unwrap()),
                 "band for realAge {real}"
+            );
+        }
+
+        for e in fixture["envelopes"].as_array().unwrap() {
+            let real = e["realAge"].as_u64().unwrap();
+            assert_eq!(
+                age_similarity_envelope(real),
+                (e["minAge"].as_u64().unwrap(), e["maxAge"].as_u64().unwrap()),
+                "envelope for realAge {real}"
             );
         }
 

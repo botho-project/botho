@@ -39,16 +39,20 @@
 //! Note: Ring size 20 is larger than Monero's 16, providing stronger sender
 //! privacy.
 //!
-//! ## Per-input ring placement (#1692 / #1755)
+//! ## Per-input ring placement (#1692 / #1755 / #1862)
 //!
 //! The ring producers (`GammaDecoySelector::select_decoys_for_input`, the
-//! `botho-wallet` CLI and the web/Snap picker) do NOT gamma-weight decoys for a
-//! known real input. They draw a random-offset age window of half-width ±5%
-//! (total width 10% of the real age, [`draw_age_similarity_window`]) that
-//! contains the real input's age at a uniformly random position, and sample
-//! decoys uniformly inside it, so the real input's age rank in the ring is
-//! uniform. The gamma model below still
-//! backs [`GammaDecoySelector::select_decoys`] and the anonymity estimators.
+//! `botho-wallet` CLI, the web/Snap picker, the mobile bridge and the BTH
+//! reserve releaser) do NOT gamma-weight decoys for a known real input. They
+//! draw a **fixed log-width (geometric) age window** of multiplicative width
+//! `1 + 2 × spread` (1.10× at ±5%, [`draw_age_similarity_window`]) with
+//! log-uniform lower edge covering the real input's age, and sample decoys
+//! uniformly inside it. Setting the window width from its lower edge rather
+//! than from the real input's age eliminates the ~8.5% width-likelihood leak of
+//! #1809's linear window (`W = 2 × floor(real_age × 5%)`) while keeping the
+//! per-spend `@max` over-charge cap at `1.10×` (#1862). The gamma model below
+//! still backs [`GammaDecoySelector::select_decoys`] and the anonymity
+//! estimators.
 
 use rand::{seq::SliceRandom, Rng, RngExt};
 use rand_distr::{Distribution, Gamma};
@@ -285,49 +289,57 @@ const DEFAULT_GAMMA_SCALE_DAYS: f64 = 1.61;
 /// That table measures a band CENTRED on the real age. ±10% was the widest
 /// #314-safe centred band and was the policy until #1692.
 ///
-/// # Random-offset placement (#1692 / #1755, operator rulings 2026-11-01 and
-/// 2026-11-02)
+/// # Fixed log-width (geometric) placement (#1692 / #1755 / #1862)
 ///
-/// The window's total width is `2 × spread` (10% of the real age) and its
-/// POSITION is drawn per ring so the real input sits at a uniformly random
-/// point inside it ([`draw_age_similarity_window`]); decoys are drawn
-/// uniformly from the candidates inside it. A band centred on the real input
-/// makes the real input the median-age ring member under any symmetric in-band
-/// draw (#1755), and the old gamma-target-clamped-into-the-band draw made it
-/// the youngest or oldest member at most ages (#1692). With the offset window,
-/// all ring members are exchangeable given the window, so over a pool of
-/// locally uniform age density the real input's age rank is uniform.
+/// Each ring draws a fixed log-width (geometric) window of multiplicative ratio
+/// `1 + 2 × spread` = `11 / 10` ([`draw_age_similarity_window`]) covering the
+/// real input's age, with log-uniform lower edge (`u` in `[10_000·real,
+/// 11_000·real)` weighted by `1 / (2u + 1)`), and samples decoys uniformly
+/// inside `[floor(u / 11_000) + 1, floor(u / 10_000)]`.
+///
+/// A band centred on the real input makes the real input the median-age ring
+/// member (#1755), the pre-#1692 gamma-clamped draw made it the youngest or
+/// oldest member (#1692), and #1809's linear-width offset window (`W = 2 ×
+/// floor(real × 5%)`) leaked ~8.5% to a picker-aware likelihood adversary
+/// because `W(a)` varied across ring members (#1862). With the fixed log-width
+/// geometric window, the window width depends only on the window itself and the
+/// log-normalizing constant is invariant across ring members, so every member
+/// is exchangeable given the ring apart from the spend-age prior.
 ///
 /// Over-charge under `@max`: the realized over-charge of a single spend is
 /// bounded by `max_ring_age / real_age ≤ 1 + 2 × spread` = 1.10 (real input at
 /// the window's young edge), strictly inside the #314 bound of 1.15 for EVERY
-/// spend, not just on aggregate. A random-offset window of the old ±10% width
-/// would reach 1.20 on a single spend, with about 19% of honest spends above
-/// 1.15; that is why the band was narrowed to ±5% when the offset placement
-/// landed (operator ruling 2026-11-02). Measured with `cluster-tax-sim
-/// decoy-quantile-sweep --ring-size 20 --honest-jitter-bps 500
-/// --honest-band-offset`:
+/// spend, not just on aggregate. A geometric/offset window of the old ±10%
+/// width reaches 1.20 on a single spend, with ~19% of honest spends above 1.15;
+/// that is why the band was narrowed to ±5% (operator ruling 2026-11-02).
+/// Measured with `cluster-tax-sim decoy-quantile-sweep --ring-size 20
+/// --honest-jitter-bps 500 --honest-band-offset`:
 ///
-/// | placement                    | aggregate @max | worst single spend | spends > 1.15 |
-/// |------------------------------|----------------|--------------------|---------------|
-/// | ±10% centred (before #1692)  | 1.0855         | 1.1000             | 0%            |
-/// | ±10% random offset (rejected)| 1.0825         | 1.1985             | 19.2%         |
-/// | ±5% random offset (policy)   | 1.0413         | 1.0992             | 0%            |
+/// | placement                       | aggregate @max | worst single spend | spends > 1.15 |
+/// |---------------------------------|----------------|--------------------|---------------|
+/// | ±10% centred (before #1692)     | 1.0855         | 1.1000             | 0%            |
+/// | ±5% linear offset (#1809)       | 1.0413         | 1.0992             | 0%            |
+/// | ±5% geometric log-width (#1862) | 1.0443         | 1.0993             | 0%            |
 pub const AGE_SIMILARITY_SPREAD_BPS: u64 = 500;
 
-/// Half-width `delta = real_age × spread` of the age band, in blocks.
+const BPS_DENOM: u128 = 10_000;
+const WINDOW_SPREAD_SUB_BLOCKS: u128 = 2 * AGE_SIMILARITY_SPREAD_BPS as u128;
+const WINDOW_RATIO_NUM: u128 = BPS_DENOM + WINDOW_SPREAD_SUB_BLOCKS;
+const MAX_U64_WINDOW_AGE: u64 = (u64::MAX - 1) / (2 * WINDOW_RATIO_NUM as u64);
+
+/// Half-width `delta = real_age × spread` of the reference centred age band, in
+/// blocks.
 fn age_similarity_delta(real_input_age: u64) -> u64 {
-    (real_input_age as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64
+    (real_input_age as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / BPS_DENOM) as u64
 }
 
 /// Compute the inclusive `[min_age, max_age]` decoy-age band CENTRED on a real
 /// input's age under the [`AGE_SIMILARITY_SPREAD_BPS`] policy.
 ///
-/// This is the window at offset `delta`
-/// (`age_similarity_window(real, age_similarity_window_width(real) / 2)`).
-/// Since #1692 the pickers do NOT use the centred band: they draw the window
-/// position at random with [`draw_age_similarity_window`]. It is kept as the
-/// reference band of the shared web/native fixture and of the research sims.
+/// Since #1692 / #1862 the pickers do NOT use the centred band: they draw a
+/// fixed log-width geometric window at random with
+/// [`draw_age_similarity_window`]. It is kept as the reference band of the
+/// shared web/native fixture and of the research sims.
 ///
 /// The lower bound is additionally floored at [`MIN_DECOY_AGE_BLOCKS`] so
 /// decoys are always confirmed. A degenerate real age (below the confirmation
@@ -342,46 +354,84 @@ pub fn age_similarity_band(real_input_age: u64) -> (u64, u64) {
     (min_age, max_age)
 }
 
-/// Total width `W = 2 × delta` of the decoy age window, in blocks. The window
-/// spans `W + 1` block ages and contains the real input's age at every offset.
+fn age_similarity_window_sub(real_input_age: u64, sub_offset: u128) -> (u64, u64) {
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let u = u_max - sub_offset.min(u_span - 1);
+    let lo = ((u / WINDOW_RATIO_NUM) + 1).max(MIN_DECOY_AGE_BLOCKS as u128) as u64;
+    let hi = (u / BPS_DENOM).min(u64::MAX as u128) as u64;
+    (lo, hi)
+}
+
+/// Tight upper bound `floor(real_age × 2 × spread / 10_000)` on `max_age −
+/// min_age` across every geometric window [`draw_age_similarity_window`] can
+/// draw for `real_input_age`, in blocks.
 pub fn age_similarity_window_width(real_input_age: u64) -> u64 {
-    2 * age_similarity_delta(real_input_age)
+    ((real_input_age as u128 * WINDOW_SPREAD_SUB_BLOCKS) / BPS_DENOM) as u64
 }
 
-/// The inclusive `[min_age, max_age]` decoy-age window at `offset` blocks
-/// below the real input's age: `[real − offset, real − offset + W]`, lower
-/// bound floored at [`MIN_DECOY_AGE_BLOCKS`]. `offset` is clamped to
-/// `0..=W`; `offset = 0` puts the real input at the window's young edge,
-/// `offset = W` at its old edge, and `offset = W / 2` is
-/// [`age_similarity_band`]. Degenerate (`min_age > max_age`) exactly when
-/// the real age is below the confirmation floor.
+/// The inclusive `[min_age, max_age]` fixed log-width (geometric) decoy-age
+/// window at sub-block `offset` (`0..2*spread_bps*real_age`, clamped) below the
+/// young-edge placement (#1862): `u = (10_000 + 2*spread)*real − 1 − offset`,
+/// window `[max(MIN_DECOY_AGE_BLOCKS, floor(u / (10_000 + 2*spread)) + 1),
+/// floor(u / 10_000)]`. `offset = 0` puts the real input at the window's young
+/// edge and `offset = max` at its old edge. Degenerate (`min_age > max_age`)
+/// exactly when the real age is below the confirmation floor.
 pub fn age_similarity_window(real_input_age: u64, offset: u64) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    let offset = offset.min(width);
-    let start = real_input_age - offset;
-    (start.max(MIN_DECOY_AGE_BLOCKS), start + width)
+    age_similarity_window_sub(real_input_age, offset as u128)
 }
 
-/// Draw the random-offset decoy-age window for one ring (#1692): the offset
-/// is uniform in `0..=W`, so the real input's age is uniform among the
-/// window's `W + 1` ages. One draw (`rng.random_range(0..=W)`) per ring.
+/// Draw the fixed log-width (geometric) decoy-age window for one ring (#1862):
+/// sub-block `u` in `[10_000·real, (10_000 + 2·spread)·real)` is drawn with
+/// weight `∝ 1 / (2u + 1)` via exact integer rejection sampling (`accept >=
+/// 10/11` per iteration), so every ring member is exchangeable given the ring
+/// while bounding `max_age / real_input_age <= 1.10`.
 pub fn draw_age_similarity_window<R: Rng + ?Sized>(real_input_age: u64, rng: &mut R) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    let offset = rng.random_range(0..=width);
-    age_similarity_window(real_input_age, offset)
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    if real_input_age <= MAX_U64_WINDOW_AGE {
+        let u_min = (BPS_DENOM as u64) * real_input_age;
+        let u_span = (WINDOW_SPREAD_SUB_BLOCKS as u64) * real_input_age;
+        let u_max = u_min + u_span - 1;
+        let threshold = 2 * u_min + 1;
+        loop {
+            let offset = rng.random_range(0..u_span);
+            let u = u_max - offset;
+            if rng.random_range(0..(2 * u + 1)) < threshold {
+                return age_similarity_window_sub(real_input_age, offset as u128);
+            }
+        }
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let threshold = 2 * u_min + 1;
+    loop {
+        let offset = rng.random_range(0..u_span);
+        let u = u_max - offset;
+        if rng.random_range(0..(2 * u + 1)) < threshold {
+            return age_similarity_window_sub(real_input_age, offset);
+        }
+    }
 }
 
-/// Union of every window [`draw_age_similarity_window`] can return:
-/// `[real − W, real + W]` (lower bound floored at [`MIN_DECOY_AGE_BLOCKS`]).
-/// A decoy chosen from a window always lies inside it.
+/// Union of every geometric window [`draw_age_similarity_window`] can return
+/// for `real_input_age`. A decoy chosen in phase 1 always lies inside it.
 pub fn age_similarity_envelope(real_input_age: u64) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    (
-        real_input_age
-            .saturating_sub(width)
-            .max(MIN_DECOY_AGE_BLOCKS),
-        real_input_age.saturating_add(width),
-    )
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * (real_input_age as u128);
+    let (lo, _) = age_similarity_window_sub(real_input_age, u_span - 1);
+    let (_, hi) = age_similarity_window_sub(real_input_age, 0);
+    (lo, hi)
 }
 
 /// Fixed-point scale for cluster factors (1000 = 1.0×, 6000 = 6.0×). Matches
@@ -1797,7 +1847,31 @@ mod tests {
             );
         }
 
-        // Random-offset windows (#1692): the placement rule both pickers draw.
+        // Envelopes (#1862): union of every geometric window drawable for realAge.
+        let envelopes = fixture["envelopes"].as_array().unwrap();
+        assert!(!envelopes.is_empty());
+        for v in envelopes {
+            let real = v["realAge"].as_u64().unwrap();
+            let (min_age, max_age) = age_similarity_envelope(real);
+            assert_eq!(
+                min_age,
+                v["minAge"].as_u64().unwrap(),
+                "envelope minAge for {real}"
+            );
+            assert_eq!(
+                max_age,
+                v["maxAge"].as_u64().unwrap(),
+                "envelope maxAge for {real}"
+            );
+            assert_eq!(
+                min_age > max_age,
+                v["degenerate"].as_bool().unwrap(),
+                "envelope degenerate flag for {real}"
+            );
+        }
+
+        // Fixed log-width (geometric) windows (#1862): the placement rule all pickers
+        // draw.
         let windows = fixture["windows"].as_array().unwrap();
         assert!(!windows.is_empty());
         for v in windows {
@@ -2042,30 +2116,39 @@ mod tests {
         }
     }
 
-    /// The random-offset window always contains the real age, has width
-    /// `2 × spread`, and its offset spans the whole envelope.
+    /// The fixed log-width (geometric) window (#1862) always contains the real
+    /// age, satisfies `max_age / min_age < 1.10`, spans at most
+    /// `age_similarity_window_width`, and reaches the exact envelope bounds.
     #[test]
     fn test_age_similarity_window_bounds() {
         let real = 21_600u64;
         let width = age_similarity_window_width(real);
+        let max_offset = 1_000 * real - 1;
         assert_eq!(width, 2_160);
-        assert_eq!(age_similarity_window(real, 0), (21_600, 23_760));
-        assert_eq!(age_similarity_window(real, width), (19_440, 21_600));
+        assert_eq!(age_similarity_window(real, 0), (21_600, 23_759));
+        assert_eq!(age_similarity_window(real, max_offset), (19_637, 21_600));
         assert_eq!(
-            age_similarity_window(real, width / 2),
-            age_similarity_band(real)
+            age_similarity_window(real, max_offset / 2),
+            (20_619, 22_680)
         );
-        // Offsets past the width clamp to the old-edge window.
-        assert_eq!(age_similarity_window(real, width + 9), (19_440, 21_600));
-        assert_eq!(age_similarity_envelope(real), (19_440, 23_760));
+        // Offsets past the sub-block span clamp to the old-edge window.
+        assert_eq!(
+            age_similarity_window(real, max_offset + 9),
+            (19_637, 21_600)
+        );
+        assert_eq!(age_similarity_envelope(real), (19_637, 23_759));
         // Below the confirmation floor the window is degenerate.
         let (lo, hi) = age_similarity_window(9, 0);
         assert!(lo > hi);
-        // Below age 20 the ±5% half-width rounds to 0: the window is the real
-        // age alone and any offset clamps to 0.
-        assert_eq!(age_similarity_window_width(19), 0);
-        assert_eq!(age_similarity_window(11, 2), (11, 11));
-        assert_eq!(age_similarity_window(20, 2), (18, 20));
+        assert_eq!(age_similarity_envelope(9), (10, 9));
+        // At age 10, every geometric window is [10, 10]; at age 11, young-edge
+        // offsets reach [11, 12] while old-edge offsets yield [11, 11].
+        assert_eq!(age_similarity_window_width(10), 1);
+        assert_eq!(age_similarity_envelope(10), (10, 10));
+        assert_eq!(age_similarity_window(11, 0), (11, 12));
+        assert_eq!(age_similarity_window(11, 10_999), (11, 11));
+        assert_eq!(age_similarity_window(20, 0), (20, 21));
+        assert_eq!(age_similarity_window(20, 19_999), (19, 20));
 
         let mut rng = rand::rng();
         for real in [10u64, 11, 50, 1_000, 1_000_000] {
@@ -2075,6 +2158,10 @@ mod tests {
                 assert!(lo <= real && real <= hi, "{real}: [{lo}, {hi}]");
                 assert!(env_lo <= lo && hi <= env_hi);
                 assert!(hi - lo <= age_similarity_window_width(real));
+                assert!(
+                    (hi as u128) * BPS_DENOM < (lo as u128) * WINDOW_RATIO_NUM,
+                    "geometric bound violated: [{lo}, {hi}]"
+                );
             }
         }
     }

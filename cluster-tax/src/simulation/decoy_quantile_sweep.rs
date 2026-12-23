@@ -76,25 +76,27 @@
 //! third or fourth decimal, e.g. 1.0386 then vs 1.0390 now, from changes to the
 //! simulation since then; the verdicts are the same.)
 //!
-//! # Random-offset placement (#1692, operator ruling 2026-11-02)
+//! # Random-offset and fixed log-width geometric placement (#1692 / #1862)
 //!
-//! Since #1692 every production picker draws the band at a random offset so
-//! the real age is uniform inside it (`--honest-band-offset`). The real input
-//! can then sit at the band's young edge, so a single spend's `@max`
-//! over-charge is bounded by `1 + 2 × jitter` rather than `1 + jitter`. At
-//! ±10% that bound is 1.20 and the per-spend #314 bound fails, so the band was
-//! narrowed to ±5% (`AGE_SIMILARITY_SPREAD_BPS = 500`). Default population,
-//! ring 20, `quantile@max`:
+//! Since #1692 / #1862 every production picker draws a fixed log-width
+//! geometric window of multiplicative ratio `1 + 2 × jitter` covering the real
+//! age (`--honest-band-offset`). The real input can sit at the window's young
+//! edge, so a single spend's `@max` over-charge is bounded by `1 + 2 × jitter`
+//! rather than `1 + jitter`. At ±10% that bound is 1.20 and the per-spend #314
+//! bound fails, so the band was narrowed to ±5% (`AGE_SIMILARITY_SPREAD_BPS =
+//! 500`, operator ruling 2026-11-02). Default population, ring 20,
+//! `quantile@max`:
 //!
-//! | band, placement     | aggregate | worst single spend | spends > 1.15 |
-//! |---------------------|----------:|-------------------:|--------------:|
-//! | ±5%, centred        | 1.0427    | 1.0499             | 0%            |
-//! | ±5%, random offset  | 1.0413    | 1.0992             | 0%            |
-//! | ±10%, centred       | 1.0855    | 1.1000             | 0%            |
-//! | ±10%, random offset | 1.0825    | 1.1985             | 19.2%         |
+//! | band, placement             | aggregate | worst single spend | spends > 1.15 |
+//! |-----------------------------|----------:|-------------------:|--------------:|
+//! | ±5%, centred                | 1.0427    | 1.0499             | 0%            |
+//! | ±5%, linear offset (#1809)  | 1.0413    | 1.0992             | 0%            |
+//! | ±5%, geometric (#1862)      | 1.0443    | 1.0993             | 0%            |
+//! | ±10%, centred               | 1.0855    | 1.1000             | 0%            |
+//! | ±10%, geometric (rejected)  | 1.0894    | 1.1985             | 22.8%         |
 //!
-//! The production row is ±5% random offset: every honest spend stays within
-//! 1.10, inside the #314 bound of 1.15.
+//! The production row is ±5% geometric log-width: every honest spend stays
+//! within 1.10, inside the #314 bound of 1.15.
 //!
 //! # Why a focused Monte-Carlo (not the agent framework)
 //!
@@ -311,13 +313,35 @@ fn build_ring(
     members.push((real_value, real_creation));
 
     let span = (real_age.saturating_mul(honest_jitter_bps as u64)) / BPS;
-    // Random-offset placement (#1692): the band `[real − o, real − o + 2·span]`
-    // with `o` uniform in `0..=2·span`, drawn once per ring. Centred placement
-    // is the special case `o = span`.
-    let offset = if honest_band_offset && kind != Kind::AdversaryWhale && span > 0 {
-        rng.random_range(0..=2 * span)
+    // Production placement (#1692 / #1862): when `honest_band_offset` is true,
+    // draw one fixed log-width (geometric) window of multiplicative ratio
+    // `1 + 2 × jitter` (`[floor(u / num) + 1, floor(u / BPS)]` with `u` in
+    // `[BPS·real, num·real)` weighted by `1 / (2u + 1)`). Centred placement
+    // (`honest_band_offset == false`, the historical #577 model) keeps the
+    // symmetric `[real − span, real + span]` band.
+    let geom_window: Option<(u64, u64)> = if honest_band_offset
+        && kind != Kind::AdversaryWhale
+        && honest_jitter_bps > 0
+        && real_age > 0
+    {
+        let spread_sub = 2 * honest_jitter_bps as u128;
+        let den = BPS as u128;
+        let num = den + spread_sub;
+        let a = real_age as u128;
+        let u_min = den * a;
+        let u_span = spread_sub * a;
+        let u_max = u_min + u_span - 1;
+        let threshold = 2 * u_min + 1;
+        let u = loop {
+            let offset = rng.random_range(0..u_span);
+            let cand = u_max - offset;
+            if rng.random_range(0..(2 * cand + 1)) < threshold {
+                break cand;
+            }
+        };
+        Some(((u / num + 1) as u64, (u / den) as u64))
     } else {
-        span
+        None
     };
 
     for _ in 1..ring_size {
@@ -331,10 +355,12 @@ fn build_ring(
                 // Age-similar decoy: age within the band around the real age,
                 // value comparable to the real input (so the mean is
                 // well-behaved).
-                let age = if span == 0 {
+                let age = if let Some((lo, hi)) = geom_window {
+                    rng.random_range(lo..=hi)
+                } else if span == 0 {
                     real_age
                 } else {
-                    let delta = rng.random_range(0..=2 * span) as i64 - offset as i64;
+                    let delta = rng.random_range(0..=2 * span) as i64 - span as i64;
                     (real_age as i64 + delta).max(0) as u64
                 };
                 let creation = current_height.saturating_sub(age);
@@ -614,7 +640,7 @@ pub fn to_table(report: &DecoySweepReport) -> String {
     s.push_str(&format!(
         "Honest band placement: {}\n",
         if p.honest_band_offset {
-            "random offset (real age uniform inside the band, #1692)"
+            "fixed log-width geometric window (#1692 / #1862)"
         } else {
             "centred on the real age"
         },
