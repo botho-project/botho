@@ -272,6 +272,7 @@ jobs:
       - name: Check thin-wallet output-index compatibility and signing
         timeout-minutes: 10
         run: |
+          cargo test --locked -p botho-wallet --lib discovery::tests::
           cargo test --locked -p botho-wallet --lib rpc_pool::tests::
           cargo test --locked -p botho-wallet --lib transaction::tests::
 
