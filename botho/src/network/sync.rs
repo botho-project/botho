@@ -7,6 +7,8 @@
 //! - Per-peer rate limiting prevents request flooding
 //! - Request count caps prevent abuse
 
+mod blocks;
+
 use futures::prelude::*;
 use libp2p::{
     request_response::{self, Codec, ProtocolSupport},
@@ -32,8 +34,12 @@ use crate::block::Block;
 /// Maximum size of incoming request messages (1 KB)
 pub const MAX_REQUEST_SIZE: u64 = 1024;
 
-/// Maximum size of incoming response messages (10 MB - ~100 blocks)
+/// Responses on sync/1 must be strictly smaller than this many bytes.
 pub const MAX_RESPONSE_SIZE: u64 = 10 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+#[error("Response too large")]
+pub(super) struct ResponseTooLarge;
 
 /// Maximum requests per peer per minute
 pub const MAX_REQUESTS_PER_MINUTE: u32 = 60;
@@ -354,10 +360,7 @@ impl Codec for SyncCodec {
                 Ok(n) => {
                     total_read += n;
                     if total_read >= MAX_RESPONSE_SIZE as usize {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "Response too large",
-                        ));
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, ResponseTooLarge));
                     }
                 }
                 Err(e) => return Err(e),
@@ -554,6 +557,15 @@ pub enum SyncRequestKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SyncRequestToken(u64);
 
+/// Smaller requests for the part of a legacy archive that exceeded the codec
+/// limit.
+#[derive(Debug)]
+struct BatchLimit {
+    peer: PeerId,
+    heights: std::ops::RangeInclusive<u64>,
+    count: u32,
+}
+
 /// Manager for chain synchronization
 #[derive(Debug)]
 pub struct ChainSyncManager {
@@ -655,6 +667,7 @@ pub struct ChainSyncManager {
     /// download request when its peer is also the download peer (see
     /// [`Self::is_active_blocks_request`]).
     active_blocks_request: Option<SyncRequestToken>,
+    batch_limit: Option<BatchLimit>,
     /// Next token value to issue.
     next_request_token: u64,
     /// Peers with a `GetStatus` request in flight (#1431).
@@ -722,6 +735,7 @@ impl ChainSyncManager {
             incompatible_peers: HashSet::new(),
             outstanding_requests: HashMap::new(),
             active_blocks_request: None,
+            batch_limit: None,
             next_request_token: 0,
             status_in_flight: HashSet::new(),
             discovery_unresponsive: HashSet::new(),
@@ -943,6 +957,47 @@ impl ChainSyncManager {
             )
     }
 
+    fn block_request_count(&self, peer: &PeerId, start_height: u64) -> u32 {
+        self.batch_limit
+            .as_ref()
+            .filter(|limit| &limit.peer == peer && limit.heights.contains(&start_height))
+            .map_or(BLOCKS_PER_REQUEST, |limit| limit.count)
+    }
+
+    fn retry_smaller_batch(&mut self, peer: PeerId, start: u64) -> bool {
+        let count = self.block_request_count(&peer, start);
+        if count == 1 {
+            return false;
+        }
+        // A previous archive may have fewer than 'count' blocks left. Halve
+        // the known remaining range to avoid asking for the same tail again.
+        let known_count = self
+            .peer_statuses
+            .get(&peer)
+            .map_or(u64::from(count), |status| {
+                status
+                    .height
+                    .saturating_sub(start)
+                    .saturating_add(1)
+                    .min(u64::from(count))
+            });
+        let next = (known_count as u32 / 2).max(1);
+        self.batch_limit = Some(BatchLimit {
+            peer,
+            heights: start..=start.saturating_add(known_count - 1),
+            count: next,
+        });
+        self.release_blocks_guard();
+        info!(%peer, start, count, next, "Retrying historical sync with a smaller batch");
+        true
+    }
+
+    /// A previous archive may send a full count-sized batch. Only a local
+    /// codec size error for our current request justifies retrying it smaller.
+    pub fn on_response_too_large(&mut self, token: Option<SyncRequestToken>) {
+        self.handle_request_failure(token, ResponseTooLarge.to_string(), true);
+    }
+
     /// Handle a failed outbound sync request (#1431).
     ///
     /// `token` is the value [`Self::on_request_dispatched`] returned for the
@@ -970,6 +1025,15 @@ impl ChainSyncManager {
     ///
     /// Returns `true` when the failure was applied through `on_failure`.
     pub fn on_request_failed(&mut self, token: Option<SyncRequestToken>, reason: String) -> bool {
+        self.handle_request_failure(token, reason, false)
+    }
+
+    fn handle_request_failure(
+        &mut self,
+        token: Option<SyncRequestToken>,
+        mut reason: String,
+        response_too_large: bool,
+    ) -> bool {
         let Some((token, (peer, kind))) =
             token.and_then(|t| self.outstanding_requests.remove(&t).map(|entry| (t, entry)))
         else {
@@ -1006,6 +1070,12 @@ impl ChainSyncManager {
             }
             SyncRequestKind::Blocks { start_height } => {
                 if self.is_active_blocks_request(token, &peer, start_height) {
+                    if response_too_large {
+                        if self.retry_smaller_batch(peer, start_height) {
+                            return false;
+                        }
+                        reason = format!("Block at height {start_height} does not fit in a single sync/1 response");
+                    }
                     self.on_failure(Some(&peer), reason);
                     true
                 } else if self.awaits_blocks_request(token, start_height) {
@@ -1695,6 +1765,13 @@ impl ChainSyncManager {
 
     /// Handle peer disconnection
     pub fn on_peer_disconnected(&mut self, peer: &PeerId) {
+        if self
+            .batch_limit
+            .as_ref()
+            .is_some_and(|limit| &limit.peer == peer)
+        {
+            self.batch_limit = None;
+        }
         self.peer_statuses.remove(peer);
         self.awaiting_apply.remove(peer);
 
@@ -2010,7 +2087,7 @@ impl ChainSyncManager {
                 Some(SyncAction::RequestBlocks {
                     peer: *peer,
                     start_height,
-                    count: BLOCKS_PER_REQUEST,
+                    count: self.block_request_count(peer, start_height),
                 })
             }
 
@@ -4416,6 +4493,41 @@ mod tests {
         // The genuinely current request is still tracked and still active.
         assert!(manager.on_request_failed(Some(new_blocks), "Timeout".into()));
         assert!(matches!(manager.state(), SyncState::Failed { .. }));
+    }
+
+    #[test]
+    fn legacy_archive_smaller_batch_is_scoped_to_the_current_request() {
+        let peer = make_peer_id();
+        let mut manager = ChainSyncManager::new(696);
+        manager.on_status(peer, 722, [0; 32]);
+        assert_eq!(
+            requested_blocks(manager.tick(&[peer])),
+            Some((peer, 697, BLOCKS_PER_REQUEST))
+        );
+        let token =
+            manager.on_request_dispatched(peer, SyncRequestKind::Blocks { start_height: 697 });
+        manager.on_response_too_large(Some(token));
+        assert_eq!(
+            requested_blocks(manager.tick(&[peer])),
+            Some((peer, 697, 13))
+        );
+        let retry_token =
+            manager.on_request_dispatched(peer, SyncRequestKind::Blocks { start_height: 697 });
+        manager.on_response_too_large(Some(token));
+        assert!(manager.tick(&[peer]).is_none());
+        manager.on_request_resolved(retry_token);
+        manager.on_blocks(&peer, vec![Block::genesis()], true);
+        manager.on_blocks_added(709);
+        assert_eq!(
+            requested_blocks(manager.tick(&[peer])),
+            Some((peer, 710, 13))
+        );
+        assert_eq!(manager.block_request_count(&peer, 696), BLOCKS_PER_REQUEST);
+        assert_eq!(manager.block_request_count(&peer, 723), BLOCKS_PER_REQUEST);
+        assert_eq!(
+            manager.block_request_count(&make_peer_id(), 710),
+            BLOCKS_PER_REQUEST
+        );
     }
 
     /// Regression 2b: an old block request to the SAME peer, superseded by a
