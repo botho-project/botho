@@ -593,20 +593,57 @@ impl ConfidentialLedger {
         Ok(())
     }
     /// Persist a proposal only after the full writer accepts it in an aborted
-    /// child transaction.
-    pub(crate) fn save_proposal(&self, b: &CandidateBlock) -> Result<Hash> {
+    /// child transaction, atomically evicting `evict` (or an existing
+    /// uncertified entry when `cert` certifies `b`) if stored proposals have
+    /// reached `MAX_MEMBERS`.
+    pub(crate) fn save_proposal(
+        &self,
+        b: &CandidateBlock,
+        evict: Option<Hash>,
+        cert: Option<&crate::consensus::ct::VerifiedCertificate>,
+    ) -> Result<(Hash, Option<Hash>)> {
         let l = &self.inner;
         let mut write = l.env.write_txn()?;
         ensure!(
             l.meta_db.get(&write, v2::SCHEMA_KEY)? == Some(CERTIFIED_SCHEMA),
             "proposal requires validator ledger"
         );
+        if let Some(cert) = cert {
+            ensure!(
+                l.meta_db.get(&write, COMMITTEE)? == Some(cert.committee().as_slice()),
+                "certificate committee differs from ledger"
+            );
+            ensure!(
+                b.native.height() == cert.height()
+                    && b.native.hash() == cert.block()
+                    && b.native.header.prev_block_hash == cert.parent(),
+                "certificate differs from proposed block"
+            );
+        }
         let hash = {
             let mut trial = l.env.nested_write_txn(&mut write)?;
             self.stage(b, &mut trial)?
         };
         let key = pending_key(&hash);
+        let mut evicted = None;
         if l.meta_db.get(&write, &key)?.is_none() {
+            let mut pending = self.pending_ids_in(&write)?;
+            if pending.len() >= crate::consensus::ct::MAX_MEMBERS {
+                if let Some(victim) = evict {
+                    ensure!(victim != hash, "cannot evict incoming proposal");
+                    if l.meta_db.delete(&mut write, &pending_key(&victim))? {
+                        pending.retain(|id| *id != victim);
+                        evicted = Some(victim);
+                    }
+                }
+                if pending.len() >= crate::consensus::ct::MAX_MEMBERS {
+                    ensure!(cert.is_some(), "pending proposal limit");
+                    if let Some(victim) = pending.into_iter().find(|id| *id != hash) {
+                        l.meta_db.delete(&mut write, &pending_key(&victim))?;
+                        evicted = Some(victim);
+                    }
+                }
+            }
             ensure!(
                 self.pending_ids_in(&write)?.len() < crate::consensus::ct::MAX_MEMBERS,
                 "pending proposal limit"
@@ -614,7 +651,7 @@ impl ConfidentialLedger {
             l.meta_db.put(&mut write, &key, &b.encode()?)?;
         }
         write.commit()?;
-        Ok(hash)
+        Ok((hash, evicted))
     }
     fn pending_ids_in(&self, txn: &RoTxn<'_>) -> Result<Vec<Hash>> {
         let mut ids = Vec::new();
@@ -896,5 +933,136 @@ mod tests {
         let off = large.len() - 7;
         large[off..off + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(CandidateBlock::decode(&large).is_err());
+    }
+
+    #[test]
+    fn save_proposal_admits_certified_block_at_pending_limit_atomically() {
+        use crate::{
+            block::{calculate_block_reward, MintingTx},
+            consensus::ct::{Certificate, Committee, Statement, MAX_MEMBERS},
+            ledger::mempool_tag_gate_tests as native,
+        };
+        use bth_consensus_scp::{ballot::Ballot, msg::ExternalizePayload, Msg, Topic};
+
+        let network = Network::Testnet;
+        let (dir, original, wallet, _) = native::chain(0);
+        let tip = original.get_chain_state().unwrap().tip_hash;
+        drop(original);
+        let ledger =
+            ConfidentialLedger::fork(dir.path(), &dir.path().join("ct"), network, tip).unwrap();
+
+        let key = libp2p::identity::Keypair::generate_ed25519();
+        let key_id = key.public().try_into_ed25519().unwrap().to_bytes();
+        let cfg_path = dir.path().join("committee.json");
+        std::fs::write(
+            &cfg_path,
+            serde_json::json!({
+                "anchor_height": 0,
+                "anchor_hash": hex::encode(tip),
+                "threshold": 1,
+                "members": [format!("/ip4/127.0.0.1/tcp/1/p2p/{}", key.public().to_peer_id())]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let committee = Committee::load(&cfg_path, network).unwrap();
+        ledger.enroll(committee.digest, 0, tip, None).unwrap();
+
+        let mint_candidate = |salt: u64| -> CandidateBlock {
+            let state = ledger.state().unwrap();
+            let height = state.height + 1;
+            let mut mint = MintingTx::new(
+                height,
+                calculate_block_reward(height, state.total_mined),
+                &wallet.default_address(),
+                state.tip_hash,
+                state.difficulty,
+                state.next_min_timestamp() + salt,
+            );
+            while !mint.verify_pow() {
+                mint.nonce += 1;
+            }
+            ledger.mined_candidate(mint).unwrap()
+        };
+
+        let mut initial = BTreeSet::new();
+        for i in 0..MAX_MEMBERS as u64 {
+            let candidate = mint_candidate(i);
+            let (hash, evicted) = ledger.save_proposal(&candidate, None, None).unwrap();
+            assert!(evicted.is_none());
+            assert!(initial.insert(hash));
+        }
+        assert_eq!(ledger.pending_ids().unwrap().len(), MAX_MEMBERS);
+
+        // An uncertified extra proposal is refused at the 32-proposal limit.
+        let uncertified = mint_candidate(100);
+        assert!(ledger.save_proposal(&uncertified, None, None).is_err());
+        assert_eq!(
+            ledger
+                .pending_ids()
+                .unwrap()
+                .into_iter()
+                .collect::<BTreeSet<_>>(),
+            initial
+        );
+
+        // A failing proposal must roll back without evicting any stored entry.
+        let mut invalid = mint_candidate(101);
+        invalid.native.header.tx_root[0] ^= 0xff;
+        let first = *initial.iter().next().unwrap();
+        assert!(ledger.save_proposal(&invalid, Some(first), None).is_err());
+        assert_eq!(
+            ledger
+                .pending_ids()
+                .unwrap()
+                .into_iter()
+                .collect::<BTreeSet<_>>(),
+            initial
+        );
+
+        // A block certified by the committee is always stored, evicting one
+        // existing uncertified proposal so `pending_ids` stays at MAX_MEMBERS.
+        let certified = mint_candidate(102);
+        let cert_hash = certified.native.hash();
+        let stmt = Statement::sign(
+            &key,
+            &committee,
+            tip,
+            &Msg::new(
+                committee.members[&key_id].id.clone(),
+                committee.quorum.clone(),
+                1,
+                Topic::Externalize(ExternalizePayload {
+                    C: Ballot::new(1, &[cert_hash]),
+                    HN: 1,
+                }),
+            ),
+        )
+        .unwrap();
+        let cert_bytes = bincode::serialize(&Certificate {
+            committee: committee.digest,
+            height: 1,
+            parent: tip,
+            block: cert_hash,
+            statements: vec![stmt],
+        })
+        .unwrap();
+        let cert = committee.verify_certificate(&cert_bytes, 1, tip).unwrap();
+
+        let (saved_hash, evicted) = ledger.save_proposal(&certified, None, Some(&cert)).unwrap();
+        assert_eq!(saved_hash, cert_hash);
+        let evicted = evicted.expect("expected one pending proposal to be evicted");
+        assert!(initial.contains(&evicted));
+        let after: BTreeSet<Hash> = ledger.pending_ids().unwrap().into_iter().collect();
+        assert_eq!(after.len(), MAX_MEMBERS);
+        assert!(after.contains(&cert_hash));
+        assert!(!after.contains(&evicted));
+
+        assert_eq!(
+            ledger.apply_certified(&certified, &cert).unwrap(),
+            cert_hash
+        );
+        assert_eq!(ledger.state().unwrap().tip_hash, cert_hash);
+        assert!(ledger.pending_ids().unwrap().is_empty());
     }
 }

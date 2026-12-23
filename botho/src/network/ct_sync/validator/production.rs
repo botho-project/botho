@@ -121,7 +121,7 @@ impl Producer {
                 return Ok(());
             }
             let candidate = l.mined_candidate(found.minting_tx)?;
-            let hash = r.admit(l, &candidate.encode()?, None)?;
+            let hash = r.admit_local(l, &candidate.encode()?)?;
             self.proposed = true;
             println!(
                 "{}",
