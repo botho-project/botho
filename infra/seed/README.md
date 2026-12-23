@@ -28,6 +28,7 @@ infra/seed/
 ├── deploy-web.sh             # Deploy web files to server
 ├── seed-nginx.conf           # Nginx configuration
 ├── regional-rpc-nginx.conf.tmpl # Regional relay RPC ingress (TLS, no status page)
+├── ct1-wallet-location.conf  # Nginx location snippet for confidential committee RPC (/ct1)
 └── web/
     ├── index.html            # Main status page
     ├── css/
@@ -38,19 +39,20 @@ infra/seed/
 
 ## Testnet Reset & Multi-Seed Bootstrap
 
-For the coordinated reset onto current `main` (protocol 6.0.0), the
+For the coordinated reset onto current `main` (protocol 10.0.0), the
 genesis/network-parameter reconciliation table, single-seed vs multi-seed
-quorum config, the regional-seed scaffolding, and the operator deploy steps,
+quorum config, the regional-seed configuration, and the operator deploy steps,
 see **[`TESTNET_RESET.md`](./TESTNET_RESET.md)**.
 
 ### Single-seed vs multi-seed
 
 A lone seed cannot form the default `recommended` quorum (needs >= 2 nodes), so
-minting stalls. For single-seed bring-up, run with `--mint --mint-threads 1`
-and set `[network.quorum]` to `mode = "explicit"`, `threshold = 1`,
-`members = []`. Switch back to relay mode (plain `run`, minting disabled) +
-`recommended` once a second node joins. The exact `ExecStart` variants are
-documented in `botho-seed.service`.
+minting stalls. For genuine solo bring-up, run with `--mint --mint-threads 1`
+and set `[network.quorum]` to `mode = "explicit"`, `threshold = 1`, and
+`members = ["<this-node's-own-PEER_ID>"]` (a single self-member — never leave
+`members = []`, which creates an unsatisfiable degenerate quorum). Switch back
+to relay mode (plain `run`, `[minting] enabled = false`) +
+`recommended` once a second node joins.
 
 ## Node Setup
 

@@ -316,7 +316,7 @@ Example:
 ```bash
 BOTHO_TRANSPORT_PREFERENCE=privacy \
 BOTHO_TRANSPORT_WEBRTC=true \
-botho start
+botho run
 ```
 
 ## See Also

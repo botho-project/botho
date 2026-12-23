@@ -79,11 +79,15 @@ Botho maintains **N-1 version support**:
 ### Checking Your Version
 
 ```bash
-# Check node version
+# Check node software version
 botho --version
 
-# Check connected peer versions
-botho rpc peers --show-versions
+# Check node protocol version + connected peer versions via local JSON-RPC
+# (use port 17101 on testnet, 7101 on mainnet)
+curl -s http://localhost:17101/rpc -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"node_getIdentity","params":{},"id":1}' | jq '.result | {nodeVersion, gitCommit, protocolVersion}'
+curl -s http://localhost:17101/rpc -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"network_getPeers","params":{},"id":2}' | jq '.result.peers'
 ```
 
 ## Upgrade Process
@@ -101,30 +105,31 @@ botho rpc peers --show-versions
    - Note any configuration changes
    - Identify data migration requirements
 
-3. **Backup critical data:**
+3. **Backup critical data (for `<network>` = `testnet` or `mainnet`):**
    ```bash
    # Backup wallet data
-   cp -r ~/.botho/wallet ~/.botho/wallet.backup
+   cp -r ~/.botho/<network>/wallet ~/.botho/<network>/wallet.backup
 
-   # Backup ledger (if validator)
-   cp -r ~/.botho/ledger ~/.botho/ledger.backup
+   # Backup ledger (or use `botho ledger backup --source ... --output ...`)
+   cp -r ~/.botho/<network>/ledger ~/.botho/<network>/ledger.backup
 
-   # Backup configuration
-   cp ~/.botho/config.toml ~/.botho/config.toml.backup
+   # Backup configuration (contains mnemonic and settings)
+   cp ~/.botho/<network>/config.toml ~/.botho/<network>/config.toml.backup
    ```
 
 4. **Check peer connectivity:**
    ```bash
-   botho rpc peers
+   curl -s http://localhost:17101/rpc -H 'Content-Type: application/json' \
+     -d '{"jsonrpc":"2.0","method":"network_getPeers","params":{},"id":1}' | jq '.result.peers | length'
    ```
 
 ### During Upgrade
 
 1. **Stop the node gracefully:**
    ```bash
-   botho stop
-   # Or if using systemd:
    sudo systemctl stop botho
+   # Or if running in the foreground / unmanaged:
+   pkill -TERM -x botho
    ```
 
 2. **Verify node is stopped:**
@@ -140,41 +145,43 @@ botho rpc peers --show-versions
    git checkout v<new_version>
    cargo build --release
 
-   # Or download binary
-   curl -LO https://github.com/botho-project/botho/releases/download/v<new_version>/botho-<platform>
-   chmod +x botho-<platform>
-   mv botho-<platform> /usr/local/bin/botho
+   # Or download checksummed release archive
+   curl -fsSLO https://github.com/botho-project/botho/releases/download/v<new_version>/botho-v<new_version>-<platform>.tar.gz
+   curl -fsSLO https://github.com/botho-project/botho/releases/download/v<new_version>/checksums-<platform>.txt
+   tar xzf botho-v<new_version>-<platform>.tar.gz && sha256sum -c checksums-<platform>.txt
+   sudo install -m 0755 botho /usr/local/bin/botho
    ```
 
-4. **Run any required migrations:**
-   ```bash
-   botho migrate --from-version <old> --to-version <new>
-   ```
+4. **Check release notes for ledger/reset requirements:**
+   - Compatible upgrades open the existing `~/.botho/<network>/ledger` directly (there is no `botho migrate` CLI subcommand).
+   - Consensus-breaking pre-mainnet testnet resets require moving the old `ledger/` aside before starting; see [`infra/seed/TESTNET_RESET.md`](infra/seed/TESTNET_RESET.md).
 
 5. **Start the node:**
    ```bash
-   botho start
-   # Or if using systemd:
    sudo systemctl start botho
+   # Or directly:
+   botho run
    ```
 
 6. **Verify upgrade:**
    ```bash
    botho --version
-   botho rpc status
-   botho rpc peers
+   botho status
+   curl -s http://localhost:17101/rpc -H 'Content-Type: application/json' \
+     -d '{"jsonrpc":"2.0","method":"node_getStatus","params":{},"id":1}' | jq .result
    ```
 
 ### Post-Upgrade Verification
 
 1. **Check sync status:**
    ```bash
-   botho rpc sync-status
+   botho status
    ```
 
-2. **Verify peer connections:**
+2. **Verify peer connections and protocol versions:**
    ```bash
-   botho rpc peers --show-versions
+   curl -s http://localhost:17101/rpc -H 'Content-Type: application/json' \
+     -d '{"jsonrpc":"2.0","method":"network_getPeers","params":{},"id":1}' | jq '.result.peers'
    ```
 
 3. **Check for version warnings:**
@@ -202,12 +209,12 @@ If issues are detected immediately:
 
 1. **Stop the node:**
    ```bash
-   botho stop
+   sudo systemctl stop botho
    ```
 
 2. **Restore previous binary:**
    ```bash
-   mv /usr/local/bin/botho.backup /usr/local/bin/botho
+   sudo mv /usr/local/bin/botho.backup /usr/local/bin/botho
    # Or reinstall previous version
    git checkout v<previous_version>
    cargo build --release
@@ -215,12 +222,12 @@ If issues are detected immediately:
 
 3. **Restore configuration (if changed):**
    ```bash
-   cp ~/.botho/config.toml.backup ~/.botho/config.toml
+   cp ~/.botho/<network>/config.toml.backup ~/.botho/<network>/config.toml
    ```
 
 4. **Start with previous version:**
    ```bash
-   botho start
+   sudo systemctl start botho   # or: botho run
    ```
 
 ### Full Rollback (Ledger State)
@@ -229,17 +236,17 @@ If the ledger is corrupted or on wrong fork:
 
 1. **Stop the node:**
    ```bash
-   botho stop
+   sudo systemctl stop botho
    ```
 
 2. **Remove corrupted ledger:**
    ```bash
-   rm -rf ~/.botho/ledger
+   rm -rf ~/.botho/<network>/ledger
    ```
 
 3. **Restore from backup:**
    ```bash
-   cp -r ~/.botho/ledger.backup ~/.botho/ledger
+   cp -r ~/.botho/<network>/ledger.backup ~/.botho/<network>/ledger
    ```
 
 4. **Reinstall previous version:**
@@ -249,7 +256,7 @@ If the ledger is corrupted or on wrong fork:
 
 5. **Resync from backup point:**
    ```bash
-   botho start
+   sudo systemctl start botho   # or: botho run
    # Node will sync from backup height
    ```
 
@@ -275,8 +282,9 @@ If the ledger is corrupted or on wrong fork:
 
 1. **Assess scope:**
    ```bash
-   botho rpc status
-   botho rpc peers --show-versions
+   botho status
+   curl -s http://localhost:17101/rpc -H 'Content-Type: application/json' \
+     -d '{"jsonrpc":"2.0","method":"network_getPeers","params":{},"id":1}' | jq '.result.peers'
    ```
 
 2. **Check for emergency announcements:**
@@ -293,9 +301,10 @@ If the ledger is corrupted or on wrong fork:
 
 1. **Capture diagnostic information:**
    ```bash
-   botho rpc status > ~/botho-diagnostic.txt
-   botho rpc peers >> ~/botho-diagnostic.txt
-   tail -1000 ~/.botho/logs/botho.log >> ~/botho-diagnostic.txt
+   botho status > ~/botho-diagnostic.txt
+   curl -s http://localhost:17101/rpc -H 'Content-Type: application/json' \
+     -d '{"jsonrpc":"2.0","method":"network_getPeers","params":{},"id":1}' >> ~/botho-diagnostic.txt
+   journalctl -u botho -n 1000 --no-pager >> ~/botho-diagnostic.txt
    ```
 
 2. **Attempt rollback to previous version**

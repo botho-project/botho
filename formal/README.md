@@ -474,7 +474,7 @@ unchanged in 8.0.0, so their models and DRT legs cover the code on main.
 | `Botho.Difficulty.step` | `EmissionController::compute_time_adjusted_difficulty`, `botho/src/block.rs` | proven + tested |
 | `Botho.Difficulty.run`, `recordBlock` | `EmissionController::record_block`, `botho/src/block.rs` | proven + tested |
 | `Botho.Difficulty.observedSecs` | `observed_secs` in `node::commit_block_locked`, `botho/src/node/mod.rs`, protocol ≤ 7.x (8.0.0: `observed_block_time`, floored at 3 s, separately modelled by `Botho.Timestamps.observedGap`; tested in Rust by `production_feed_floors_gaps_post_1848`) | proven (model); read from the 7.x code |
-| `Botho.Difficulty.tsValid`, `applyChain` | the protocol ≤ 7.x timestamp checks in `ledger/store/validation.rs` and `consensus/validation.rs` (`ts >= tip`, `ts <= now + 2 h`; 8.0.0 replaced them with `ts > MTP`, `ts <= now + 60 s`) | proven (model) for 7.x; the validator clock `now` is a trusted input |
+| `Botho.Difficulty.tsValid`, `applyChain` | the protocol ≤ 7.x timestamp checks in `botho/src/ledger/store/validation.rs` and `botho/src/consensus/validation.rs` (`ts >= tip`, `ts <= now + 2 h`; 8.0.0 replaced them with `ts > MTP`, `ts <= now + 60 s`) | proven (model) for 7.x; the validator clock `now` is a trusted input |
 | `Botho.Consensus.slotSecs`, `recordBlock` | `ConsensusService::current_slot_duration`, `record_block`, `botho/src/consensus/service.rs` | proven + tested; the f64 rate is modelled exactly (trusted agreement domain in the module docstring) |
 
 Each kernel is tested twice: by the random legs below, and by the fixed
@@ -510,7 +510,7 @@ physical-clock realizability remain outside the DRT claim.
 | `tail11`, `slots`, `mtp`, `roll`, `nextMin` | `median_time_past_of`, `ChainState::rolled_timestamps`, `next_min_timestamp` in `botho/src/ledger/mod.rs` | tested (finite helper DRT); fixed padded median, rolling history and saturated successor |
 | `honestStamp` | `minting_timestamp` in `botho/src/node/minter.rs` | tested (finite helper DRT); maximum of supplied clock and minimum stamp |
 | supplied minter clock | clock-reading caller in `botho/src/node/minter.rs` | read from source; clock read not executed by DRT |
-| `mtp < stamp`, `futureCap`, `accepts` | `timestamp_after_mtp`, `ledger_timestamp_within_future_bound` in `ledger/mod.rs`, called by ledger C2b | direct scalar DRT over full u64; lower and saturated upper primitives plus conjunction observed independently |
+| `mtp < stamp`, `futureCap`, `accepts` | `timestamp_after_mtp`, `ledger_timestamp_within_future_bound` in `botho/src/ledger/mod.rs`, called by ledger C2b | direct scalar DRT over full u64; lower and saturated upper primitives plus conjunction observed independently |
 | `accepts` on `v ≤ U-60` | `timestamp_after_mtp`, `minting_timestamp_within_future_bound`, called by contextual minting | direct scalar DRT on the no-overflow domain; ordinary addition preserved; caller checks future before MTP |
 | upper clause of `accepts` on `v ≤ U-60` | `minting_timestamp_within_future_bound`, called by intrinsic minting | direct scalar DRT on the no-overflow domain; only the upper bound, no MTP check |
 | `observedGap` | `difficulty::observed_block_time` in `botho/src/block.rs` | tested (finite helper DRT); zero parent gives `None`, other gaps are saturated subtraction floored at three |

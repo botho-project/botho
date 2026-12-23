@@ -173,19 +173,19 @@ cargo instruments -t Allocations --release -p botho -- --config node.toml
 ### Memory Metrics via RPC
 
 ```bash
-# Get mempool statistics
-curl -X POST http://localhost:8332/rpc \
+# Get mempool statistics (port 17101 on testnet, 7101 on mainnet)
+curl -X POST http://localhost:17101/rpc \
     -H "Content-Type: application/json" \
-    -d '{"jsonrpc":"2.0","method":"getmempoolinfo","params":[],"id":1}'
+    -d '{"jsonrpc":"2.0","method":"getMempoolInfo","params":{},"id":1}'
 ```
 
 ## Configuration Knobs
 
 | Setting | Location | Default | Memory Impact |
 |---------|----------|---------|---------------|
-| `MAX_MEMPOOL_SIZE` | `mempool.rs` | 10,000 | ~17 MB per 1K tx |
-| `LEDGER_MAP_SIZE` | `store.rs` | 64 GiB | Address space only (caps ledger size) |
-| `max_peers` | `node.toml` | 100 | ~80 KB per peer |
+| `MAX_MEMPOOL_SIZE` | `botho/src/mempool.rs` | 10,000 | ~17 MB per 1K tx |
+| `LEDGER_MAP_SIZE` | `botho/src/ledger/store.rs` | 64 GiB | Address space only (caps ledger size) |
+| `max_peers` | `config.toml` | 100 | ~80 KB per peer |
 
 ## Memory Leak Detection
 

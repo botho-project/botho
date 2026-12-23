@@ -130,6 +130,8 @@ botho run --mint
 | `botho balance` | Show wallet balance |
 | `botho address` | Show receiving address |
 | `botho send <addr> <amt>` | Send BTH |
+| `botho pending` | Manage signed withdrawals waiting for ledger confirmation |
+| `botho ledger` | Back up and verify full ledger databases |
 | `botho snapshot` | Manage UTXO snapshots for fast initial sync |
 | `botho operator` | Operator tooling (read-only dashboard links, signing keys) |
 
@@ -147,6 +149,9 @@ docs/
 ├── merchant-guide.md       # Accept payments
 ├── exchange-integration.md # Exchange listing
 ├── CRYPTO_COVERAGE_BASELINE.md # Crypto test-coverage baseline
+├── consensus-regression-tests.md # SCP and block-validation regression tests
+├── ledger-rpc-integration-tests.md # Ledger and JSON-RPC integration tests
+├── protocol-integration-tests.md # End-to-end protocol integration tests
 │
 ├── concepts/               # Core concepts (what/why)
 │   ├── architecture.md
@@ -163,13 +168,22 @@ docs/
 ├── operations/             # Running nodes (how)
 │   ├── configuration.md
 │   ├── deployment.md
+│   ├── bounded-testnet-minting.md
+│   ├── mainnet-readiness.md
 │   ├── monitoring.md
 │   ├── backup.md
 │   ├── seed-node-backup.md
 │   ├── disaster-recovery.md
 │   ├── troubleshooting.md
 │   ├── memory-budget.md
+│   ├── sustained-memory-qualification.md
 │   ├── phase2_performance.md
+│   ├── adversarial-fee-tests.md
+│   ├── stress-wallet-adapter.md
+│   ├── testnet-showcase-punchlist.md
+│   ├── testnet-stress-controller.md
+│   ├── testnet-stress-program.md
+│   ├── testnet-relaunch-2026-12-23.md
 │   ├── protocol-obfuscation.md
 │   ├── reproducible-builds.md
 │   ├── self-hosted-operator-dashboard.md

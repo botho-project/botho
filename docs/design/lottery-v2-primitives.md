@@ -57,13 +57,13 @@ untrusted RPC data is not an authenticated header proof.
   retry paths; check the first valid counter, scalar-order arithmetic, malformed
   encodings, ordered fields, domain/record/summary/body mutations and failed
   ownership recovery.
-- `tests/lottery_v2.rs` signs and verifies actual CLSAG transactions for a source,
+- `transaction/clsag/tests/lottery_v2.rs` signs and verifies actual CLSAG transactions for a source,
   repeated awards and two nested levels, both classical and hybrid at original
   index 3. All five outputs have separate accepted signatures and key images.
   A test spent-image set accepts each once and rejects replay. Wrong keys,
   substituted ring members, altered amounts and contexts are rejected. This is
   library-level signature evidence, not production-ledger activation evidence.
-- `tests/fixtures/lottery-v2.json` commits byte-level native/WASM expectations,
+- `transaction/clsag/tests/fixtures/lottery-v2.json` commits byte-level native/WASM expectations,
   including absent/present KEM records, a repeated award and nested contexts.
   `lottery_vector_dump` regenerates a candidate fixture for explicit review;
   generated output must not be accepted merely to make a test green.

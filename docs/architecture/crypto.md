@@ -258,7 +258,7 @@ Instead of LION, Botho uses a hybrid approach:
 
 This provides post-quantum protection for permanent data (recipient identity) while keeping transactions small enough for desktop nodes.
 
-**Code Reference:** `crypto/lion/src/` (research only)
+**Code Reference:** `crypto/pq/src/` (active ML-KEM-768 / PQ primitives; `crypto/lion/` was deprecated and removed per [ADR-0001](../decisions/0001-deprecate-lion-ring-signatures.md))
 
 ---
 

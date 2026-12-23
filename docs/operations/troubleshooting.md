@@ -21,7 +21,7 @@ shows the actual `source` (`configured`, `dns`, `fallback_seeds` or `none`).
 **Solution:** Add bootstrap peers to your config file:
 
 ```toml
-# ~/.botho/config.toml
+# ~/.botho/testnet/config.toml (or ~/.botho/mainnet/config.toml)
 [network]
 bootstrap_peers = [
     "/ip4/98.95.2.200/tcp/7100/p2p/12D3KooWBrjTYjNrEwi9MM3AKFenmymyWVXtXbQiSx7eDnDwv9qQ",
@@ -95,9 +95,9 @@ Rate limit exceeded
 
 2. **Corrupted local database**
    - Rare, but possible after crashes
-   - Solution: Remove the data directory and resync:
+   - Solution: Remove the ledger directory and resync:
      ```bash
-     rm -rf ~/.botho/data
+     rm -rf ~/.botho/testnet/ledger   # or ~/.botho/mainnet/ledger
      botho run
      ```
 
@@ -225,7 +225,7 @@ curl -X POST http://localhost:7101/ \
 
 **Solution:**
 ```bash
-chmod 600 ~/.botho/config.toml
+chmod 600 ~/.botho/testnet/config.toml   # or ~/.botho/mainnet/config.toml
 ```
 
 ---
@@ -314,7 +314,7 @@ cannot assemble the ring. [Wallet ring selection](../../botho-wallet/src/ring_bu
 
 **Solution:** Add your origin to config:
 ```toml
-[rpc]
+[network]
 cors_origins = ["http://localhost:3000", "https://yourdomain.com"]
 ```
 
@@ -356,12 +356,12 @@ cors_origins = ["http://localhost:3000", "https://yourdomain.com"]
 
 2. **Check file permissions**
    ```bash
-   ls -la ~/.botho/data
+   ls -la ~/.botho/testnet/ledger
    ```
 
-3. **Recovery option** - Remove and resync:
+3. **Recovery option** - Remove the ledger directory and resync (preserves `config.toml` and `node_key`):
    ```bash
-   rm -rf ~/.botho/data
+   rm -rf ~/.botho/testnet/ledger
    botho run
    ```
 
@@ -378,10 +378,10 @@ cors_origins = ["http://localhost:3000", "https://yourdomain.com"]
 
 ```bash
 # Backup current state (optional)
-cp -r ~/.botho/data ~/.botho/data.bak
+cp -r ~/.botho/testnet/ledger ~/.botho/testnet/ledger.bak
 
 # Remove and resync
-rm -rf ~/.botho/data
+rm -rf ~/.botho/testnet/ledger
 botho run
 ```
 

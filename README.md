@@ -184,6 +184,8 @@ cargo build --release
 | `botho balance` | Show wallet balance |
 | `botho address` | Show receiving address |
 | `botho send <addr> <amt>` | Send BTH |
+| `botho pending` | Manage signed withdrawals waiting for ledger confirmation |
+| `botho ledger` | Back up and verify full ledger databases |
 | `botho snapshot` | Manage UTXO snapshots for fast initial sync |
 | `botho operator` | Operator tooling (read-only dashboard links, signing keys) |
 
@@ -264,6 +266,9 @@ Botho is derived from [MobileCoin](https://github.com/mobilecoinfoundation/mobil
 | [web](./web) | Web wallet, landing page, and UI components |
 | [whitepaper](./whitepaper) | Whitepaper and executive summary LaTeX sources |
 | [experiments](./experiments) | Economic simulation outputs and findings |
+| [formal](./formal) | Lean 4 formal specifications and proofs of protocol kernels |
+| [formal-aeneas](./formal-aeneas) | Aeneas Rust-to-Lean extraction pipeline for production kernels |
+| [formal-drt](./formal-drt) | Differential randomized testing harness pairing Lean models with Rust |
 | [fuzz](./fuzz) | Fuzz targets for crypto and deserialization code |
 | [discover](./discover) | CLI for discovering network topology and generating node configs |
 | [tests](./tests) | End-to-end test suites |

@@ -273,13 +273,13 @@ Performance benchmarks ─────────→ v0.2.0 Release
 ### New Documentation Created
 
 - [x] `docs/api.md` — Complete JSON-RPC and WebSocket API reference
-- [x] `docs/troubleshooting.md` — Common issues and solutions
+- [x] `docs/operations/troubleshooting.md` — Common issues and solutions
 - [x] Updated `docs/README.md` and main `README.md` with new doc links
 
 ### Tier 1: Clarity & Onboarding ✓ COMPLETE
 
 - [x] Create `docs/FAQ.md` — Frequently asked questions for newcomers
-- [x] Create `docs/comparison.md` — Why Botho vs Monero, Zcash, Bitcoin
+- [x] Create `docs/concepts/comparison.md` — Why Botho vs Monero, Zcash, Bitcoin
 - [x] Create `docs/glossary.md` — Define technical terms (stealth address, ring signature, SCP, cluster tags, etc.)
 
 ### Tier 2: Developer Experience ✓ COMPLETE
@@ -290,9 +290,9 @@ Performance benchmarks ─────────→ v0.2.0 Release
 
 ### Tier 3: Operations & Security ✓ COMPLETE
 
-- [x] Create `docs/deployment.md` — systemd, Docker, nginx, monitoring, HA setup
-- [x] Create `docs/security.md` — Key management, threat model, best practices
-- [x] Create `docs/backup.md` — Wallet backup and recovery procedures
+- [x] Create `docs/operations/deployment.md` — systemd, Docker, nginx, monitoring, HA setup
+- [x] Create `docs/concepts/security.md` — Key management, threat model, best practices
+- [x] Create `docs/operations/backup.md` — Wallet backup and recovery procedures
 
 ### Tier 4: Ecosystem Growth ✓ COMPLETE
 
@@ -392,7 +392,7 @@ fit our existing model with acceptable size increase.
 
 User migration from classical to post-quantum addresses:
 
-- [ ] Document user migration flow in `docs/pq-migration.md`
+- [ ] Document user migration flow in `docs/concepts/pq-migration.md`
 - [ ] Add wallet command: `botho wallet migrate-to-pq`
   - Generates new PQ address from existing seed
   - Sweeps all UTXOs to new PQ address

@@ -60,7 +60,7 @@ is tracked in #1443 and does not replace these checks.
 
 ## Regression evidence
 
-`ledger/store/ring_admission_tests.rs` generates new synthetic keys, canonical
+`botho/src/ledger/store/ring_admission_tests.rs` generates new synthetic keys, canonical
 outputs and a later alias in a temporary LMDB ledger. The alias ring is signed
 after construction, so rejection cannot be attributed to editing a signed
 transaction. The tests exercise admission and actual block application, check

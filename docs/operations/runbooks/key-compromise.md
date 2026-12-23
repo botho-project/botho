@@ -24,10 +24,8 @@ Emergency procedure when wallet keys may be compromised.
 Before assuming compromise, verify:
 
 ```bash
-# Check recent transactions
-botho history
-
-# Check current balance
+# Check recent transactions (standalone wallet) and current balance
+botho-wallet history
 botho balance
 
 # Look for unexpected outgoing transactions
@@ -66,11 +64,10 @@ Transfer all funds from compromised wallet to new wallet:
 # Get new wallet address
 botho address  # On new wallet
 
-# From compromised wallet, send ALL funds
-botho send --to <NEW_ADDRESS> --amount <FULL_BALANCE>
-
-# Note: Leave enough for transaction fee
-# Check fee with: botho estimate-fee
+# From compromised wallet, send ALL funds (leave headroom for the transaction fee)
+botho send <NEW_ADDRESS> <AMOUNT_MINUS_FEE>
+# Or with standalone thin wallet (automatically quotes and displays the node fee floor):
+# botho-wallet send <NEW_ADDRESS> <AMOUNT_MINUS_FEE>
 ```
 
 **If attacker is actively draining:**
@@ -81,11 +78,13 @@ botho send --to <NEW_ADDRESS> --amount <FULL_BALANCE>
 ### Step 3: Verify Transfer
 
 ```bash
-# On new wallet, check for incoming transaction
-botho sync
+# On new wallet, check sync and balance
+botho status
 botho balance
+# Or with standalone thin wallet:
+# botho-wallet sync && botho-wallet balance
 
-# Wait for confirmation (1-2 blocks, ~10-15 seconds)
+# Wait for confirmation (1-2 blocks)
 ```
 
 ### Step 4: Secure Compromised Wallet
@@ -95,10 +94,10 @@ Once funds are safe:
 ```bash
 # On compromised system
 # Remove wallet config
-rm ~/.botho/config.toml
+rm -f ~/.botho/testnet/config.toml ~/.botho/mainnet/config.toml
 
 # Clear any cached data
-rm -rf ~/.botho/mainnet
+rm -rf ~/.botho/testnet ~/.botho/mainnet
 
 # If system may be compromised, consider:
 # - Full system wipe
@@ -208,7 +207,7 @@ sudo systemctl restart botho
 
 ```bash
 # Restrict config file permissions
-chmod 600 ~/.botho/config.toml
+chmod 600 ~/.botho/testnet/config.toml   # or ~/.botho/mainnet/config.toml
 
 # Restrict data directory
 chmod 700 ~/.botho

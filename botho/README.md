@@ -28,9 +28,10 @@ networking, consensus, the ledger, and wallet support into the `botho` daemon.
 - `botho` — the node daemon (`main.rs`).
 - `botho-testnet` — helper for spinning up local testnets.
 - `scp_sim` — SCP consensus simulator.
+- `botho-ct1-verify`, `botho-ct1-ledger` — offline CT1 rehearsal archive and ledger verifiers (`--features ct1-audit`).
 
 ### Workspace fit
 
 The top-level application crate. It depends on the workspace's component crates
-(`consensus`, `ledger`, `transaction/*`, `gossip`, `crypto`, `common`, and
-others) and is the primary consumer of them.
+(`consensus/*`, `cluster-tax`, `transaction/*`, `gossip`, `crypto/*`, `common`,
+and others) and is the primary consumer of them.
