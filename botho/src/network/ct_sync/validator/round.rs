@@ -203,7 +203,14 @@ impl Round {
             );
         }
         let statement = Statement::sign(k, c, self.parent, &msg)?;
-        statement.verify(c, self.height, self.parent)?;
+        statement
+            .verify(c, self.height, self.parent)
+            .with_context(|| {
+                format!(
+                    "verifying local SCP statement {msg} for parent {}",
+                    hex::encode(self.parent)
+                )
+            })?;
         if self.latest.as_ref() == Some(&statement) {
             return Ok(());
         }

@@ -107,6 +107,26 @@ Rate limit exceeded
 
 ---
 
+### Restoring through a busy stretch of chain history
+
+An archive running the updated sync code sends as many whole blocks as fit
+in each reply. The relay requests the next block after committing the batch.
+With an older protocol-10 archive, the relay may log
+`Retrying historical sync with a smaller batch`. Watch the local height in
+`botho status` to confirm that the restore is advancing.
+
+A snapshot-backed peer may report the height of its snapshot when the requested
+block predates it. Select an archive that retains the earlier block bodies.
+
+If the log says `Block at height … does not fit in a single sync/1 response`,
+record the height, archive version, and chain tip when reporting the problem.
+The sync/1 format requires a whole block to fit in a reply smaller than 10 MiB.
+Further reducing the block count cannot transfer that block.
+
+Use an archive on the same testnet and consensus protocol. The July
+`v0.6.0` release advertises protocol 6. A protocol-10 node disconnects
+that peer during version negotiation.
+
 ### "Failed to add block"
 
 **Symptom:** Warning messages about failed blocks.
