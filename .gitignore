@@ -178,3 +178,6 @@ formal-aeneas/.lake
 
 # Admin SSH sources for infra/aws/node-exposure.sh (never committed)
 infra/aws/*.local
+
+# Repo Skills Codex-side machine-local install metadata (never committed)
+.agents/skills/repo/.install-local.json

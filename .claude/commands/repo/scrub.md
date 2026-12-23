@@ -274,6 +274,12 @@ assumed to be 1. Its findings are `permanent` by definition: outreach is the
 only lever, and the report should never suggest a fix the operator cannot
 perform on someone else's repository.
 
+If a required content lookup fails, report the affected fork and path, keep
+any confirmed findings, and exit `2`. An HTTP 404 completes the lookup as a
+missing path. In the helper's JSON report, `candidates_checked` counts forks
+attempted and `incomplete_lookups` lists each failed lookup by `fork` and
+`path`. An optional fingerprint search failure sets `fingerprint_degraded`.
+
 Note its `warn-before-private` subcommand: making a repo private **detaches**
 one fork into a new network root and **re-parents** others beneath it, so the
 fork list must be captured *before* any visibility change or it becomes
@@ -359,14 +365,14 @@ check declares, tagged with the check's name so the report says where the rule
 came from.
 
 ```
-REPO:SCRUB — rjwalters/repo
+REPO:SCRUB — 2AMLogic/repo
 ===========================
 CRITICAL  none
 
 WARN      3 findings at HEAD
   identity          docs/runbook.md:41        removable          third-party address — not yours to publish
   cloud-resource    .anvil/config.example:8   removable*         32-hex near "account_id" (context: promoted)
-                    * vendored tree — a local edit reverts on reinstall; fix upstream in rjwalters/anvil,
+                    * vendored tree — a local edit reverts on reinstall; fix upstream in 2AMLogic/anvil,
                       or pin the path in .claude/skills/repo/resync-ignore to declare it repo-owned
   allowlist         .repo/scrub.toml:12       removable          [local: allowlist-drift] paths= no longer matches where value occurs
 
