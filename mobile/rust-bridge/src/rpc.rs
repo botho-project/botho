@@ -194,9 +194,10 @@ impl NodeRpc {
             .map_err(|e| format!("invalid chain_areKeyImagesSpent response: {e}"))
     }
 
-    /// Quote a signed draft (hex, as for `tx_submit`) with the node's
-    /// `estimateFee` `tx_hex` form (#2001): the fee the node's consensus fee
-    /// floor (`Ledger::consensus_fee_floor`) and relay floor require of it.
+    /// Quote an unbroadcastable pricing draft (hex,
+    /// `Transaction::into_fee_quote`) with the node's `estimateFee`
+    /// `tx_hex` form (#2001, #2024): the fee the node's consensus fee floor
+    /// (`Ledger::consensus_fee_floor`) and relay floor require of it.
     pub async fn quote_draft_fee(
         &self,
         tx_hex: &str,

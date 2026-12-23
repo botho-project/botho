@@ -150,6 +150,29 @@ pub struct SessionStatus {
     pub expires_in_seconds: Option<u64>,
 }
 
+/// Maximum lifetime of a cached `FeeAboveApproved` send plan before a fresh
+/// chain scan is forced. Within this window, approving the higher fee via
+/// [`MobileWallet::send_transaction_with_max_fee`] reuses the exact ordered
+/// decoy rings already sent to the quoting node (#2025).
+const PENDING_SEND_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+struct PendingSend {
+    node_url: String,
+    to_address: String,
+    amount_picocredits: u64,
+    created_at: std::time::Instant,
+    plan: wallet_ops::SendPlan,
+}
+
+impl PendingSend {
+    fn matches(&self, node_url: &str, to_address: &str, amount_picocredits: u64) -> bool {
+        self.created_at.elapsed() <= PENDING_SEND_TTL
+            && self.node_url == node_url
+            && self.to_address == to_address
+            && self.amount_picocredits == amount_picocredits
+    }
+}
+
 /// Wallet session state (internal, not exposed)
 struct WalletSession {
     /// Decrypted mnemonic (zeroized on drop)
@@ -159,6 +182,8 @@ struct WalletSession {
     address: WalletAddress,
     /// Last activity timestamp
     last_activity: std::time::Instant,
+    /// Cached send plan awaiting `FeeAboveApproved` re-confirmation (#2025).
+    pending_send: Option<PendingSend>,
 }
 
 impl WalletSession {
@@ -197,6 +222,9 @@ impl MobileWallet {
     /// Set the node URL for RPC connections
     pub async fn set_node_url(&self, url: String) {
         *self.node_url.lock().await = Some(url);
+        if let Some(session) = self.session.lock().await.as_mut() {
+            session.pending_send = None;
+        }
     }
 
     /// Generate a new wallet with a random mnemonic
@@ -254,6 +282,7 @@ impl MobileWallet {
             mnemonic: Zeroizing::new(mnemonic),
             address: address.clone(),
             last_activity: std::time::Instant::now(),
+            pending_send: None,
         };
 
         *self.session.lock().await = Some(session);
@@ -364,7 +393,7 @@ impl MobileWallet {
             .collect();
 
         // Largest first as a deterministic ordering, then paginate.
-        entries.sort_by(|a, b| b.amount.cmp(&a.amount));
+        entries.sort_by_key(|b| std::cmp::Reverse(b.amount));
         let start = offset as usize;
         let end = start.saturating_add(limit as usize).min(entries.len());
         if start >= entries.len() {
@@ -400,9 +429,11 @@ impl MobileWallet {
     }
 
     /// [`Self::send_transaction`] paying at most `max_fee_picocredits`, the
-    /// fee the user confirmed (#2001). The node prices the draft, but nothing
-    /// is signed or submitted above this cap; a higher quote fails with
-    /// [`MobileWalletError::FeeAboveApproved`].
+    /// fee the user confirmed (#2001). The node prices an unbroadcastable
+    /// quote draft (`Transaction::into_fee_quote`, #2024), and nothing is
+    /// signed or submitted above this cap; a higher quote fails with
+    /// [`MobileWalletError::FeeAboveApproved`] and caches the payment's
+    /// ordered decoy rings so an approved retry reuses them (#2025).
     pub async fn send_transaction_with_max_fee(
         &self,
         to_address: String,
@@ -410,39 +441,55 @@ impl MobileWallet {
         max_fee_picocredits: u64,
     ) -> MobileResult<String> {
         let (keys, _addr) = self.signer_keys().await?;
-        let recipient = parse_recipient(&to_address)?;
-        let rpc = self.node_rpc().await?;
+        let normalized_to = to_address.trim().to_string();
+        let recipient = parse_recipient(&normalized_to)?;
+        let (rpc, node_url) = self.node_rpc_with_url().await?;
 
-        let synced = wallet_ops::sync(&rpc, &keys)
+        let cached = {
+            let mut guard = self.session.lock().await;
+            guard
+                .as_mut()
+                .and_then(|s| s.pending_send.take())
+                .filter(|p| p.matches(&node_url, &normalized_to, amount_picocredits))
+                .map(|p| (p.created_at, p.plan))
+        };
+
+        let (created_at, mut plan) = match cached {
+            Some(existing) => existing,
+            None => {
+                let synced = wallet_ops::sync(&rpc, &keys)
+                    .await
+                    .map_err(|message| MobileWalletError::NetworkError { message })?;
+                let fresh =
+                    wallet_ops::SendPlan::for_send(&rpc, recipient, amount_picocredits, &synced)
+                        .await
+                        .map_err(map_send_error)?;
+                (std::time::Instant::now(), fresh)
+            }
+        };
+
+        match plan
+            .price_and_submit(&rpc, &keys, max_fee_picocredits)
             .await
-            .map_err(|message| MobileWalletError::NetworkError { message })?;
-
-        match wallet_ops::send(
-            &rpc,
-            &keys,
-            recipient,
-            amount_picocredits,
-            max_fee_picocredits,
-            &synced,
-        )
-        .await
         {
             Ok(tx_hash) => Ok(tx_hash),
-            Err(SendError::Insufficient) => Err(MobileWalletError::InsufficientFunds),
             Err(SendError::FeeAboveApproved { required, approved }) => {
+                let mut guard = self.session.lock().await;
+                if let Some(session) = guard.as_mut() {
+                    session.pending_send = Some(PendingSend {
+                        node_url,
+                        to_address: normalized_to,
+                        amount_picocredits,
+                        created_at,
+                        plan,
+                    });
+                }
                 Err(MobileWalletError::FeeAboveApproved {
                     required_fee: required,
                     approved_fee: approved,
                 })
             }
-            Err(SendError::Other(message)) => {
-                // Distinguish a few actionable failure classes for the app.
-                if message.contains("decoy") {
-                    Err(MobileWalletError::NetworkError { message })
-                } else {
-                    Err(MobileWalletError::InternalError { message })
-                }
-            }
+            Err(err) => Err(map_send_error(err)),
         }
     }
 
@@ -557,6 +604,11 @@ impl MobileWallet {
 impl MobileWallet {
     /// Build a JSON-RPC client for the currently-configured node URL.
     async fn node_rpc(&self) -> MobileResult<NodeRpc> {
+        self.node_rpc_with_url().await.map(|(rpc, _)| rpc)
+    }
+
+    /// Build a JSON-RPC client alongside the raw configured node URL.
+    async fn node_rpc_with_url(&self) -> MobileResult<(NodeRpc, String)> {
         let url =
             self.node_url
                 .lock()
@@ -565,7 +617,7 @@ impl MobileWallet {
                 .ok_or_else(|| MobileWalletError::NetworkError {
                     message: "No node URL configured. Call set_node_url first.".to_string(),
                 })?;
-        Ok(NodeRpc::new(&url))
+        Ok((NodeRpc::new(&url), url))
     }
 
     /// Take a short-lived, zeroizing copy after checking the session timeout.
@@ -617,6 +669,23 @@ impl MobileWallet {
 impl Default for MobileWallet {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+fn map_send_error(err: SendError) -> MobileWalletError {
+    match err {
+        SendError::Insufficient => MobileWalletError::InsufficientFunds,
+        SendError::FeeAboveApproved { required, approved } => MobileWalletError::FeeAboveApproved {
+            required_fee: required,
+            approved_fee: approved,
+        },
+        SendError::Other(message) => {
+            if message.contains("decoy") {
+                MobileWalletError::NetworkError { message }
+            } else {
+                MobileWalletError::InternalError { message }
+            }
+        }
     }
 }
 
@@ -1015,5 +1084,249 @@ mod send_acceptance_tests {
             None,
             "recipient must not detect the sender's change"
         );
+    }
+
+    /// End-to-end `MobileWallet` FFI test over an in-process JSON-RPC server
+    /// (#2024, #2025, #2026):
+    /// 1. `send_transaction` quotes a stripped `into_fee_quote()` draft that
+    ///    fails CLSAG verification and cannot be broadcast if declined (#2024).
+    /// 2. When `estimateFee` demands a Protocol-10 fee above `MIN_TX_FEE`,
+    ///    `send_transaction` returns `MobileWalletError::FeeAboveApproved`
+    ///    without calling `tx_submit`.
+    /// 3. Approving via `send_transaction_with_max_fee` reuses the exact
+    ///    ordered CLSAG ring from the pre-approval quote (#2025) and submits
+    ///    only the final verified transaction.
+    #[tokio::test]
+    async fn mobile_wallet_reconfirm_preserves_ring_and_never_exposes_signed_quote() {
+        use crate::{MobileWallet, MobileWalletError};
+        use bth_transaction_clsag::Transaction;
+        use serde_json::{json, Value};
+        use std::sync::{Arc, Mutex};
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let mut rng = StdRng::from_seed([88u8; 32]);
+
+        // Deterministic 24-word mnemonic for the mobile wallet under test.
+        let mnemonic = ::bip39::Mnemonic::from_entropy(&[0x42u8; 32])
+            .unwrap()
+            .to_string();
+        let wallet = MobileWallet::new();
+        let sender_addr_info = wallet.unlock_with_mnemonic(mnemonic).await.unwrap();
+        let (sender_public, _) =
+            bth_address_codec::decode_address(&sender_addr_info.display).unwrap();
+
+        // Build a valid v2 recipient address.
+        let recipient_account = AccountKey::random(&mut rng);
+        let recipient_pq = pq_from(0x55);
+        let recipient_public = recipient_account.default_subaddress().with_pq_keys(
+            recipient_pq.kem_keypair.public_key().as_bytes().to_vec(),
+            recipient_pq.sig_keypair.public_key().as_bytes().to_vec(),
+        );
+        let recipient_addr = encode_testnet_address(&recipient_public).unwrap();
+
+        // Mint one owned hybrid output (2 BTH) + 24 confirmed foreign decoys at
+        // height 50 (chain tip = 100 -> age 50 >= MIN_DECOY_AGE_BLOCKS).
+        let owned_amount = 2_000_000_000_000u64;
+        let owned_out = TxOutput::new_hybrid_to_address(
+            owned_amount,
+            &sender_public,
+            0,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        let mut block_outputs = vec![json!({
+            "targetKey": hex::encode(owned_out.target_key),
+            "publicKey": hex::encode(owned_out.public_key),
+            "amountCommitment": hex::encode(owned_amount.to_le_bytes()),
+            "outputIndex": 0,
+            "kemCiphertext": hex::encode(owned_out.kem_ciphertext.as_ref().unwrap()),
+        })];
+        for i in 0..24u64 {
+            let decoy_acc = AccountKey::random(&mut rng);
+            let decoy_amt = 1_000_000_000_000 + i * 1_000_000;
+            let decoy_out = TxOutput::new(decoy_amt, &decoy_acc.default_subaddress());
+            block_outputs.push(json!({
+                "targetKey": hex::encode(decoy_out.target_key),
+                "publicKey": hex::encode(decoy_out.public_key),
+                "amountCommitment": hex::encode(decoy_amt.to_le_bytes()),
+                "outputIndex": 0,
+            }));
+        }
+
+        let floor = 2_000_000_074u64;
+        let h = floor / 64;
+        let settle_fee = floor + h;
+        let resign_fee = floor + 2 * h;
+
+        let quoted_hexes: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let submitted_hexes: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let quoted_clone = Arc::clone(&quoted_hexes);
+        let submitted_clone = Arc::clone(&submitted_hexes);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let block_outputs = block_outputs.clone();
+                let quoted_clone = Arc::clone(&quoted_clone);
+                let submitted_clone = Arc::clone(&submitted_clone);
+                tokio::spawn(async move {
+                    let mut buf = Vec::with_capacity(65_536);
+                    let mut chunk = [0u8; 8192];
+                    let header_end = loop {
+                        let n = match stream.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => n,
+                        };
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos + 4;
+                        }
+                    };
+                    let headers = String::from_utf8_lossy(&buf[..header_end]);
+                    let content_len: usize = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < header_end + content_len {
+                        let n = match stream.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => n,
+                        };
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    let req: Value =
+                        serde_json::from_slice(&buf[header_end..header_end + content_len]).unwrap();
+                    let method = req["method"].as_str().unwrap_or("");
+                    let result = match method {
+                        "getChainInfo" => json!({ "height": 100 }),
+                        "chain_getOutputs" => {
+                            let start = req["params"]["start_height"].as_u64().unwrap_or(0);
+                            if start <= 50 {
+                                json!([
+                                    { "height": 50, "outputs": block_outputs },
+                                    { "height": 100, "outputs": [] }
+                                ])
+                            } else {
+                                json!([{ "height": 100, "outputs": [] }])
+                            }
+                        }
+                        "chain_areKeyImagesSpent" => {
+                            let kis = req["params"]["keyImages"].as_array().unwrap();
+                            Value::Array(
+                                kis.iter()
+                                    .map(|ki| {
+                                        json!({
+                                            "keyImage": ki,
+                                            "spent": false,
+                                            "pending": false,
+                                        })
+                                    })
+                                    .collect(),
+                            )
+                        }
+                        "estimateFee" => {
+                            let tx_hex = req["params"]["tx_hex"].as_str().unwrap().to_string();
+                            quoted_clone.lock().unwrap().push(tx_hex);
+                            json!({
+                                "minimumFee": floor,
+                                "consensusFeeFloor": floor,
+                                "relayFeeFloor": floor,
+                                "settleFee": settle_fee,
+                                "resignFee": resign_fee,
+                            })
+                        }
+                        "tx_submit" => {
+                            let tx_hex = req["params"]["tx_hex"].as_str().unwrap().to_string();
+                            submitted_clone.lock().unwrap().push(tx_hex);
+                            json!({ "txHash": "deadbeefcafe0123" })
+                        }
+                        other => panic!("unexpected RPC method: {other}"),
+                    };
+                    let body = serde_json::to_vec(&json!({
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "result": result,
+                    }))
+                    .unwrap();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                });
+            }
+        });
+
+        wallet.set_node_url(format!("http://{addr}")).await;
+
+        let send_amount = 500_000_000_000u64;
+
+        // 1. Initial send (capped at MIN_TX_FEE) stops with FeeAboveApproved.
+        let err = wallet
+            .send_transaction(recipient_addr.clone(), send_amount)
+            .await
+            .expect_err("must stop for user fee approval");
+        assert!(matches!(
+            err,
+            MobileWalletError::FeeAboveApproved {
+                required_fee,
+                approved_fee,
+            } if required_fee == resign_fee && approved_fee == MIN_TX_FEE
+        ));
+        assert!(
+            submitted_hexes.lock().unwrap().is_empty(),
+            "nothing may be submitted before user approves the higher fee"
+        );
+        assert_eq!(quoted_hexes.lock().unwrap().len(), 1);
+        let first_quote: Transaction =
+            crate::wallet_ops::decode_bincode_tx(&quoted_hexes.lock().unwrap()[0]);
+        assert!(first_quote.check_consensus_structure().is_ok());
+        assert!(
+            first_quote.verify_ring_signatures().is_err(),
+            "pre-approval quote draft must not be broadcastable (#2024)"
+        );
+
+        // 2. User approves `resign_fee`: reuses the exact cached ring (#2025) and
+        //    submits the verified signed transaction.
+        let tx_hash = wallet
+            .send_transaction_with_max_fee(recipient_addr, send_amount, resign_fee)
+            .await
+            .expect("approved fee settles and submits");
+        assert_eq!(tx_hash, "deadbeefcafe0123");
+
+        let quotes = quoted_hexes.lock().unwrap().clone();
+        let submits = submitted_hexes.lock().unwrap().clone();
+        assert_eq!(quotes.len(), 2);
+        assert_eq!(submits.len(), 1);
+
+        let second_quote: Transaction = crate::wallet_ops::decode_bincode_tx(&quotes[1]);
+        let submitted_tx: Transaction = crate::wallet_ops::decode_bincode_tx(&submits[0]);
+        assert!(second_quote.verify_ring_signatures().is_err());
+        assert!(submitted_tx.verify_ring_signatures().is_ok());
+        assert_eq!(submitted_tx.fee, resign_fee);
+        assert_eq!(
+            first_quote.inputs.clsag()[0].ring,
+            second_quote.inputs.clsag()[0].ring,
+            "second quote must reuse the exact ordered ring from the first quote"
+        );
+        assert_eq!(
+            first_quote.inputs.clsag()[0].ring,
+            submitted_tx.inputs.clsag()[0].ring,
+            "submitted tx must reuse the exact ordered ring from the first quote"
+        );
+        assert_eq!(first_quote.outputs[0], submitted_tx.outputs[0]);
+
+        server.abort();
     }
 }

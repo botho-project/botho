@@ -125,6 +125,7 @@ export type WalletErrorType =
   | "NetworkError"
   | "InvalidAddress"
   | "InsufficientFunds"
+  | "FeeAboveApproved"
   | "InternalError";
 
 /** Wallet error with type and message */
@@ -167,10 +168,17 @@ export interface NativeWalletModule {
   /** Get wallet public address (requires unlock) */
   getAddress(): Promise<WalletAddress>;
 
-  /** Send a transfer (requires unlock); returns the tx hash */
+  /** Send a transfer capped at MIN_TX_FEE (requires unlock); returns the tx hash */
   sendTransaction(
     toAddress: string,
     amountPicocredits: bigint
+  ): Promise<string>;
+
+  /** Send a transfer paying at most maxFeePicocredits (requires unlock); returns the tx hash */
+  sendTransactionWithMaxFee(
+    toAddress: string,
+    amountPicocredits: bigint,
+    maxFeePicocredits: bigint
   ): Promise<string>;
 
   /** Request testnet coins from the configured faucet node (requires unlock) */
