@@ -21,7 +21,7 @@
     "@botho/features": "workspace:*",
     "@botho/ui": "workspace:*",
     "@botho/wasm-signer": "workspace:*",
-    "i18next": "^26.4.3",
+    "i18next": "^27.2.16",
     "lucide-react": "^1.94.0",
     "motion": "^13.1.0",
     "qrcode.react": "^4.2.0",
