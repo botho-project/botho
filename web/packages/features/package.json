@@ -30,7 +30,7 @@
     "@noble/curves": "^2.5.1",
     "@noble/hashes": "^2.5.1",
     "lucide-react": "^1.94.0",
-    "motion": "^13.1.0"
+    "motion": "^15.0.3"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
