@@ -149,8 +149,8 @@ pub const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(60);
 /// consecutive from the same peer indicates persistent misbehaviour.
 pub const OVERLAP_THRESHOLD: u32 = 3;
 
-/// Consecutive empty replies to a request for our next block tolerated from
-/// one peer before its recorded height is discarded (#2136). Counted apart
+/// Consecutive empty replies to block requests tolerated from one peer before
+/// its recorded height is discarded (#2136). Counted apart
 /// from [`OVERLAP_THRESHOLD`], which is about blocks we already hold.
 pub const EMPTY_REPLY_THRESHOLD: u32 = 3;
 
@@ -582,10 +582,12 @@ pub struct ChainSyncManager {
     /// `peer_statuses` it never holds a height inferred from gossip or from
     /// our own decision, so a peer is judged only by its own claim.
     reported_heights: HashMap<PeerId, u64>,
-    /// Consecutive empty replies from one peer to requests for one block:
-    /// the peer, the block's height and the count (#2136). A different peer
-    /// or height, or a reply with blocks, starts the count again.
-    empty_replies: Option<(PeerId, u64, u32)>,
+    /// The download peer that last sent empty replies, and how many in a row
+    /// (#2136). Only blocks from that peer, or an empty reply from a new
+    /// download peer, start the count again. Our own height advancing does
+    /// not: gossip keeps adding blocks during a download, and a peer that
+    /// answers slowly could otherwise stay below the threshold forever.
+    empty_replies: Option<(PeerId, u32)>,
     /// Our current chain height
     local_height: u64,
     /// `start_height` of the `GetBlocks` request currently in flight, if any
@@ -1478,7 +1480,9 @@ impl ChainSyncManager {
             self.on_empty_batch(peer, requested);
             return None;
         }
-        self.empty_replies = None;
+        if self.empty_replies.is_some_and(|(p, _)| p == *peer) {
+            self.empty_replies = None;
+        }
 
         let last_height = blocks.last().map(|b| b.height()).unwrap_or(0);
         debug!(
@@ -1499,12 +1503,13 @@ impl ChainSyncManager {
     /// Handle an empty reply to a `GetBlocks` request that started at
     /// `requested` (#2136).
     ///
-    /// If that was our next block, the peer does not have it, whatever height
-    /// is recorded for it. Height outranks reputation in [`Self::best_peer`],
-    /// so a false height would otherwise keep the download on this peer
-    /// forever. Fewer than [`EMPTY_REPLY_THRESHOLD`] consecutive empty replies
-    /// are tolerated. After that the recorded height is lowered to ours and the
-    /// download moves to a peer that is still ahead, or backs off if none is.
+    /// The peer did not have that block, whatever height is recorded for it.
+    /// This holds even if we have gained the block since. Height outranks
+    /// reputation in [`Self::best_peer`], so a false height would otherwise
+    /// keep the download on this peer forever. Fewer than
+    /// [`EMPTY_REPLY_THRESHOLD`] consecutive empty replies are tolerated.
+    /// After that the recorded height is lowered to ours and the download
+    /// moves to a peer that is still ahead, or backs off if none is.
     ///
     /// The peer loses reputation only if the height it last reported itself
     /// says it has the block. A height inferred from gossip was not its claim.
@@ -1513,17 +1518,15 @@ impl ChainSyncManager {
             &self.state,
             SyncState::Downloading { peer: dp, .. } if dp == peer
         );
-        let Some(next_block) = requested
-            .filter(|start| is_download_peer && Some(*start) == self.local_height.checked_add(1))
-        else {
+        let Some(missing) = requested.filter(|_| is_download_peer) else {
             return;
         };
         let count = match self.empty_replies {
-            Some((p, start, count)) if p == *peer && start == next_block => count + 1,
+            Some((p, count)) if p == *peer => count + 1,
             _ => 1,
         };
         if count < EMPTY_REPLY_THRESHOLD {
-            self.empty_replies = Some((*peer, next_block, count));
+            self.empty_replies = Some((*peer, count));
             return;
         }
         self.empty_replies = None;
@@ -1533,12 +1536,12 @@ impl ChainSyncManager {
             .reported_heights
             .get(peer)
             .copied()
-            .filter(|height| *height >= next_block);
+            .filter(|height| *height >= missing);
         warn!(
             %peer,
-            next_block,
+            missing,
             ?false_claim,
-            "Peer does not have the next block; discarding its recorded height"
+            "Peer does not have the block it was asked for; discarding its recorded height"
         );
         if false_claim.is_some() {
             self.reported_heights.remove(peer);
@@ -3594,13 +3597,52 @@ mod tests {
     }
 
     #[test]
-    fn progress_restarts_the_empty_reply_count() {
+    fn slow_empty_replies_count_while_gossip_advances_our_height() {
+        // Blocks gained while the reply is outstanding, then between replies.
+        for (during, between) in [(1, 0), (2, 0), (0, 1), (1, 1)] {
+            let (hostile, honest) = (make_peer_id(), make_peer_id());
+            let peers = [honest, hostile];
+            let mut manager = ChainSyncManager::new(100);
+            manager.on_status(hostile, 1_000_000, [2; 32]);
+            manager.on_status(honest, 100, [1; 32]);
+            for _ in 0..EMPTY_REPLY_THRESHOLD {
+                assert!(!matches!(manager.state(), SyncState::Failed { .. }));
+                let (asked, _, _) = requested_blocks(manager.tick(&peers)).expect("a request");
+                assert_eq!(asked, hostile);
+                manager.set_local_height(manager.local_height + during);
+                manager.on_blocks(&hostile, vec![], false);
+                manager.set_local_height(manager.local_height + between);
+            }
+            assert!(matches!(manager.state(), SyncState::Failed { .. }));
+            assert_eq!(manager.reputation.get(&hostile).unwrap().failures, 1);
+        }
+    }
+
+    #[test]
+    fn false_gossiped_height_is_dropped_while_the_chain_advances() {
+        let peer = make_peer_id();
+        let mut manager = ChainSyncManager::new(100);
+        manager.on_status(peer, 100, [1; 32]);
+        manager.note_gossiped_tip(&[peer], 1_000_000, [2; 32]);
+        for _ in 0..EMPTY_REPLY_THRESHOLD {
+            answer_empty(&mut manager, &[peer], 1);
+            manager.set_local_height(manager.local_height + 1);
+        }
+        assert!(matches!(manager.state(), SyncState::Failed { .. }));
+        assert!(manager
+            .reputation
+            .get(&peer)
+            .is_none_or(|r| r.failures == 0));
+    }
+
+    #[test]
+    fn blocks_from_the_peer_restart_its_empty_reply_count() {
         let peer = make_peer_id();
         let mut manager = ChainSyncManager::new(100);
         manager.on_status(peer, 150, [1; 32]);
         answer_empty(&mut manager, &[peer], EMPTY_REPLY_THRESHOLD - 1);
-        // Gossip or consensus applies a block outside the download.
-        manager.set_local_height(101);
+        manager.tick(&[peer]);
+        manager.on_blocks(&peer, vec![Block::genesis()], true);
         answer_empty(&mut manager, &[peer], EMPTY_REPLY_THRESHOLD - 1);
         assert!(matches!(manager.state(), SyncState::Downloading { .. }));
         assert!(manager
