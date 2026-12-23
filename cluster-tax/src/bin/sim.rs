@@ -824,7 +824,7 @@ mod cli {
         /// #925 base-layer downgrade charge across 1mo/6mo/1yr/2yr/5yr of
         /// blocks (5s reference). Drives the shipped simulation::agents
         /// population (retail/merchant/mixer/whale) through the real
-        /// ring_centroid_implied_factor + demurrage_charge kernels and the
+        /// amount_matched_ring_floor_factor + demurrage_charge kernels and the
         /// production ClusterFactorCurve. Reports the honest false-positive
         /// rate, over-charge magnitude, exploit-vs-honest separation (confirms
         /// the young-wealthy→background leak is still priced while honest

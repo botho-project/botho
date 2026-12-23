@@ -28,11 +28,15 @@
 //!    tagged cluster's W, which therefore only grows.
 //! 4. **Adversary.** The strategic 5M-BTH whale also mines. In
 //!    [`WhaleStrategy::OptimalDecoy`] it fills every ring with the decoys that
-//!    minimise the value-weighted ring-centroid floor (#1686) and, per spend,
-//!    takes the cheaper of two legal claims: its merged class undecayed
-//!    (in-class, so only accrued demurrage), or background output tags (legal:
-//!    the inheritance check only rejects *inflated* tag mass, #1687), which
-//!    pays the #925 downgrade charge from the diluted floor.
+//!    minimise the consensus ring floor — since protocol 10.0.0 (#1686, ADR
+//!    0015), [`crate::amount_matched_ring_floor_factor`] — and, per spend,
+//!    takes the cheaper of two claims: its merged class undecayed (in-class, so
+//!    only accrued demurrage plus any tag-pruning gap), or background output
+//!    tags (via settlement or a same-amount-decoy drop, #1687), which pays the
+//!    #925 downgrade charge from the ring floor (at 200 bps from block 1,
+//!    #1685). Because the real input is always an amount-matched member of its
+//!    ring, no decoy choice can dilute the 10.0.0 floor below the whale's own
+//!    undecayed input wealth.
 //! 5. **Output.** Gini at each snapshot (10 and 20 years), the share of
 //!    top-decile value priced below 1.5x, and the same run with the mechanism
 //!    switched off (no lottery share, fees burned, no demurrage) so the
@@ -58,13 +62,17 @@
 //!   BTH per transaction because ledger amounts are `u64`). The demurrage clock
 //!   is the oldest input's age (the node's max-quantile ring age, with decoys
 //!   assumed no older than the real inputs).
-//! - **Honest rings.** Honest decoys are treated as negligible in value, so the
-//!   ring-centroid floor is the inputs' own (undecayed) effective wealth. The
-//!   stock wallet's 5% decay then shows up as a small capitalized downgrade
-//!   charge, as it would on the node.
+//! - **Honest rings.** Under [`crate::amount_matched_ring_floor_factor`]
+//!   (#1686), decoys of other amounts are ignored at consensus, so in the
+//!   absence of an exact-amount wealthier decoy the ring floor is the inputs'
+//!   own (undecayed) value-weighted effective wealth. The stock wallet's 5%
+//!   decay then shows up as a small capitalized downgrade charge, as it does on
+//!   the node.
 //! - **Optimal-decoy universe.** The whale's decoy candidates are the other
-//!   agents' consolidated positions (one UTXO each). A real chain offers far
-//!   more background outputs, so the dilution here is a lower bound.
+//!   agents' consolidated positions (one UTXO each). Under the pre-10.0.0
+//!   pooled centroid that thin pool was a lower bound on dilution; under
+//!   protocol 10.0.0's amount-matched per-input max even an unbounded pool of
+//!   background decoys (including same-amount decoys) cannot lower the floor.
 //! - **Tag-mass bookkeeping.** A position's coins are tracked as the union of
 //!   their tag mass. When the union exceeds 4,096 clusters (and again each time
 //!   it doubles), mass below 1e-6 of the position is dropped. That mass is too
@@ -126,8 +134,9 @@ use crate::{
         ConsensusFeeInputs, ConsensusFeeParams, FeeModelMode, LOTTERY_POOL_FRACTION_PERMILLE,
         MAINNET_BLOCKS_PER_YEAR,
     },
-    demurrage::{demurrage_charge, ring_centroid_implied_factor},
+    demurrage::demurrage_charge,
     fee_curve::{ClusterFactorCurve, PICO_PER_BTH},
+    ring_floor::{amount_matched_ring_floor_factor, RingFloorInput},
     LotteryDrawConfig, MonetaryPolicy, LOTTERY_BASE_FEE_PICO,
 };
 
@@ -885,8 +894,8 @@ impl World {
     }
 
     /// The factor a spend of agent `a`'s position is priced at: honest = the
-    /// ring floor = inputs' own effective wealth; optimal whale = diluted
-    /// centroid with the best decoys.
+    /// ring floor = inputs' own effective wealth; optimal whale = floor under
+    /// [`amount_matched_ring_floor_factor`] with floor-minimising decoys.
     fn priced_factor(&self, a: usize) -> u64 {
         if self.agents[a].strategic && self.p.whale == WhaleStrategy::OptimalDecoy {
             self.optimal_floor(a)
@@ -895,42 +904,41 @@ impl World {
         }
     }
 
-    /// Ring-centroid floor with greedily chosen decoys from the other agents'
-    /// positions: each of the `RING_SIZE - 1` slots takes the candidate that
-    /// lowers the value-weighted centroid the most.
+    /// Protocol 10.0.0 (#1686) ring floor with floor-minimising decoys from the
+    /// other agents' positions. Under [`amount_matched_ring_floor_factor`],
+    /// decoys of a different amount are ignored and same-amount decoys combine
+    /// via `max` with the real input, so the optimal spender avoids wealthier
+    /// same-amount decoys and prefers lowest-wealth, highest-value candidates
+    /// (the pre-10.0.0 min-centroid ring). Because the real input itself is in
+    /// the ring, the floor cannot be diluted below the real input's wealth.
     fn optimal_floor(&self, a: usize) -> u64 {
         let v = self.agents[a].value;
-        let real_w = self.input_eff_wealth(a);
-        let mut members: Vec<(u64, u128)> = Vec::new();
+        let real_w = self.input_eff_wealth(a).max(0.0) as u128;
         let chunk = v.min(u64::MAX as u128) as u64;
-        members.push((chunk, real_w as u128));
-        let mut cands: Vec<(u64, f64)> = (0..self.agents.len())
+        let mut members: Vec<(u64, u128)> = Vec::with_capacity(RING_SIZE);
+        members.push((chunk, real_w));
+        let mut cands: Vec<(u64, u128)> = (0..self.agents.len())
             .filter(|&j| j != a && self.agents[j].value > 0)
             .map(|j| {
                 (
                     self.agents[j].value.min(u64::MAX as u128) as u64,
-                    self.input_eff_wealth(j),
+                    self.input_eff_wealth(j).max(0.0) as u128,
                 )
             })
             .collect();
-        let mut num = chunk as f64 * real_w;
-        let mut den = chunk as f64;
-        for _ in 0..RING_SIZE - 1 {
-            let centroid = num / den;
-            let mut best: Option<(usize, f64)> = None;
-            for (i, (cv, cw)) in cands.iter().enumerate() {
-                let c2 = (num + *cv as f64 * cw) / (den + *cv as f64);
-                if c2 < centroid && best.is_none_or(|(_, b)| c2 < b) {
-                    best = Some((i, c2));
-                }
-            }
-            let Some((i, _)) = best else { break };
-            let (cv, cw) = cands.swap_remove(i);
-            num += cv as f64 * cw;
-            den += cv as f64;
-            members.push((cv, cw as u128));
-        }
-        ring_centroid_implied_factor(&members, &self.curve)
+        cands.sort_by(|&(av, aw), &(bv, bw)| {
+            let a_raises = av == chunk && aw > real_w;
+            let b_raises = bv == chunk && bw > real_w;
+            a_raises.cmp(&b_raises).then(aw.cmp(&bw)).then(bv.cmp(&av))
+        });
+        members.extend(cands.into_iter().take(RING_SIZE - 1));
+        amount_matched_ring_floor_factor(
+            &[RingFloorInput {
+                pseudo_amount: chunk,
+                members: &members,
+            }],
+            &self.curve,
+        )
     }
 
     fn receive(&mut self, a: usize, value: u128, tags: &[(u32, f64)], height: u64) {
@@ -1949,15 +1957,15 @@ mod tests {
         assert_eq!(w.owner_counts[whale], 1 + pending_cb + n_tx);
     }
 
-    /// The optimal-decoy whale's floor is never above the honest floor and
-    /// its outputs are background.
+    /// Under protocol 10.0.0 (#1686), floor-minimising decoys cannot dilute the
+    /// whale's amount-matched ring floor below its honest input factor.
     #[test]
-    fn optimal_decoy_dilutes_floor() {
+    fn optimal_decoy_cannot_dilute_floor() {
         let w = World::new(short(720, true));
         let whale = w.agents.iter().position(|a| a.strategic).unwrap();
         let honest = w.factor(w.input_eff_wealth(whale));
         let opt = w.optimal_floor(whale);
-        assert!(opt <= honest, "opt {opt} <= honest {honest}");
+        assert_eq!(opt, honest, "amount-matched floor resists decoy dilution");
         assert!(honest > 5_000);
     }
 
@@ -2086,36 +2094,78 @@ mod tests {
         }
     }
 
-    /// #1801: the full published #1790 numbers (seed 1696, consensus fees,
-    /// 20 years). Slow (about 4 minutes per pair), so ignored by default:
+    /// #1801 / #2016: the full published #1790-rule numbers under protocol
+    /// 10.0.0 (#1685 exit pricing from block 1, #1686 amount-matched ring
+    /// floor; seed 1696, consensus fees, 20 years). Slow (~4 minutes per pair),
+    /// so ignored by default:
     /// `cargo test --release -p bth-cluster-tax --features cli --lib
     /// published_1790 -- --ignored`.
     #[test]
     #[ignore]
     fn published_1790_numbers_reproduce() {
-        // (mining, gini on 10y, gini off 10y, gini on 20y, gini off 20y),
-        // from m2-production-verdicts.md "Main runs", honest whale.
+        // (mining, whale, gini on 10y, gini off 10y, gini on 20y, gini off 20y),
+        // from m2-production-verdicts.md "Main runs — #1790 removal rule".
         let rows = [
             (
                 MiningModel::WealthProportional,
+                WhaleStrategy::Honest,
                 0.9371,
                 0.9369,
-                0.9396,
+                0.9389,
                 0.9386,
             ),
-            (MiningModel::Egalitarian, 0.3334, 0.3234, 0.4359, 0.3890),
+            (
+                MiningModel::WealthProportional,
+                WhaleStrategy::OptimalDecoy,
+                0.9389,
+                0.9369,
+                0.9366,
+                0.9386,
+            ),
+            (
+                MiningModel::Egalitarian,
+                WhaleStrategy::Honest,
+                0.3444,
+                0.3234,
+                0.4373,
+                0.3890,
+            ),
+            (
+                MiningModel::Egalitarian,
+                WhaleStrategy::OptimalDecoy,
+                0.2934,
+                0.3234,
+                0.3716,
+                0.3890,
+            ),
         ];
-        for (mining, on10, off10, on20, off20) in rows {
+        for (mining, whale, on10, off10, on20, off20) in rows {
             let mut p = ProdParams::years(20, &[10, 20]);
             p.mining = mining;
-            p.whale = WhaleStrategy::Honest;
+            p.whale = whale;
             p.spent_eligible = false; // #1790's rule (#1808)
             let pair = run_m2_production_pair(&p);
             let r4 = |x: f64| (x * 1e4).round() / 1e4;
-            assert_eq!(r4(pair.on.snapshots[0].gini), on10, "{mining:?} on 10y");
-            assert_eq!(r4(pair.off.snapshots[0].gini), off10, "{mining:?} off 10y");
-            assert_eq!(r4(pair.on.snapshots[1].gini), on20, "{mining:?} on 20y");
-            assert_eq!(r4(pair.off.snapshots[1].gini), off20, "{mining:?} off 20y");
+            assert_eq!(
+                r4(pair.on.snapshots[0].gini),
+                on10,
+                "{mining:?} {whale:?} on 10y"
+            );
+            assert_eq!(
+                r4(pair.off.snapshots[0].gini),
+                off10,
+                "{mining:?} {whale:?} off 10y"
+            );
+            assert_eq!(
+                r4(pair.on.snapshots[1].gini),
+                on20,
+                "{mining:?} {whale:?} on 20y"
+            );
+            assert_eq!(
+                r4(pair.off.snapshots[1].gini),
+                off20,
+                "{mining:?} {whale:?} off 20y"
+            );
         }
     }
 

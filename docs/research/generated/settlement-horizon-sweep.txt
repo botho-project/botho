@@ -105,8 +105,8 @@ How much residual redistribution gain survives if only a FRACTION of the top dec
 |---|---------|-----------:|-------------:|--------:|-----------------:|------------------------:|:-----:|
 | honest ring (node default) | 1yr | +0.0852 | +0.0142 | +0.0710 | 99948.46 | 55750.97 | FAIL |
 | honest ring (node default) | 5yr | +0.0852 | +0.0723 | +0.0129 | 99948.46 | 55750.97 | PASS |
-| min-centroid decoys | 1yr | +0.0838 | +0.0141 | +0.0696 | 98372.43 | 54847.01 | FAIL |
-| min-centroid decoys | 5yr | +0.0838 | +0.0718 | +0.0120 | 98372.43 | 54847.01 | PASS |
+| min-centroid decoys | 1yr | +0.0852 | +0.0142 | +0.0710 | 99948.46 | 55750.97 | FAIL |
+| min-centroid decoys | 5yr | +0.0852 | +0.0723 | +0.0129 | 99948.46 | 55750.97 | PASS |
 
 ### Launch start: epoch 0 (height 0, first year free of in-class demurrage; settlement priced from block 1, #1685; 100% adoption)
 

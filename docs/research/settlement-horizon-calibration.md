@@ -8,6 +8,11 @@ neither. [§8](#8-re-run-under-the-nodes-spend-time-charge-1698) re-runs the ero
 under the node's actual charge: at spend time, through the shared consensus fee model, split 80/20.
 **The ranking does not change.** 5yr is still the only horizon that clears the 0.05 floor at 100%
 adoption, and 1yr still fails. The old tables are kept as the "legacy yearly" before/after.
+**Update (#1686 / #2016, protocol 10.0.0):** §8 now computes the ring floor with protocol 10.0.0's
+`amount_matched_ring_floor_factor` (ADR 0015) instead of the pre-10.0.0 pooled centroid
+`ring_centroid_implied_factor`. All honest-ring tables are unchanged; the `min-centroid decoys`
+dilution adversary in §8.2 is completely mooted and now matches `honest ring (node default)`
+bit-for-bit.
 **Reproduce:**
 ```
 cargo run -p bth-cluster-tax --features cli --bin cluster-tax-sim -- settlement-horizon-sweep
@@ -270,12 +275,12 @@ charge to *every* deflating spend (unlike #831's opt-in op), it carries a false-
 this sweep does not measure: it could over-charge honest activity that looks like a downgrade.
 That surface is quantified separately in
 [`demurrage-downgrade-overcharge.md`](demurrage-downgrade-overcharge.md) (sim
-`downgrade_overcharge_sweep`, seed `0xB07A_0925`; re-run at the node's ring size of 20 on
-2026-11-01, #1796, with no verdict change). Headline: over a realistic honest agent mix
-the honest false-positive rate is **0.0000% at every horizon** while the #834 exploit is charged
-1.90%–9.49% of value — so the honest side imposes no additional constraint on the horizon choice
-above. The one caveat is a wallet-layer decoy-selection note (do not put wealthy coins in a
-background spender's ring), not a consensus change.
+`downgrade_overcharge_sweep`, seed `0xB07A_0925`; re-run at the node's ring size of 20 in #1796 and
+against protocol 10.0.0's `amount_matched_ring_floor_factor` in #2016, with no verdict change).
+Headline: over a realistic honest agent mix the honest false-positive rate is **0.0000% at every
+horizon** while the #834 exploit is charged 1.90%–9.49% of value — so the honest side imposes no
+additional constraint on the horizon choice above, and protocol 10.0.0's amount-matched floor also
+eliminates cross-amount decoy contamination at consensus.
 
 ## 7. What this deliverable is (and isn't)
 
@@ -306,7 +311,7 @@ The parity review (#1683, child #1698) found that the HOLD world in §4.3 did no
 | charge formula | `demurrage_charge` | `spend_demurrage_charge` inside the fee floor | the shared `cluster_tax::consensus_fee_model` (#1695/PR #1728), not a parallel formula |
 | where the fee goes | 100% to the pool | 80% to the lottery pool, 20% burned (`LotteryFeeConfig::split_fees`, `pool_fraction_permille: 800`) | 80/20 (`split_fee_pool_burn`, drift-guarded against the node) |
 | epoch 0 (first year) | charged | in-class rate 0 (`MonetaryPolicy::demurrage_rate_bps`); since 10.0.0 settlement/downgrade at 200 bps (`exit_pricing_rate_bps`, #1685) | same (default run starts in epoch 1; launch start reported separately) |
-| ring floor / decoy dilution | none | `max(claimed, ring_centroid_implied_factor)` over a 20-member ring | same, with the wallet's ±10% factor band for honest rings, plus a min-centroid dilution adversary |
+| ring floor / decoy dilution | none | `max(claimed, amount_matched_ring_floor_factor)` over a 20-member ring (#1686, protocol 10.0.0; pre-10.0.0: `ring_centroid_implied_factor`) | same, with the wallet's ±10% factor band for honest rings, plus a min-centroid dilution adversary (mooted by the 10.0.0 floor) |
 
 Velocities are per wealth decile (`DEFAULT_DECILE_VELOCITY_MILLI`), taken from the M2 ladder:
 deciles 1–9 spend once a year, the top decile once every five years. Each spend is a 1-in/2-out
@@ -377,8 +382,8 @@ How much residual redistribution gain survives if only a FRACTION of the top dec
 |---|---------|-----------:|-------------:|--------:|-----------------:|------------------------:|:-----:|
 | honest ring (node default) | 1yr | +0.0852 | +0.0142 | +0.0710 | 99948.46 | 55750.97 | FAIL |
 | honest ring (node default) | 5yr | +0.0852 | +0.0723 | +0.0129 | 99948.46 | 55750.97 | PASS |
-| min-centroid decoys | 1yr | +0.0838 | +0.0141 | +0.0696 | 98372.43 | 54847.01 | FAIL |
-| min-centroid decoys | 5yr | +0.0838 | +0.0718 | +0.0120 | 98372.43 | 54847.01 | PASS |
+| min-centroid decoys | 1yr | +0.0852 | +0.0142 | +0.0710 | 99948.46 | 55750.97 | FAIL |
+| min-centroid decoys | 5yr | +0.0852 | +0.0723 | +0.0129 | 99948.46 | 55750.97 | PASS |
 
 #### Launch start: epoch 0 (height 0, first year free of in-class demurrage; settlement priced from block 1, #1685; 100% adoption)
 
@@ -413,10 +418,15 @@ How much residual redistribution gain survives if only a FRACTION of the top dec
   holding (Δgini_hold ≈ 0, 189,800 BTH uncollected), so for that holder the 5yr settlement
   *adds* redistribution (erosion −0.0724). For a non-spender, the cheapest way out of
   demurrage is to keep holding, not to wrap. The horizon prices only the wrap door.
-- **Dilution is weak against the log-domain curve.** A worst-case min-centroid ring (19
-  background decoys, declared class ratcheting down on every spend) cuts the whale's paid
-  demurrage by about 1.6% and moves Δgini by less than 0.002. It changes no floor verdict.
-  Honest rings, with the wallet's ±10% band, dilute nothing.
+- **Decoy dilution is moot under protocol 10.0.0 (#1686, ADR 0015).** Under the amount-matched
+  per-input maximum (`amount_matched_ring_floor_factor`), the real input is always an
+  amount-matched candidate of its ring, so filling all 19 decoy slots with background coins
+  (`min-centroid decoys`, whether distinct-amount or same-amount) never lowers the floor below the
+  whale's true `5.745×` class and never ratchets the coin's class down across spends. The
+  `min-centroid decoys` rows now match `honest ring (node default)` bit-for-bit (`99,948.46 BTH`
+  pool, `+0.0852` `Δgini_hold`, `+0.0142` / `+0.0723` `Δgini_escape`). Under the pre-10.0.0
+  `ring_centroid_implied_factor` rule, the same adversary cut paid demurrage by ~1.6% (`98,372.43
+  BTH`) and moved `Δgini_hold` to `+0.0838`.
 - **Epoch 0 no longer makes settlement free (#1685, protocol 10.0.0).** Before 10.0.0 the #831
   settlement charge and the #925 capitalized downgrade charge read the in-class demurrage rate,
   which is 0 for the first year, so a whale could wrap out permanently at launch for the base fee

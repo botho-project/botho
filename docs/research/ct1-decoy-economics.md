@@ -118,8 +118,14 @@ The report distinguishes a successful ring from a fundable transaction and
 requires at least 0.000001 BTH modeled change. Zero denominators are explicit;
 there is no misleading relative-overcharge ratio for a zero-charge baseline.
 
-The synthetic current-centroid comparison invokes actual
-`ring_centroid_implied_factor` with declared member amounts and wealth inputs.
+The synthetic current-centroid comparison (`synthetic_current_centroid_factor_{min,max}` in
+`botho/tests/ct_economics_simulation.rs`) intentionally invokes the **pre-10.0.0**
+`ring_centroid_implied_factor` kernel with declared member amounts and wealth inputs —
+the public-amounts ring floor that was live when this #1306 checkpoint was captured
+(protocol 10.0.0 / #1686 / ADR 0015 replaced it on the node with
+`amount_matched_ring_floor_factor`; because every synthetic ring member in this harness
+has the same 1 BTH amount, `amount_matched_ring_floor_factor` on these fixtures coincides
+with CT1's `max_factor` column rather than the pooled centroid).
 It is a primitive comparison, **not** full existing ledger fee parity: CT1 changes
 per-input accounting and public factor derivation, and existing import/tag/base
 composition is not recreated by that column.

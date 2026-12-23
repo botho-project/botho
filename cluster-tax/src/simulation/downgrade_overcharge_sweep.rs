@@ -27,7 +27,7 @@
 //! For a spend of `value` picocredits:
 //!
 //! ```text
-//! input_floor   = ring_centroid_implied_factor(ring)   // consensus kernel, value-weighted
+//! input_floor   = amount_matched_ring_floor_factor(ring, pseudo_amount) // #1686 consensus kernel
 //! output_factor = curve.factor(declared_output_cluster_wealth)
 //! downgrade_charge = if output_factor < input_floor {
 //!     demurrage_charge(value, input_floor,   H) - demurrage_charge(value, output_factor, H)
@@ -37,29 +37,34 @@
 //! The subtraction is the **net** capitalized future demurrage escaped by
 //! dropping from the floor class to the declared class over the horizon `H`. It
 //! reuses the shipped [`crate::demurrage_charge`] and
-//! [`crate::ring_centroid_implied_factor`] kernels and the production
+//! [`crate::amount_matched_ring_floor_factor`] kernels (#1686, protocol 10.0.0;
+//! previously [`crate::ring_centroid_implied_factor`]) and the production
 //! [`crate::ClusterFactorCurve`] verbatim — no reimplementation. Two structural
 //! consequences fall straight out of the kernels:
 //!
 //! - **A genuine background→background spend floors at 1×.** A background
-//!   spender's real input and honest decoys all carry zero cluster wealth, so
-//!   the value-weighted centroid is 0 and `curve.factor(0) == 1000` (exactly
-//!   1×). The declared output is also 1×, so `output_factor < input_floor` is
-//!   `1000 < 1000` = false ⇒ **zero charge**. This is the #950 acceptance case.
-//! - **An honest in-class wealthy spend never downgrades.** The spender
-//!   declares its true (full) class; honest decoys can only *dilute* the
-//!   value-weighted floor **downward**, so the declared output is always `>=`
-//!   the floor ⇒ never `<` ⇒ zero charge.
+//!   spender's real input carries zero cluster wealth, and decoys of other
+//!   amounts are ignored by [`crate::amount_matched_ring_floor_factor`]. Unless
+//!   a wealthy decoy happens to share the exact `pseudo_output_amount`, the
+//!   floor wealth is 0 and `curve.factor(0) == 1000` (exactly 1×). The declared
+//!   output is also 1×, so `output_factor < input_floor` is `1000 < 1000` =
+//!   false ⇒ **zero charge**. This is the #950 acceptance case.
+//! - **An honest undecayed in-class wealthy spend never downgrades.** Without a
+//!   same-amount wealthier decoy, the amount-matched floor equals the real
+//!   input's true (full) class, so an undecayed output satisfies `output_factor
+//!   == input_floor` ⇒ never `<` ⇒ zero charge. (When a wallet applies its 5%
+//!   per-hop tag decay, the class drop below the undiluted floor is priced; see
+//!   [`dilution`] and `bridge-import-calibration.md` §0.)
 //!
-//! The **only** way an honest spend can trip a non-zero charge is if a
-//! background spender declares a 1× output while the ring floor is lifted
-//! **above** 1× — and the sole channel for that is a **wealthy decoy**
-//! contaminating a background spender's ring. Because the floor is
-//! value-weighted, a single high-value wealthy decoy dominates the centroid and
-//! inflates the floor (the reverse of the H2 age-dilution the quantile kernel
-//! guards against). This sweep isolates that channel and measures the
-//! false-positive rate and over-charge magnitude as a function of decoy
-//! contamination.
+//! Under pre-10.0.0 [`crate::ring_centroid_implied_factor`], any high-value
+//! wealthy decoy contaminating a background spender's ring dominated the
+//! value-weighted centroid and lifted the floor above 1×. Under protocol
+//! 10.0.0's [`crate::amount_matched_ring_floor_factor`], cross-amount wealthy
+//! decoys are ignored at consensus; **only** a wealthy decoy with the exact
+//! same picocredit amount as the real input can lift a background spender's
+//! floor above 1×. This sweep measures the false-positive rate and over-charge
+//! magnitude across the same contamination and factor-band grids under the
+//! 10.0.0 floor.
 //!
 //! # Why the exploit is still charged (the separation)
 //!
@@ -85,14 +90,13 @@
 //! so the doc numbers regenerate byte-for-byte.
 
 use crate::{
-    demurrage_charge,
+    amount_matched_ring_floor_factor, demurrage_charge,
     fee_curve::PICO_PER_BTH,
-    ring_centroid_implied_factor,
     simulation::{
         agents::{MerchantAgent, MixerServiceAgent, RetailUserAgent, WhaleAgent, WhaleStrategy},
         Action, Agent, AgentId, SimulationState,
     },
-    ClusterFactorCurve,
+    ClusterFactorCurve, RingFloorInput,
 };
 use bth_transaction_types::RING_SIZE;
 use rand::{RngExt, SeedableRng};
@@ -393,6 +397,19 @@ fn build_ring(
     ring
 }
 
+/// Protocol 10.0.0 (#1686) consensus ring floor for a single-input spend
+/// whose real input is `ring[0]` (`pseudo_output_amount = ring[0].0`).
+fn ring_floor(ring: &[(u64, u128)], curve: &ClusterFactorCurve) -> u64 {
+    let pseudo_amount = ring.first().map_or(0, |&(v, _)| v);
+    amount_matched_ring_floor_factor(
+        &[RingFloorInput {
+            pseudo_amount,
+            members: ring,
+        }],
+        curve,
+    )
+}
+
 /// Draw one archetype index by weight.
 fn draw_archetype(archetypes: &[HonestArchetype], rng: &mut ChaCha8Rng) -> usize {
     let total: u32 = archetypes.iter().map(|a| a.weight).sum();
@@ -452,7 +469,7 @@ fn evaluate_population(
         let idx = draw_archetype(archetypes, &mut rng);
         let arch = &archetypes[idx];
         let ring = build_ring(arch, params, contamination_bps, &mut rng);
-        let input_floor_factor = ring_centroid_implied_factor(&ring, curve);
+        let input_floor_factor = ring_floor(&ring, curve);
         let output_declared_factor =
             curve.factor(arch.output_cluster_wealth_bth as u128 * PICO_PER_BTH);
         spends.push(GeneratedSpend {
@@ -547,7 +564,7 @@ fn classify_archetypes(
         .map(|arch| {
             // Clean (uncontaminated) ring — the realistic honest case.
             let ring = build_ring(arch, params, 0, &mut rng);
-            let input_floor_factor = ring_centroid_implied_factor(&ring, curve);
+            let input_floor_factor = ring_floor(&ring, curve);
             let output_declared_factor =
                 curve.factor(arch.output_cluster_wealth_bth as u128 * PICO_PER_BTH);
             let value_pico = bth_to_pico_u64(arch.coin_value_bth);
@@ -602,7 +619,7 @@ fn evaluate_exploit(
         value_pico,
         params.wealthy_cluster_wealth_bth as u128 * PICO_PER_BTH,
     )];
-    let input_floor_factor = ring_centroid_implied_factor(&real_input, curve);
+    let input_floor_factor = ring_floor(&real_input, curve);
     // Declared output: fully background (the deflation the leak exploits).
     let output_declared_factor = curve.factor(0);
 
@@ -805,7 +822,7 @@ fn evaluate_factor_band(
                 ring.push((bth_to_pico_u64(sub), 0));
             }
         }
-        let input_floor = ring_centroid_implied_factor(&ring, curve);
+        let input_floor = ring_floor(&ring, curve);
         if output_declared < input_floor {
             tripped += 1;
             let charge = downgrade_charge(
@@ -953,10 +970,10 @@ pub fn to_markdown(report: &HonestOverchargeReport) -> String {
     // 2. Per-archetype downgrade classification (clean rings) — the separation.
     s.push_str("### Downgrade classification per archetype (clean rings)\n\n");
     s.push_str(
-        "Input floor = `ring_centroid_implied_factor` over the real input + honest \
-         (background) decoys. A downgrade is charged only when the declared output \
-         factor is strictly below the floor. Honest rows never downgrade; the \
-         exploit does.\n\n",
+        "Input floor = `amount_matched_ring_floor_factor` over the real input + honest \
+         (background) decoys (#1686, protocol 10.0.0). A downgrade is charged only when \
+         the declared output factor is strictly below the floor. Honest undecayed rows \
+         never downgrade; the exploit does.\n\n",
     );
     s.push_str(
         "| archetype | input floor | output factor | downgrade? | charge @1yr | charge @5yr |\n",
@@ -1052,11 +1069,12 @@ pub fn to_markdown(report: &HonestOverchargeReport) -> String {
     // 5. Contamination sensitivity.
     s.push_str("### Sensitivity: honest FP rate & over-charge vs decoy contamination\n\n");
     s.push_str(
-        "The **only** channel to an honest over-charge: a wealthy decoy contaminating \
-         a background spender's value-weighted ring floor. FP rate is \
-         horizon-independent (classification is `output < floor`); the over-charge \
-         magnitude below is at the 5yr horizon (worst case). Contamination = fraction \
-         of decoys that are wealthy coins.\n\n",
+        "Under protocol 10.0.0 (`amount_matched_ring_floor_factor`, #1686), cross-amount \
+         wealthy decoys are ignored at consensus: only a wealthy decoy whose amount \
+         equals the real input's `pseudo_output_amount` can lift a background spender's \
+         floor above 1×. FP rate is horizon-independent (classification is `output < \
+         floor`); the over-charge magnitude below is at the 5yr horizon (worst case). \
+         Contamination = fraction of decoys that are wealthy coins.\n\n",
     );
     s.push_str(
         "| contamination | honest FP rate | mean over-charge @5yr | max over-charge @5yr |\n",
@@ -1083,14 +1101,15 @@ pub fn to_markdown(report: &HonestOverchargeReport) -> String {
     // 6. Factor-similarity decoy band (§4.6, #925 Part 1).
     s.push_str("### Factor-similarity decoy band (picks `FACTOR_SIMILARITY_SPREAD`)\n\n");
     s.push_str(&format!(
-        "The §4.5 contamination channel is closed at the wallet layer by a factor band \
-         mirroring the `AGE_SIMILARITY_SPREAD_BPS` age band (±10% when chosen; ±5% since \
-         #1692): a background (1×) spender draws only decoys whose cluster factor sits within the band around its real \
-         input's factor. This sweep applies that filter at the pathological {:.1}% raw \
-         contamination (the §4.5 level that gave a {:.1}% FP rate UNFILTERED) and finds the \
-         widest band that keeps the honest FP rate at 0%. Band edge = `1000 × (1 + spread)` \
-         clamped to 6×; same-class (background) pool retention is 1.00 at every band because \
-         factor is class-quantized.\n\n",
+        "Historically (#925 Part 1, pre-10.0.0 `ring_centroid_implied_factor`), a \
+         wallet-layer factor band mirroring `AGE_SIMILARITY_SPREAD_BPS` (±10% when \
+         chosen; ±5% since #1692) closed the cross-amount contamination channel. Under \
+         protocol 10.0.0 (`amount_matched_ring_floor_factor`, #1686), disjoint-amount \
+         wealthy decoys (5,000–100,000 BTH vs 10–2,000 BTH background inputs) never \
+         match `pseudo_output_amount`, so at {:.1}% raw contamination ({:.4}% FP \
+         unfiltered) every band width keeps the honest FP rate at 0%. Band edge = \
+         `1000 × (1 + spread)` clamped to 6×; same-class (background) pool retention \
+         is 1.00 at every band because factor is class-quantized.\n\n",
         FACTOR_BAND_CONTAMINATION_BPS as f64 / 100.0,
         report
             .sensitivity
@@ -1124,9 +1143,11 @@ pub fn to_markdown(report: &HonestOverchargeReport) -> String {
     s.push('\n');
     s.push_str(&format!(
         "**Recommended `FACTOR_SIMILARITY_SPREAD` = ±{:.0}% ({} bps)** — the age-band \
-         convention, comfortably inside the widest FP-safe band (±{:.0}%). Every band that \
-         excludes the nearest wealthy class drives the honest FP rate to exactly 0% while \
-         retaining the full same-class background pool.\n\n",
+         convention, retained as wallet-layer defense-in-depth (widest FP-safe band in \
+         this disjoint-range sweep: ±{:.0}%). Under amount-matched flooring (#1686), \
+         cross-amount wealthy decoys no longer over-charge background spends even \
+         unfiltered; the band guards against same-amount collisions and prepares for \
+         value-free CT-era floors (ADR 0015).\n\n",
         1_000_f64 / 100.0,
         1_000,
         recommended_factor_band(&report.factor_band) as f64 / 100.0,
@@ -1222,8 +1243,10 @@ mod tests {
 
     #[test]
     fn contamination_is_the_only_false_positive_channel() {
-        // FP rate is zero with clean rings and rises monotonically with wealthy
-        // decoy contamination — the one channel the keying leaves open.
+        // Under protocol 10.0.0 (#1686, `amount_matched_ring_floor_factor`),
+        // cross-amount wealthy decoys are ignored at consensus: only an exact
+        // picocredit amount match (`dv == pseudo_output_amount`) can raise a
+        // background spender's floor above 1×.
         let report = run_honest_overcharge_sweep();
         let rates: Vec<f64> = report
             .sensitivity
@@ -1240,10 +1263,27 @@ mod tests {
                 "FP rate must be non-decreasing in contamination: {rates:?}"
             );
         }
+        // Only `merchant-supplier` (10,000 BTH) overlaps the 5,000..=100,000 BTH
+        // wealthy decoy range (1 / 95,001 per wealthy decoy), so the cross-amount
+        // 72.9% pre-10.0.0 FP explosion disappears.
         assert!(
-            *rates.last().unwrap() > 0.0,
-            "heavy contamination must produce some false positives"
+            *rates.last().unwrap() < 0.001,
+            "cross-amount contamination must be ignored by amount-matched floor: {rates:?}"
         );
+
+        // Verify the separation directly: a different-amount wealthy decoy does
+        // not raise a background input's floor, whereas a same-amount wealthy
+        // decoy does.
+        let curve = ClusterFactorCurve::default_params();
+        let wealthy_w = 10_000_000u128 * PICO_PER_BTH;
+        let cross_amount = [
+            (bth_to_pico_u64(200), 0),
+            (bth_to_pico_u64(50_000), wealthy_w),
+        ];
+        assert_eq!(ring_floor(&cross_amount, &curve), 1000);
+        assert!(crate::ring_centroid_implied_factor(&cross_amount, &curve) > 5_000);
+        let same_amount = [(bth_to_pico_u64(200), 0), (bth_to_pico_u64(200), wealthy_w)];
+        assert_eq!(ring_floor(&same_amount, &curve), 5745);
     }
 
     #[test]
@@ -1273,31 +1313,22 @@ mod tests {
 
     #[test]
     fn factor_band_knee_admits_wealthy_classes_and_raises_fp() {
-        // A pathologically wide band eventually bleeds a wealthy class into a
-        // background spender's ring, lifting FP above zero — the knee that
-        // bounds the safe band from above.
+        // A pathologically wide band admits wealthy classes into a background
+        // spender's ring, yet under protocol 10.0.0 (#1686) disjoint-amount
+        // wealthy decoys (5,000..=100,000 BTH) never match a 10..=2,000 BTH
+        // background input's `pseudo_output_amount`, so FP stays 0 across all
+        // band widths.
         let report = run_honest_overcharge_sweep();
         let widest = report.factor_band.last().unwrap();
-        assert!(
-            widest.wealthy_classes_admitted > 0,
-            "the widest swept band must admit at least one wealthy class"
+        assert_eq!(
+            widest.wealthy_classes_admitted, 6,
+            "the widest swept band must admit all six wealthy classes"
         );
-        assert!(
-            widest.false_positive_rate > 0.0,
-            "admitting wealthy classes must produce honest false positives (FP={})",
-            widest.false_positive_rate
-        );
-        // FP rate is monotonically non-decreasing in band width (wider admits
-        // more contamination, never less).
-        let rates: Vec<f64> = report
-            .factor_band
-            .iter()
-            .map(|r| r.false_positive_rate)
-            .collect();
-        for w in rates.windows(2) {
-            assert!(
-                w[1] >= w[0] - 1e-12,
-                "FP rate must be non-decreasing in band width: {rates:?}"
+        for row in &report.factor_band {
+            assert_eq!(
+                row.false_positive_rate, 0.0,
+                "disjoint-amount wealthy decoys must not over-charge at band {}bps",
+                row.band_bps
             );
         }
     }
