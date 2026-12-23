@@ -126,11 +126,20 @@ submissions and zero new receipts. The retained packet is
 `ct-wallet-single-approval-35b08c36-20261205`.
 [Per-payment outcomes, timing and exact revisions](testnet-stress-evidence/2026-12-05-ct-wallet-approval.json)
 
-These were loopback committees on one ARM64 Mac. The observed mixed-version
-miss and the block intervals above the five-second target keep short-block
-delivery open. Measure ordinary payments and actual approval prompts across
-the intended network and wallet platforms on the reviewed candidate before
-freeze. The separate protocol review evaluates multi-height proof validity.
+These were loopback committees on one ARM64 Mac. Merged PR [#2076](https://github.com/botho-project/botho/pull/2076)
+(`e0a5491c`, December 22) landed the standalone wallet's pinned-committee
+single-approval retry loop across certified parent changes, certificate-verified
+block exclusion check before replacement, fee-ceiling input discovery and the
+producer's two-second hold on an otherwise empty proposal on `main`. The
+observed mixed-version miss (where an unupdated immediate producer won four
+consecutive blocks and excluded a sixteen-input payment) and the block
+intervals above the five-second target keep [#2070](https://github.com/botho-project/botho/issues/2070)
+open: release-candidate qualification still requires multi-producer and
+mixed-node (old and new producer) short-block rehearsals through a
+nonproducing relay, non-loopback relay-to-producer propagation measurements
+and platform-wide approval checks before freeze. The separate protocol review
+evaluates multi-height proof validity.
+[Merged single-approval and empty-proposal-hold PR](https://github.com/botho-project/botho/pull/2076) ·
 [Short-block delivery](https://github.com/botho-project/botho/issues/2070) ·
 [Validity decision](https://github.com/botho-project/botho/issues/2072) ·
 [Release-candidate acceptance](https://github.com/botho-project/botho/issues/1310)
@@ -1928,14 +1937,29 @@ pending engineering readiness.
 
 ## Core protocol release
 
-The mixed-input fee comparison for #2052 holds output value and age constant
-across the public protocol 10 rule and three possible confidential rules.
-Maintainers still need to select the aggregation and disclosure rules and
-validate the proof cost. In the December 5 household simulations the estimated
-fee gradient changed sign with spending size and with the association between
-wealth and coin origin. The public fee also conveyed information about the mix.
-None of twelve paired native-fee runs cleared the 0.05 Gini-reduction benchmark
-at both ten and twenty years. The confidential fee-policy decision remains open. [Integer examples](../research/ct-mixed-input-fees.md) ·
+The mixed-input fee comparison and specification for [#2052](https://github.com/botho-project/botho/issues/2052)
+distinguish Protocol 9's exact single-floor charge, Protocol 10's public
+amount-matched wealth-curve baseline and five confidential input-combination
+alternatives on identical single-input, equal-value, unequal-value and
+order-reversed spends ([CT1 contract §3](../design/ct-transaction-contract.md#3-exact-integer-charge-mixed-input-floor-and-bounds) ·
+[ADR 0015](../decisions/0015-ct-era-ring-floor.md#ct-era-mixed-input-specification-and-evaluation-2052) ·
+[Executable vectors](../../botho/tests/ct1_spec_vectors.rs)). Pooled maxima
+overcharge every mixed-class spend, equal weights allow 16-input background
+dust stuffing (`93.76%` reset-charge evasion on a `10,000 BTH` `f = 5745`
+spend), public binary buckets disclose per-input `2x` intervals on wire while
+mispricing same-bucket unequal blends, and declared class splits expose exact
+two-class input ratios (`v_1 : v_2`). The candidate contract specifies
+per-input committed exact charge summation (`D_total = sum_i d_i`, quantized
+once via `Q_s`) with Protocol 10's height-bound split rates `(r_hold, r_exit)`
+for the combined proof in [#1307](https://github.com/botho-project/botho/issues/1307).
+In the December 5 household simulations the estimated fee gradient changed
+sign with spending size and with the association between wealth and coin
+origin, while the public fee and proportional output tags conveyed mix
+information. None of twelve paired native-fee runs cleared the 0.05
+Gini-reduction benchmark at both ten and twenty years. Maintainer policy
+ratification on [#902](https://github.com/botho-project/botho/issues/902) and
+mixed-origin output-tag/base-fee choices on [#1306](https://github.com/botho-project/botho/issues/1306)
+remain open. [Integer examples](../research/ct-mixed-input-fees.md) ·
 [Household incidence and privacy simulations](../research/ct-privacy-progressivity.md)
 
 In a 999-mix sensitivity test, grouping public fees reduced disclosure from
@@ -1957,7 +1981,7 @@ design decisions. [Funded simulations and ledger measurements](../research/ct-fe
 
 | Gate and requirement | Current evidence/status | Evidence needed to close; owner/action |
 |---|---|---|
-| CT economics specification ([#902](https://github.com/botho-project/botho/issues/902)) | **Incomplete.** Merged [#1311](https://github.com/botho-project/botho/pull/1311) closes the specification checkpoint [#1301](https://github.com/botho-project/botho/issues/1301), publishing the [proposed, inactive CT1 contract](../design/ct-transaction-contract.md). D2/EpochOrigin is ratified; [ADR 0009](../decisions/0009-confidential-amounts-economics.md) remains Proposed. D1 fee buckets, D3 circulation policy and base-fee decisions are not complete acceptance. | Maintainer/protocol owners: resolve the remaining policy choices and independent construction review. [#1306](https://github.com/botho-project/botho/issues/1306) measures origin/decoy economics; [#1307](https://github.com/botho-project/botho/issues/1307) covers combined proofs. A merged candidate document does not activate CT or close #902/#904. |
+| CT economics specification ([#902](https://github.com/botho-project/botho/issues/902)) | **Incomplete.** Merged [#1311](https://github.com/botho-project/botho/pull/1311) closes the specification checkpoint [#1301](https://github.com/botho-project/botho/issues/1301), publishing the [proposed, inactive CT1 contract](../design/ct-transaction-contract.md). D2/EpochOrigin is ratified; [#2052](https://github.com/botho-project/botho/issues/2052) specifies per-input committed exact charge summation (`D_total = sum_i d_i`) with Protocol 10 split rates as the candidate mixed-input rule for [#1307](https://github.com/botho-project/botho/issues/1307) ([ADR 0015](../decisions/0015-ct-era-ring-floor.md)); [ADR 0009](../decisions/0009-confidential-amounts-economics.md) remains Proposed. D1 fee buckets, D3 output-tag/circulation policy and base-fee decisions still require maintainer ratification. | Maintainer/protocol owners: ratify the linear per-input EpochOrigin pricing rule, mixed-origin output-tag rule, base fee and D1 quantization policy, and complete independent proof-construction review. [#1306](https://github.com/botho-project/botho/issues/1306) measures origin/decoy/output-tag economics; [#1307](https://github.com/botho-project/botho/issues/1307) covers combined proofs. A merged specification document does not activate CT or close #902/#904. |
 | Confidential transaction implementation ([#904](https://github.com/botho-project/botho/issues/904)) | **Incomplete.** [Active CLSAG types](../../transaction/clsag/src/lib.rs) publish `TxOutput.amount` and `ClsagRingInput.pseudo_output_amount`, with zero-blinded amount commitments. The [#902](https://github.com/botho-project/botho/issues/902) escalation documents amount-matching elimination of decoys; sender anonymity cannot be inferred from ring size alone. RingCT helpers existing elsewhere are not integration evidence. | Protocol/wallet engineers: after the governing specification, implement hidden amounts, balance/range/demurrage proofs and value-free economics across validation, ledger, RPC and wallet stacks; test conservation, invalid proofs, overflow, double spending, fee leakage and cross-wallet compatibility. Record the coordinated testnet reset and confirmed private spends; submit the resulting implementation for security review. |
 | Universal ML-KEM recipient outputs ([#904](https://github.com/botho-project/botho/issues/904)) | **Implemented.** The default PQ build validates the hybrid ciphertext on transfer outputs. The November testnet candidate reports protocol `10.0.0`. [Validation](../../botho/src/consensus/validation.rs) · [Protocol version](../../botho/src/network/discovery.rs) | Pin launch build features and verify send, scan and spend on each supported wallet. Carry the documented encrypted-memo confidentiality caveat through review. |
 | Lottery payout spendability ([#1286](https://github.com/botho-project/botho/issues/1286)) | **Implemented on fresh chains.** The October 29 resolution activated independently keyed V2 payouts from genesis at protocol 7 and selected a fresh-chain reset for legacy stores. Production RPC serves payout derivation context. The node wallet, stress signer and WASM/mobile clients consume it. Both packaged Linux builds at `52c3483c` confirmed separate spends of four awards and their winning outputs in both orders. [Candidate receipts](#november-20-lottery-payout-spending) · [Decision record](https://github.com/botho-project/botho/issues/1286#issuecomment-6484108801) · [RPC](https://github.com/botho-project/botho/pull/1655) · [Native wallet](https://github.com/botho-project/botho/pull/1661) · [WASM and mobile](https://github.com/botho-project/botho/pull/1658) | Retain client and ledger receipts for the frozen launch build, complete device acceptance, and submit the payout construction for independent review under [#616](https://github.com/botho-project/botho/issues/616). |
@@ -2088,10 +2112,19 @@ amounts, blindings and binary memos. The native bridge test recovered a newly
 generated order UUID using the bridge's existing memo reader. The evidence
 packet is `ct1-output-opening-20261120`.
 
-The prototype feeds the compressed ECDH point followed by the full ML-KEM
-secret into HKDF. This choice and the wire format require independent review.
-The deployed protocol still publishes amounts. Consumer integration, ledger
-migration, production proof linkage and activation remain open.
+The Revision 1 wire layout, 64-byte `compress(DH) || K_kem` single-extract
+`HKDF-SHA256(salt = genesis32)` key schedule, acyclic `core_AD` / `memo_AD`
+authentication, Token-0 `C = v * H + b * G` commitment check, fresh-randomness
+retry invariant, worked 1,392-byte hex test vector and independent internal
+cryptographic/API review disposition are frozen in
+[ct1-encrypted-amount-format.md](../design/ct1-encrypted-amount-format.md)
+([#2053](https://github.com/botho-project/botho/issues/2053) ·
+[Executable vectors](../../botho/tests/ct1_spec_vectors.rs)). This unblocks
+cross-runtime conformance suites in [#1308](https://github.com/botho-project/botho/issues/1308)
+and authenticated consumer/migration wiring in [#1309](https://github.com/botho-project/botho/issues/1309).
+The deployed protocol `10.0.0` still publishes amounts; ledger migration,
+production proof linkage and network activation remain open.
+[Frozen Revision 1 opening spec](../design/ct1-encrypted-amount-format.md) ·
 [Opening codec](https://github.com/botho-project/botho/issues/1308) ·
 [Consumers and migration](https://github.com/botho-project/botho/issues/1309) ·
 [Activation rehearsal](https://github.com/botho-project/botho/issues/1310)
