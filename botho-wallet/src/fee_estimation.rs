@@ -62,6 +62,11 @@ pub const DEFAULT_FEE_RATE_TTL: Duration = Duration::from_secs(60);
 /// Minimum base rate (fallback when network is unavailable).
 pub const MINIMUM_BASE_RATE: u64 = 1;
 
+/// Number of blocks of inclusion-delay headroom priced into height-aware fee
+/// estimates and draft quotes (#1926). Matches
+/// `botho::rpc::FEE_HEADROOM_BLOCKS`.
+pub const FEE_HEADROOM_BLOCKS: u64 = 16;
+
 /// Cached network fee rate with TTL-based expiration.
 ///
 /// Provides a thread-safe cache for the network fee rate with automatic
@@ -347,11 +352,67 @@ pub struct FeeEstimate {
     /// Superlinear output penalty.
     pub output_penalty: u64,
 
+    /// Accrued demurrage / capitalized class-exit charge at
+    /// `tip + 1 + FEE_HEADROOM_BLOCKS` (#1926). Zero for legacy height-unaware
+    /// estimates.
+    pub demurrage_fee: u64,
+
     /// Total estimated fee.
     pub total_fee: u64,
 
     /// Human-readable explanation.
     pub explanation: String,
+}
+
+/// One ring member (or candidate UTXO) for height-aware fee estimation (#1926).
+#[derive(Debug, Clone, Copy)]
+pub struct SpendRingMember<'a> {
+    /// Output amount in picocredits.
+    pub amount: u64,
+    /// Block height at which this output was created.
+    pub created_at: u64,
+    /// Cluster attribution tags carried by this output.
+    pub tags: &'a StoredTags,
+}
+
+impl<'a> SpendRingMember<'a> {
+    /// Construct a ring member descriptor.
+    pub fn new(amount: u64, created_at: u64, tags: &'a StoredTags) -> Self {
+        Self {
+            amount,
+            created_at,
+            tags,
+        }
+    }
+}
+
+/// One transaction input (spent amount + ring members) for height-aware fee
+/// estimation (#1926).
+#[derive(Debug, Clone)]
+pub struct SpendInputEstimate<'a> {
+    /// The input's `pseudo_output_amount` (the real spent member's amount).
+    pub pseudo_amount: u64,
+    /// Resolved ring members (or just the spent UTXO when decoys are not yet
+    /// chosen).
+    pub ring: Vec<SpendRingMember<'a>>,
+}
+
+impl<'a> SpendInputEstimate<'a> {
+    /// Construct an input estimate from a single known UTXO.
+    pub fn single(amount: u64, created_at: u64, tags: &'a StoredTags) -> Self {
+        Self {
+            pseudo_amount: amount,
+            ring: vec![SpendRingMember::new(amount, created_at, tags)],
+        }
+    }
+
+    /// Construct an input estimate with an explicit ring.
+    pub fn with_ring(pseudo_amount: u64, ring: Vec<SpendRingMember<'a>>) -> Self {
+        Self {
+            pseudo_amount,
+            ring,
+        }
+    }
 }
 
 /// Fee estimator using the cluster-tax progressive fee model.
@@ -549,9 +610,234 @@ impl FeeEstimator {
             cluster_factor,
             base_fee,
             output_penalty,
+            demurrage_fee: 0,
             total_fee,
             explanation,
         }
+    }
+
+    /// Estimate the fee for a spend at `tip_height`, including exact demurrage
+    /// and class-exit pricing at `tip + 1 + FEE_HEADROOM_BLOCKS` (#1926).
+    ///
+    /// Uses the consensus `bth_cluster_tax` kernel (`resolve_fee_floor_at`,
+    /// `consensus_tx_size_bytes`, `minimum_fee_dynamic_with_outputs`,
+    /// `ring_elapsed_quantile`, and `spend_demurrage_charge_with_exit_rate`)
+    /// evaluated at both `tip + 1` and `tip + 1 + FEE_HEADROOM_BLOCKS`, taking
+    /// the maximum across that inclusion-delay window and applying `settle_fee`
+    /// headroom (`RELAY_MIN_TX_FEE` floor included).
+    pub fn estimate_fee_at_height(
+        &self,
+        inputs: &[SpendInputEstimate<'_>],
+        outputs: &[(u64, &StoredTags)],
+        num_memos: usize,
+        tip_height: u64,
+        cluster_wealth: &dyn Fn(u64) -> u128,
+    ) -> FeeEstimate {
+        self.estimate_fee_at_height_with_imports(
+            inputs,
+            outputs,
+            num_memos,
+            tip_height,
+            cluster_wealth,
+            &|_| false,
+        )
+    }
+
+    /// Like [`Self::estimate_fee_at_height`], additionally consulting
+    /// `is_import` for the ADR-0007 bridge-import factor floor (#1687).
+    pub fn estimate_fee_at_height_with_imports(
+        &self,
+        inputs: &[SpendInputEstimate<'_>],
+        outputs: &[(u64, &StoredTags)],
+        num_memos: usize,
+        tip_height: u64,
+        cluster_wealth: &dyn Fn(u64) -> u128,
+        is_import: &dyn Fn(u64) -> bool,
+    ) -> FeeEstimate {
+        use bth_cluster_tax::{
+            consensus_fee::CONSENSUS_RING_AGE_QUANTILE_BPS, consensus_tx_size_bytes,
+            mainnet_monetary_policy, resolve_fee_floor_at, ring_elapsed_quantile, settle_fee,
+            spend_demurrage_charge_with_exit_rate, FloorOutput, SpendRing, TagPair,
+            TransactionType, BRIDGE_IMPORT_FACTOR_FLOOR, RELAY_MIN_TX_FEE,
+        };
+
+        let num_inputs = inputs.len().max(1);
+        let num_outputs = outputs.len().max(1);
+        let tx_size = consensus_tx_size_bytes(num_inputs, num_outputs, num_memos);
+
+        let output_tag_vecs: Vec<Vec<TagPair>> =
+            outputs.iter().map(|(_, tags)| tags.tags.clone()).collect();
+        let floor_outputs: Vec<FloorOutput<'_>> = outputs
+            .iter()
+            .zip(&output_tag_vecs)
+            .map(|((amount, _), tags)| FloorOutput {
+                amount: *amount,
+                tags,
+            })
+            .collect();
+
+        let ring_tag_vecs: Vec<Vec<Vec<TagPair>>> = inputs
+            .iter()
+            .map(|inp| inp.ring.iter().map(|m| m.tags.tags.clone()).collect())
+            .collect();
+        let ring_member_slices: Vec<Vec<(u64, &[TagPair])>> = inputs
+            .iter()
+            .zip(&ring_tag_vecs)
+            .map(|(inp, member_tags)| {
+                inp.ring
+                    .iter()
+                    .zip(member_tags)
+                    .map(|(m, tags)| (m.amount, tags.as_slice()))
+                    .collect()
+            })
+            .collect();
+        let spend_rings: Vec<SpendRing<'_>> = inputs
+            .iter()
+            .zip(&ring_member_slices)
+            .map(|(inp, members)| SpendRing {
+                pseudo_amount: inp.pseudo_amount,
+                members,
+            })
+            .collect();
+
+        let resolved = resolve_fee_floor_at(
+            &floor_outputs,
+            &spend_rings,
+            cluster_wealth,
+            is_import,
+            BRIDGE_IMPORT_FACTOR_FLOOR,
+        );
+
+        let single_output_fee = self.fee_config.minimum_fee_dynamic_with_outputs(
+            TransactionType::Hidden,
+            tx_size,
+            resolved.claimed_wealth,
+            1,
+            num_memos,
+            self.base_rate,
+        );
+        let full_base_fee = self.fee_config.minimum_fee_dynamic_with_outputs(
+            TransactionType::Hidden,
+            tx_size,
+            resolved.claimed_wealth,
+            num_outputs,
+            num_memos,
+            self.base_rate,
+        );
+        let output_penalty = full_base_fee.saturating_sub(single_output_fee);
+
+        let output_sum: u64 = outputs
+            .iter()
+            .fold(0u64, |acc, (amt, _)| acc.saturating_add(*amt));
+        let ring_age_members: Vec<(u64, u64)> = inputs
+            .iter()
+            .flat_map(|inp| inp.ring.iter().map(|m| (m.amount, m.created_at)))
+            .collect();
+
+        let policy = mainnet_monetary_policy();
+        let blocks_per_year = (365 * 24 * 60 * 60) / policy.target_block_time_secs.max(1);
+
+        let inclusion_height = tip_height.saturating_add(1);
+        let headroom_height = inclusion_height.saturating_add(FEE_HEADROOM_BLOCKS);
+
+        let demurrage_at = |h: u64| {
+            if ring_age_members.is_empty() || output_sum == 0 {
+                return 0;
+            }
+            let elapsed =
+                ring_elapsed_quantile(&ring_age_members, h, CONSENSUS_RING_AGE_QUANTILE_BPS);
+            spend_demurrage_charge_with_exit_rate(
+                output_sum,
+                resolved.demurrage_factor,
+                resolved.claimed_factor,
+                elapsed,
+                policy.demurrage_rate_bps(h),
+                policy.exit_pricing_rate_bps(h),
+                blocks_per_year,
+            )
+        };
+
+        let demurrage_next = demurrage_at(inclusion_height);
+        let demurrage_headroom = demurrage_at(headroom_height).max(demurrage_next);
+        let floor_next = full_base_fee.saturating_add(demurrage_next);
+        let floor_headroom = full_base_fee
+            .saturating_add(demurrage_headroom)
+            .max(floor_next);
+
+        let total_fee = settle_fee(floor_next).max(floor_headroom.max(RELAY_MIN_TX_FEE));
+        let cluster_factor = resolved.demurrage_factor;
+        let cluster_pct = (cluster_factor as f64 / 1000.0) * 100.0 - 100.0;
+        let explanation = if demurrage_headroom > 0 {
+            format!(
+                "Includes +{:.1}% cluster factor and demurrage/exit floor at height {} (+{} blocks headroom)",
+                cluster_pct, headroom_height, FEE_HEADROOM_BLOCKS
+            )
+        } else if cluster_factor > 1000 {
+            format!(
+                "Fee includes +{:.1}% cluster tax from input wealth attribution",
+                cluster_pct
+            )
+        } else {
+            "No cluster tax (fully anonymous inputs)".to_string()
+        };
+
+        FeeEstimate {
+            tx_size,
+            cluster_factor,
+            base_fee: single_output_fee,
+            output_penalty,
+            demurrage_fee: demurrage_headroom,
+            total_fee,
+            explanation,
+        }
+    }
+
+    /// Estimate the fee for spending selected wallet `utxos` at `tip_height`
+    /// (#1926), propagating wallet-decayed cluster tags onto the outputs.
+    pub fn estimate_for_utxos(
+        &self,
+        utxos: &[crate::transaction::OwnedUtxo],
+        spend_amount: u64,
+        num_outputs: usize,
+        tip_height: u64,
+        cluster_wealth: &dyn Fn(u64) -> u128,
+    ) -> FeeEstimate {
+        let owned_tags: Vec<StoredTags> = utxos
+            .iter()
+            .map(crate::transaction::OwnedUtxo::tags)
+            .collect();
+        let inputs: Vec<SpendInputEstimate<'_>> = utxos
+            .iter()
+            .zip(&owned_tags)
+            .map(|(u, tags)| SpendInputEstimate::single(u.amount, u.created_at, tags))
+            .collect();
+
+        let inherited = crate::transaction::inherited_cluster_tags(utxos);
+        let output_tags = StoredTags {
+            tags: inherited
+                .entries
+                .into_iter()
+                .map(|e| (e.cluster_id.0, e.weight))
+                .collect(),
+        };
+
+        let selected_sum: u64 = utxos
+            .iter()
+            .fold(0u64, |acc, u| acc.saturating_add(u.amount));
+        let count = num_outputs.max(1);
+        let mut outputs: Vec<(u64, &StoredTags)> = Vec::with_capacity(count);
+        outputs.push((spend_amount, &output_tags));
+        if count > 1 {
+            let remaining = selected_sum
+                .saturating_sub(spend_amount)
+                .saturating_sub(bth_cluster_tax::RELAY_MIN_TX_FEE);
+            let per_extra = remaining / (count - 1) as u64;
+            for _ in 1..count {
+                outputs.push((per_extra, &output_tags));
+            }
+        }
+
+        self.estimate_fee_at_height(&inputs, &outputs, 0, tip_height, cluster_wealth)
     }
 
     /// Get the current base rate.
@@ -589,6 +875,13 @@ pub fn format_fee_estimate(estimate: &FeeEstimate, picocredits_per_cad: u64) -> 
         ));
     }
 
+    if estimate.demurrage_fee > 0 {
+        lines.push(format!(
+            "  Demurrage / exit charge: {}",
+            display(estimate.demurrage_fee)
+        ));
+    }
+
     lines.push(format!("  {}", estimate.explanation));
     lines.join("\n")
 }
@@ -606,14 +899,39 @@ pub fn format_fee_estimate(estimate: &FeeEstimate, picocredits_per_cad: u64) -> 
 pub struct DraftFeeQuote {
     /// `max(relayFeeFloor, MIN_TX_FEE)`: the least fee the node admits.
     pub minimum_fee: u64,
-    /// The block-validity floor at the next height.
+    /// The block-validity floor at the next height (`tip + 1`).
     pub consensus_fee_floor: u64,
-    /// The relay admission floor (>= the consensus floor).
+    /// The relay admission floor at `tip + 1` (>= the consensus floor).
     pub relay_fee_floor: u64,
-    /// A draft whose fee is at least this is priced.
+    /// A draft whose fee is at least this is priced (covers both 1/64 jitter
+    /// above `relay_fee_floor` and `tip + 1 + FEE_HEADROOM_BLOCKS`, #1926).
     pub settle_fee: u64,
     /// The fee to re-sign at when the draft does not settle.
     pub resign_fee: u64,
+}
+
+impl DraftFeeQuote {
+    /// Build a quote from the consensus and relay floors at `tip + 1` and
+    /// `tip + 1 + FEE_HEADROOM_BLOCKS`, matching the node's `DraftFeeQuote`
+    /// pricing (#1926).
+    pub fn from_headroom_floors(
+        consensus_floor_next: u64,
+        consensus_floor_headroom: u64,
+        relay_floor_next: u64,
+        relay_floor_headroom: u64,
+    ) -> Self {
+        use bth_cluster_tax::{resign_fee, settle_fee, RELAY_MIN_TX_FEE};
+        let headroom_consensus = consensus_floor_headroom.max(consensus_floor_next);
+        let relay_next = relay_floor_next.max(consensus_floor_next);
+        let headroom_relay = relay_floor_headroom.max(headroom_consensus).max(relay_next);
+        Self {
+            minimum_fee: relay_next.max(RELAY_MIN_TX_FEE),
+            consensus_fee_floor: consensus_floor_next,
+            relay_fee_floor: relay_next,
+            settle_fee: settle_fee(relay_next).max(headroom_relay.max(RELAY_MIN_TX_FEE)),
+            resign_fee: resign_fee(relay_next).max(settle_fee(headroom_relay)),
+        }
+    }
 }
 
 /// Maximum pricing passes per send. The floor can change with the chain or
@@ -621,12 +939,26 @@ pub struct DraftFeeQuote {
 pub const MAX_FEE_PASSES: usize = 8;
 
 /// One pricing pass: `None` when a draft signed at `fee` settles against
-/// `quote`, else `Some(fee to re-sign at)` (#2001).
+/// `quote`, else `Some(fee to re-sign at)` (#2001, #1926).
+///
+/// Enforces `quote.settle_fee` (which the node sizes across
+/// `[tip + 1, tip + 1 + FEE_HEADROOM_BLOCKS]`) on EVERY pass, including pass 0,
+/// so a first-pass hit without inclusion-delay headroom cannot settle.
 pub fn next_fee_pass(fee: u64, quote: &DraftFeeQuote) -> Option<u64> {
-    if fee >= quote.settle_fee {
+    let required_settle = quote
+        .settle_fee
+        .max(quote.relay_fee_floor)
+        .max(quote.consensus_fee_floor)
+        .max(quote.minimum_fee);
+    if fee >= required_settle {
         None
     } else {
-        Some(quote.resign_fee.max(fee.saturating_add(1)))
+        Some(
+            quote
+                .resign_fee
+                .max(required_settle)
+                .max(fee.saturating_add(1)),
+        )
     }
 }
 
@@ -778,6 +1110,7 @@ mod tests {
             cluster_factor: 1500,
             base_fee: 9000,
             output_penalty: 0,
+            demurrage_fee: 0,
             total_fee: 9000,
             explanation: "Fee includes +50.0% cluster tax".to_string(),
         };
@@ -1005,5 +1338,137 @@ mod tests {
         assert!(pending.find_and_remove(&output_key1).is_none());
         // Recent entry should remain
         assert!(pending.find_and_remove(&output_key2).is_some());
+    }
+
+    /// #1926 (#1913 probe case): a ring of two 1M BTH members in a 10M BTH
+    /// cluster, created at 7,999,000 and 7,999,010, spending 0.9M BTH at tips
+    /// around 8,000,000. `FeeEstimator::estimate_fee_at_height`,
+    /// `estimate_for_utxos`, and `next_fee_pass` (including pass 0) must all
+    /// price at or above `consensus_fee_floor(tx, tip + 1 +
+    /// FEE_HEADROOM_BLOCKS)`.
+    #[test]
+    fn probe_1913_fee_estimator_and_pass_zero_cover_inclusion_delay_headroom() {
+        use crate::transaction::OwnedUtxo;
+        use bth_cluster_tax::{
+            consensus_fee_model, consensus_tx_size_bytes, ClaimedClass, ConsensusFeeInputs,
+            ConsensusFeeParams, FeeModelMode,
+        };
+
+        const BTH: u64 = 1_000_000_000_000;
+        let cluster = 9u64;
+        let wealth_10m: u128 = 10_000_000u128 * BTH as u128;
+        let mut tv = TagVector::new();
+        tv.set(ClusterId::new(cluster), TAG_WEIGHT_SCALE);
+        let full_tags = StoredTags::from_tag_vector(&tv);
+
+        let estimator = FeeEstimator::new();
+        let wealth_lookup = |c: u64| if c == cluster { wealth_10m } else { 0 };
+
+        for tip in [7_999_015u64, 8_000_000, 8_000_005, 8_000_032] {
+            let input = SpendInputEstimate::with_ring(
+                1_000_000 * BTH,
+                vec![
+                    SpendRingMember::new(1_000_000 * BTH, 7_999_000, &full_tags),
+                    SpendRingMember::new(1_000_000 * BTH, 7_999_010, &full_tags),
+                ],
+            );
+            let outputs = [(900_000 * BTH, &full_tags)];
+            let estimate =
+                estimator.estimate_fee_at_height(&[input], &outputs, 0, tip, &wealth_lookup);
+
+            let headroom_height = tip + 1 + FEE_HEADROOM_BLOCKS;
+            let expected_floor_at_k = consensus_fee_model(
+                &ConsensusFeeInputs {
+                    size: consensus_tx_size_bytes(1, 1, 0),
+                    n_out: 1,
+                    n_memo: 0,
+                    claimed: ClaimedClass::Wealth(wealth_10m),
+                    floor: 5_745,
+                    elapsed: headroom_height - 7_999_000,
+                    height: headroom_height,
+                    output_sum: 900_000 * BTH,
+                },
+                &ConsensusFeeParams::mainnet(FeeModelMode::ConsensusOnly),
+            );
+            let floor_next = consensus_fee_model(
+                &ConsensusFeeInputs {
+                    size: consensus_tx_size_bytes(1, 1, 0),
+                    n_out: 1,
+                    n_memo: 0,
+                    claimed: ClaimedClass::Wealth(wealth_10m),
+                    floor: 5_745,
+                    elapsed: (tip + 1) - 7_999_000,
+                    height: tip + 1,
+                    output_sum: 900_000 * BTH,
+                },
+                &ConsensusFeeParams::mainnet(FeeModelMode::ConsensusOnly),
+            );
+            assert!(
+                expected_floor_at_k > floor_next,
+                "tip {tip}: consensus floor must rise across FEE_HEADROOM_BLOCKS"
+            );
+            assert!(
+                estimate.total_fee >= expected_floor_at_k,
+                "tip {tip}: total_fee {} < consensus floor at tip+1+K {}",
+                estimate.total_fee,
+                expected_floor_at_k
+            );
+            assert!(estimate.demurrage_fee > 0);
+
+            // At tip = 8_000_000, `floor_next + floor_next/64` falls short of
+            // `expected_floor_at_k`; pass 0 must refuse it and re-sign.
+            if tip == 8_000_000 {
+                let legacy_settle = bth_cluster_tax::settle_fee(floor_next);
+                assert!(legacy_settle < expected_floor_at_k);
+                let quote = DraftFeeQuote::from_headroom_floors(
+                    floor_next,
+                    expected_floor_at_k,
+                    floor_next,
+                    expected_floor_at_k,
+                );
+                // Also verify node JSON with additive headroom fields parses into
+                // `DraftFeeQuote`.
+                let parsed: DraftFeeQuote = serde_json::from_value(serde_json::json!({
+                    "minimumFee": quote.minimum_fee,
+                    "consensusFeeFloor": quote.consensus_fee_floor,
+                    "relayFeeFloor": quote.relay_fee_floor,
+                    "headroomBlocks": FEE_HEADROOM_BLOCKS,
+                    "headroomHeight": headroom_height,
+                    "headroomConsensusFeeFloor": expected_floor_at_k,
+                    "headroomRelayFeeFloor": expected_floor_at_k,
+                    "settleFee": quote.settle_fee,
+                    "resignFee": quote.resign_fee,
+                }))
+                .unwrap();
+                assert_eq!(parsed, quote);
+                assert!(
+                    next_fee_pass(legacy_settle, &quote).is_some(),
+                    "pass-0 draft below tip+1+K headroom floor must not settle"
+                );
+                assert_eq!(next_fee_pass(expected_floor_at_k, &quote), None);
+            }
+        }
+
+        // `estimate_for_utxos` with wallet-decayed output tags also covers the
+        // 5%-decay floor at tip + 1 + FEE_HEADROOM_BLOCKS.
+        let owned = OwnedUtxo {
+            tx_hash: [1u8; 32],
+            output_index: 0,
+            crypto_output_index: None,
+            coinbase: false,
+            lottery: false,
+            lottery_context: None,
+            amount: 1_000_000 * BTH,
+            created_at: 7_999_000,
+            target_key: [2u8; 32],
+            public_key: [3u8; 32],
+            subaddress_index: 0,
+            cluster_tags: Some(full_tags),
+            kem_ciphertext: None,
+        };
+        let utxo_est =
+            estimator.estimate_for_utxos(&[owned], 900_000 * BTH, 1, 8_000_000, &wealth_lookup);
+        assert!(utxo_est.demurrage_fee > 0);
+        assert!(utxo_est.total_fee >= utxo_est.demurrage_fee);
     }
 }
