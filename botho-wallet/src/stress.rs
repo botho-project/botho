@@ -4,11 +4,14 @@
 //! protected.
 use crate::{
     decoy_selection::MIN_DECOY_AGE_BLOCKS,
-    fee_estimation::FeeEstimator,
+    fee_estimation::{FeeEstimator, SpendInputEstimate, SpendRingMember, StoredTags},
     keys::WalletKeys,
     ring_builder::{canonical_rpc_history, select_rpc_decoys_from_history},
     rpc_pool::BlockOutputs,
-    transaction::{OwnedUtxo, TransactionBuilder, WalletScanner, DUST_THRESHOLD, MIN_TX_FEE},
+    transaction::{
+        inherited_cluster_tags, OwnedUtxo, TransactionBuilder, WalletScanner, DUST_THRESHOLD,
+        MIN_TX_FEE,
+    },
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use bth_address_codec::{decode_address, Network};
@@ -413,20 +416,225 @@ pub fn inspect_grants(bytes: &[u8]) -> Result<Value> {
     )
 }
 
-/// Both offline request types reserve a change output when estimating the fee.
+struct HistoryUtxo {
+    amount: u64,
+    created_at: u64,
+    tags: StoredTags,
+}
+
+/// Canonical UTXO metadata, cumulative per-cluster wealth, and recorded
+/// ADR-0007 bridge-import clusters reconstructed from `blocks` (#1935).
+///
+/// Mirrors `Ledger::rebuild_cluster_wealth_index` over the supplied canonical
+/// output history so offline fee estimation resolves the same ring-member ages,
+/// `amount_matched_ring_floor_factor`, bridge-import floor, and output-tag
+/// wealth as the node when given complete cluster history.
+struct HistoryPricing {
+    utxos_by_target: std::collections::HashMap<[u8; 32], HistoryUtxo>,
+    cluster_wealth: std::collections::HashMap<u64, u128>,
+    import_clusters: HashSet<u64>,
+}
+
+impl HistoryPricing {
+    fn from_blocks(blocks: &[BlockOutputs]) -> Result<Self> {
+        let mut utxos_by_target = std::collections::HashMap::new();
+        let mut cluster_wealth: std::collections::HashMap<u64, u128> =
+            std::collections::HashMap::new();
+        let mut import_clusters = HashSet::new();
+
+        for block in canonical_rpc_history(blocks) {
+            let epoch_import_id = bth_cluster_tax::import_cluster_id_for_height(block.height).0;
+            for output in &block.outputs {
+                let target_bytes = hex::decode(&output.target_key)?;
+                ensure!(target_bytes.len() == 32, "invalid output key length");
+                let mut target_key = [0u8; 32];
+                target_key.copy_from_slice(&target_bytes);
+
+                let amount_bytes = hex::decode(&output.amount_commitment)?;
+                ensure!(amount_bytes.len() == 8, "invalid amount");
+                let amount = u64::from_le_bytes(
+                    amount_bytes
+                        .try_into()
+                        .map_err(|_| anyhow!("invalid amount"))?,
+                );
+
+                let mut tags = Vec::with_capacity(output.cluster_tags.len());
+                for &[cluster_id, weight] in &output.cluster_tags {
+                    let weight =
+                        u32::try_from(weight).context("cluster tag weight exceeds u32 range")?;
+                    if cluster_id == epoch_import_id {
+                        import_clusters.insert(epoch_import_id);
+                    }
+                    tags.push((cluster_id, weight));
+                }
+
+                for (cluster_id, contribution) in
+                    bth_cluster_tax::fee_floor_inputs::output_wealth_contributions(amount, &tags)
+                {
+                    let entry = cluster_wealth.entry(cluster_id).or_insert(0);
+                    *entry = entry.saturating_add(contribution);
+                }
+
+                utxos_by_target.insert(
+                    target_key,
+                    HistoryUtxo {
+                        amount,
+                        created_at: block.height,
+                        tags: StoredTags { tags },
+                    },
+                );
+            }
+        }
+
+        Ok(Self {
+            utxos_by_target,
+            cluster_wealth,
+            import_clusters,
+        })
+    }
+
+    fn wealth_of(&self, cluster_id: u64) -> u128 {
+        self.cluster_wealth.get(&cluster_id).copied().unwrap_or(0)
+    }
+
+    fn is_import(&self, cluster_id: u64) -> bool {
+        self.import_clusters.contains(&cluster_id)
+    }
+}
+
+/// Estimate `(baseline_fee, fee)` using the shared Protocol 10 consensus fee
+/// floor with `FEE_HEADROOM_BLOCKS` inclusion-delay headroom (#1935, #1926).
+#[allow(clippy::too_many_arguments)]
 fn payment_fee(
+    pricing: &HistoryPricing,
     inputs: &[OwnedUtxo],
-    recipients: usize,
+    decoy_rings: &[Vec<bth_transaction_clsag::RingMember>],
+    payment_amounts: &[u64],
+    total_input: u64,
+    height: u64,
     base_rate: u64,
     min_fee: u64,
     multiplier: u64,
 ) -> Result<(u64, u64)> {
-    let amounts_and_tags: Vec<_> = inputs.iter().map(|u| (u.amount, u.tags())).collect();
-    let fee_inputs: Vec<_> = amounts_and_tags.iter().map(|(v, t)| (*v, t)).collect();
-    let estimate = FeeEstimator::with_base_rate(base_rate)
-        .estimate_fee(&fee_inputs, recipients + 1)
-        .total_fee;
-    bounded_fee(estimate, min_fee, multiplier)
+    let (_, seed_fee) = bounded_fee(0, min_fee, multiplier)?;
+    ensure!(base_rate <= MAX_FEE, "estimated fee exceeds program bound");
+    ensure!(
+        inputs.len() == decoy_rings.len(),
+        "decoy ring count differs from selected input count"
+    );
+
+    let mut spend_inputs = Vec::with_capacity(inputs.len());
+    for (input, decoys) in inputs.iter().zip(decoy_rings) {
+        let mut ring = Vec::with_capacity(decoys.len() + 1);
+        let real_meta = pricing
+            .utxos_by_target
+            .get(&input.target_key)
+            .context("selected input missing from canonical history")?;
+        ring.push(SpendRingMember::new(
+            real_meta.amount,
+            real_meta.created_at,
+            &real_meta.tags,
+        ));
+        for decoy in decoys.iter().take(MIN_RING_SIZE - 1) {
+            let meta = pricing
+                .utxos_by_target
+                .get(&decoy.target_key)
+                .context("decoy ring member missing from canonical history")?;
+            ring.push(SpendRingMember::new(
+                meta.amount,
+                meta.created_at,
+                &meta.tags,
+            ));
+        }
+        spend_inputs.push(SpendInputEstimate::with_ring(input.amount, ring));
+    }
+
+    let inherited = inherited_cluster_tags(inputs);
+    let output_tags = StoredTags {
+        tags: inherited
+            .entries
+            .into_iter()
+            .map(|e| (e.cluster_id.0, e.weight))
+            .collect(),
+    };
+    let principal = payment_amounts
+        .iter()
+        .try_fold(0u64, |sum, &amt| sum.checked_add(amt))
+        .context("payment sum overflow")?;
+
+    let estimator = FeeEstimator::with_base_rate(base_rate);
+    let wealth_fn = |cid: u64| pricing.wealth_of(cid);
+    let import_fn = |cid: u64| pricing.is_import(cid);
+    let estimate_with_change = |change: Option<u64>| -> u64 {
+        let mut outputs: Vec<(u64, &StoredTags)> = payment_amounts
+            .iter()
+            .map(|&amt| (amt, &output_tags))
+            .collect();
+        if let Some(change_amt) = change {
+            outputs.push((change_amt, &output_tags));
+        }
+        estimator
+            .estimate_fee_at_height_with_imports(
+                &spend_inputs,
+                &outputs,
+                0,
+                height,
+                &wealth_fn,
+                &import_fn,
+            )
+            .total_fee
+    };
+    let change_for = |trial_fee: u64| -> Option<u64> {
+        total_input
+            .checked_sub(principal)
+            .and_then(|rem| rem.checked_sub(trial_fee))
+            .filter(|&rem| rem >= DUST_THRESHOLD)
+    };
+
+    let est_0 = estimate_with_change(change_for(seed_fee));
+    let (mut baseline, mut fee) = bounded_fee(est_0, min_fee, multiplier)?;
+
+    if change_for(fee).is_some() {
+        for _ in 0..8 {
+            let Some(rem) = change_for(fee) else {
+                break;
+            };
+            let est = estimate_with_change(Some(rem));
+            let (next_baseline, next_fee) = bounded_fee(est, min_fee, multiplier)?;
+            baseline = next_baseline;
+            if next_fee == fee {
+                break;
+            }
+            fee = next_fee;
+        }
+        // `capitalized_reset_charge` is `floor(a * x) - floor(b * x)`, which can
+        // step up by 1 picocredit when `change` decreases across a fractional
+        // boundary; step onto the upper side of any 2-cycle so the signed draft
+        // never lands 1 picocredit below `quote.settle_fee`.
+        for _ in 0..2 {
+            let Some(rem) = change_for(fee) else {
+                break;
+            };
+            let est = estimate_with_change(Some(rem));
+            let (b_check, f_check) = bounded_fee(est, min_fee, multiplier)?;
+            if fee >= f_check {
+                break;
+            }
+            baseline = b_check;
+            fee = f_check;
+        }
+    }
+
+    if change_for(fee).is_none() {
+        let est_nc = estimate_with_change(None);
+        let (b_nc, f_nc) = bounded_fee(est_nc, min_fee, multiplier)?;
+        if change_for(f_nc).is_none() {
+            baseline = b_nc;
+            fee = f_nc;
+        }
+    }
+
+    Ok((baseline, fee))
 }
 
 fn payment_decoys(
@@ -544,12 +752,32 @@ fn prepare_grants(
         .iter()
         .try_fold(0u64, |sum, u| sum.checked_add(u.amount))
         .context("input sum overflow")?;
-    let (baseline_fee, fee) = payment_fee(&inputs, payments.len(), base_rate, min_fee, 1)?;
+    let (_, min_required_fee) = bounded_fee(0, min_fee, 1)?;
+    ensure!(base_rate <= MAX_FEE, "estimated fee exceeds program bound");
+    ensure!(
+        principal
+            .checked_add(min_required_fee)
+            .is_some_and(|need| need <= total),
+        "insufficient funds"
+    );
+    let rings = payment_decoys(&blocks, height, &inputs)?;
+    let pricing = HistoryPricing::from_blocks(&blocks)?;
+    let grant_amounts: Vec<u64> = grants.iter().map(|g| g.amount).collect();
+    let (baseline_fee, fee) = payment_fee(
+        &pricing,
+        &inputs,
+        &rings,
+        &grant_amounts,
+        total,
+        height,
+        base_rate,
+        min_fee,
+        1,
+    )?;
     ensure!(
         principal.checked_add(fee).is_some_and(|need| need <= total),
         "insufficient funds"
     );
-    let rings = payment_decoys(&blocks, height, &inputs)?;
     let builder = TransactionBuilder::new(keys, Vec::new(), height);
     let result = builder.build_signed_payments(&payments, fee, inputs, total, rings)?;
     let tx = result.transaction;
@@ -731,12 +959,31 @@ pub fn execute(request: Request) -> Result<Value> {
                 .iter()
                 .try_fold(0u64, |sum, u| sum.checked_add(u.amount))
                 .context("input sum overflow")?;
-            let (baseline_fee, fee) = payment_fee(&inputs, 1, base_rate, min_fee, fee_multiplier)?;
+            let (_, min_required_fee) = bounded_fee(0, min_fee, fee_multiplier)?;
+            ensure!(base_rate <= MAX_FEE, "estimated fee exceeds program bound");
+            ensure!(
+                amount
+                    .checked_add(min_required_fee)
+                    .is_some_and(|need| need <= total),
+                "insufficient funds"
+            );
+            let rings = payment_decoys(&blocks, height, &inputs)?;
+            let pricing = HistoryPricing::from_blocks(&blocks)?;
+            let (baseline_fee, fee) = payment_fee(
+                &pricing,
+                &inputs,
+                &rings,
+                &[amount],
+                total,
+                height,
+                base_rate,
+                min_fee,
+                fee_multiplier,
+            )?;
             ensure!(
                 amount.checked_add(fee).is_some_and(|need| need <= total),
                 "insufficient funds"
             );
-            let rings = payment_decoys(&blocks, height, &inputs)?;
             let builder = TransactionBuilder::new(keys, Vec::new(), height);
             let result = builder.build_signed_transaction(
                 &recipient_key,
@@ -1815,5 +2062,654 @@ mod tests {
         assert!(read_keys(&link).is_err());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(read_keys(&path).is_err());
+    }
+
+    /// Recompute the node's exact `Ledger::consensus_fee_floor(tx,
+    /// block_height)` over `tx` and `blocks` using `bth_cluster_tax`
+    /// (`resolve_fee_floor`, `ring_elapsed_quantile`, and
+    /// `consensus_fee_model`).
+    fn node_consensus_floor_for_tx(
+        tx: &Transaction,
+        blocks: &[BlockOutputs],
+        block_height: u64,
+    ) -> u64 {
+        use bth_cluster_tax::{
+            consensus_fee::CONSENSUS_RING_AGE_QUANTILE_BPS, consensus_fee_model, resolve_fee_floor,
+            ring_elapsed_quantile, ClaimedClass, ConsensusFeeInputs, ConsensusFeeParams,
+            FeeModelMode, FloorOutput, SpendRing, TagPair,
+        };
+
+        let pricing = HistoryPricing::from_blocks(blocks).unwrap();
+        let out_tag_vecs: Vec<Vec<TagPair>> = tx
+            .outputs
+            .iter()
+            .map(|o| {
+                o.cluster_tags
+                    .entries
+                    .iter()
+                    .map(|e| (e.cluster_id.0, e.weight))
+                    .collect()
+            })
+            .collect();
+        let floor_outputs: Vec<FloorOutput<'_>> = tx
+            .outputs
+            .iter()
+            .zip(&out_tag_vecs)
+            .map(|(o, tags)| FloorOutput {
+                amount: o.amount,
+                tags,
+            })
+            .collect();
+
+        let mut ring_age_members = Vec::new();
+        let mut ring_tag_vecs: Vec<Vec<(u64, Vec<TagPair>)>> = Vec::new();
+        for input in tx.inputs.clsag() {
+            let mut members = Vec::with_capacity(input.ring.len());
+            for member in &input.ring {
+                let meta = pricing
+                    .utxos_by_target
+                    .get(&member.target_key)
+                    .expect("ring member resolves in canonical history");
+                ring_age_members.push((meta.amount, meta.created_at));
+                members.push((meta.amount, meta.tags.tags.clone()));
+            }
+            ring_tag_vecs.push(members);
+        }
+        let ring_views: Vec<Vec<(u64, &[TagPair])>> = ring_tag_vecs
+            .iter()
+            .map(|members| {
+                members
+                    .iter()
+                    .map(|(amt, tags)| (*amt, tags.as_slice()))
+                    .collect()
+            })
+            .collect();
+        let spend_rings: Vec<SpendRing<'_>> = tx
+            .inputs
+            .clsag()
+            .iter()
+            .zip(&ring_views)
+            .map(|(inp, members)| SpendRing {
+                pseudo_amount: inp.pseudo_output_amount,
+                members,
+            })
+            .collect();
+
+        let resolved = resolve_fee_floor(
+            &floor_outputs,
+            &spend_rings,
+            &|cid| pricing.wealth_of(cid),
+            &|cid| pricing.is_import(cid),
+        );
+        let elapsed = ring_elapsed_quantile(
+            &ring_age_members,
+            block_height,
+            CONSENSUS_RING_AGE_QUANTILE_BPS,
+        );
+        let output_sum = tx
+            .outputs
+            .iter()
+            .fold(0u64, |acc, o| acc.saturating_add(o.amount));
+
+        consensus_fee_model(
+            &ConsensusFeeInputs {
+                size: tx.estimate_size(),
+                n_out: tx.outputs.len(),
+                n_memo: tx.outputs.iter().filter(|o| o.has_memo()).count(),
+                claimed: ClaimedClass::Wealth(resolved.claimed_wealth),
+                floor: resolved.floor,
+                elapsed,
+                height: block_height,
+                output_sum,
+            },
+            &ConsensusFeeParams::mainnet(FeeModelMode::ConsensusOnly),
+        )
+    }
+
+    /// Build a `prepare` fixture with customizable creation height, tip height,
+    /// real/decoy cluster tags, decoy amounts, and optional extra anchor block
+    /// establishing global cluster wealth (#1935).
+    #[allow(clippy::too_many_arguments)]
+    fn tagged_prepare_fixture(
+        dir: &Path,
+        created_at: u64,
+        tip_height: u64,
+        input_amount: u64,
+        spend_amount: u64,
+        real_tags: Vec<[u64; 2]>,
+        decoy_specs: Vec<(u64, Vec<[u64; 2]>)>,
+        anchor_block: Option<(u64, u64, Vec<[u64; 2]>)>,
+    ) -> Value {
+        use bth_transaction_clsag::TxOutput;
+        use bth_transaction_types::{ClusterId, ClusterTagEntry, ClusterTagVector};
+
+        assert_eq!(decoy_specs.len(), MIN_RING_SIZE - 1);
+        let keys = WalletKeys::from_mnemonic("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art").unwrap();
+        let sink = WalletKeys::from_mnemonic("legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title").unwrap();
+        let wallet = dir.join("wallet.mnemonic");
+        if !wallet.exists() {
+            publish(&wallet, keys.mnemonic_phrase().as_bytes()).unwrap();
+        }
+
+        let to_vector = |pairs: &[[u64; 2]]| ClusterTagVector {
+            entries: pairs
+                .iter()
+                .map(|&[id, weight]| ClusterTagEntry {
+                    cluster_id: ClusterId(id),
+                    weight: weight as u32,
+                })
+                .collect(),
+            decay_state: None,
+        };
+
+        let mut blocks_json = Vec::new();
+        if let Some((anchor_h, anchor_amt, anchor_tags)) = anchor_block {
+            let out = TxOutput::new_hybrid_to_address(
+                anchor_amt,
+                &sink.public_address(),
+                0,
+                None,
+                to_vector(&anchor_tags),
+            )
+            .unwrap();
+            blocks_json.push(json!({
+                "height": anchor_h,
+                "outputs": [{
+                    "txHash": hex::encode([0x55u8; 32]),
+                    "outputIndex": 0,
+                    "targetKey": hex::encode(out.target_key),
+                    "publicKey": hex::encode(out.public_key),
+                    "amountCommitment": hex::encode(out.amount.to_le_bytes()),
+                    "clusterTags": anchor_tags,
+                    "kemCiphertext": out.kem_ciphertext.map(hex::encode),
+                }],
+            }));
+        }
+
+        let mut outputs = Vec::with_capacity(MIN_RING_SIZE);
+        let real_out = TxOutput::new_hybrid_to_address(
+            input_amount,
+            &keys.public_address(),
+            0,
+            None,
+            to_vector(&real_tags),
+        )
+        .unwrap();
+        outputs.push(json!({
+            "txHash": hex::encode([9u8; 32]),
+            "outputIndex": 0,
+            "targetKey": hex::encode(real_out.target_key),
+            "publicKey": hex::encode(real_out.public_key),
+            "amountCommitment": hex::encode(real_out.amount.to_le_bytes()),
+            "clusterTags": real_tags,
+            "kemCiphertext": real_out.kem_ciphertext.map(hex::encode),
+        }));
+
+        for (idx, (decoy_amt, decoy_tags)) in decoy_specs.into_iter().enumerate() {
+            let out = TxOutput::new_hybrid_to_address(
+                decoy_amt,
+                &sink.public_address(),
+                (idx + 1) as u32,
+                None,
+                to_vector(&decoy_tags),
+            )
+            .unwrap();
+            outputs.push(json!({
+                "txHash": hex::encode([9u8; 32]),
+                "outputIndex": idx + 1,
+                "targetKey": hex::encode(out.target_key),
+                "publicKey": hex::encode(out.public_key),
+                "amountCommitment": hex::encode(out.amount.to_le_bytes()),
+                "clusterTags": decoy_tags,
+                "kemCiphertext": out.kem_ciphertext.map(hex::encode),
+            }));
+        }
+        blocks_json.push(json!({ "height": created_at, "outputs": outputs }));
+
+        let blocks = Value::Array(blocks_json);
+        let parsed_blocks: Vec<BlockOutputs> = serde_json::from_value(blocks.clone()).unwrap();
+        let owned = scan(&keys, &parsed_blocks).unwrap();
+        assert_eq!(owned.len(), 1);
+        let recipient = sink.public_address_string(Network::Testnet).unwrap();
+        json!({
+            "operation": "prepare",
+            "wallet": wallet,
+            "blocks": blocks,
+            "height": tip_height,
+            "selected": [owned[0].id],
+            "spent": [{"keyImage": owned[0].key_image, "spent": false, "pending": false, "spentHeight": null}],
+            "reserved": [],
+            "recipient": recipient,
+            "allowed_recipients": [recipient],
+            "amount": spend_amount,
+            "base_rate": 1,
+            "artifact": dir.join("signed.bin"),
+        })
+    }
+
+    /// #1935 differential test: `stress::execute` (`Prepare` and
+    /// `PrepareGrants`) matches
+    /// `FeeEstimator::estimate_fee_at_height_with_imports` and satisfies
+    /// `Ledger::consensus_fee_floor` across:
+    /// - epoch-0 (`height < 6,307,200`) exit-reset charge on wealthy coin hops,
+    /// - epoch-0 `amount_matched_ring_floor_factor` (#1686) with non-matching
+    ///   high-value background decoys proving dilution immunity,
+    /// - epoch-0 ADR-0007 bridge-import floor (#1687),
+    /// - the epoch-0 -> epoch-1 halving cliff (`tip = 6,307,190`, where `tip +
+    ///   1 + FEE_HEADROOM_BLOCKS` crosses `6,307,200`), and
+    /// - post-holiday (`height >= 6,307,200`) 200 bps holding demurrage.
+    #[test]
+    fn stress_signer_fee_differential_across_epochs_ring_floors_and_imports() {
+        use crate::fee_estimation::FEE_HEADROOM_BLOCKS;
+        use bth_cluster_tax::{import_cluster_id_for_height, settle_fee, TAG_WEIGHT_SCALE};
+
+        const BTH: u64 = 1_000_000_000_000;
+        let wealthy_cluster = 42u64;
+        let full_weight = TAG_WEIGHT_SCALE as u64;
+        let anchor_10m = Some((1u64, 10_000_000 * BTH, vec![[wealthy_cluster, full_weight]]));
+
+        // 1. Epoch-0 wealthy hop (`height = 1,000 < 6,307,200`): holding
+        // demurrage is 0, but wallet 5% decay triggers a nonzero exit charge.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+            let decoys = vec![(10 * BTH, vec![[wealthy_cluster, full_weight]]); MIN_RING_SIZE - 1];
+            let mut req = tagged_prepare_fixture(
+                dir.path(),
+                100,
+                1_000,
+                10 * BTH,
+                4 * BTH,
+                vec![[wealthy_cluster, full_weight]],
+                decoys,
+                anchor_10m.clone(),
+            );
+            req["artifact"] = json!(dir.path().join("epoch0-hop.bin"));
+            let blocks: Vec<BlockOutputs> = serde_json::from_value(req["blocks"].clone()).unwrap();
+            let prepared = execute(serde_json::from_value(req).unwrap()).unwrap();
+            let tx: Transaction =
+                bincode::deserialize(&fs::read(dir.path().join("epoch0-hop.bin")).unwrap())
+                    .unwrap();
+            let floor_next = node_consensus_floor_for_tx(&tx, &blocks, 1_001);
+            let floor_headroom =
+                node_consensus_floor_for_tx(&tx, &blocks, 1_001 + FEE_HEADROOM_BLOCKS);
+            assert!(
+                floor_next > MIN_TX_FEE,
+                "epoch-0 exit-reset floor {floor_next} must exceed MIN_TX_FEE"
+            );
+            assert_eq!(
+                tx.fee,
+                settle_fee(floor_next).max(floor_headroom.max(MIN_TX_FEE))
+            );
+            assert_eq!(prepared["baseline_fee"], json!(tx.fee));
+        }
+
+        // 2. Epoch-0 `amount_matched_ring_floor_factor` (#1686): real input is
+        // anonymous (1x), one amount-matched 2 BTH decoy sits in the 10M BTH
+        // cluster, and 18 huge 500,000 BTH background decoys attempt to dilute
+        // the ring centroid. Protocol 10 ignores non-matching decoys and takes
+        // the max across amount-matched candidates.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+            let mut decoys = vec![(500_000 * BTH, vec![]); MIN_RING_SIZE - 2];
+            decoys.push((2 * BTH, vec![[wealthy_cluster, full_weight]]));
+            let mut req = tagged_prepare_fixture(
+                dir.path(),
+                100,
+                1_000,
+                2 * BTH,
+                BTH,
+                vec![],
+                decoys,
+                anchor_10m.clone(),
+            );
+            req["artifact"] = json!(dir.path().join("epoch0-ring-floor.bin"));
+            let blocks: Vec<BlockOutputs> = serde_json::from_value(req["blocks"].clone()).unwrap();
+            let prepared = execute(serde_json::from_value(req).unwrap()).unwrap();
+            let tx: Transaction =
+                bincode::deserialize(&fs::read(dir.path().join("epoch0-ring-floor.bin")).unwrap())
+                    .unwrap();
+            let floor_next = node_consensus_floor_for_tx(&tx, &blocks, 1_001);
+            assert!(
+                floor_next > 100 * MIN_TX_FEE,
+                "amount-matched wealthy decoy must enforce full exit floor without dilution: {floor_next}"
+            );
+            assert!(tx.fee >= floor_next);
+            assert_eq!(prepared["fee"], json!(tx.fee));
+
+            // Old demurrage/floor-blind estimator would return MIN_TX_FEE.
+            let empty_tags = StoredTags::default();
+            let blind_fee = FeeEstimator::with_base_rate(1)
+                .estimate_fee(&[(2 * BTH, &empty_tags)], 2)
+                .total_fee
+                .max(MIN_TX_FEE);
+            assert_eq!(blind_fee, MIN_TX_FEE);
+            assert!(blind_fee < floor_next);
+        }
+
+        // 3. Epoch-0 ADR-0007 bridge-import floor (#1687): an input created at
+        // height 17,280 tagged to `import_cluster_id_for_height(17_280)` triggers
+        // `BRIDGE_IMPORT_FACTOR_FLOOR` (1.5x) even with modest raw wealth.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+            let import_height = 17_280u64;
+            let import_id = import_cluster_id_for_height(import_height).0;
+            let decoys = vec![(100 * BTH, vec![]); MIN_RING_SIZE - 1];
+            let mut req = tagged_prepare_fixture(
+                dir.path(),
+                import_height,
+                20_000,
+                100 * BTH,
+                40 * BTH,
+                vec![[import_id, full_weight]],
+                decoys,
+                None,
+            );
+            req["artifact"] = json!(dir.path().join("epoch0-import.bin"));
+            let blocks: Vec<BlockOutputs> = serde_json::from_value(req["blocks"].clone()).unwrap();
+            let prepared = execute(serde_json::from_value(req).unwrap()).unwrap();
+            let tx: Transaction =
+                bincode::deserialize(&fs::read(dir.path().join("epoch0-import.bin")).unwrap())
+                    .unwrap();
+            let floor_next = node_consensus_floor_for_tx(&tx, &blocks, 20_001);
+            assert!(
+                floor_next > MIN_TX_FEE,
+                "ADR-0007 bridge-import floor must raise fee above MIN_TX_FEE: {floor_next}"
+            );
+            assert!(tx.fee >= floor_next);
+            assert_eq!(prepared["fee"], json!(tx.fee));
+        }
+
+        // 4. Halving-cliff headroom (`tip = 6,307,190`): `tip + 1 = 6,307,191`
+        // is still in the epoch-0 demurrage holiday, while `tip + 1 +
+        // FEE_HEADROOM_BLOCKS = 6,307,207` crosses `6,307,200` into 200 bps
+        // holding demurrage over ~1 year of elapsed coin age.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+            let decoys = vec![(10 * BTH, vec![[wealthy_cluster, full_weight]]); MIN_RING_SIZE - 1];
+            let mut req = tagged_prepare_fixture(
+                dir.path(),
+                100,
+                6_307_190,
+                10 * BTH,
+                4 * BTH,
+                vec![[wealthy_cluster, full_weight]],
+                decoys,
+                anchor_10m,
+            );
+            req["artifact"] = json!(dir.path().join("halving-cliff.bin"));
+            let blocks: Vec<BlockOutputs> = serde_json::from_value(req["blocks"].clone()).unwrap();
+            execute(serde_json::from_value(req).unwrap()).unwrap();
+            let tx: Transaction =
+                bincode::deserialize(&fs::read(dir.path().join("halving-cliff.bin")).unwrap())
+                    .unwrap();
+            let floor_next = node_consensus_floor_for_tx(&tx, &blocks, 6_307_191);
+            let floor_headroom =
+                node_consensus_floor_for_tx(&tx, &blocks, 6_307_191 + FEE_HEADROOM_BLOCKS);
+            assert!(
+                floor_headroom > floor_next * 10,
+                "holding demurrage activation across headroom window must dominate: {floor_headroom} vs {floor_next}"
+            );
+            assert!(
+                tx.fee >= floor_headroom,
+                "signed fee {} below headroom floor {}",
+                tx.fee,
+                floor_headroom
+            );
+        }
+    }
+
+    /// #1935 acceptance: sign real transfers (`Prepare` with tiers 1 & 2 and
+    /// `PrepareGrants`) at a post-holiday height (`height = 8,000,000 >=
+    /// 6,307,200`, nonzero 200 bps holding demurrage), verify CLSAG ring
+    /// signatures and transaction structure, prove the signed fee covers the
+    /// node's consensus fee floor across `[height + 1, height + 1 +
+    /// FEE_HEADROOM_BLOCKS]`, and prove the old demurrage-blind estimate would
+    /// be rejected below the consensus floor.
+    #[test]
+    fn prepare_post_holiday_signed_transfer_passes_clsag_and_consensus_fee_floor() {
+        use crate::fee_estimation::FEE_HEADROOM_BLOCKS;
+        use bth_cluster_tax::{mainnet_monetary_policy, settle_fee, TAG_WEIGHT_SCALE};
+
+        const BTH: u64 = 1_000_000_000_000;
+        let tip_height = 8_000_000u64;
+        let created_at = 6_000_000u64;
+        let policy = mainnet_monetary_policy();
+        assert_eq!(policy.demurrage_rate_bps(tip_height + 1), 200);
+
+        let cluster = 77u64;
+        let full_weight = TAG_WEIGHT_SCALE as u64;
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        let decoys = vec![(50 * BTH, vec![[cluster, full_weight]]); MIN_RING_SIZE - 1];
+        let base_req = tagged_prepare_fixture(
+            dir.path(),
+            created_at,
+            tip_height,
+            50 * BTH,
+            20 * BTH,
+            vec![[cluster, full_weight]],
+            decoys,
+            Some((1_000, 10_000_000 * BTH, vec![[cluster, full_weight]])),
+        );
+        let blocks: Vec<BlockOutputs> = serde_json::from_value(base_req["blocks"].clone()).unwrap();
+
+        // Old demurrage-blind estimator (`FeeEstimator::estimate_fee`) ignores
+        // height, ring age, and global cluster wealth.
+        let full_stored = StoredTags {
+            tags: vec![(cluster, TAG_WEIGHT_SCALE)],
+        };
+        let old_blind_fee = FeeEstimator::with_base_rate(1)
+            .estimate_fee(&[(50 * BTH, &full_stored)], 2)
+            .total_fee
+            .max(MIN_TX_FEE);
+        assert_eq!(old_blind_fee, MIN_TX_FEE);
+
+        let mut tier1_baseline = 0u64;
+        for multiplier in [1u64, 2] {
+            let mut req = base_req.clone();
+            req["fee_multiplier"] = json!(multiplier);
+            let artifact = dir
+                .path()
+                .join(format!("post-holiday-tier{multiplier}.bin"));
+            req["artifact"] = json!(artifact);
+            let prepared = execute(serde_json::from_value(req).unwrap()).unwrap();
+            let bytes = fs::read(&artifact).unwrap();
+            let inspected = inspect(&bytes).unwrap();
+            assert_eq!(inspected["fee"], prepared["fee"]);
+
+            let tx: Transaction = bincode::deserialize(&bytes).unwrap();
+            tx.is_valid_structure().unwrap();
+            tx.verify_ring_signatures().unwrap();
+
+            let floor_next = node_consensus_floor_for_tx(&tx, &blocks, tip_height + 1);
+            let floor_headroom =
+                node_consensus_floor_for_tx(&tx, &blocks, tip_height + 1 + FEE_HEADROOM_BLOCKS);
+            assert!(floor_headroom > floor_next);
+            assert!(
+                old_blind_fee < floor_next,
+                "old demurrage-blind fee {old_blind_fee} must be strictly below post-holiday consensus floor {floor_next}"
+            );
+            assert!(
+                tx.fee >= floor_headroom,
+                "tier {multiplier} fee {} below headroom floor {}",
+                tx.fee,
+                floor_headroom
+            );
+            if multiplier == 1 {
+                tier1_baseline = prepared["baseline_fee"].as_u64().unwrap();
+                assert_eq!(
+                    tx.fee,
+                    settle_fee(floor_next).max(floor_headroom.max(MIN_TX_FEE))
+                );
+            } else {
+                assert!(tx.fee >= tier1_baseline);
+                assert_eq!(
+                    prepared["fee"].as_u64().unwrap(),
+                    prepared["baseline_fee"].as_u64().unwrap() * multiplier
+                );
+            }
+        }
+
+        // Also verify `PrepareGrants` at the same post-holiday height prices
+        // multi-output holding demurrage and passes full CLSAG + structure checks.
+        let mut grants_req = base_req;
+        let recipient = grants_req["recipient"].clone();
+        let obj = grants_req.as_object_mut().unwrap();
+        obj.remove("recipient");
+        obj.remove("amount");
+        obj.insert("operation".into(), json!("prepare_grants"));
+        obj.insert(
+            "outputs".into(),
+            json!([
+                {"recipient": recipient, "amount": 5 * BTH},
+                {"recipient": recipient, "amount": 6 * BTH},
+                {"recipient": recipient, "amount": 7 * BTH}
+            ]),
+        );
+        let grants_artifact = dir.path().join("post-holiday-grants.bin");
+        obj.insert("artifact".into(), json!(grants_artifact));
+        let prepared_grants = execute(serde_json::from_value(grants_req).unwrap()).unwrap();
+        let grants_bytes = fs::read(&grants_artifact).unwrap();
+        inspect_grants(&grants_bytes).unwrap();
+        let grants_tx: Transaction = bincode::deserialize(&grants_bytes).unwrap();
+        grants_tx.is_valid_structure().unwrap();
+        grants_tx.verify_ring_signatures().unwrap();
+        let grants_floor_headroom =
+            node_consensus_floor_for_tx(&grants_tx, &blocks, tip_height + 1 + FEE_HEADROOM_BLOCKS);
+        assert!(grants_tx.fee >= grants_floor_headroom);
+        assert!(old_blind_fee < grants_floor_headroom);
+        assert_eq!(prepared_grants["fee"], json!(grants_tx.fee));
+    }
+
+    /// Cross-check against a real `botho::ledger::Ledger` and
+    /// `botho::rpc::quote_draft_fee` at `height = 8,000,000` (`>= 6,307,200`).
+    #[cfg(feature = "pq")]
+    #[test]
+    #[cfg_attr(
+        not(feature = "test-fixtures"),
+        ignore = "needs `--features test-fixtures` (botho ledger fixture seeding)"
+    )]
+    fn prepare_post_holiday_transfer_passes_real_ledger_fee_floor() {
+        #[cfg(feature = "test-fixtures")]
+        {
+            use crate::fee_estimation::{next_fee_pass, DraftFeeQuote, FEE_HEADROOM_BLOCKS};
+            use botho::{
+                ledger::{ChainState, Ledger, UtxoSnapshot},
+                transaction::{TxOutput, Utxo, UtxoId},
+            };
+            use bth_cluster_tax::TAG_WEIGHT_SCALE;
+            use bth_transaction_types::{ClusterId, ClusterTagEntry, ClusterTagVector};
+
+            const BTH: u64 = 1_000_000_000_000;
+            let tip_height = 8_000_000u64;
+            let cluster = 91u64;
+            let full_weight = TAG_WEIGHT_SCALE as u64;
+            let dir = tempfile::tempdir().unwrap();
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+            let decoys = vec![(50 * BTH, vec![[cluster, full_weight]]); MIN_RING_SIZE - 1];
+            let req = tagged_prepare_fixture(
+                dir.path(),
+                6_000_000,
+                tip_height,
+                50 * BTH,
+                20 * BTH,
+                vec![[cluster, full_weight]],
+                decoys,
+                Some((1_000, 10_000_000 * BTH, vec![[cluster, full_weight]])),
+            );
+            let blocks: Vec<BlockOutputs> = serde_json::from_value(req["blocks"].clone()).unwrap();
+            let key = |h: &str| -> [u8; 32] { hex::decode(h).unwrap().try_into().unwrap() };
+            let utxos: Vec<Utxo> = blocks
+                .iter()
+                .flat_map(|block| {
+                    block.outputs.iter().map(move |o| Utxo {
+                        id: UtxoId::new(key(&o.tx_hash), o.output_index),
+                        output: TxOutput {
+                            amount: u64::from_le_bytes(
+                                hex::decode(&o.amount_commitment)
+                                    .unwrap()
+                                    .try_into()
+                                    .unwrap(),
+                            ),
+                            target_key: key(&o.target_key),
+                            public_key: key(&o.public_key),
+                            e_memo: None,
+                            cluster_tags: ClusterTagVector {
+                                entries: o
+                                    .cluster_tags
+                                    .iter()
+                                    .map(|&[id, w]| ClusterTagEntry {
+                                        cluster_id: ClusterId(id),
+                                        weight: w as u32,
+                                    })
+                                    .collect(),
+                                decay_state: None,
+                            },
+                            kem_ciphertext: o
+                                .kem_ciphertext
+                                .as_ref()
+                                .map(|k| hex::decode(k).unwrap()),
+                        },
+                        created_at: block.height,
+                    })
+                })
+                .collect();
+
+            let ledger = Ledger::open(&dir.path().join("ledger")).unwrap();
+            let snapshot = UtxoSnapshot::new(
+                tip_height,
+                [0; 32],
+                ChainState {
+                    height: tip_height,
+                    ..Default::default()
+                },
+                utxos,
+                vec![],
+                vec![],
+            )
+            .unwrap();
+            ledger.seed_fixture_snapshot_unvalidated(&snapshot).unwrap();
+            ledger.rebuild_cluster_wealth_index().unwrap();
+
+            execute(serde_json::from_value(req).unwrap()).unwrap();
+            let tx: Transaction =
+                bincode::deserialize(&fs::read(dir.path().join("signed.bin")).unwrap()).unwrap();
+            ledger.verify_transaction(&tx).unwrap();
+
+            let ledger_floor_next = ledger.consensus_fee_floor(&tx, tip_height + 1).unwrap();
+            let ledger_floor_headroom = ledger
+                .consensus_fee_floor(&tx, tip_height + 1 + FEE_HEADROOM_BLOCKS)
+                .unwrap();
+            assert_eq!(
+                ledger_floor_next,
+                node_consensus_floor_for_tx(&tx, &blocks, tip_height + 1)
+            );
+            assert_eq!(
+                ledger_floor_headroom,
+                node_consensus_floor_for_tx(&tx, &blocks, tip_height + 1 + FEE_HEADROOM_BLOCKS)
+            );
+            assert!(tx.fee >= ledger_floor_headroom);
+            assert!(MIN_TX_FEE < ledger_floor_next);
+
+            let node_quote = botho::rpc::quote_draft_fee(&ledger, &tx, 1).unwrap();
+            let wallet_quote = DraftFeeQuote {
+                minimum_fee: node_quote.minimum_fee,
+                consensus_fee_floor: node_quote.consensus_floor,
+                relay_fee_floor: node_quote.relay_floor,
+                settle_fee: node_quote.settle_fee,
+                resign_fee: node_quote.resign_fee,
+            };
+            assert_eq!(
+                next_fee_pass(tx.fee, &wallet_quote),
+                None,
+                "pass-0 offline estimate must settle against the real node's post-holiday quote"
+            );
+        }
     }
 }
