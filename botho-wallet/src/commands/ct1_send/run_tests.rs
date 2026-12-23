@@ -226,6 +226,12 @@ impl Payment {
             .unwrap()
             .save_new(&dir.path().join("wallet"))
             .unwrap();
+        // The default range derives keys for 10,001 addresses on every send.
+        std::fs::write(
+            dir.path().join("wallet.subaddresses.json"),
+            r#"{"subaddress_min":0,"subaddress_max":0}"#,
+        )
+        .unwrap();
         let tip = [1; 32];
         std::fs::write(
             dir.path().join("committee"),
