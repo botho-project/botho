@@ -57,6 +57,12 @@ pub struct OwnedOutput {
     pub tx_hash: String,
     /// Output index within its transaction.
     pub output_index: u32,
+    /// Block height at which the output was created (`chain_getOutputs`
+    /// enclosing block height; `0` when scanned outside a block context).
+    /// Carried into reserve input selection and decoy selection so release
+    /// inputs enforce the confirmation floor and draw age-matched decoys
+    /// (#1898).
+    pub height: u64,
     /// Hex-encoded 32-byte one-time target key.
     pub target_key: String,
     /// Hex-encoded 32-byte ephemeral public key.
@@ -244,6 +250,7 @@ pub fn scan_deposit_output(
         owned: OwnedOutput {
             tx_hash: out.tx_hash.clone(),
             output_index: out.output_index,
+            height: 0,
             target_key: out.target_key.clone(),
             public_key: out.public_key.clone(),
             amount: out.amount,
@@ -269,10 +276,24 @@ pub fn scan_reserve_output(
     account: &AccountKey,
     kem_keypair: Option<&MlKem768KeyPair>,
 ) -> Result<Option<OwnedOutput>, String> {
+    scan_reserve_output_at(out, 0, account, kem_keypair)
+}
+
+/// [`scan_reserve_output`] stamping the enclosing `chain_getOutputs` block
+/// `height` onto the returned [`OwnedOutput`] (#1898).
+pub fn scan_reserve_output_at(
+    out: &RpcOutput,
+    height: u64,
+    account: &AccountKey,
+    kem_keypair: Option<&MlKem768KeyPair>,
+) -> Result<Option<OwnedOutput>, String> {
     match out.class() {
-        OutputClass::Ordinary => {
-            Ok(scan_deposit_output(out, account, kem_keypair)?.map(|s| s.owned))
-        }
+        OutputClass::Ordinary => Ok(scan_deposit_output(out, account, kem_keypair)?.map(
+            |mut s| {
+                s.owned.height = height;
+                s.owned
+            },
+        )),
         OutputClass::LotteryV2 => {
             let Some(context) = out.lottery_context.as_ref() else {
                 return Ok(None);
@@ -295,6 +316,7 @@ pub fn scan_reserve_output(
             Ok(Some(OwnedOutput {
                 tx_hash: out.tx_hash.clone(),
                 output_index: out.output_index,
+                height,
                 target_key: out.target_key.clone(),
                 public_key: out.public_key.clone(),
                 amount: out.amount,
@@ -311,9 +333,208 @@ pub fn scan_reserve_output(
 /// Whether a row may be used as a CLSAG ring decoy, by class: only ordinary
 /// rows. Legacy lottery rows alias their winner's keys (#1450) and V2 payouts
 /// stay out of decoys for now (#1642; privacy gap tracked by #1663). The
-/// releaser also applies its own UTXO-plausibility filter on top.
+/// releaser also applies its own UTXO-plausibility and import-cluster filters
+/// on top.
 pub fn is_decoy_class(out: &RpcOutput) -> bool {
     out.class() == OutputClass::Ordinary
+}
+
+/// Minimum confirmations before an output may be used as a ring member (real
+/// reserve input or decoy). Mirrors `MIN_DECOY_AGE_BLOCKS` in the node and
+/// `botho_wallet::decoy_selection` (#1809 / #1861 / #1898).
+pub const MIN_DECOY_AGE_BLOCKS: u64 = 10;
+
+/// Half-width of the decoy age-similarity band, in basis points of the real
+/// input's age (`500` bps = ±5%, total window width 10%). Mirrors
+/// `AGE_SIMILARITY_SPREAD_BPS` in the node and `botho_wallet::decoy_selection`.
+pub const AGE_SIMILARITY_SPREAD_BPS: u64 = 500;
+
+/// Inclusive `[min_age, max_age]` decoy-age band centred on `real_input_age`
+/// (reference band for shared conformance vectors; pickers draw a random-offset
+/// window via [`draw_age_similarity_window`] since #1692 / #1809).
+#[cfg(test)]
+pub fn age_similarity_band(real_input_age: u64) -> (u64, u64) {
+    let delta = (real_input_age as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64;
+    let min_age = real_input_age
+        .saturating_sub(delta)
+        .max(MIN_DECOY_AGE_BLOCKS);
+    let max_age = real_input_age.saturating_add(delta);
+    (min_age, max_age)
+}
+
+/// Total width `W = 2 × floor(real_input_age * 500 / 10_000)` of the decoy age
+/// window, in blocks. Mirrors
+/// `botho_wallet::decoy_selection::age_similarity_window_width`.
+pub fn age_similarity_window_width(real_input_age: u64) -> u64 {
+    2 * (real_input_age as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64
+}
+
+/// Inclusive decoy-age window at `offset` blocks below `real_input_age`:
+/// `[max(MIN_DECOY_AGE_BLOCKS, real − o), real − o + W]`, `o = min(offset, W)`.
+/// Mirrors `botho_wallet::decoy_selection::age_similarity_window`.
+pub fn age_similarity_window(real_input_age: u64, offset: u64) -> (u64, u64) {
+    let width = age_similarity_window_width(real_input_age);
+    let start = real_input_age - offset.min(width);
+    (start.max(MIN_DECOY_AGE_BLOCKS), start.saturating_add(width))
+}
+
+/// Draw the random-offset decoy-age window for one ring (#1692 / #1809 /
+/// #1898): `offset` uniform in `0..=W`, so the real input's age sits uniformly
+/// inside the window. Mirrors
+/// `botho_wallet::decoy_selection::draw_age_similarity_window`.
+pub fn draw_age_similarity_window<R: Rng + ?Sized>(real_input_age: u64, rng: &mut R) -> (u64, u64) {
+    let width = age_similarity_window_width(real_input_age);
+    let offset = uniform_inclusive(width, rng);
+    age_similarity_window(real_input_age, offset)
+}
+
+/// Union `[max(MIN_DECOY_AGE_BLOCKS, real − W), real + W]` of every window
+/// [`draw_age_similarity_window`] can return. Used by the release scanner to
+/// ensure `chain_getOutputs` covers the full age envelope of every selected
+/// reserve input (#1898).
+pub fn age_similarity_envelope(real_input_age: u64) -> (u64, u64) {
+    let width = age_similarity_window_width(real_input_age);
+    (
+        real_input_age
+            .saturating_sub(width)
+            .max(MIN_DECOY_AGE_BLOCKS),
+        real_input_age.saturating_add(width),
+    )
+}
+
+/// Why decoy selection could not fill a ring (#1898).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecoySelectionError {
+    /// Fewer than `required` confirmed eligible candidates exist in the pool.
+    InsufficientDecoys { required: usize, available: usize },
+}
+
+impl std::fmt::Display for DecoySelectionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InsufficientDecoys {
+                required,
+                available,
+            } => write!(
+                f,
+                "insufficient confirmed decoys: need {required}, have {available}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for DecoySelectionError {}
+
+/// Pick `count` ring decoys for one real input of age `real_input_age` from an
+/// aged pool, matching `botho_wallet::decoy_selection::select_aged_decoys`
+/// (#1809 / #1861 / #1898):
+///
+/// 1. Keep candidates with `age >= MIN_DECOY_AGE_BLOCKS`; fail if fewer than
+///    `count` remain.
+/// 2. Shuffle eligible candidates with `rng`, then draw one random-offset ±5%
+///    age window ([`draw_age_similarity_window`]).
+/// 3. Phase 1: take the first `count` in-window candidates (uniform sample
+///    without replacement).
+/// 4. Phase 2 (liveness fallback): fill any remaining slots by nearest age
+///    `|age − real_input_age|` (stable sort over the shuffled order breaks ties
+///    randomly).
+/// 5. Shuffle the selected decoys so ring construction does not reveal which
+///    phase chose each decoy.
+///
+/// Callers must pass distinct outputs with all selected real inputs (and any
+/// policy-excluded outputs such as current-epoch import-tagged rows, #1868)
+/// already removed.
+pub fn select_aged_decoys<T: Clone, R: Rng + ?Sized>(
+    pool: &[(T, u64)],
+    count: usize,
+    real_input_age: u64,
+    rng: &mut R,
+) -> Result<Vec<T>, DecoySelectionError> {
+    let mut eligible: Vec<&(T, u64)> = pool
+        .iter()
+        .filter(|(_, age)| *age >= MIN_DECOY_AGE_BLOCKS)
+        .collect();
+    if eligible.len() < count {
+        return Err(DecoySelectionError::InsufficientDecoys {
+            required: count,
+            available: eligible.len(),
+        });
+    }
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+
+    shuffle(&mut eligible, rng);
+    let (min_age, max_age) = draw_age_similarity_window(real_input_age, rng);
+
+    let mut taken = vec![false; eligible.len()];
+    let mut selected: Vec<T> = Vec::with_capacity(count);
+    if min_age <= max_age {
+        for (i, (item, age)) in eligible.iter().map(|e| (&e.0, e.1)).enumerate() {
+            if selected.len() >= count {
+                break;
+            }
+            if age >= min_age && age <= max_age {
+                selected.push(item.clone());
+                taken[i] = true;
+            }
+        }
+    }
+
+    if selected.len() < count {
+        let mut leftovers: Vec<&(T, u64)> = eligible
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !taken[*i])
+            .map(|(_, &e)| e)
+            .collect();
+        leftovers.sort_by_key(|(_, age)| age.abs_diff(real_input_age));
+        selected.extend(
+            leftovers
+                .into_iter()
+                .take(count - selected.len())
+                .map(|(item, _)| item.clone()),
+        );
+    }
+
+    debug_assert_eq!(selected.len(), count);
+    shuffle(&mut selected, rng);
+    Ok(selected)
+}
+
+/// Bridge-import cluster IDs that a release built with `created_at_height`
+/// must exclude from its decoy rings (#1868).
+///
+/// A bridge release tags its recipient output `100%` to
+/// `import_cluster_id_for_height(created_at_height)`. Under consensus rule C6
+/// (`check_cluster_tag_inheritance`), if any ring member carries that same
+/// epoch's import cluster (e.g. an earlier bridge release or downstream spend
+/// in the same epoch), the import cluster becomes a *ring* cluster and C6 caps
+/// the recipient's import mass at the decoy's import mass — falsely rejecting
+/// any release larger than that decoy.
+///
+/// [`check_release_height_for_build`] already ensures the full inclusion window
+/// `[created_at_height + 1, created_at_height + RELEASE_MAX_TX_AGE]` stays
+/// within `created_at_height`'s import epoch (so all three entries below are
+/// identical on valid build heights); checking `created_at_height + 1` and the
+/// inclusion-window end keeps direct callers defensive as well.
+pub fn release_excluded_import_clusters(created_at_height: u64) -> [u64; 3] {
+    [
+        bth_cluster_tax::import_cluster_id_for_height(created_at_height).0,
+        bth_cluster_tax::import_cluster_id_for_height(created_at_height.saturating_add(1)).0,
+        bth_cluster_tax::import_cluster_id_for_height(
+            created_at_height.saturating_add(RELEASE_MAX_TX_AGE),
+        )
+        .0,
+    ]
+}
+
+/// Whether `out` carries the bridge-import cluster targeted by a release built
+/// at `created_at_height` (or its inclusion window) and must therefore be
+/// excluded from that release's decoy pool (#1868).
+pub fn carries_release_import_cluster(out: &RpcOutput, created_at_height: u64) -> bool {
+    let excluded = release_excluded_import_clusters(created_at_height);
+    excluded.into_iter().any(|id| out.carries_cluster(id))
 }
 
 /// Decode a base58 classical BTH address (`<view32><spend32>`) into a
@@ -664,6 +885,12 @@ pub fn build_release_tx<R: CryptoRng>(
         let mut ring: Vec<RingMember> = Vec::with_capacity(DEFAULT_RING_SIZE);
         ring.push(real_member);
         for decoy in input.decoys.iter().take(needed) {
+            if carries_release_import_cluster(decoy, created_at_height) {
+                return Err(format!(
+                    "decoy {}:{} carries the release's epoch import cluster {} (#1868)",
+                    decoy.tx_hash, decoy.output_index, import_cluster_id.0
+                ));
+            }
             ring.push(RingMember::from_output(&TxOutput {
                 amount: decoy.amount,
                 target_key: parse_hex_32("decoy.target_key", &decoy.target_key)?,
@@ -710,21 +937,44 @@ pub fn destination_memo(message: &str) -> MemoPayload {
     MemoPayload::destination(message)
 }
 
+/// Unbiased uniform integer in `0..bound` (`bound >= 1`) via rejection
+/// sampling (no modulo bias, no `rand` dependency outside tests).
+fn uniform_below<R: Rng + ?Sized>(bound: u64, rng: &mut R) -> u64 {
+    debug_assert!(bound >= 1);
+    if bound <= 1 {
+        return 0;
+    }
+    // `2^64 mod bound == (2^64 - bound) mod bound == bound.wrapping_neg() % bound`.
+    // Rejecting `r < threshold` leaves `2^64 - threshold` outcomes, an exact
+    // positive multiple of `bound`, and never rejects when `bound` is a power
+    // of two.
+    let threshold = bound.wrapping_neg() % bound;
+    loop {
+        let r = rng.next_u64();
+        if r >= threshold {
+            return r % bound;
+        }
+    }
+}
+
+/// Unbiased uniform integer in `0..=max`.
+fn uniform_inclusive<R: Rng + ?Sized>(max: u64, rng: &mut R) -> u64 {
+    if max == u64::MAX {
+        return rng.next_u64();
+    }
+    uniform_below(max + 1, rng)
+}
+
 /// Fisher-Yates shuffle (mirrors the wasm-signer core so the real-input
-/// position is hidden without pulling in `rand`'s `SliceRandom`).
-fn shuffle<T, R: Rng>(items: &mut [T], rng: &mut R) {
+/// position and decoy selection order are hidden without pulling in `rand`'s
+/// `SliceRandom`).
+fn shuffle<T, R: Rng + ?Sized>(items: &mut [T], rng: &mut R) {
     let len = items.len();
     if len <= 1 {
         return;
     }
     for i in (1..len).rev() {
-        let bound = (i + 1) as u64;
-        let zone = u64::MAX - (u64::MAX % bound);
-        let mut r = rng.next_u64();
-        while r >= zone {
-            r = rng.next_u64();
-        }
-        let j = (r % bound) as usize;
+        let j = uniform_below((i + 1) as u64, rng) as usize;
         items.swap(i, j);
     }
 }
@@ -1627,5 +1877,191 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(!is_decoy_class(&legacy));
+    }
+
+    // ---- #1898: shared decoy age-band & select_aged_decoys conformance ----
+
+    /// Parity with the node, CLI, web, and mobile pickers (#1809 / #1861 /
+    /// #1898): check the shared `decoy-age-band.json` vectors against the
+    /// bridge's age-window math and `select_aged_decoys` fallback.
+    #[test]
+    fn select_aged_decoys_matches_shared_web_fixture() {
+        let raw =
+            include_str!("../../../web/packages/wasm-signer/test/fixtures/decoy-age-band.json");
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture parses");
+        assert_eq!(
+            fixture["minDecoyAgeBlocks"].as_u64().unwrap(),
+            MIN_DECOY_AGE_BLOCKS
+        );
+        assert_eq!(
+            fixture["ageSimilaritySpreadBps"].as_u64().unwrap(),
+            AGE_SIMILARITY_SPREAD_BPS
+        );
+
+        for b in fixture["bands"].as_array().unwrap() {
+            let real = b["realAge"].as_u64().unwrap();
+            assert_eq!(
+                age_similarity_band(real),
+                (b["minAge"].as_u64().unwrap(), b["maxAge"].as_u64().unwrap()),
+                "band for realAge {real}"
+            );
+        }
+
+        // fallback[]: the selected SET is RNG-independent by construction.
+        let fallback = fixture["fallback"].as_array().unwrap();
+        assert!(!fallback.is_empty());
+        for case in fallback {
+            let real = case["realAge"].as_u64().unwrap();
+            let count = case["count"].as_u64().unwrap() as usize;
+            let pool: Vec<(u64, u64)> = case["poolAges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| (a.as_u64().unwrap(), a.as_u64().unwrap()))
+                .collect();
+            let mut expected: Vec<u64> = case["expectedAges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a.as_u64().unwrap())
+                .collect();
+            expected.sort_unstable();
+            for seed in 0..32u8 {
+                let mut rng = StdRng::from_seed([seed; 32]);
+                let mut ages =
+                    select_aged_decoys(&pool, count, real, &mut rng).expect("fallback selects");
+                ages.sort_unstable();
+                assert_eq!(ages, expected, "{}", case["name"]);
+            }
+        }
+
+        // windows[]: pinned window placement + single-window span on dense pools.
+        for v in fixture["windows"].as_array().unwrap() {
+            let real = v["realAge"].as_u64().unwrap();
+            let offset = v["offset"].as_u64().unwrap();
+            let width = age_similarity_window_width(real);
+            assert_eq!(width, v["width"].as_u64().unwrap());
+            let window = age_similarity_window(real, offset);
+            assert_eq!(window.0, v["minAge"].as_u64().unwrap());
+            assert_eq!(window.1, v["maxAge"].as_u64().unwrap());
+            if v["degenerate"].as_bool().unwrap() {
+                continue;
+            }
+            let (lo, hi) = age_similarity_envelope(real);
+            let step = (width / 20).max(1) as usize;
+            let pool: Vec<(u64, u64)> = (lo..=hi)
+                .step_by(step)
+                .chain([hi])
+                .flat_map(|age| std::iter::repeat_n((age, age), 19))
+                .collect();
+            for seed in 0..8u8 {
+                let mut rng = StdRng::from_seed([seed ^ (offset as u8); 32]);
+                let ages = select_aged_decoys(&pool, 19, real, &mut rng).unwrap();
+                let min = *ages.iter().min().unwrap();
+                let max = *ages.iter().max().unwrap();
+                assert!(
+                    min.min(real) + width >= max.max(real),
+                    "ring {ages:?} for real {real} spans more than one window (W={width})"
+                );
+                assert!(ages.iter().all(|&a| a >= MIN_DECOY_AGE_BLOCKS));
+            }
+        }
+    }
+
+    #[test]
+    fn select_aged_decoys_excludes_unconfirmed_and_randomizes_draws() {
+        // 28 candidates total, but 10 are unconfirmed (age 0..10) and only 18
+        // are confirmed (age >= 10): must refuse rather than dip below floor.
+        let short_pool: Vec<(u64, u64)> = (0..10u64).chain(100..118).map(|a| (a, a)).collect();
+        assert_eq!(
+            select_aged_decoys(&short_pool, 19, 105, &mut bth_util_from_random::OsRng),
+            Err(DecoySelectionError::InsufficientDecoys {
+                required: 19,
+                available: 18,
+            })
+        );
+
+        // Dense in-window pool: two CSPRNG draws differ and every ring has 19
+        // distinct confirmed members inside one W-wide window around 1_000.
+        let pool: Vec<(u64, u64)> = (0..400u64)
+            .map(|i| (i, if i < 20 { i % 10 } else { 950 + (i % 101) }))
+            .collect();
+        let a = select_aged_decoys(&pool, 19, 1_000, &mut bth_util_from_random::OsRng).unwrap();
+        let b = select_aged_decoys(&pool, 19, 1_000, &mut bth_util_from_random::OsRng).unwrap();
+        assert_ne!(a, b, "CSPRNG draws over a large pool must not be identical");
+        for ring in [&a, &b] {
+            assert!(
+                ring.iter().all(|&id| id >= 20),
+                "unconfirmed prefix (ids 0..20, age < 10) must never be picked"
+            );
+            let mut deduped = ring.clone();
+            deduped.sort_unstable();
+            deduped.dedup();
+            assert_eq!(deduped.len(), 19, "no decoy entry may be picked twice");
+        }
+    }
+
+    // ---- #1868: defense-in-depth import-cluster guard in build_release_tx ----
+
+    #[test]
+    fn build_release_tx_rejects_same_epoch_import_decoy_accepts_other_epoch() {
+        let mut rng = StdRng::from_seed([0x71u8; 32]);
+        let reserve = AccountKey::random(&mut rng);
+        let recipient = AccountKey::random(&mut rng).default_subaddress();
+        let tip = 5_000u64;
+        let same_epoch_import = import_cluster_id_for_height(tip).0;
+        let next_epoch_import = import_cluster_id_for_height(tip + K).0;
+
+        let owned_amount = 10_000_000_000_000u64;
+        let reserve_out = TxOutput::new(owned_amount, &reserve.default_subaddress());
+        let owned = scan_reserve_output_at(
+            &rpc_output_from_txoutput(&reserve_out, "0xr1868", 0),
+            tip - 500,
+            &reserve,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(owned.height, tip - 500);
+
+        // Contaminate one decoy with the release's own epoch import cluster.
+        let mut bad_decoys = make_decoys(DEFAULT_RING_SIZE - 1, 100, &mut rng);
+        bad_decoys[7].cluster_tags = vec![(same_epoch_import, 1_000)];
+        let bad_inputs = vec![ReleaseInput {
+            owned: owned.clone(),
+            decoys: bad_decoys,
+        }];
+        let err = build_release_tx(
+            &reserve,
+            &recipient,
+            4_000_000_000_000,
+            MIN_TX_FEE,
+            &bad_inputs,
+            tip,
+            None,
+            &mut rng,
+        )
+        .unwrap_err();
+        assert!(err.contains("#1868"), "got: {err}");
+
+        // A decoy tagged to a DIFFERENT epoch's import cluster is safe under C6.
+        let mut other_epoch_decoys = make_decoys(DEFAULT_RING_SIZE - 1, 100, &mut rng);
+        other_epoch_decoys[7].cluster_tags = vec![(next_epoch_import, 1_000_000)];
+        let ok_inputs = vec![ReleaseInput {
+            owned,
+            decoys: other_epoch_decoys,
+        }];
+        let tx = build_release_tx(
+            &reserve,
+            &recipient,
+            4_000_000_000_000,
+            MIN_TX_FEE,
+            &ok_inputs,
+            tip,
+            None,
+            &mut rng,
+        )
+        .expect("decoy from a different import epoch is permitted");
+        tx.verify_ring_signatures().unwrap();
     }
 }

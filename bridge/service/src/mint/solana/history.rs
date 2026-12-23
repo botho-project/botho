@@ -707,7 +707,7 @@ impl SolMinter {
         capacity: usize,
     ) -> Result<(), MintError> {
         p.ticks = p.ticks.wrapping_add(1);
-        if p.ticks % 16 == 0 {
+        if p.ticks.is_multiple_of(16) {
             if let Some(anchor) = &p.multisig.anchor {
                 let newest = self
                     .rpc
