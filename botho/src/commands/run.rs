@@ -1758,10 +1758,12 @@ async fn run_async_with_shutdown(
                         }
                         NetworkEvent::SyncResponse { peer, request_id, response } => {
                             let token = sync_request_tokens.remove(&request_id);
-                            // A successful reply resolves the request here. A
-                            // failure is resolved by `on_request_failed` below.
-                            if let Some(token) = token.filter(|_| !matches!(response, SyncResponse::Error(_))) {
-                                sync_manager.on_request_resolved(token);
+                            // A reply of the requested type resolves the request
+                            // here, and one of the wrong type fails it (#2139). An
+                            // error is resolved by `on_request_failed` below.
+                            if !sync_manager.accept_reply(token, &response) {
+                                warn!(%peer, ?request_id, "Peer sent the wrong type of sync reply");
+                                continue;
                             }
                             match response {
                                 SyncResponse::Blocks { blocks, has_more } => {
