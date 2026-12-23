@@ -93,6 +93,7 @@ getBalance(): Promise<WalletBalance>          // picocredits/syncHeight as strin
 getTransactionHistory(limit, offset): Promise<TransactionEntry[]>  // amount as string
 getAddress(): Promise<WalletAddress>
 sendTransaction(toAddress: string, amountPicocredits: string): Promise<string>
+sendTransactionWithMaxFee(toAddress: string, amountPicocredits: string, maxFeePicocredits: string): Promise<string>
 requestFaucet(): Promise<FaucetResult>        // amount as string
 getNodeStatus(): Promise<NodeStatusInfo>      // chainHeight as string
 ```
@@ -119,6 +120,13 @@ public class BothoWalletModule: Module {
     // ... remaining methods, converting UInt64/Int64 fields to String ...
     AsyncFunction("sendTransaction") { (to: String, amount: String) -> String in
       try await wallet.sendTransaction(toAddress: to, amountPicocredits: UInt64(amount) ?? 0)
+    }
+    AsyncFunction("sendTransactionWithMaxFee") { (to: String, amount: String, maxFee: String) -> String in
+      try await wallet.sendTransactionWithMaxFee(
+        toAddress: to,
+        amountPicocredits: UInt64(amount) ?? 0,
+        maxFeePicocredits: UInt64(maxFee) ?? 0
+      )
     }
   }
 }

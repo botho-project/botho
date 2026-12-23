@@ -87,7 +87,7 @@ interface RawNodeStatusInfo {
  * in native memory (it holds the in-session keys); the bridge exposes its
  * methods as module functions operating on that singleton.
  */
-interface RawNativeWalletModule {
+export interface RawNativeWalletModule {
   setNodeUrl(url: string): Promise<void>;
   generateWallet(): Promise<string>;
   unlockWithMnemonic(mnemonic: string): Promise<WalletAddress>;
@@ -100,8 +100,142 @@ interface RawNativeWalletModule {
   ): Promise<RawTransactionEntry[]>;
   getAddress(): Promise<WalletAddress>;
   sendTransaction(toAddress: string, amountPicocredits: string): Promise<string>;
+  sendTransactionWithMaxFee(
+    toAddress: string,
+    amountPicocredits: string,
+    maxFeePicocredits: string
+  ): Promise<string>;
   requestFaucet(): Promise<RawFaucetResult>;
   getNodeStatus(): Promise<RawNodeStatusInfo>;
+}
+
+/** Stable error code for {@link FeeAboveApprovedError} (#2001, #2026). */
+export const FEE_ABOVE_APPROVED = "FEE_ABOVE_APPROVED" as const;
+
+/**
+ * Thrown when the node's fee floor exceeds the user-approved ceiling
+ * (`MobileWalletError::FeeAboveApproved`, #2001 / #2026). Nothing above
+ * `approvedFee` was signed and nothing was broadcast; the UI displays
+ * `requiredFee` alongside `approvedFee` and retries via
+ * `sendTransactionWithMaxFee` only if the user confirms.
+ */
+export class FeeAboveApprovedError extends Error {
+  readonly code = FEE_ABOVE_APPROVED;
+  readonly requiredFee: bigint;
+  readonly approvedFee: bigint;
+
+  constructor(requiredFee: bigint, approvedFee: bigint) {
+    super(
+      `Network fee ${requiredFee} exceeds the approved ${approvedFee}`
+    );
+    this.name = "FeeAboveApprovedError";
+    this.requiredFee = requiredFee;
+    this.approvedFee = approvedFee;
+  }
+}
+
+/** True when `error` is a {@link FeeAboveApprovedError} (including across module copies). */
+export function isFeeAboveApprovedError(
+  error: unknown
+): error is FeeAboveApprovedError {
+  return (
+    error instanceof FeeAboveApprovedError ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === FEE_ABOVE_APPROVED &&
+      typeof (error as { requiredFee?: unknown }).requiredFee === "bigint" &&
+      typeof (error as { approvedFee?: unknown }).approvedFee === "bigint")
+  );
+}
+
+function parseFeeField(value: unknown): bigint | null {
+  if (typeof value === "bigint") return value >= 0n ? value : null;
+  if (typeof value === "number") {
+    return Number.isInteger(value) && value >= 0 ? BigInt(value) : null;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    return BigInt(value.trim());
+  }
+  return null;
+}
+
+function extractFeePairFromRecord(
+  record: Record<string, unknown>
+): [bigint, bigint] | null {
+  const req = parseFeeField(record.requiredFee ?? record.required_fee);
+  const app = parseFeeField(record.approvedFee ?? record.approved_fee);
+  if (req !== null && app !== null) {
+    return [req, app];
+  }
+  return null;
+}
+
+/**
+ * Normalize any native FFI representation of `MobileWalletError::FeeAboveApproved`
+ * (structured Expo coded error, UniFFI Swift `String(reflecting:)`, UniFFI
+ * Kotlin `MobileWalletException.FeeAboveApproved`, or Rust `thiserror` Display
+ * text) into a typed {@link FeeAboveApprovedError}.
+ */
+export function parseFeeAboveApprovedError(
+  error: unknown
+): FeeAboveApprovedError | null {
+  if (error instanceof FeeAboveApprovedError) {
+    return error;
+  }
+  if (isFeeAboveApprovedError(error)) {
+    const typed = error as { requiredFee: bigint; approvedFee: bigint };
+    return new FeeAboveApprovedError(typed.requiredFee, typed.approvedFee);
+  }
+
+  let text = "";
+  if (typeof error === "string") {
+    text = error;
+  } else if (typeof error === "object" && error !== null) {
+    const obj = error as Record<string, unknown>;
+    const tag = String(obj.code ?? obj.type ?? obj.name ?? "");
+    const directPair = extractFeePairFromRecord(obj);
+    if (
+      directPair &&
+      (tag === FEE_ABOVE_APPROVED ||
+        tag === "FeeAboveApproved" ||
+        tag === "FeeAboveApprovedError")
+    ) {
+      return new FeeAboveApprovedError(directPair[0], directPair[1]);
+    }
+    for (const nestedKey of ["userInfo", "details", "data"] as const) {
+      const nested = obj[nestedKey];
+      if (typeof nested === "object" && nested !== null) {
+        const nestedPair = extractFeePairFromRecord(
+          nested as Record<string, unknown>
+        );
+        if (nestedPair) {
+          return new FeeAboveApprovedError(nestedPair[0], nestedPair[1]);
+        }
+      }
+    }
+    if (typeof obj.message === "string") {
+      text = obj.message;
+    }
+  }
+
+  if (!text) return null;
+
+  const patterns = [
+    // Rust `thiserror` Display: "Network fee 2062500076 exceeds the approved 100000000"
+    /Network fee (\d+) exceeds the approved (\d+)/,
+    // UniFFI Swift: "FeeAboveApproved(requiredFee: 2062500076, approvedFee: 100000000)"
+    /FeeAboveApproved\(\s*requiredFee:\s*(\d+)\s*,\s*approvedFee:\s*(\d+)\s*\)/,
+    // UniFFI Kotlin: "requiredFee=2062500076, approvedFee=100000000"
+    /(?:requiredFee|required_fee)=(\d+)\s*,\s*(?:approvedFee|approved_fee)=(\d+)/,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (match) {
+      return new FeeAboveApprovedError(BigInt(match[1]), BigInt(match[2]));
+    }
+  }
+
+  return null;
 }
 
 /** Native module name registered by the Expo native module (iOS + Android). */
@@ -129,13 +263,6 @@ class NativeModuleUnavailableError extends Error {
     );
     this.name = "NativeModuleUnavailableError";
   }
-}
-
-function requireNative(): RawNativeWalletModule {
-  if (native == null) {
-    throw new NativeModuleUnavailableError();
-  }
-  return native;
 }
 
 /** Convert an FFI numeric (string | number | bigint) to `bigint`. */
@@ -202,63 +329,108 @@ function adaptNodeStatus(raw: RawNodeStatusInfo): NodeStatusInfo {
 }
 
 /**
+ * Build a typed, adapted {@link NativeWalletModule} over a raw Expo native
+ * module reference. Exported so unit tests can exercise the marshalling and
+ * `FeeAboveApproved` error normalization without a linked native binary.
+ */
+export function createNativeWalletAdapter(
+  getRawModule: () => RawNativeWalletModule | null
+): NativeWalletModule {
+  const getModule = (): RawNativeWalletModule => {
+    const mod = getRawModule();
+    if (mod == null) {
+      throw new NativeModuleUnavailableError();
+    }
+    return mod;
+  };
+
+  return {
+    async setNodeUrl(url: string): Promise<void> {
+      return getModule().setNodeUrl(url);
+    },
+
+    async generateWallet(): Promise<string> {
+      return getModule().generateWallet();
+    },
+
+    async unlockWithMnemonic(mnemonic: string): Promise<WalletAddress> {
+      return getModule().unlockWithMnemonic(mnemonic);
+    },
+
+    async lock(): Promise<boolean> {
+      return getModule().lock();
+    },
+
+    async getSessionStatus(): Promise<SessionStatus> {
+      return adaptSession(await getModule().getSessionStatus());
+    },
+
+    async getBalance(): Promise<WalletBalance> {
+      return adaptBalance(await getModule().getBalance());
+    },
+
+    async getTransactionHistory(
+      limit: number,
+      offset: number
+    ): Promise<TransactionEntry[]> {
+      const raw = await getModule().getTransactionHistory(limit, offset);
+      return raw.map(adaptTransaction);
+    },
+
+    async getAddress(): Promise<WalletAddress> {
+      return getModule().getAddress();
+    },
+
+    async sendTransaction(
+      toAddress: string,
+      amountPicocredits: bigint
+    ): Promise<string> {
+      // Marshal the amount as a decimal string to preserve full u64 precision
+      // across the JS bridge.
+      try {
+        return await getModule().sendTransaction(
+          toAddress,
+          amountPicocredits.toString()
+        );
+      } catch (error) {
+        const feeErr = parseFeeAboveApprovedError(error);
+        if (feeErr) throw feeErr;
+        throw error;
+      }
+    },
+
+    async sendTransactionWithMaxFee(
+      toAddress: string,
+      amountPicocredits: bigint,
+      maxFeePicocredits: bigint
+    ): Promise<string> {
+      try {
+        return await getModule().sendTransactionWithMaxFee(
+          toAddress,
+          amountPicocredits.toString(),
+          maxFeePicocredits.toString()
+        );
+      } catch (error) {
+        const feeErr = parseFeeAboveApprovedError(error);
+        if (feeErr) throw feeErr;
+        throw error;
+      }
+    },
+
+    async requestFaucet(): Promise<FaucetResult> {
+      return adaptFaucet(await getModule().requestFaucet());
+    },
+
+    async getNodeStatus(): Promise<NodeStatusInfo> {
+      return adaptNodeStatus(await getModule().getNodeStatus());
+    },
+  };
+}
+
+/**
  * Typed, adapted view of the rust-bridge wallet. Every method calls the real
  * UniFFI surface; numeric marshalling is normalized to the app's TS types.
  */
-export const NativeWallet: NativeWalletModule = {
-  async setNodeUrl(url: string): Promise<void> {
-    return requireNative().setNodeUrl(url);
-  },
-
-  async generateWallet(): Promise<string> {
-    return requireNative().generateWallet();
-  },
-
-  async unlockWithMnemonic(mnemonic: string): Promise<WalletAddress> {
-    return requireNative().unlockWithMnemonic(mnemonic);
-  },
-
-  async lock(): Promise<boolean> {
-    return requireNative().lock();
-  },
-
-  async getSessionStatus(): Promise<SessionStatus> {
-    return adaptSession(await requireNative().getSessionStatus());
-  },
-
-  async getBalance(): Promise<WalletBalance> {
-    return adaptBalance(await requireNative().getBalance());
-  },
-
-  async getTransactionHistory(
-    limit: number,
-    offset: number
-  ): Promise<TransactionEntry[]> {
-    const raw = await requireNative().getTransactionHistory(limit, offset);
-    return raw.map(adaptTransaction);
-  },
-
-  async getAddress(): Promise<WalletAddress> {
-    return requireNative().getAddress();
-  },
-
-  async sendTransaction(
-    toAddress: string,
-    amountPicocredits: bigint
-  ): Promise<string> {
-    // Marshal the amount as a decimal string to preserve full u64 precision
-    // across the JS bridge.
-    return requireNative().sendTransaction(
-      toAddress,
-      amountPicocredits.toString()
-    );
-  },
-
-  async requestFaucet(): Promise<FaucetResult> {
-    return adaptFaucet(await requireNative().requestFaucet());
-  },
-
-  async getNodeStatus(): Promise<NodeStatusInfo> {
-    return adaptNodeStatus(await requireNative().getNodeStatus());
-  },
-};
+export const NativeWallet: NativeWalletModule = createNativeWalletAdapter(
+  () => native
+);

@@ -17,27 +17,29 @@ package uniffi.botho_mobile
 // compile the Rust component. The easiest way to ensure this is to bundle the Kotlin
 // helpers directly inline like we're doing here.
 
-import com.sun.jna.Library
+import android.os.Build
+import androidx.annotation.RequiresApi
+import com.sun.jna.Callback
 import com.sun.jna.IntegerType
+import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
-import com.sun.jna.Callback
 import com.sun.jna.ptr.*
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.CharBuffer
-import java.nio.charset.CodingErrorAction
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -51,29 +53,41 @@ open class RustBuffer : Structure() {
     // Note: `capacity` and `len` are actually `ULong` values, but JVM only supports signed values.
     // When dealing with these fields, make sure to call `toULong()`.
     @JvmField var capacity: Long = 0
+
     @JvmField var len: Long = 0
+
     @JvmField var data: Pointer? = null
 
-    class ByValue: RustBuffer(), Structure.ByValue
-    class ByReference: RustBuffer(), Structure.ByReference
+    class ByValue :
+        RustBuffer(),
+        Structure.ByValue
 
-   internal fun setValue(other: RustBuffer) {
+    class ByReference :
+        RustBuffer(),
+        Structure.ByReference
+
+    internal fun setValue(other: RustBuffer) {
         capacity = other.capacity
         len = other.len
         data = other.data
     }
 
     companion object {
-        internal fun alloc(size: ULong = 0UL) = uniffiRustCall() { status ->
-            // Note: need to convert the size to a `Long` value to make this work with JVM.
-            UniffiLib.INSTANCE.ffi_botho_mobile_rustbuffer_alloc(size.toLong(), status)
-        }.also {
-            if(it.data == null) {
-               throw RuntimeException("RustBuffer.alloc() returned null data pointer (size=${size})")
-           }
-        }
+        internal fun alloc(size: ULong = 0UL) =
+            uniffiRustCall { status ->
+                // Note: need to convert the size to a `Long` value to make this work with JVM.
+                UniffiLib.ffi_botho_mobile_rustbuffer_alloc(size.toLong(), status)
+            }.also {
+                if (it.data == null) {
+                    throw RuntimeException("RustBuffer.alloc() returned null data pointer (size=$size)")
+                }
+            }
 
-        internal fun create(capacity: ULong, len: ULong, data: Pointer?): RustBuffer.ByValue {
+        internal fun create(
+            capacity: ULong,
+            len: ULong,
+            data: Pointer?,
+        ): RustBuffer.ByValue {
             var buf = RustBuffer.ByValue()
             buf.capacity = capacity.toLong()
             buf.len = len.toLong()
@@ -81,50 +95,17 @@ open class RustBuffer : Structure() {
             return buf
         }
 
-        internal fun free(buf: RustBuffer.ByValue) = uniffiRustCall() { status ->
-            UniffiLib.INSTANCE.ffi_botho_mobile_rustbuffer_free(buf, status)
-        }
+        internal fun free(buf: RustBuffer.ByValue) =
+            uniffiRustCall { status ->
+                UniffiLib.ffi_botho_mobile_rustbuffer_free(buf, status)
+            }
     }
 
     @Suppress("TooGenericExceptionThrown")
     fun asByteBuffer() =
-        this.data?.getByteBuffer(0, this.len.toLong())?.also {
+        this.data?.getByteBuffer(0, this.len)?.also {
             it.order(ByteOrder.BIG_ENDIAN)
         }
-}
-
-/**
- * The equivalent of the `*mut RustBuffer` type.
- * Required for callbacks taking in an out pointer.
- *
- * Size is the sum of all values in the struct.
- *
- * @suppress
- */
-class RustBufferByReference : ByReference(16) {
-    /**
-     * Set the pointed-to `RustBuffer` to the given value.
-     */
-    fun setValue(value: RustBuffer.ByValue) {
-        // NOTE: The offsets are as they are in the C-like struct.
-        val pointer = getPointer()
-        pointer.setLong(0, value.capacity)
-        pointer.setLong(8, value.len)
-        pointer.setPointer(16, value.data)
-    }
-
-    /**
-     * Get a `RustBuffer.ByValue` from this reference.
-     */
-    fun getValue(): RustBuffer.ByValue {
-        val pointer = getPointer()
-        val value = RustBuffer.ByValue()
-        value.writeField("capacity", pointer.getLong(0))
-        value.writeField("len", pointer.getLong(8))
-        value.writeField("data", pointer.getLong(16))
-
-        return value
-    }
 }
 
 // This is a helper for safely passing byte references into the rust code.
@@ -136,10 +117,66 @@ class RustBufferByReference : ByReference(16) {
 @Structure.FieldOrder("len", "data")
 internal open class ForeignBytes : Structure() {
     @JvmField var len: Int = 0
+
     @JvmField var data: Pointer? = null
 
-    class ByValue : ForeignBytes(), Structure.ByValue
+    class ByValue :
+        ForeignBytes(),
+        Structure.ByValue
 }
+
+// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+//
+// Only `lower` is valid — zero-copy byte buffers only flow foreign -> Rust,
+// and only in argument position. `lift`, `read`, `write`, and
+// `allocationSize` have no sound implementation here and all panic at
+// runtime. The `FfiConverter` interface is implemented so that the
+// compiler enforces the full method set (rather than relying on eyeball).
+//
+// The provided `ByteBuffer` MUST be direct — only direct buffers have a
+// stable native address that JNA can expose via `getDirectBufferPointer`.
+// The returned `ForeignBytes.ByValue` is only valid for the duration of
+// the FFI call; the Rust side treats it as a borrow.
+internal object FfiConverterByRefBytes : FfiConverter<java.nio.ByteBuffer, ForeignBytes.ByValue> {
+    override fun lower(value: java.nio.ByteBuffer): ForeignBytes.ByValue {
+        require(value.isDirect) { "UniFFI zero-copy &[u8] requires a direct ByteBuffer. Use ByteBuffer.allocateDirect()." }
+        val remaining = value.remaining()
+        val fb = ForeignBytes.ByValue()
+        fb.len = remaining
+        // Zero-length direct buffers: skip getDirectBufferPointer (platform-variable behavior)
+        // and pass null. The Rust side treats (null, 0) as &[].
+        fb.data =
+            if (remaining == 0) {
+                null
+            } else {
+                com.sun.jna.Native
+                    .getDirectBufferPointer(value)
+            }
+        return fb
+    }
+
+    override fun lift(value: ForeignBytes.ByValue): java.nio.ByteBuffer =
+        error("ByRef bytes cannot be lifted: zero-copy &[u8] only flows foreign->Rust")
+
+    override fun read(buf: java.nio.ByteBuffer): java.nio.ByteBuffer =
+        error(
+            "ByRef bytes cannot be read from a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.",
+        )
+
+    override fun write(
+        value: java.nio.ByteBuffer,
+        buf: java.nio.ByteBuffer,
+    ): Unit =
+        error(
+            "ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.",
+        )
+
+    override fun allocationSize(value: java.nio.ByteBuffer): ULong =
+        error(
+            "ByRef bytes have no RustBuffer allocation size: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.",
+        )
+}
+
 /**
  * The FfiConverter interface handles converter types to and from the FFI
  *
@@ -169,7 +206,10 @@ public interface FfiConverter<KotlinType, FfiType> {
     fun allocationSize(value: KotlinType): ULong
 
     // Write a Kotlin type to a `ByteBuffer`
-    fun write(value: KotlinType, buf: ByteBuffer)
+    fun write(
+        value: KotlinType,
+        buf: ByteBuffer,
+    )
 
     // Lower a value into a `RustBuffer`
     //
@@ -180,9 +220,10 @@ public interface FfiConverter<KotlinType, FfiType> {
     fun lowerIntoRustBuffer(value: KotlinType): RustBuffer.ByValue {
         val rbuf = RustBuffer.alloc(allocationSize(value))
         try {
-            val bbuf = rbuf.data!!.getByteBuffer(0, rbuf.capacity).also {
-                it.order(ByteOrder.BIG_ENDIAN)
-            }
+            val bbuf =
+                rbuf.data!!.getByteBuffer(0, rbuf.capacity).also {
+                    it.order(ByteOrder.BIG_ENDIAN)
+                }
             write(value, bbuf)
             rbuf.writeField("len", bbuf.position().toLong())
             return rbuf
@@ -199,11 +240,11 @@ public interface FfiConverter<KotlinType, FfiType> {
     fun liftFromRustBuffer(rbuf: RustBuffer.ByValue): KotlinType {
         val byteBuf = rbuf.asByteBuffer()!!
         try {
-           val item = read(byteBuf)
-           if (byteBuf.hasRemaining()) {
-               throw RuntimeException("junk remaining in buffer after lifting, something is very wrong!!")
-           }
-           return item
+            val item = read(byteBuf)
+            if (byteBuf.hasRemaining()) {
+                throw RuntimeException("junk remaining in buffer after lifting, something is very wrong!!")
+            }
+            return item
         } finally {
             RustBuffer.free(rbuf)
         }
@@ -215,8 +256,9 @@ public interface FfiConverter<KotlinType, FfiType> {
  *
  * @suppress
  */
-public interface FfiConverterRustBuffer<KotlinType>: FfiConverter<KotlinType, RustBuffer.ByValue> {
+public interface FfiConverterRustBuffer<KotlinType> : FfiConverter<KotlinType, RustBuffer.ByValue> {
     override fun lift(value: RustBuffer.ByValue) = liftFromRustBuffer(value)
+
     override fun lower(value: KotlinType) = lowerIntoRustBuffer(value)
 }
 // A handful of classes and functions to support the generated data structures.
@@ -229,24 +271,24 @@ internal const val UNIFFI_CALL_UNEXPECTED_ERROR = 2.toByte()
 @Structure.FieldOrder("code", "error_buf")
 internal open class UniffiRustCallStatus : Structure() {
     @JvmField var code: Byte = 0
+
     @JvmField var error_buf: RustBuffer.ByValue = RustBuffer.ByValue()
 
-    class ByValue: UniffiRustCallStatus(), Structure.ByValue
+    class ByValue :
+        UniffiRustCallStatus(),
+        Structure.ByValue
 
-    fun isSuccess(): Boolean {
-        return code == UNIFFI_CALL_SUCCESS
-    }
+    fun isSuccess(): Boolean = code == UNIFFI_CALL_SUCCESS
 
-    fun isError(): Boolean {
-        return code == UNIFFI_CALL_ERROR
-    }
+    fun isError(): Boolean = code == UNIFFI_CALL_ERROR
 
-    fun isPanic(): Boolean {
-        return code == UNIFFI_CALL_UNEXPECTED_ERROR
-    }
+    fun isPanic(): Boolean = code == UNIFFI_CALL_UNEXPECTED_ERROR
 
     companion object {
-        fun create(code: Byte, errorBuf: RustBuffer.ByValue): UniffiRustCallStatus.ByValue {
+        fun create(
+            code: Byte,
+            errorBuf: RustBuffer.ByValue,
+        ): UniffiRustCallStatus.ByValue {
             val callStatus = UniffiRustCallStatus.ByValue()
             callStatus.code = code
             callStatus.error_buf = errorBuf
@@ -255,7 +297,9 @@ internal open class UniffiRustCallStatus : Structure() {
     }
 }
 
-class InternalException(message: String) : kotlin.Exception(message)
+class InternalException(
+    message: String,
+) : kotlin.Exception(message)
 
 /**
  * Each top-level error class has a companion object that can lift the error from the call status's rust buffer
@@ -263,7 +307,7 @@ class InternalException(message: String) : kotlin.Exception(message)
  * @suppress
  */
 interface UniffiRustCallStatusErrorHandler<E> {
-    fun lift(error_buf: RustBuffer.ByValue): E;
+    fun lift(error_buf: RustBuffer.ByValue): E
 }
 
 // Helpers for calling Rust
@@ -271,7 +315,10 @@ interface UniffiRustCallStatusErrorHandler<E> {
 // synchronize itself
 
 // Call a rust function that returns a Result<>.  Pass in the Error class companion that corresponds to the Err
-private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler: UniffiRustCallStatusErrorHandler<E>, callback: (UniffiRustCallStatus) -> U): U {
+private inline fun <U, E : kotlin.Exception> uniffiRustCallWithError(
+    errorHandler: UniffiRustCallStatusErrorHandler<E>,
+    callback: (UniffiRustCallStatus) -> U,
+): U {
     var status = UniffiRustCallStatus()
     val return_value = callback(status)
     uniffiCheckCallStatus(errorHandler, status)
@@ -279,7 +326,10 @@ private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler
 }
 
 // Check UniffiRustCallStatus and throw an error if the call wasn't successful
-private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustCallStatusErrorHandler<E>, status: UniffiRustCallStatus) {
+private fun <E : kotlin.Exception> uniffiCheckCallStatus(
+    errorHandler: UniffiRustCallStatusErrorHandler<E>,
+    status: UniffiRustCallStatus,
+) {
     if (status.isSuccess()) {
         return
     } else if (status.isError()) {
@@ -303,7 +353,7 @@ private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustC
  *
  * @suppress
  */
-object UniffiNullRustCallStatusErrorHandler: UniffiRustCallStatusErrorHandler<InternalException> {
+object UniffiNullRustCallStatusErrorHandler : UniffiRustCallStatusErrorHandler<InternalException> {
     override fun lift(error_buf: RustBuffer.ByValue): InternalException {
         RustBuffer.free(error_buf)
         return InternalException("Unexpected CALL_ERROR")
@@ -311,67 +361,90 @@ object UniffiNullRustCallStatusErrorHandler: UniffiRustCallStatusErrorHandler<In
 }
 
 // Call a rust function that returns a plain value
-private inline fun <U> uniffiRustCall(callback: (UniffiRustCallStatus) -> U): U {
-    return uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
-}
+private inline fun <U> uniffiRustCall(callback: (UniffiRustCallStatus) -> U): U =
+    uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
 
-internal inline fun<T> uniffiTraitInterfaceCall(
+internal inline fun <T> uniffiTraitInterfaceCall(
     callStatus: UniffiRustCallStatus,
     makeCall: () -> T,
     writeReturn: (T) -> Unit,
 ) {
     try {
         writeReturn(makeCall())
-    } catch(e: kotlin.Exception) {
+    } catch (e: kotlin.Exception) {
+        val err =
+            try {
+                e.stackTraceToString()
+            } catch (_: Throwable) {
+                ""
+            }
         callStatus.code = UNIFFI_CALL_UNEXPECTED_ERROR
-        callStatus.error_buf = FfiConverterString.lower(e.toString())
+        callStatus.error_buf = FfiConverterString.lower(err)
     }
 }
 
-internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
+internal inline fun <T, reified E : Throwable> uniffiTraitInterfaceCallWithError(
     callStatus: UniffiRustCallStatus,
     makeCall: () -> T,
     writeReturn: (T) -> Unit,
-    lowerError: (E) -> RustBuffer.ByValue
+    lowerError: (E) -> RustBuffer.ByValue,
 ) {
     try {
         writeReturn(makeCall())
-    } catch(e: kotlin.Exception) {
+    } catch (e: kotlin.Exception) {
         if (e is E) {
             callStatus.code = UNIFFI_CALL_ERROR
             callStatus.error_buf = lowerError(e)
         } else {
+            val err =
+                try {
+                    e.stackTraceToString()
+                } catch (_: Throwable) {
+                    ""
+                }
             callStatus.code = UNIFFI_CALL_UNEXPECTED_ERROR
-            callStatus.error_buf = FfiConverterString.lower(e.toString())
+            callStatus.error_buf = FfiConverterString.lower(err)
         }
     }
 }
+
+// Initial value and increment amount for handles.
+// These ensure that Kotlin-generated handles always have the lowest bit set
+private const val UNIFFI_HANDLEMAP_INITIAL = 1.toLong()
+private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
+
 // Map handles to objects
 //
 // This is used pass an opaque 64-bit handle representing a foreign object to the Rust code.
-internal class UniffiHandleMap<T: Any> {
+internal class UniffiHandleMap<T : Any> {
     private val map = ConcurrentHashMap<Long, T>()
-    private val counter = java.util.concurrent.atomic.AtomicLong(0)
+
+    // Start
+    private val counter =
+        java.util.concurrent.atomic
+            .AtomicLong(UNIFFI_HANDLEMAP_INITIAL)
 
     val size: Int
         get() = map.size
 
     // Insert a new object into the handle map and get a handle for it
     fun insert(obj: T): Long {
-        val handle = counter.getAndAdd(1)
+        val handle = counter.getAndAdd(UNIFFI_HANDLEMAP_DELTA)
         map.put(handle, obj)
         return handle
     }
 
-    // Get an object from the handle map
-    fun get(handle: Long): T {
-        return map.get(handle) ?: throw InternalException("UniffiHandleMap.get: Invalid handle")
+    // Clone a handle, creating a new one
+    fun clone(handle: Long): Long {
+        val obj = map.get(handle) ?: throw InternalException("UniffiHandleMap.clone: Invalid handle")
+        return insert(obj)
     }
 
+    // Get an object from the handle map
+    fun get(handle: Long): T = map.get(handle) ?: throw InternalException("UniffiHandleMap.get: Invalid handle")
+
     // Remove an entry from the handlemap and get the Kotlin object back
-    fun remove(handle: Long): T {
-        return map.remove(handle) ?: throw InternalException("UniffiHandleMap: Invalid handle")
-    }
+    fun remove(handle: Long): T = map.remove(handle) ?: throw InternalException("UniffiHandleMap: Invalid handle")
 }
 
 // Contains loading, initialization code,
@@ -385,557 +458,654 @@ private fun findLibraryName(componentName: String): String {
     return "botho_mobile"
 }
 
-private inline fun <reified Lib : Library> loadIndirect(
-    componentName: String
-): Lib {
-    return Native.load<Lib>(findLibraryName(componentName), Lib::class.java)
-}
-
 // Define FFI callback types
 internal interface UniffiRustFutureContinuationCallback : com.sun.jna.Callback {
-    fun callback(`data`: Long,`pollResult`: Byte,)
+    fun callback(
+        `data`: Long,
+        `pollResult`: Byte,
+    )
 }
-internal interface UniffiForeignFutureFree : com.sun.jna.Callback {
-    fun callback(`handle`: Long,)
+
+internal interface UniffiForeignFutureDroppedCallback : com.sun.jna.Callback {
+    fun callback(`handle`: Long)
 }
+
 internal interface UniffiCallbackInterfaceFree : com.sun.jna.Callback {
-    fun callback(`handle`: Long,)
+    fun callback(`handle`: Long)
 }
+
+internal interface UniffiCallbackInterfaceClone : com.sun.jna.Callback {
+    fun callback(`handle`: Long): Long
+}
+
 @Structure.FieldOrder("handle", "free")
-internal open class UniffiForeignFuture(
+internal open class UniffiForeignFutureDroppedCallbackStruct(
     @JvmField internal var `handle`: Long = 0.toLong(),
-    @JvmField internal var `free`: UniffiForeignFutureFree? = null,
+    @JvmField internal var `free`: UniffiForeignFutureDroppedCallback? = null,
 ) : Structure() {
     class UniffiByValue(
         `handle`: Long = 0.toLong(),
-        `free`: UniffiForeignFutureFree? = null,
-    ): UniffiForeignFuture(`handle`,`free`,), Structure.ByValue
+        `free`: UniffiForeignFutureDroppedCallback? = null,
+    ) : UniffiForeignFutureDroppedCallbackStruct(`handle`, `free`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFuture) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureDroppedCallbackStruct) {
         `handle` = other.`handle`
         `free` = other.`free`
     }
-
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructU8(
+internal open class UniffiForeignFutureResultU8(
     @JvmField internal var `returnValue`: Byte = 0.toByte(),
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Byte = 0.toByte(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructU8(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultU8(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructU8) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultU8) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteU8 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructU8.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultU8.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructI8(
+internal open class UniffiForeignFutureResultI8(
     @JvmField internal var `returnValue`: Byte = 0.toByte(),
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Byte = 0.toByte(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructI8(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultI8(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructI8) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultI8) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteI8 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructI8.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultI8.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructU16(
+internal open class UniffiForeignFutureResultU16(
     @JvmField internal var `returnValue`: Short = 0.toShort(),
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Short = 0.toShort(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructU16(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultU16(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructU16) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultU16) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteU16 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructU16.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultU16.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructI16(
+internal open class UniffiForeignFutureResultI16(
     @JvmField internal var `returnValue`: Short = 0.toShort(),
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Short = 0.toShort(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructI16(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultI16(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructI16) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultI16) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteI16 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructI16.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultI16.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructU32(
+internal open class UniffiForeignFutureResultU32(
     @JvmField internal var `returnValue`: Int = 0,
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Int = 0,
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructU32(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultU32(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructU32) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultU32) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteU32 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructU32.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultU32.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructI32(
+internal open class UniffiForeignFutureResultI32(
     @JvmField internal var `returnValue`: Int = 0,
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Int = 0,
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructI32(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultI32(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructI32) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultI32) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteI32 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructI32.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultI32.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructU64(
+internal open class UniffiForeignFutureResultU64(
     @JvmField internal var `returnValue`: Long = 0.toLong(),
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Long = 0.toLong(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructU64(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultU64(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructU64) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultU64) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteU64 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructU64.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultU64.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructI64(
+internal open class UniffiForeignFutureResultI64(
     @JvmField internal var `returnValue`: Long = 0.toLong(),
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Long = 0.toLong(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructI64(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultI64(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructI64) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultI64) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteI64 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructI64.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultI64.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructF32(
+internal open class UniffiForeignFutureResultF32(
     @JvmField internal var `returnValue`: Float = 0.0f,
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Float = 0.0f,
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructF32(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultF32(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructF32) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultF32) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteF32 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructF32.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultF32.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructF64(
+internal open class UniffiForeignFutureResultF64(
     @JvmField internal var `returnValue`: Double = 0.0,
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: Double = 0.0,
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructF64(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultF64(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructF64) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultF64) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteF64 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructF64.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultF64.UniffiByValue,
+    )
 }
-@Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructPointer(
-    @JvmField internal var `returnValue`: Pointer = Pointer.NULL,
-    @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-) : Structure() {
-    class UniffiByValue(
-        `returnValue`: Pointer = Pointer.NULL,
-        `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructPointer(`returnValue`,`callStatus`,), Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructPointer) {
-        `returnValue` = other.`returnValue`
-        `callStatus` = other.`callStatus`
-    }
-
-}
-internal interface UniffiForeignFutureCompletePointer : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructPointer.UniffiByValue,)
-}
 @Structure.FieldOrder("returnValue", "callStatus")
-internal open class UniffiForeignFutureStructRustBuffer(
+internal open class UniffiForeignFutureResultRustBuffer(
     @JvmField internal var `returnValue`: RustBuffer.ByValue = RustBuffer.ByValue(),
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `returnValue`: RustBuffer.ByValue = RustBuffer.ByValue(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructRustBuffer(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultRustBuffer(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructRustBuffer) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultRustBuffer) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteRustBuffer : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructRustBuffer.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultRustBuffer.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("callStatus")
-internal open class UniffiForeignFutureStructVoid(
+internal open class UniffiForeignFutureResultVoid(
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureStructVoid(`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultVoid(`callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureStructVoid) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultVoid) {
         `callStatus` = other.`callStatus`
     }
-
 }
+
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructVoid.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultVoid.UniffiByValue,
+    )
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
-internal interface UniffiLib : Library {
-    companion object {
-        internal val INSTANCE: UniffiLib by lazy {
-            loadIndirect<UniffiLib>(componentName = "botho_mobile")
-            .also { lib: UniffiLib ->
-                uniffiCheckContractApiVersion(lib)
-                uniffiCheckApiChecksums(lib)
-                }
-        }
-        
-        // The Cleaner for the whole library
-        internal val CLEANER: UniffiCleaner by lazy {
-            UniffiCleaner.create()
-        }
+// For large crates we prevent `MethodTooLargeException` (see #2340)
+// N.B. the name of the extension is very misleading, since it is
+// rather `InterfaceTooLargeException`, caused by too many methods
+// in the interface for large crates.
+//
+// By splitting the otherwise huge interface into two parts
+// * UniffiLib (this)
+// * IntegrityCheckingUniffiLib
+// And all checksum methods are put into `IntegrityCheckingUniffiLib`
+// we allow for ~2x as many methods in the UniffiLib interface.
+//
+// Note: above all written when we used JNA's `loadIndirect` etc.
+// We now use JNA's "direct mapping" - unclear if same considerations apply exactly.
+internal object IntegrityCheckingUniffiLib {
+    init {
+        Native.register(IntegrityCheckingUniffiLib::class.java, findLibraryName(componentName = "botho_mobile"))
+        uniffiCheckContractApiVersion(this)
+        uniffiCheckApiChecksums(this)
     }
 
-    fun uniffi_botho_mobile_fn_clone_mobilewallet(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
-    ): Pointer
-    fun uniffi_botho_mobile_fn_free_mobilewallet(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    fun uniffi_botho_mobile_fn_constructor_mobilewallet_new(uniffi_out_err: UniffiRustCallStatus, 
-    ): Pointer
-    fun uniffi_botho_mobile_fn_method_mobilewallet_generate_wallet(`ptr`: Pointer,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_get_address(`ptr`: Pointer,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_get_balance(`ptr`: Pointer,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_get_node_status(`ptr`: Pointer,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_get_session_status(`ptr`: Pointer,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_get_transaction_history(`ptr`: Pointer,`limit`: Int,`offset`: Int,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_lock(`ptr`: Pointer,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_request_faucet(`ptr`: Pointer,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_send_transaction(`ptr`: Pointer,`toAddress`: RustBuffer.ByValue,`amountPicocredits`: Long,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_set_node_url(`ptr`: Pointer,`url`: RustBuffer.ByValue,
-    ): Long
-    fun uniffi_botho_mobile_fn_method_mobilewallet_unlock_with_mnemonic(`ptr`: Pointer,`mnemonic`: RustBuffer.ByValue,
-    ): Long
-    fun ffi_botho_mobile_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    fun ffi_botho_mobile_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    fun ffi_botho_mobile_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    fun ffi_botho_mobile_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    fun ffi_botho_mobile_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_u8(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_u8(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Byte
-    fun ffi_botho_mobile_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_i8(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_i8(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Byte
-    fun ffi_botho_mobile_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_u16(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_u16(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Short
-    fun ffi_botho_mobile_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_i16(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_i16(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Short
-    fun ffi_botho_mobile_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_u32(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_u32(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Int
-    fun ffi_botho_mobile_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_i32(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_i32(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Int
-    fun ffi_botho_mobile_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_u64(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_u64(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    fun ffi_botho_mobile_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_i64(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_i64(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    fun ffi_botho_mobile_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_f32(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_f32(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Float
-    fun ffi_botho_mobile_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_f64(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_f64(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Double
-    fun ffi_botho_mobile_rust_future_poll_pointer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_pointer(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_pointer(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_pointer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Pointer
-    fun ffi_botho_mobile_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_rust_buffer(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_rust_buffer(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    fun ffi_botho_mobile_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_cancel_void(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_free_void(`handle`: Long,
-    ): Unit
-    fun ffi_botho_mobile_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_get_address(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_get_balance(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_get_node_status(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_get_session_status(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_get_transaction_history(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_lock(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_request_faucet(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_set_node_url(
-    ): Short
-    fun uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic(
-    ): Short
-    fun uniffi_botho_mobile_checksum_constructor_mobilewallet_new(
-    ): Short
-    fun ffi_botho_mobile_uniffi_contract_version(
-    ): Int
-    
+    internal fun ensureInitialized() = Unit
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_get_address(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_get_balance(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_get_node_status(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_get_session_status(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_get_transaction_history(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_lock(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_request_faucet(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction_with_max_fee(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_set_node_url(): Int
+
+    external fun uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic(): Int
+
+    external fun uniffi_botho_mobile_checksum_constructor_mobilewallet_new(): Int
+
+    external fun ffi_botho_mobile_uniffi_contract_version(): Int
 }
 
-private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
+internal object UniffiLib {
+    // The Cleaner for the whole library
+    internal val CLEANER: UniffiCleaner by lazy {
+        UniffiCleaner.create()
+    }
+
+    init {
+        Native.register(UniffiLib::class.java, findLibraryName(componentName = "botho_mobile"))
+    }
+
+    internal fun ensureInitialized() = Unit
+
+    external fun uniffi_botho_mobile_fn_clone_mobilewallet(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+
+    external fun uniffi_botho_mobile_fn_free_mobilewallet(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_botho_mobile_fn_constructor_mobilewallet_new(uniffi_out_err: UniffiRustCallStatus): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_generate_wallet(`ptr`: Long): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_get_address(`ptr`: Long): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_get_balance(`ptr`: Long): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_get_node_status(`ptr`: Long): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_get_session_status(`ptr`: Long): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_get_transaction_history(
+        `ptr`: Long,
+        `limit`: Int,
+        `offset`: Int,
+    ): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_lock(`ptr`: Long): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_request_faucet(`ptr`: Long): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_send_transaction(
+        `ptr`: Long,
+        `toAddress`: RustBuffer.ByValue,
+        `amountPicocredits`: Long,
+    ): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_send_transaction_with_max_fee(
+        `ptr`: Long,
+        `toAddress`: RustBuffer.ByValue,
+        `amountPicocredits`: Long,
+        `maxFeePicocredits`: Long,
+    ): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_set_node_url(
+        `ptr`: Long,
+        `url`: RustBuffer.ByValue,
+    ): Long
+
+    external fun uniffi_botho_mobile_fn_method_mobilewallet_unlock_with_mnemonic(
+        `ptr`: Long,
+        `mnemonic`: RustBuffer.ByValue,
+    ): Long
+
+    external fun ffi_botho_mobile_rustbuffer_alloc(
+        `size`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun ffi_botho_mobile_rustbuffer_from_bytes(
+        `bytes`: ForeignBytes.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun ffi_botho_mobile_rustbuffer_free(
+        `buf`: RustBuffer.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun ffi_botho_mobile_rustbuffer_reserve(
+        `buf`: RustBuffer.ByValue,
+        `additional`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun ffi_botho_mobile_rust_future_poll_u8(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_u8(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_u8(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_u8(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+
+    external fun ffi_botho_mobile_rust_future_poll_i8(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_i8(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_i8(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_i8(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
+
+    external fun ffi_botho_mobile_rust_future_poll_u16(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_u16(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_u16(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_u16(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+
+    external fun ffi_botho_mobile_rust_future_poll_i16(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_i16(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_i16(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_i16(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Short
+
+    external fun ffi_botho_mobile_rust_future_poll_u32(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_u32(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_u32(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_u32(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+
+    external fun ffi_botho_mobile_rust_future_poll_i32(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_i32(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_i32(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_i32(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+
+    external fun ffi_botho_mobile_rust_future_poll_u64(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_u64(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_u64(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_u64(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+
+    external fun ffi_botho_mobile_rust_future_poll_i64(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_i64(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_i64(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_i64(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+
+    external fun ffi_botho_mobile_rust_future_poll_f32(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_f32(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_f32(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_f32(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Float
+
+    external fun ffi_botho_mobile_rust_future_poll_f64(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_f64(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_f64(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_f64(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Double
+
+    external fun ffi_botho_mobile_rust_future_poll_rust_buffer(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_rust_buffer(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_rust_buffer(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_rust_buffer(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun ffi_botho_mobile_rust_future_poll_void(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_botho_mobile_rust_future_cancel_void(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_free_void(`handle`: Long): Unit
+
+    external fun ffi_botho_mobile_rust_future_complete_void(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+}
+
+private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
     // Get the bindings contract version from our ComponentInterface
-    val bindings_contract_version = 26
+    val bindings_contract_version = 30
     // Get the scaffolding contract version by calling the into the dylib
     val scaffolding_contract_version = lib.ffi_botho_mobile_uniffi_contract_version()
     if (bindings_contract_version != scaffolding_contract_version) {
@@ -944,81 +1114,98 @@ private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
 }
 
 @Suppress("UNUSED_PARAMETER")
-private fun uniffiCheckApiChecksums(lib: UniffiLib) {
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet() != 41380.toShort()) {
+private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_generate_wallet() and 0xFFFF) != 22737) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_address() != 6885.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_address() and 0xFFFF) != 53742) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_balance() != 65032.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_balance() and 0xFFFF) != 47871) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_node_status() != 28927.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_node_status() and 0xFFFF) != 2313) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_session_status() != 34409.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_session_status() and 0xFFFF) != 32045) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_transaction_history() != 12335.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_get_transaction_history() and 0xFFFF) != 61571) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_lock() != 29855.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_lock() and 0xFFFF) != 24201) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_request_faucet() != 41345.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_request_faucet() and 0xFFFF) != 55069) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction() != 55526.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction() and 0xFFFF) != 41964) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_set_node_url() != 57649.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_send_transaction_with_max_fee() and 0xFFFF) != 38729) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic() != 46611.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_set_node_url() and 0xFFFF) != 17353) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_botho_mobile_checksum_constructor_mobilewallet_new() != 30544.toShort()) {
+    if ((lib.uniffi_botho_mobile_checksum_method_mobilewallet_unlock_with_mnemonic() and 0xFFFF) != 35559) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_botho_mobile_checksum_constructor_mobilewallet_new() and 0xFFFF) != 15416) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+}
+
+/**
+ * @suppress
+ */
+public fun uniffiEnsureInitialized() {
+    // Call arbitrary methods on IntegrityCheckingUniffiLib and UniffiLib to ensure that
+    // their init blocks run. This ensures initialization across crates works as expected.
+    IntegrityCheckingUniffiLib.ensureInitialized()
+    UniffiLib.ensureInitialized()
 }
 
 // Async support
 // Async return type handlers
 
 internal const val UNIFFI_RUST_FUTURE_POLL_READY = 0.toByte()
-internal const val UNIFFI_RUST_FUTURE_POLL_MAYBE_READY = 1.toByte()
+internal const val UNIFFI_RUST_FUTURE_POLL_WAKE = 1.toByte()
 
 internal val uniffiContinuationHandleMap = UniffiHandleMap<CancellableContinuation<Byte>>()
 
 // FFI type for Rust future continuations
-internal object uniffiRustFutureContinuationCallbackImpl: UniffiRustFutureContinuationCallback {
-    override fun callback(data: Long, pollResult: Byte) {
+internal object uniffiRustFutureContinuationCallbackImpl : UniffiRustFutureContinuationCallback {
+    override fun callback(
+        data: Long,
+        pollResult: Byte,
+    ) {
         uniffiContinuationHandleMap.remove(data).resume(pollResult)
     }
 }
 
-internal suspend fun<T, F, E: kotlin.Exception> uniffiRustCallAsync(
+internal suspend fun <T, F, E : kotlin.Exception> uniffiRustCallAsync(
     rustFuture: Long,
     pollFunc: (Long, UniffiRustFutureContinuationCallback, Long) -> Unit,
     completeFunc: (Long, UniffiRustCallStatus) -> F,
     freeFunc: (Long) -> Unit,
     liftFunc: (F) -> T,
-    errorHandler: UniffiRustCallStatusErrorHandler<E>
+    errorHandler: UniffiRustCallStatusErrorHandler<E>,
 ): T {
     try {
         do {
-            val pollResult = suspendCancellableCoroutine<Byte> { continuation ->
-                pollFunc(
-                    rustFuture,
-                    uniffiRustFutureContinuationCallbackImpl,
-                    uniffiContinuationHandleMap.insert(continuation)
-                )
-            }
-        } while (pollResult != UNIFFI_RUST_FUTURE_POLL_READY);
+            val pollResult =
+                suspendCancellableCoroutine<Byte> { continuation ->
+                    pollFunc(
+                        rustFuture,
+                        uniffiRustFutureContinuationCallbackImpl,
+                        uniffiContinuationHandleMap.insert(continuation),
+                    )
+                }
+        } while (pollResult != UNIFFI_RUST_FUTURE_POLL_READY)
 
         return liftFunc(
-            uniffiRustCallWithError(errorHandler, { status -> completeFunc(rustFuture, status) })
+            uniffiRustCallWithError(errorHandler, { status -> completeFunc(rustFuture, status) }),
         )
     } finally {
         freeFunc(rustFuture)
@@ -1026,7 +1213,6 @@ internal suspend fun<T, F, E: kotlin.Exception> uniffiRustCallAsync(
 }
 
 // Public interface members begin here.
-
 
 // Interface implemented by anything that can contain an object reference.
 //
@@ -1038,10 +1224,41 @@ internal suspend fun<T, F, E: kotlin.Exception> uniffiRustCallAsync(
 // helper method to execute a block and destroy the object at the end.
 interface Disposable {
     fun destroy()
+
     companion object {
         fun destroy(vararg args: Any?) {
-            args.filterIsInstance<Disposable>()
-                .forEach(Disposable::destroy)
+            for (arg in args) {
+                when (arg) {
+                    is Disposable -> {
+                        arg.destroy()
+                    }
+
+                    is ArrayList<*> -> {
+                        for (idx in arg.indices) {
+                            val element = arg[idx]
+                            if (element is Disposable) {
+                                element.destroy()
+                            }
+                        }
+                    }
+
+                    is Map<*, *> -> {
+                        for (element in arg.values) {
+                            if (element is Disposable) {
+                                element.destroy()
+                            }
+                        }
+                    }
+
+                    is Iterable<*> -> {
+                        for (element in arg) {
+                            if (element is Disposable) {
+                                element.destroy()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1061,32 +1278,112 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         }
     }
 
-/** 
+/**
+ * Placeholder object used to signal that we're constructing an interface with a FFI handle.
+ *
+ * This is the first argument for interface constructors that input a raw handle. It exists is that
+ * so we can avoid signature conflicts when an interface has a regular constructor than inputs a
+ * Long.
+ *
+ * @suppress
+ * */
+object UniffiWithHandle
+
+/**
  * Used to instantiate an interface without an actual pointer, for fakes in tests, mostly.
  *
  * @suppress
  * */
-object NoPointer
+object NoHandle
+
+/**
+ * The cleaner interface for Object finalization code to run.
+ * This is the entry point to any implementation that we're using.
+ *
+ * The cleaner registers objects and returns cleanables, so now we are
+ * defining a `UniffiCleaner` with a `UniffiClenaer.Cleanable` to abstract the
+ * different implmentations available at compile time.
+ *
+ * @suppress
+ */
+interface UniffiCleaner {
+    interface Cleanable {
+        fun clean()
+    }
+
+    fun register(
+        value: Any,
+        cleanUpTask: Runnable,
+    ): UniffiCleaner.Cleanable
+
+    companion object
+}
+
+// The fallback Jna cleaner, which is available for both Android, and the JVM.
+private class UniffiJnaCleaner : UniffiCleaner {
+    private val cleaner =
+        com.sun.jna.internal.Cleaner
+            .getCleaner()
+
+    override fun register(
+        value: Any,
+        cleanUpTask: Runnable,
+    ): UniffiCleaner.Cleanable = UniffiJnaCleanable(cleaner.register(value, cleanUpTask))
+}
+
+private class UniffiJnaCleanable(
+    private val cleanable: com.sun.jna.internal.Cleaner.Cleanable,
+) : UniffiCleaner.Cleanable {
+    override fun clean() = cleanable.clean()
+}
+
+// We decide at uniffi binding generation time whether we were
+// using Android or not.
+// There are further runtime checks to chose the correct implementation
+// of the cleaner.
+
+private fun UniffiCleaner.Companion.create(): UniffiCleaner =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        AndroidSystemCleaner()
+    } else {
+        UniffiJnaCleaner()
+    }
+
+// The SystemCleaner, available from API Level 33.
+// Some API Level 33 OSes do not support using it, so we require API Level 34.
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+private class AndroidSystemCleaner : UniffiCleaner {
+    val cleaner = android.system.SystemCleaner.cleaner()
+
+    override fun register(
+        value: Any,
+        cleanUpTask: Runnable,
+    ): UniffiCleaner.Cleanable = AndroidSystemCleanable(cleaner.register(value, cleanUpTask))
+}
+
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+private class AndroidSystemCleanable(
+    private val cleanable: java.lang.ref.Cleaner.Cleanable,
+) : UniffiCleaner.Cleanable {
+    override fun clean() = cleanable.clean()
+}
 
 /**
  * @suppress
  */
-public object FfiConverterUInt: FfiConverter<UInt, Int> {
-    override fun lift(value: Int): UInt {
-        return value.toUInt()
-    }
+public object FfiConverterUInt : FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt = value.toUInt()
 
-    override fun read(buf: ByteBuffer): UInt {
-        return lift(buf.getInt())
-    }
+    override fun read(buf: ByteBuffer): UInt = lift(buf.getInt())
 
-    override fun lower(value: UInt): Int {
-        return value.toInt()
-    }
+    override fun lower(value: UInt): Int = value.toInt()
 
     override fun allocationSize(value: UInt) = 4UL
 
-    override fun write(value: UInt, buf: ByteBuffer) {
+    override fun write(
+        value: UInt,
+        buf: ByteBuffer,
+    ) {
         buf.putInt(value.toInt())
     }
 }
@@ -1094,22 +1391,19 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 /**
  * @suppress
  */
-public object FfiConverterULong: FfiConverter<ULong, Long> {
-    override fun lift(value: Long): ULong {
-        return value.toULong()
-    }
+public object FfiConverterULong : FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong = value.toULong()
 
-    override fun read(buf: ByteBuffer): ULong {
-        return lift(buf.getLong())
-    }
+    override fun read(buf: ByteBuffer): ULong = lift(buf.getLong())
 
-    override fun lower(value: ULong): Long {
-        return value.toLong()
-    }
+    override fun lower(value: ULong): Long = value.toLong()
 
     override fun allocationSize(value: ULong) = 8UL
 
-    override fun write(value: ULong, buf: ByteBuffer) {
+    override fun write(
+        value: ULong,
+        buf: ByteBuffer,
+    ) {
         buf.putLong(value.toLong())
     }
 }
@@ -1117,22 +1411,19 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 /**
  * @suppress
  */
-public object FfiConverterLong: FfiConverter<Long, Long> {
-    override fun lift(value: Long): Long {
-        return value
-    }
+public object FfiConverterLong : FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long = value
 
-    override fun read(buf: ByteBuffer): Long {
-        return buf.getLong()
-    }
+    override fun read(buf: ByteBuffer): Long = buf.getLong()
 
-    override fun lower(value: Long): Long {
-        return value
-    }
+    override fun lower(value: Long): Long = value
 
     override fun allocationSize(value: Long) = 8UL
 
-    override fun write(value: Long, buf: ByteBuffer) {
+    override fun write(
+        value: Long,
+        buf: ByteBuffer,
+    ) {
         buf.putLong(value)
     }
 }
@@ -1140,22 +1431,19 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 /**
  * @suppress
  */
-public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
-    override fun lift(value: Byte): Boolean {
-        return value.toInt() != 0
-    }
+public object FfiConverterBoolean : FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean = value.toInt() != 0
 
-    override fun read(buf: ByteBuffer): Boolean {
-        return lift(buf.get())
-    }
+    override fun read(buf: ByteBuffer): Boolean = lift(buf.get())
 
-    override fun lower(value: Boolean): Byte {
-        return if (value) 1.toByte() else 0.toByte()
-    }
+    override fun lower(value: Boolean): Byte = if (value) 1.toByte() else 0.toByte()
 
     override fun allocationSize(value: Boolean) = 1UL
 
-    override fun write(value: Boolean, buf: ByteBuffer) {
+    override fun write(
+        value: Boolean,
+        buf: ByteBuffer,
+    ) {
         buf.put(lower(value))
     }
 }
@@ -1163,7 +1451,7 @@ public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
 /**
  * @suppress
  */
-public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
+public object FfiConverterString : FfiConverter<String, RustBuffer.ByValue> {
     // Note: we don't inherit from FfiConverterRustBuffer, because we use a
     // special encoding when lowering/lifting.  We can use `RustBuffer.len` to
     // store our length and avoid writing it out to the buffer.
@@ -1210,29 +1498,28 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         return sizeForLength + sizeForString
     }
 
-    override fun write(value: String, buf: ByteBuffer) {
+    override fun write(
+        value: String,
+        buf: ByteBuffer,
+    ) {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
     }
 }
 
-
-// This template implements a class for working with a Rust struct via a Pointer/Arc<T>
+// This template implements a class for working with a Rust struct via a handle
 // to the live Rust struct on the other side of the FFI.
-//
-// Each instance implements core operations for working with the Rust `Arc<T>` and the
-// Kotlin Pointer to work with the live Rust struct on the other side of the FFI.
 //
 // There's some subtlety here, because we have to be careful not to operate on a Rust
 // struct after it has been dropped, and because we must expose a public API for freeing
 // theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
 //
-//   * Each instance holds an opaque pointer to the underlying Rust struct.
-//     Method calls need to read this pointer from the object's state and pass it in to
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
 //     the Rust FFI.
 //
-//   * When an instance is no longer needed, its pointer should be passed to a
+//   * When an instance is no longer needed, its handle should be passed to a
 //     special destructor function provided by the Rust FFI, which will drop the
 //     underlying Rust struct.
 //
@@ -1257,13 +1544,13 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 //      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
 //         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
 //
-// If we try to implement this with mutual exclusion on access to the pointer, there is the
+// If we try to implement this with mutual exclusion on access to the handle, there is the
 // possibility of a race between a method call and a concurrent call to `destroy`:
 //
-//    * Thread A starts a method call, reads the value of the pointer, but is interrupted
-//      before it can pass the pointer over the FFI to Rust.
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
 //    * Thread B calls `destroy` and frees the underlying Rust struct.
-//    * Thread A resumes, passing the already-read pointer value to Rust and triggering
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
 //      a use-after-free.
 //
 // One possible solution would be to use a `ReadWriteLock`, with each method call taking
@@ -1315,70 +1602,6 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 // [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
 //
 
-
-/**
- * The cleaner interface for Object finalization code to run.
- * This is the entry point to any implementation that we're using.
- *
- * The cleaner registers objects and returns cleanables, so now we are
- * defining a `UniffiCleaner` with a `UniffiClenaer.Cleanable` to abstract the
- * different implmentations available at compile time.
- *
- * @suppress
- */
-interface UniffiCleaner {
-    interface Cleanable {
-        fun clean()
-    }
-
-    fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable
-
-    companion object
-}
-
-// The fallback Jna cleaner, which is available for both Android, and the JVM.
-private class UniffiJnaCleaner : UniffiCleaner {
-    private val cleaner = com.sun.jna.internal.Cleaner.getCleaner()
-
-    override fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable =
-        UniffiJnaCleanable(cleaner.register(value, cleanUpTask))
-}
-
-private class UniffiJnaCleanable(
-    private val cleanable: com.sun.jna.internal.Cleaner.Cleanable,
-) : UniffiCleaner.Cleanable {
-    override fun clean() = cleanable.clean()
-}
-
-// We decide at uniffi binding generation time whether we were
-// using Android or not.
-// There are further runtime checks to chose the correct implementation
-// of the cleaner.
-private fun UniffiCleaner.Companion.create(): UniffiCleaner =
-    try {
-        // For safety's sake: if the library hasn't been run in android_cleaner = true
-        // mode, but is being run on Android, then we still need to think about
-        // Android API versions.
-        // So we check if java.lang.ref.Cleaner is there, and use that…
-        java.lang.Class.forName("java.lang.ref.Cleaner")
-        JavaLangRefCleaner()
-    } catch (e: ClassNotFoundException) {
-        // … otherwise, fallback to the JNA cleaner.
-        UniffiJnaCleaner()
-    }
-
-private class JavaLangRefCleaner : UniffiCleaner {
-    val cleaner = java.lang.ref.Cleaner.create()
-
-    override fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable =
-        JavaLangRefCleanable(cleaner.register(value, cleanUpTask))
-}
-
-private class JavaLangRefCleanable(
-    val cleanable: java.lang.ref.Cleaner.Cleanable
-) : UniffiCleaner.Cleanable {
-    override fun clean() = cleanable.clean()
-}
 /**
  * Mobile wallet interface
  *
@@ -1386,7 +1609,6 @@ private class JavaLangRefCleanable(
  * state and provides a safe API that never exposes sensitive data.
  */
 public interface MobileWalletInterface {
-    
     /**
      * Generate a new wallet with a random mnemonic
      *
@@ -1394,12 +1616,12 @@ public interface MobileWalletInterface {
      * After this call, the wallet is automatically unlocked.
      */
     suspend fun `generateWallet`(): kotlin.String
-    
+
     /**
      * Get wallet public address
      */
     suspend fun `getAddress`(): WalletAddress
-    
+
     /**
      * Get wallet balance
      *
@@ -1409,19 +1631,19 @@ public interface MobileWalletInterface {
      * then returns the spendable balance.
      */
     suspend fun `getBalance`(): WalletBalance
-    
+
     /**
      * Get the configured node's status (height/sync/peers) for a node picker.
      *
      * Does not require an unlocked wallet.
      */
     suspend fun `getNodeStatus`(): NodeStatusInfo
-    
+
     /**
      * Get current session status
      */
     suspend fun `getSessionStatus`(): SessionStatus
-    
+
     /**
      * Get transaction history
      *
@@ -1431,13 +1653,16 @@ public interface MobileWalletInterface {
      * which the thin bridge does not yet keep; received value is recovered
      * from the chain scan.)
      */
-    suspend fun `getTransactionHistory`(`limit`: kotlin.UInt, `offset`: kotlin.UInt): List<TransactionEntry>
-    
+    suspend fun `getTransactionHistory`(
+        `limit`: kotlin.UInt,
+        `offset`: kotlin.UInt,
+    ): List<TransactionEntry>
+
     /**
      * Lock the wallet and securely zeroize keys
      */
     suspend fun `lock`(): kotlin.Boolean
-    
+
     /**
      * Request testnet coins from the faucet for this wallet's address.
      *
@@ -1446,29 +1671,53 @@ public interface MobileWalletInterface {
      * `https://faucet.botho.io`.)
      */
     suspend fun `requestFaucet`(): FaucetResult
-    
+
     /**
      * Send a transfer of `amount_picocredits` to `to_address`.
      *
-     * `to_address` must be a testnet address (`tbotho://1/<base58>`) or the
-     * legacy `view:<hex>,spend:<hex>` form. Syncs, builds a node-valid CLSAG
-     * transaction from the wallet's spendable outputs, submits it, and returns
-     * the transaction hash.
+     * `to_address` must be a testnet v2 (post-quantum) address
+     * (`tbotho://2/<base58>`); classical-only forms are rejected because a
+     * send output on 6.0.0 requires the recipient's published ML-KEM key.
+     * Syncs, builds a node-valid CLSAG transaction from the wallet's
+     * spendable outputs, submits it, and returns the transaction hash.
+     *
+     * The fee is capped at `MIN_TX_FEE`, the flat fee this call has always
+     * paid (#2001): when the node's fee floor is higher it fails with
+     * [`MobileWalletError::FeeAboveApproved`] carrying the required fee and
+     * submits nothing. Re-confirm with the user, then call
+     * [`Self::send_transaction_with_max_fee`].
      */
-    suspend fun `sendTransaction`(`toAddress`: kotlin.String, `amountPicocredits`: kotlin.ULong): kotlin.String
-    
+    suspend fun `sendTransaction`(
+        `toAddress`: kotlin.String,
+        `amountPicocredits`: kotlin.ULong,
+    ): kotlin.String
+
+    /**
+     * [`Self::send_transaction`] paying at most `max_fee_picocredits`, the
+     * fee the user confirmed (#2001). The node prices an unbroadcastable
+     * quote draft (`Transaction::into_fee_quote`, #2024), and nothing is
+     * signed or submitted above this cap; a higher quote fails with
+     * [`MobileWalletError::FeeAboveApproved`] and caches the payment's
+     * ordered decoy rings so an approved retry reuses them (#2025).
+     */
+    suspend fun `sendTransactionWithMaxFee`(
+        `toAddress`: kotlin.String,
+        `amountPicocredits`: kotlin.ULong,
+        `maxFeePicocredits`: kotlin.ULong,
+    ): kotlin.String
+
     /**
      * Set the node URL for RPC connections
      */
     suspend fun `setNodeUrl`(`url`: kotlin.String)
-    
+
     /**
      * Unlock wallet with mnemonic phrase
      *
      * The mnemonic is stored in secure memory and zeroized on lock.
      */
     suspend fun `unlockWithMnemonic`(`mnemonic`: kotlin.String): WalletAddress
-    
+
     companion object
 }
 
@@ -1478,39 +1727,55 @@ public interface MobileWalletInterface {
  * This is the main entry point for mobile apps. It manages wallet
  * state and provides a safe API that never exposes sensitive data.
  */
-open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
-
-    constructor(pointer: Pointer) {
-        this.pointer = pointer
-        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+open class MobileWallet :
+    Disposable,
+    AutoCloseable,
+    MobileWalletInterface {
+    /**
+     * @suppress
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
     }
 
     /**
+     * @suppress
+     *
      * This constructor can be used to instantiate a fake object. Only used for tests. Any
      * attempt to actually use an object constructed this way will fail as there is no
      * connected Rust object.
      */
     @Suppress("UNUSED_PARAMETER")
-    constructor(noPointer: NoPointer) {
-        this.pointer = null
-        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
     }
+
     /**
      * Create a new mobile wallet instance
      */
     constructor() :
         this(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_botho_mobile_fn_constructor_mobilewallet_new(
-        _status)
-}
-    )
+            UniffiWithHandle,
+            uniffiRustCall { _status ->
+                UniffiLib.uniffi_botho_mobile_fn_constructor_mobilewallet_new(
+                    _status,
+                )
+            },
+        )
 
-    protected val pointer: Pointer?
-    protected val cleanable: UniffiCleaner.Cleanable
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
 
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
 
     override fun destroy() {
         // Only allow a single call to this method.
@@ -1518,7 +1783,7 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
         if (this.wasDestroyed.compareAndSet(false, true)) {
             // This decrement always matches the initial count of 1 given at creation time.
             if (this.callCounter.decrementAndGet() == 0L) {
-                cleanable.clean()
+                cleanable?.clean()
             }
         }
     }
@@ -1528,7 +1793,7 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
         this.destroy()
     }
 
-    internal inline fun <R> callWithPointer(block: (ptr: Pointer) -> R): R {
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
         // Check and increment the call counter, to keep the object alive.
         // This needs a compare-and-set retry loop in case of concurrent updates.
         do {
@@ -1539,37 +1804,46 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
             if (c == Long.MAX_VALUE) {
                 throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
             }
-        } while (! this.callCounter.compareAndSet(c, c + 1L))
-        // Now we can safely do the method call without the pointer being freed concurrently.
+        } while (!this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
         try {
-            return block(this.uniffiClonePointer())
+            return block(this.uniffiCloneHandle())
         } finally {
             // This decrement always matches the increment we performed above.
             if (this.callCounter.decrementAndGet() == 0L) {
-                cleanable.clean()
+                cleanable?.clean()
             }
         }
     }
 
     // Use a static inner class instead of a closure so as not to accidentally
     // capture `this` as part of the cleanable's action.
-    private class UniffiCleanAction(private val pointer: Pointer?) : Runnable {
+    private class UniffiCleanAction(
+        private val handle: Long,
+    ) : Runnable {
         override fun run() {
-            pointer?.let { ptr ->
-                uniffiRustCall { status ->
-                    UniffiLib.INSTANCE.uniffi_botho_mobile_fn_free_mobilewallet(ptr, status)
-                }
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_botho_mobile_fn_free_mobilewallet(handle, status)
             }
         }
     }
 
-    fun uniffiClonePointer(): Pointer {
-        return uniffiRustCall() { status ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_clone_mobilewallet(pointer!!, status)
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object")
+        }
+        return uniffiRustCall { status ->
+            UniffiLib.uniffi_botho_mobile_fn_clone_mobilewallet(handle, status)
         }
     }
 
-    
     /**
      * Generate a new wallet with a random mnemonic
      *
@@ -1578,49 +1852,43 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
      */
     @Throws(MobileWalletException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `generateWallet`() : kotlin.String {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_generate_wallet(
-                thisPtr,
-                
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterString.lift(it) },
-        // Error FFI converter
-        MobileWalletException.ErrorHandler,
-    )
-    }
+    override suspend fun `generateWallet`(): kotlin.String =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_generate_wallet(
+                    uniffiHandle,
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterString.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
 
-    
     /**
      * Get wallet public address
      */
     @Throws(MobileWalletException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `getAddress`() : WalletAddress {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_get_address(
-                thisPtr,
-                
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterTypeWalletAddress.lift(it) },
-        // Error FFI converter
-        MobileWalletException.ErrorHandler,
-    )
-    }
+    override suspend fun `getAddress`(): WalletAddress =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_get_address(
+                    uniffiHandle,
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterTypeWalletAddress.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
 
-    
     /**
      * Get wallet balance
      *
@@ -1631,25 +1899,22 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
      */
     @Throws(MobileWalletException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `getBalance`() : WalletBalance {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_get_balance(
-                thisPtr,
-                
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterTypeWalletBalance.lift(it) },
-        // Error FFI converter
-        MobileWalletException.ErrorHandler,
-    )
-    }
+    override suspend fun `getBalance`(): WalletBalance =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_get_balance(
+                    uniffiHandle,
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterTypeWalletBalance.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
 
-    
     /**
      * Get the configured node's status (height/sync/peers) for a node picker.
      *
@@ -1657,48 +1922,42 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
      */
     @Throws(MobileWalletException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `getNodeStatus`() : NodeStatusInfo {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_get_node_status(
-                thisPtr,
-                
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterTypeNodeStatusInfo.lift(it) },
-        // Error FFI converter
-        MobileWalletException.ErrorHandler,
-    )
-    }
+    override suspend fun `getNodeStatus`(): NodeStatusInfo =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_get_node_status(
+                    uniffiHandle,
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterTypeNodeStatusInfo.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
 
-    
     /**
      * Get current session status
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `getSessionStatus`() : SessionStatus {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_get_session_status(
-                thisPtr,
-                
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterTypeSessionStatus.lift(it) },
-        // Error FFI converter
-        UniffiNullRustCallStatusErrorHandler,
-    )
-    }
+    override suspend fun `getSessionStatus`(): SessionStatus =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_get_session_status(
+                    uniffiHandle,
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterTypeSessionStatus.lift(it) },
+            // Error FFI converter
+            UniffiNullRustCallStatusErrorHandler,
+        )
 
-    
     /**
      * Get transaction history
      *
@@ -1710,48 +1969,47 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
      */
     @Throws(MobileWalletException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `getTransactionHistory`(`limit`: kotlin.UInt, `offset`: kotlin.UInt) : List<TransactionEntry> {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_get_transaction_history(
-                thisPtr,
-                FfiConverterUInt.lower(`limit`),FfiConverterUInt.lower(`offset`),
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterSequenceTypeTransactionEntry.lift(it) },
-        // Error FFI converter
-        MobileWalletException.ErrorHandler,
-    )
-    }
+    override suspend fun `getTransactionHistory`(
+        `limit`: kotlin.UInt,
+        `offset`: kotlin.UInt,
+    ): List<TransactionEntry> =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_get_transaction_history(
+                    uniffiHandle,
+                    FfiConverterUInt.lower(`limit`),
+                    FfiConverterUInt.lower(`offset`),
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterSequenceTypeTransactionEntry.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
 
-    
     /**
      * Lock the wallet and securely zeroize keys
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `lock`() : kotlin.Boolean {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_lock(
-                thisPtr,
-                
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_i8(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_i8(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_i8(future) },
-        // lift function
-        { FfiConverterBoolean.lift(it) },
-        // Error FFI converter
-        UniffiNullRustCallStatusErrorHandler,
-    )
-    }
+    override suspend fun `lock`(): kotlin.Boolean =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_lock(
+                    uniffiHandle,
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_i8(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_i8(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_i8(future) },
+            // lift function
+            { FfiConverterBoolean.lift(it) },
+            // Error FFI converter
+            UniffiNullRustCallStatusErrorHandler,
+        )
 
-    
     /**
      * Request testnet coins from the faucet for this wallet's address.
      *
@@ -1761,78 +2019,114 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
      */
     @Throws(MobileWalletException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `requestFaucet`() : FaucetResult {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_request_faucet(
-                thisPtr,
-                
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterTypeFaucetResult.lift(it) },
-        // Error FFI converter
-        MobileWalletException.ErrorHandler,
-    )
-    }
+    override suspend fun `requestFaucet`(): FaucetResult =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_request_faucet(
+                    uniffiHandle,
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterTypeFaucetResult.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
 
-    
     /**
      * Send a transfer of `amount_picocredits` to `to_address`.
      *
-     * `to_address` must be a testnet address (`tbotho://1/<base58>`) or the
-     * legacy `view:<hex>,spend:<hex>` form. Syncs, builds a node-valid CLSAG
-     * transaction from the wallet's spendable outputs, submits it, and returns
-     * the transaction hash.
+     * `to_address` must be a testnet v2 (post-quantum) address
+     * (`tbotho://2/<base58>`); classical-only forms are rejected because a
+     * send output on 6.0.0 requires the recipient's published ML-KEM key.
+     * Syncs, builds a node-valid CLSAG transaction from the wallet's
+     * spendable outputs, submits it, and returns the transaction hash.
+     *
+     * The fee is capped at `MIN_TX_FEE`, the flat fee this call has always
+     * paid (#2001): when the node's fee floor is higher it fails with
+     * [`MobileWalletError::FeeAboveApproved`] carrying the required fee and
+     * submits nothing. Re-confirm with the user, then call
+     * [`Self::send_transaction_with_max_fee`].
      */
     @Throws(MobileWalletException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `sendTransaction`(`toAddress`: kotlin.String, `amountPicocredits`: kotlin.ULong) : kotlin.String {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_send_transaction(
-                thisPtr,
-                FfiConverterString.lower(`toAddress`),FfiConverterULong.lower(`amountPicocredits`),
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterString.lift(it) },
-        // Error FFI converter
-        MobileWalletException.ErrorHandler,
-    )
-    }
+    override suspend fun `sendTransaction`(
+        `toAddress`: kotlin.String,
+        `amountPicocredits`: kotlin.ULong,
+    ): kotlin.String =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_send_transaction(
+                    uniffiHandle,
+                    FfiConverterString.lower(`toAddress`),
+                    FfiConverterULong.lower(`amountPicocredits`),
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterString.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
 
-    
+    /**
+     * [`Self::send_transaction`] paying at most `max_fee_picocredits`, the
+     * fee the user confirmed (#2001). The node prices an unbroadcastable
+     * quote draft (`Transaction::into_fee_quote`, #2024), and nothing is
+     * signed or submitted above this cap; a higher quote fails with
+     * [`MobileWalletError::FeeAboveApproved`] and caches the payment's
+     * ordered decoy rings so an approved retry reuses them (#2025).
+     */
+    @Throws(MobileWalletException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendTransactionWithMaxFee`(
+        `toAddress`: kotlin.String,
+        `amountPicocredits`: kotlin.ULong,
+        `maxFeePicocredits`: kotlin.ULong,
+    ): kotlin.String =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_send_transaction_with_max_fee(
+                    uniffiHandle,
+                    FfiConverterString.lower(`toAddress`),
+                    FfiConverterULong.lower(`amountPicocredits`),
+                    FfiConverterULong.lower(`maxFeePicocredits`),
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterString.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
+
     /**
      * Set the node URL for RPC connections
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `setNodeUrl`(`url`: kotlin.String) {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_set_node_url(
-                thisPtr,
-                FfiConverterString.lower(`url`),
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_void(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_void(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_void(future) },
-        // lift function
-        { Unit },
-        
-        // Error FFI converter
-        UniffiNullRustCallStatusErrorHandler,
-    )
-    }
+    override suspend fun `setNodeUrl`(`url`: kotlin.String) =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_set_node_url(
+                    uniffiHandle,
+                    FfiConverterString.lower(`url`),
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_void(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_void(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_void(future) },
+            // lift function
+            { },
+            // Error FFI converter
+            UniffiNullRustCallStatusErrorHandler,
+        )
 
-    
     /**
      * Unlock wallet with mnemonic phrase
      *
@@ -1840,273 +2134,259 @@ open class MobileWallet: Disposable, AutoCloseable, MobileWalletInterface {
      */
     @Throws(MobileWalletException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `unlockWithMnemonic`(`mnemonic`: kotlin.String) : WalletAddress {
-        return uniffiRustCallAsync(
-        callWithPointer { thisPtr ->
-            UniffiLib.INSTANCE.uniffi_botho_mobile_fn_method_mobilewallet_unlock_with_mnemonic(
-                thisPtr,
-                FfiConverterString.lower(`mnemonic`),
-            )
-        },
-        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.INSTANCE.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterTypeWalletAddress.lift(it) },
-        // Error FFI converter
-        MobileWalletException.ErrorHandler,
-    )
-    }
+    override suspend fun `unlockWithMnemonic`(`mnemonic`: kotlin.String): WalletAddress =
+        uniffiRustCallAsync(
+            callWithHandle { uniffiHandle ->
+                UniffiLib.uniffi_botho_mobile_fn_method_mobilewallet_unlock_with_mnemonic(
+                    uniffiHandle,
+                    FfiConverterString.lower(`mnemonic`),
+                )
+            },
+            { future, callback, continuation -> UniffiLib.ffi_botho_mobile_rust_future_poll_rust_buffer(future, callback, continuation) },
+            { future, continuation -> UniffiLib.ffi_botho_mobile_rust_future_complete_rust_buffer(future, continuation) },
+            { future -> UniffiLib.ffi_botho_mobile_rust_future_free_rust_buffer(future) },
+            // lift function
+            { FfiConverterTypeWalletAddress.lift(it) },
+            // Error FFI converter
+            MobileWalletException.ErrorHandler,
+        )
 
-    
-
-    
-    
+    /**
+     * @suppress
+     */
     companion object
-    
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeMobileWallet: FfiConverter<MobileWallet, Pointer> {
+public object FfiConverterTypeMobileWallet : FfiConverter<MobileWallet, Long> {
+    override fun lower(value: MobileWallet): Long = value.uniffiCloneHandle()
 
-    override fun lower(value: MobileWallet): Pointer {
-        return value.uniffiClonePointer()
-    }
+    override fun lift(value: Long): MobileWallet = MobileWallet(UniffiWithHandle, value)
 
-    override fun lift(value: Pointer): MobileWallet {
-        return MobileWallet(value)
-    }
-
-    override fun read(buf: ByteBuffer): MobileWallet {
-        // The Rust code always writes pointers as 8 bytes, and will
-        // fail to compile if they don't fit.
-        return lift(Pointer(buf.getLong()))
-    }
+    override fun read(buf: ByteBuffer): MobileWallet = lift(buf.getLong())
 
     override fun allocationSize(value: MobileWallet) = 8UL
 
-    override fun write(value: MobileWallet, buf: ByteBuffer) {
-        // The Rust code always expects pointers written as 8 bytes,
-        // and will fail to compile if they don't fit.
-        buf.putLong(Pointer.nativeValue(lower(value)))
+    override fun write(
+        value: MobileWallet,
+        buf: ByteBuffer,
+    ) {
+        buf.putLong(lower(value))
     }
 }
-
-
 
 /**
  * Result of a faucet request
  */
-data class FaucetResult (
+data class FaucetResult(
     /**
      * Whether the faucet dispensed coins
      */
-    var `success`: kotlin.Boolean, 
+    var `success`: kotlin.Boolean,
     /**
      * Transaction hash of the faucet payout (empty if unsuccessful)
      */
-    var `txHash`: kotlin.String, 
+    var `txHash`: kotlin.String,
     /**
      * Amount dispensed in picocredits
      */
-    var `amount`: kotlin.ULong, 
+    var `amount`: kotlin.ULong,
     /**
      * Human-readable amount (e.g. "10.000000 BTH")
      */
-    var `amountFormatted`: kotlin.String, 
+    var `amountFormatted`: kotlin.String,
     /**
      * Optional message from the faucet (error or rate-limit info)
      */
-    var `message`: kotlin.String
+    var `message`: kotlin.String,
 ) {
-    
     companion object
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeFaucetResult: FfiConverterRustBuffer<FaucetResult> {
-    override fun read(buf: ByteBuffer): FaucetResult {
-        return FaucetResult(
+public object FfiConverterTypeFaucetResult : FfiConverterRustBuffer<FaucetResult> {
+    override fun read(buf: ByteBuffer): FaucetResult =
+        FaucetResult(
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
         )
-    }
 
-    override fun allocationSize(value: FaucetResult) = (
+    override fun allocationSize(value: FaucetResult) =
+        (
             FfiConverterBoolean.allocationSize(value.`success`) +
-            FfiConverterString.allocationSize(value.`txHash`) +
-            FfiConverterULong.allocationSize(value.`amount`) +
-            FfiConverterString.allocationSize(value.`amountFormatted`) +
-            FfiConverterString.allocationSize(value.`message`)
-    )
+                FfiConverterString.allocationSize(value.`txHash`) +
+                FfiConverterULong.allocationSize(value.`amount`) +
+                FfiConverterString.allocationSize(value.`amountFormatted`) +
+                FfiConverterString.allocationSize(value.`message`)
+        )
 
-    override fun write(value: FaucetResult, buf: ByteBuffer) {
-            FfiConverterBoolean.write(value.`success`, buf)
-            FfiConverterString.write(value.`txHash`, buf)
-            FfiConverterULong.write(value.`amount`, buf)
-            FfiConverterString.write(value.`amountFormatted`, buf)
-            FfiConverterString.write(value.`message`, buf)
+    override fun write(
+        value: FaucetResult,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterBoolean.write(value.`success`, buf)
+        FfiConverterString.write(value.`txHash`, buf)
+        FfiConverterULong.write(value.`amount`, buf)
+        FfiConverterString.write(value.`amountFormatted`, buf)
+        FfiConverterString.write(value.`message`, buf)
     }
 }
-
-
 
 /**
  * Health/status of a node (for the in-app node picker)
  */
-data class NodeStatusInfo (
+data class NodeStatusInfo(
     /**
      * Node software version
      */
-    var `version`: kotlin.String, 
+    var `version`: kotlin.String,
     /**
      * Network name (e.g. "botho-testnet")
      */
-    var `network`: kotlin.String, 
+    var `network`: kotlin.String,
     /**
      * Current chain height
      */
-    var `chainHeight`: kotlin.ULong, 
+    var `chainHeight`: kotlin.ULong,
     /**
      * Sync status string (e.g. "synced")
      */
-    var `syncStatus`: kotlin.String, 
+    var `syncStatus`: kotlin.String,
     /**
      * Number of connected peers
      */
-    var `peerCount`: kotlin.UInt
+    var `peerCount`: kotlin.UInt,
 ) {
-    
     companion object
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeNodeStatusInfo: FfiConverterRustBuffer<NodeStatusInfo> {
-    override fun read(buf: ByteBuffer): NodeStatusInfo {
-        return NodeStatusInfo(
+public object FfiConverterTypeNodeStatusInfo : FfiConverterRustBuffer<NodeStatusInfo> {
+    override fun read(buf: ByteBuffer): NodeStatusInfo =
+        NodeStatusInfo(
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterUInt.read(buf),
         )
-    }
 
-    override fun allocationSize(value: NodeStatusInfo) = (
+    override fun allocationSize(value: NodeStatusInfo) =
+        (
             FfiConverterString.allocationSize(value.`version`) +
-            FfiConverterString.allocationSize(value.`network`) +
-            FfiConverterULong.allocationSize(value.`chainHeight`) +
-            FfiConverterString.allocationSize(value.`syncStatus`) +
-            FfiConverterUInt.allocationSize(value.`peerCount`)
-    )
+                FfiConverterString.allocationSize(value.`network`) +
+                FfiConverterULong.allocationSize(value.`chainHeight`) +
+                FfiConverterString.allocationSize(value.`syncStatus`) +
+                FfiConverterUInt.allocationSize(value.`peerCount`)
+        )
 
-    override fun write(value: NodeStatusInfo, buf: ByteBuffer) {
-            FfiConverterString.write(value.`version`, buf)
-            FfiConverterString.write(value.`network`, buf)
-            FfiConverterULong.write(value.`chainHeight`, buf)
-            FfiConverterString.write(value.`syncStatus`, buf)
-            FfiConverterUInt.write(value.`peerCount`, buf)
+    override fun write(
+        value: NodeStatusInfo,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterString.write(value.`version`, buf)
+        FfiConverterString.write(value.`network`, buf)
+        FfiConverterULong.write(value.`chainHeight`, buf)
+        FfiConverterString.write(value.`syncStatus`, buf)
+        FfiConverterUInt.write(value.`peerCount`, buf)
     }
 }
-
-
 
 /**
  * Session status information
  */
-data class SessionStatus (
+data class SessionStatus(
     /**
      * Whether wallet is currently unlocked
      */
-    var `isUnlocked`: kotlin.Boolean, 
+    var `isUnlocked`: kotlin.Boolean,
     /**
      * Public address if unlocked
      */
-    var `address`: WalletAddress?, 
+    var `address`: WalletAddress?,
     /**
      * Seconds until session expires
      */
-    var `expiresInSeconds`: kotlin.ULong?
+    var `expiresInSeconds`: kotlin.ULong?,
 ) {
-    
     companion object
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeSessionStatus: FfiConverterRustBuffer<SessionStatus> {
-    override fun read(buf: ByteBuffer): SessionStatus {
-        return SessionStatus(
+public object FfiConverterTypeSessionStatus : FfiConverterRustBuffer<SessionStatus> {
+    override fun read(buf: ByteBuffer): SessionStatus =
+        SessionStatus(
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeWalletAddress.read(buf),
             FfiConverterOptionalULong.read(buf),
         )
-    }
 
-    override fun allocationSize(value: SessionStatus) = (
+    override fun allocationSize(value: SessionStatus) =
+        (
             FfiConverterBoolean.allocationSize(value.`isUnlocked`) +
-            FfiConverterOptionalTypeWalletAddress.allocationSize(value.`address`) +
-            FfiConverterOptionalULong.allocationSize(value.`expiresInSeconds`)
-    )
+                FfiConverterOptionalTypeWalletAddress.allocationSize(value.`address`) +
+                FfiConverterOptionalULong.allocationSize(value.`expiresInSeconds`)
+        )
 
-    override fun write(value: SessionStatus, buf: ByteBuffer) {
-            FfiConverterBoolean.write(value.`isUnlocked`, buf)
-            FfiConverterOptionalTypeWalletAddress.write(value.`address`, buf)
-            FfiConverterOptionalULong.write(value.`expiresInSeconds`, buf)
+    override fun write(
+        value: SessionStatus,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterBoolean.write(value.`isUnlocked`, buf)
+        FfiConverterOptionalTypeWalletAddress.write(value.`address`, buf)
+        FfiConverterOptionalULong.write(value.`expiresInSeconds`, buf)
     }
 }
-
-
 
 /**
  * Transaction history entry
  */
-data class TransactionEntry (
+data class TransactionEntry(
     /**
      * Transaction hash
      */
-    var `txHash`: kotlin.String, 
+    var `txHash`: kotlin.String,
     /**
      * Amount in picocredits (negative for sends)
      */
-    var `amount`: kotlin.Long, 
+    var `amount`: kotlin.Long,
     /**
      * Block height
      */
-    var `blockHeight`: kotlin.ULong, 
+    var `blockHeight`: kotlin.ULong,
     /**
      * Timestamp (Unix seconds)
      */
-    var `timestamp`: kotlin.ULong, 
+    var `timestamp`: kotlin.ULong,
     /**
      * Direction: "send" or "receive"
      */
-    var `direction`: kotlin.String, 
+    var `direction`: kotlin.String,
     /**
      * Counterparty address (if known)
      */
-    var `counterparty`: kotlin.String?
+    var `counterparty`: kotlin.String?,
 ) {
-    
     companion object
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeTransactionEntry: FfiConverterRustBuffer<TransactionEntry> {
-    override fun read(buf: ByteBuffer): TransactionEntry {
-        return TransactionEntry(
+public object FfiConverterTypeTransactionEntry : FfiConverterRustBuffer<TransactionEntry> {
+    override fun read(buf: ByteBuffer): TransactionEntry =
+        TransactionEntry(
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterULong.read(buf),
@@ -2114,310 +2394,386 @@ public object FfiConverterTypeTransactionEntry: FfiConverterRustBuffer<Transacti
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
         )
-    }
 
-    override fun allocationSize(value: TransactionEntry) = (
+    override fun allocationSize(value: TransactionEntry) =
+        (
             FfiConverterString.allocationSize(value.`txHash`) +
-            FfiConverterLong.allocationSize(value.`amount`) +
-            FfiConverterULong.allocationSize(value.`blockHeight`) +
-            FfiConverterULong.allocationSize(value.`timestamp`) +
-            FfiConverterString.allocationSize(value.`direction`) +
-            FfiConverterOptionalString.allocationSize(value.`counterparty`)
-    )
+                FfiConverterLong.allocationSize(value.`amount`) +
+                FfiConverterULong.allocationSize(value.`blockHeight`) +
+                FfiConverterULong.allocationSize(value.`timestamp`) +
+                FfiConverterString.allocationSize(value.`direction`) +
+                FfiConverterOptionalString.allocationSize(value.`counterparty`)
+        )
 
-    override fun write(value: TransactionEntry, buf: ByteBuffer) {
-            FfiConverterString.write(value.`txHash`, buf)
-            FfiConverterLong.write(value.`amount`, buf)
-            FfiConverterULong.write(value.`blockHeight`, buf)
-            FfiConverterULong.write(value.`timestamp`, buf)
-            FfiConverterString.write(value.`direction`, buf)
-            FfiConverterOptionalString.write(value.`counterparty`, buf)
+    override fun write(
+        value: TransactionEntry,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterString.write(value.`txHash`, buf)
+        FfiConverterLong.write(value.`amount`, buf)
+        FfiConverterULong.write(value.`blockHeight`, buf)
+        FfiConverterULong.write(value.`timestamp`, buf)
+        FfiConverterString.write(value.`direction`, buf)
+        FfiConverterOptionalString.write(value.`counterparty`, buf)
     }
 }
-
-
 
 /**
  * Public wallet address (safe to expose)
  */
-data class WalletAddress (
+data class WalletAddress(
     /**
      * View public key (hex)
      */
-    var `viewPublicKey`: kotlin.String, 
+    var `viewPublicKey`: kotlin.String,
     /**
      * Spend public key (hex)
      */
-    var `spendPublicKey`: kotlin.String, 
+    var `spendPublicKey`: kotlin.String,
     /**
-     * Display format (cad:...)
+     * Full v2 receiving address.
      */
-    var `display`: kotlin.String
+    var `display`: kotlin.String,
 ) {
-    
     companion object
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeWalletAddress: FfiConverterRustBuffer<WalletAddress> {
-    override fun read(buf: ByteBuffer): WalletAddress {
-        return WalletAddress(
+public object FfiConverterTypeWalletAddress : FfiConverterRustBuffer<WalletAddress> {
+    override fun read(buf: ByteBuffer): WalletAddress =
+        WalletAddress(
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
         )
-    }
 
-    override fun allocationSize(value: WalletAddress) = (
+    override fun allocationSize(value: WalletAddress) =
+        (
             FfiConverterString.allocationSize(value.`viewPublicKey`) +
-            FfiConverterString.allocationSize(value.`spendPublicKey`) +
-            FfiConverterString.allocationSize(value.`display`)
-    )
+                FfiConverterString.allocationSize(value.`spendPublicKey`) +
+                FfiConverterString.allocationSize(value.`display`)
+        )
 
-    override fun write(value: WalletAddress, buf: ByteBuffer) {
-            FfiConverterString.write(value.`viewPublicKey`, buf)
-            FfiConverterString.write(value.`spendPublicKey`, buf)
-            FfiConverterString.write(value.`display`, buf)
+    override fun write(
+        value: WalletAddress,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterString.write(value.`viewPublicKey`, buf)
+        FfiConverterString.write(value.`spendPublicKey`, buf)
+        FfiConverterString.write(value.`display`, buf)
     }
 }
-
-
 
 /**
  * Balance information
  */
-data class WalletBalance (
+data class WalletBalance(
     /**
      * Balance in picocredits (smallest unit)
      */
-    var `picocredits`: kotlin.ULong, 
+    var `picocredits`: kotlin.ULong,
     /**
      * Formatted balance (e.g., "1.234567 BTH")
      */
-    var `formatted`: kotlin.String, 
+    var `formatted`: kotlin.String,
     /**
      * Number of UTXOs
      */
-    var `utxoCount`: kotlin.UInt, 
+    var `utxoCount`: kotlin.UInt,
     /**
      * Last sync block height
      */
-    var `syncHeight`: kotlin.ULong
+    var `syncHeight`: kotlin.ULong,
 ) {
-    
     companion object
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeWalletBalance: FfiConverterRustBuffer<WalletBalance> {
-    override fun read(buf: ByteBuffer): WalletBalance {
-        return WalletBalance(
+public object FfiConverterTypeWalletBalance : FfiConverterRustBuffer<WalletBalance> {
+    override fun read(buf: ByteBuffer): WalletBalance =
+        WalletBalance(
             FfiConverterULong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterULong.read(buf),
         )
-    }
 
-    override fun allocationSize(value: WalletBalance) = (
+    override fun allocationSize(value: WalletBalance) =
+        (
             FfiConverterULong.allocationSize(value.`picocredits`) +
-            FfiConverterString.allocationSize(value.`formatted`) +
-            FfiConverterUInt.allocationSize(value.`utxoCount`) +
-            FfiConverterULong.allocationSize(value.`syncHeight`)
-    )
+                FfiConverterString.allocationSize(value.`formatted`) +
+                FfiConverterUInt.allocationSize(value.`utxoCount`) +
+                FfiConverterULong.allocationSize(value.`syncHeight`)
+        )
 
-    override fun write(value: WalletBalance, buf: ByteBuffer) {
-            FfiConverterULong.write(value.`picocredits`, buf)
-            FfiConverterString.write(value.`formatted`, buf)
-            FfiConverterUInt.write(value.`utxoCount`, buf)
-            FfiConverterULong.write(value.`syncHeight`, buf)
+    override fun write(
+        value: WalletBalance,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterULong.write(value.`picocredits`, buf)
+        FfiConverterString.write(value.`formatted`, buf)
+        FfiConverterUInt.write(value.`utxoCount`, buf)
+        FfiConverterULong.write(value.`syncHeight`, buf)
     }
 }
-
-
-
-
 
 /**
  * Errors that can occur in mobile wallet operations
  */
-sealed class MobileWalletException: kotlin.Exception() {
-    
-    class WalletLocked(
-        ) : MobileWalletException() {
+sealed class MobileWalletException : kotlin.Exception() {
+    class WalletLocked : MobileWalletException() {
         override val message
             get() = ""
     }
-    
-    class InvalidMnemonic(
-        ) : MobileWalletException() {
+
+    class InvalidMnemonic : MobileWalletException() {
         override val message
             get() = ""
     }
-    
-    class InvalidPassword(
-        ) : MobileWalletException() {
+
+    class InvalidPassword : MobileWalletException() {
         override val message
             get() = ""
     }
-    
-    class SessionExpired(
-        ) : MobileWalletException() {
+
+    class SessionExpired : MobileWalletException() {
         override val message
             get() = ""
     }
-    
+
     class NetworkException(
-        
-        val `message`: kotlin.String
-        ) : MobileWalletException() {
+        val `detail`: kotlin.String,
+    ) : MobileWalletException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "detail=${ `detail` }"
     }
-    
-    class InvalidAddress(
-        ) : MobileWalletException() {
+
+    class InvalidAddress : MobileWalletException() {
         override val message
             get() = ""
     }
-    
-    class InsufficientFunds(
-        ) : MobileWalletException() {
+
+    class InsufficientFunds : MobileWalletException() {
         override val message
             get() = ""
     }
-    
+
+    /**
+     * The node requires a higher fee than the approved `approved_fee`
+     * (#2001). Nothing was submitted. Show `required_fee` to the user and,
+     * on approval, retry with `send_transaction_with_max_fee(..,
+     * required_fee)`.
+     */
+    class FeeAboveApproved(
+        val `requiredFee`: kotlin.ULong,
+        val `approvedFee`: kotlin.ULong,
+    ) : MobileWalletException() {
+        override val message
+            get() = "requiredFee=${ `requiredFee` }, approvedFee=${ `approvedFee` }"
+    }
+
     class InternalException(
-        
-        val `message`: kotlin.String
-        ) : MobileWalletException() {
+        val `detail`: kotlin.String,
+    ) : MobileWalletException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "detail=${ `detail` }"
     }
-    
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<MobileWalletException> {
         override fun lift(error_buf: RustBuffer.ByValue): MobileWalletException = FfiConverterTypeMobileWalletError.lift(error_buf)
     }
-
-    
 }
 
 /**
  * @suppress
  */
 public object FfiConverterTypeMobileWalletError : FfiConverterRustBuffer<MobileWalletException> {
-    override fun read(buf: ByteBuffer): MobileWalletException {
-        
+    override fun read(buf: ByteBuffer): MobileWalletException =
 
-        return when(buf.getInt()) {
-            1 -> MobileWalletException.WalletLocked()
-            2 -> MobileWalletException.InvalidMnemonic()
-            3 -> MobileWalletException.InvalidPassword()
-            4 -> MobileWalletException.SessionExpired()
-            5 -> MobileWalletException.NetworkException(
-                FfiConverterString.read(buf),
+        when (buf.getInt()) {
+            1 -> {
+                MobileWalletException.WalletLocked()
+            }
+
+            2 -> {
+                MobileWalletException.InvalidMnemonic()
+            }
+
+            3 -> {
+                MobileWalletException.InvalidPassword()
+            }
+
+            4 -> {
+                MobileWalletException.SessionExpired()
+            }
+
+            5 -> {
+                MobileWalletException.NetworkException(
+                    FfiConverterString.read(buf),
                 )
-            6 -> MobileWalletException.InvalidAddress()
-            7 -> MobileWalletException.InsufficientFunds()
-            8 -> MobileWalletException.InternalException(
-                FfiConverterString.read(buf),
+            }
+
+            6 -> {
+                MobileWalletException.InvalidAddress()
+            }
+
+            7 -> {
+                MobileWalletException.InsufficientFunds()
+            }
+
+            8 -> {
+                MobileWalletException.FeeAboveApproved(
+                    FfiConverterULong.read(buf),
+                    FfiConverterULong.read(buf),
                 )
-            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
-        }
-    }
+            }
 
-    override fun allocationSize(value: MobileWalletException): ULong {
-        return when(value) {
-            is MobileWalletException.WalletLocked -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-            )
-            is MobileWalletException.InvalidMnemonic -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-            )
-            is MobileWalletException.InvalidPassword -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-            )
-            is MobileWalletException.SessionExpired -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-            )
-            is MobileWalletException.NetworkException -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-                + FfiConverterString.allocationSize(value.`message`)
-            )
-            is MobileWalletException.InvalidAddress -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-            )
-            is MobileWalletException.InsufficientFunds -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-            )
-            is MobileWalletException.InternalException -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-                + FfiConverterString.allocationSize(value.`message`)
-            )
-        }
-    }
+            9 -> {
+                MobileWalletException.InternalException(
+                    FfiConverterString.read(buf),
+                )
+            }
 
-    override fun write(value: MobileWalletException, buf: ByteBuffer) {
-        when(value) {
+            else -> {
+                throw RuntimeException("invalid error enum value, something is very wrong!!")
+            }
+        }
+
+    override fun allocationSize(value: MobileWalletException): ULong =
+        when (value) {
+            is MobileWalletException.WalletLocked -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL
+                )
+            }
+
+            is MobileWalletException.InvalidMnemonic -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL
+                )
+            }
+
+            is MobileWalletException.InvalidPassword -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL
+                )
+            }
+
+            is MobileWalletException.SessionExpired -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL
+                )
+            }
+
+            is MobileWalletException.NetworkException -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL +
+                        FfiConverterString.allocationSize(value.`detail`)
+                )
+            }
+
+            is MobileWalletException.InvalidAddress -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL
+                )
+            }
+
+            is MobileWalletException.InsufficientFunds -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL
+                )
+            }
+
+            is MobileWalletException.FeeAboveApproved -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL +
+                        FfiConverterULong.allocationSize(value.`requiredFee`) +
+                        FfiConverterULong.allocationSize(value.`approvedFee`)
+                )
+            }
+
+            is MobileWalletException.InternalException -> {
+                (
+                    // Add the size for the Int that specifies the variant plus the size needed for all fields
+                    4UL +
+                        FfiConverterString.allocationSize(value.`detail`)
+                )
+            }
+        }
+
+    override fun write(
+        value: MobileWalletException,
+        buf: ByteBuffer,
+    ) {
+        when (value) {
             is MobileWalletException.WalletLocked -> {
                 buf.putInt(1)
                 Unit
             }
+
             is MobileWalletException.InvalidMnemonic -> {
                 buf.putInt(2)
                 Unit
             }
+
             is MobileWalletException.InvalidPassword -> {
                 buf.putInt(3)
                 Unit
             }
+
             is MobileWalletException.SessionExpired -> {
                 buf.putInt(4)
                 Unit
             }
+
             is MobileWalletException.NetworkException -> {
                 buf.putInt(5)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`detail`, buf)
                 Unit
             }
+
             is MobileWalletException.InvalidAddress -> {
                 buf.putInt(6)
                 Unit
             }
+
             is MobileWalletException.InsufficientFunds -> {
                 buf.putInt(7)
                 Unit
             }
-            is MobileWalletException.InternalException -> {
+
+            is MobileWalletException.FeeAboveApproved -> {
                 buf.putInt(8)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterULong.write(value.`requiredFee`, buf)
+                FfiConverterULong.write(value.`approvedFee`, buf)
+                Unit
+            }
+
+            is MobileWalletException.InternalException -> {
+                buf.putInt(9)
+                FfiConverterString.write(value.`detail`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
-
 }
-
-
-
 
 /**
  * @suppress
  */
-public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
+public object FfiConverterOptionalULong : FfiConverterRustBuffer<kotlin.ULong?> {
     override fun read(buf: ByteBuffer): kotlin.ULong? {
         if (buf.get().toInt() == 0) {
             return null
@@ -2433,7 +2789,10 @@ public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
         }
     }
 
-    override fun write(value: kotlin.ULong?, buf: ByteBuffer) {
+    override fun write(
+        value: kotlin.ULong?,
+        buf: ByteBuffer,
+    ) {
         if (value == null) {
             buf.put(0)
         } else {
@@ -2443,13 +2802,10 @@ public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
     }
 }
 
-
-
-
 /**
  * @suppress
  */
-public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+public object FfiConverterOptionalString : FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
             return null
@@ -2465,7 +2821,10 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         }
     }
 
-    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+    override fun write(
+        value: kotlin.String?,
+        buf: ByteBuffer,
+    ) {
         if (value == null) {
             buf.put(0)
         } else {
@@ -2475,13 +2834,10 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
     }
 }
 
-
-
-
 /**
  * @suppress
  */
-public object FfiConverterOptionalTypeWalletAddress: FfiConverterRustBuffer<WalletAddress?> {
+public object FfiConverterOptionalTypeWalletAddress : FfiConverterRustBuffer<WalletAddress?> {
     override fun read(buf: ByteBuffer): WalletAddress? {
         if (buf.get().toInt() == 0) {
             return null
@@ -2497,7 +2853,10 @@ public object FfiConverterOptionalTypeWalletAddress: FfiConverterRustBuffer<Wall
         }
     }
 
-    override fun write(value: WalletAddress?, buf: ByteBuffer) {
+    override fun write(
+        value: WalletAddress?,
+        buf: ByteBuffer,
+    ) {
         if (value == null) {
             buf.put(0)
         } else {
@@ -2507,13 +2866,10 @@ public object FfiConverterOptionalTypeWalletAddress: FfiConverterRustBuffer<Wall
     }
 }
 
-
-
-
 /**
  * @suppress
  */
-public object FfiConverterSequenceTypeTransactionEntry: FfiConverterRustBuffer<List<TransactionEntry>> {
+public object FfiConverterSequenceTypeTransactionEntry : FfiConverterRustBuffer<List<TransactionEntry>> {
     override fun read(buf: ByteBuffer): List<TransactionEntry> {
         val len = buf.getInt()
         return List<TransactionEntry>(len) {
@@ -2527,19 +2883,13 @@ public object FfiConverterSequenceTypeTransactionEntry: FfiConverterRustBuffer<L
         return sizeForLength + sizeForItems
     }
 
-    override fun write(value: List<TransactionEntry>, buf: ByteBuffer) {
+    override fun write(
+        value: List<TransactionEntry>,
+        buf: ByteBuffer,
+    ) {
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeTransactionEntry.write(it, buf)
         }
     }
 }
-
-
-
-
-
-
-
-
-

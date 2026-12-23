@@ -18,7 +18,10 @@ import type {
   FaucetResult,
   NodeStatusInfo,
 } from "../types/wallet";
-import { NativeWallet } from "../native/walletModule";
+import {
+  NativeWallet,
+  isFeeAboveApprovedError,
+} from "../native/walletModule";
 import {
   DEFAULT_NODE,
   seedNodes,
@@ -103,7 +106,16 @@ interface WalletActions {
   // Wallet operations
   refreshBalance: () => Promise<void>;
   refreshTransactions: (limit?: number) => Promise<void>;
-  send: (toAddress: string, amountPicocredits: bigint) => Promise<string>;
+  send: (
+    toAddress: string,
+    amountPicocredits: bigint,
+    maxFeePicocredits?: bigint
+  ) => Promise<string>;
+  sendWithMaxFee: (
+    toAddress: string,
+    amountPicocredits: bigint,
+    maxFeePicocredits: bigint
+  ) => Promise<string>;
   requestFaucet: () => Promise<FaucetResult>;
 
   // Error handling
@@ -394,8 +406,12 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
   },
 
   // Send a transfer. Returns the tx hash on success; throws on failure so the
-  // caller (send screen) can show inline status.
-  send: async (toAddress: string, amountPicocredits: bigint) => {
+  // caller (send screen) can show inline status or a FeeAboveApproved prompt.
+  send: async (
+    toAddress: string,
+    amountPicocredits: bigint,
+    maxFeePicocredits?: bigint
+  ) => {
     if (!get().isUnlocked) {
       throw new Error("Wallet is locked");
     }
@@ -403,20 +419,38 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
     set({ isLoading: true, error: null });
 
     try {
-      const txHash = await NativeWallet.sendTransaction(
-        toAddress,
-        amountPicocredits
-      );
+      const txHash =
+        maxFeePicocredits !== undefined
+          ? await NativeWallet.sendTransactionWithMaxFee(
+              toAddress,
+              amountPicocredits,
+              maxFeePicocredits
+            )
+          : await NativeWallet.sendTransaction(toAddress, amountPicocredits);
       set({ isLoading: false });
       // Refresh balance + history after a successful submit.
       get().refreshBalance();
       get().refreshTransactions();
       return txHash;
     } catch (error) {
+      if (isFeeAboveApprovedError(error)) {
+        // Re-confirmation prompt (#2026): clear loading without setting a
+        // persistent store error banner, and preserve the typed error intact.
+        set({ isLoading: false, error: null });
+        throw error;
+      }
       const message = errorMessage(error, "Failed to send transaction");
       set({ isLoading: false, error: message });
       throw error instanceof Error ? error : new Error(message);
     }
+  },
+
+  sendWithMaxFee: async (
+    toAddress: string,
+    amountPicocredits: bigint,
+    maxFeePicocredits: bigint
+  ) => {
+    return get().send(toAddress, amountPicocredits, maxFeePicocredits);
   },
 
   // Request testnet coins from the faucet for the current address.
