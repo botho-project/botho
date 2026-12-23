@@ -1282,8 +1282,10 @@ pub mod difficulty {
             // Update epoch accumulators (retained for persistence/back-compat;
             // no longer used to trigger difficulty adjustment — see M5).
             self.epoch_tx += tx_count;
-            self.epoch_emission += reward_paid;
-            self.epoch_burns += fees_burned;
+            // Nothing resets them, so they hold totals since genesis: cap them
+            // rather than overflow and halt every node (#2145).
+            self.epoch_emission = self.epoch_emission.saturating_add(reward_paid);
+            self.epoch_burns = self.epoch_burns.saturating_add(fees_burned);
 
             // Track the reward for informational purposes.
             self.current_reward = reward_paid;
@@ -1529,6 +1531,32 @@ pub mod difficulty {
             assert_eq!(
                 ctrl.difficulty, 1000,
                 "tx count alone must never move difficulty (M5)"
+            );
+        }
+
+        /// #2145: total issuance passes `u64::MAX` picocredits after about
+        /// 369,000 full-reward blocks. Recording a block must survive that.
+        #[test]
+        fn test_record_block_survives_issuance_above_u64_max() {
+            let near = u64::MAX - 1;
+            let total = near as u128;
+            let mut ctrl = EmissionController::from_chain_state(
+                1000,
+                total,
+                total,
+                1,
+                1,
+                near,
+                near,
+                INITIAL_REWARD,
+            );
+            let next = ctrl.record_block(1, INITIAL_REWARD, 7, Some(TARGET_BLOCK_TIME_SECS));
+            assert_eq!(next, (1000, INITIAL_REWARD));
+            assert_eq!(ctrl.total_emitted, total + INITIAL_REWARD as u128);
+            assert_eq!(ctrl.total_burned, total + 7);
+            assert_eq!(
+                (ctrl.epoch_emission, ctrl.epoch_burns),
+                (u64::MAX, u64::MAX)
             );
         }
 

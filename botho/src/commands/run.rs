@@ -124,7 +124,7 @@ impl TestnetMintWindow {
             return true;
         }
         self.deadline = None;
-        info!("Testnet continuous-minting window expired; normal balance pause restored");
+        info!("Testnet continuous-minting window expired; the configured balance policy applies");
         false
     }
 }
@@ -139,6 +139,12 @@ fn expired_window_requires_pause(was_enabled: bool, active: bool, minting: bool)
 /// Only the balance-control path may clear that pause after its own checks.
 fn should_recheck_minting(mint_requested: bool, minting: bool, balance_paused: bool) -> bool {
     mint_requested && !minting && !balance_paused
+}
+
+/// Whether minting ignores the wallet balance: for good when the operator
+/// turned the pause off (#2145), or until a testnet mint window ends.
+fn balance_pause_disabled(minting: &crate::config::MintingConfig, window_active: bool) -> bool {
+    !minting.pause_on_high_balance || window_active
 }
 
 /// Whether a balance tick has a decision for the balance/UTXO scan to feed.
@@ -3026,7 +3032,9 @@ async fn run_async_with_shutdown(
                 #[cfg(test)]
                 let (wall, clock) = step.clock.unwrap_or((wall, clock));
                 let window_was_enabled = mint_window.deadline.is_some();
-                let continuous = mint_window.active(wall, clock);
+                let window_active = mint_window.active(wall, clock);
+                let continuous =
+                    balance_pause_disabled(&config.minting, window_active);
                 if expired_window_requires_pause(window_was_enabled, continuous, minting_enabled) {
                     node.pause_minting();
                     minting_enabled = false;
@@ -3152,7 +3160,7 @@ async fn run_async_with_shutdown(
                     let (can_mint, _) = check_minting_eligibility(&config, &connected, mint);
                     if should_arm_minting(can_mint, initial_sync_complete) {
                         let reason = if continuous {
-                            "bounded testnet continuous-minting window".to_string()
+                            "the balance pause is off".to_string()
                         } else if mempool_len > 0 {
                             format!("{} pending transaction(s) to mine", mempool_len)
                         } else {
@@ -4351,7 +4359,7 @@ fn spawn_balance_scan(
                     .is_some_and(|mp| mp.is_key_image_pending(&o.key_image))
             })
             .map(|o| o.utxo.output.amount)
-            .sum())
+            .fold(0, u64::saturating_add))
     });
     BalanceScan {
         handle,
@@ -5159,6 +5167,19 @@ mod tests {
         let continuous = window.active(Some(110), clock);
         assert!(balance_scan_required(continuous, true, false));
         assert!(balance_scan_required(continuous, false, true));
+    }
+
+    #[test]
+    fn balance_pause_is_on_unless_configured_off_or_in_a_window() {
+        let on = crate::config::MintingConfig::default();
+        assert!(!balance_pause_disabled(&on, false));
+        assert!(balance_pause_disabled(&on, true));
+        let off = crate::config::MintingConfig {
+            pause_on_high_balance: false,
+            ..on
+        };
+        assert!(balance_pause_disabled(&off, false));
+        assert!(balance_pause_disabled(&off, true));
     }
 
     /// #1984: minting stopped for anything but a balance pause (quorum loss,

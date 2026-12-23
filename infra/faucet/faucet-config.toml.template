@@ -44,6 +44,9 @@ max_connections_per_ip = 50
 [minting]
 enabled = true
 threads = 2
+# Keep making blocks however much the faucet holds. Wallets can only spend once
+# enough blocks have passed, and on testnet the faucet is the only minter.
+pause_on_high_balance = false
 
 [faucet]
 enabled = true
