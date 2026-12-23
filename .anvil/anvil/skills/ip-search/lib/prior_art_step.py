@@ -67,6 +67,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, List, Mapping, Optional, Tuple
 
+from anvil.lib.harness import format_skill_cmd
+
 from .orchestrate import (
     DEFAULT_MAX_REFERENCES,
     DEFAULT_MIN_SCORE,
@@ -208,10 +210,11 @@ def _config_from_mapping(raw: Mapping[str, Any]) -> Tuple[dict, List[str]]:
 
     for key in raw:
         if key == "force":
+            force_cmd = format_skill_cmd("ip-search", args="<thread> --force")
             warnings.append(
                 f"{KNOB_KEY}.force is not an accepted option — the lifecycle "
                 f"step never overwrites collected references; ignoring it "
-                f"(run `/anvil:ip-search <thread> --force` by hand if that is "
+                f"(run `{force_cmd}` by hand if that is "
                 f"really what you want)"
             )
         elif key not in _KNOB_OPTIONS:
@@ -509,10 +512,11 @@ def run_step(
 
     extra = dict(runner_kwargs or {})
     if "force" in extra:
+        force_cmd = format_skill_cmd("ip-search", args="<thread> --force")
         raise PriorArtStepError(
             "the lifecycle prior-art search step never overwrites collected "
             "references; `force` is not an accepted argument. Run "
-            "`/anvil:ip-search <thread> --force` by hand instead."
+            f"`{force_cmd}` by hand instead."
         )
 
     if cfg.auto:

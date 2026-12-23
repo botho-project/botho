@@ -38,6 +38,16 @@ def test_ingest_plain_text_file(tmp_path: Path) -> None:
     assert item.prose == item.original_text
 
 
+def test_ingest_keeps_source_line_endings_in_original_text(tmp_path: Path) -> None:
+    md_path = tmp_path / "copy.md"
+    md_path.write_bytes(b"First.\r\nSecond.\r\n")
+
+    item = ingest.ingest_path(md_path)
+
+    assert item.original_text == "First.\r\nSecond.\r\n"
+    assert item.prose == "First.\nSecond.\n"
+
+
 def test_ingest_html_file_extracts_visible_text_only(tmp_path: Path) -> None:
     html_path = tmp_path / "index.html"
     html_path.write_text(SLOPPY_HTML, encoding="utf-8")
@@ -52,6 +62,16 @@ def test_ingest_html_file_extracts_visible_text_only(tmp_path: Path) -> None:
     # But the reader-visible copy does show up.
     assert "Our Product" in item.prose
     assert "important to note" in item.prose
+
+
+def test_ingest_html_normalizes_newlines_before_extracting_prose(tmp_path: Path) -> None:
+    html_path = tmp_path / "copy.html"
+    html_path.write_bytes(b"<p>First\r<br>Second</p>")
+
+    item = ingest.ingest_path(html_path)
+
+    assert item.prose == "First\n\nSecond\n"
+    assert item.original_text == "<p>First\n<br>Second</p>"
 
 
 def test_extract_html_text_collapses_whitespace_and_keeps_paragraph_breaks() -> None:

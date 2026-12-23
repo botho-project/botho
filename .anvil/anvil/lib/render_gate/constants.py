@@ -151,12 +151,6 @@ DEFAULT_MEMO_PLACEHOLDER_PATTERNS: tuple[str, ...] = (
     r"\(figure\)",
 )
 
-# Memo-side lint-disable directive (mirrors marp_lint and memo_image_refs).
-# Per-line suppression: same line OR the line directly above.
-_MEMO_LINT_DISABLE_RE = re.compile(
-    r"<!--\s*anvil-lint-disable:\s*(?P<rules>[a-zA-Z0-9_,\-\s]+?)\s*-->",
-)
-
 # weasyprint / wkhtmltopdf surface line-wrap warnings on stderr. The
 # patterns below are intentionally loose: any stderr line containing
 # "overflow" / "doesn't fit" / "exceeds" / "line is too long" is recorded

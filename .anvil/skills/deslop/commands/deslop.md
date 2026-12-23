@@ -76,6 +76,14 @@ orchestrate.write_version(thread_dir, 1, item.prose)
 `tempfile.mkdtemp(prefix="anvil-deslop-")` — print the path either way so
 the operator can inspect intermediate iterations.
 
+`init_thread` never reuses a thread: if `<scratch_root>/<slug>/` already
+exists (an earlier item in this invocation had the same basename, or the
+kept `--scratch` directory holds an earlier run), it returns the next free
+name instead — `<slug>-2`, `<slug>-3`, and so on (shortening a very long
+`<slug>` to fit the suffix). Always report the
+`thread_dir` that was returned rather than rebuilding the path from
+`slug`.
+
 ### 3. Iterate: lint → critique → decide → (revise)
 
 For `n = 1, 2, 3, ...` up to `--max-iterations` (default

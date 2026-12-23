@@ -65,6 +65,8 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from anvil.lib.harness import format_skill_cmd
+
 from .apply import _detect_git_repo
 from .detect import BRIEF_FILENAME, Shape, _has_project_brief
 from .enroll import (
@@ -381,10 +383,11 @@ def build_adopt_vn_plan(
             d for d in _thread_shaped_dirs(project_dir) if d != slug
         )
         if other_threads:
+            migrate_cmd = format_skill_cmd("project-migrate", args=str(project_dir))
             raise AdoptVnError(
                 f"Project root {project_dir} has no BRIEF but contains "
                 f"thread-shaped directories: {other_threads}. Suggested "
-                f"fix: run /anvil:project-migrate {project_dir} first "
+                f"fix: run {migrate_cmd} first "
                 f"to generate a BRIEF covering them, then re-run "
                 f"--adopt-vn."
             )

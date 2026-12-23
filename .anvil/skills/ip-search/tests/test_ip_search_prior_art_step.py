@@ -450,6 +450,23 @@ def test_force_in_the_knob_is_ignored_with_a_warning(tmp_path):
     assert any("force is not an accepted option" in w for w in cfg.warnings)
 
 
+def test_force_hints_respect_antigravity_env(tmp_path, monkeypatch):
+    thread = make_thread(tmp_path)
+    _write_config(thread, {prior_art_step.KNOB_KEY: {"auto": True, "force": True}})
+
+    monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
+    cfg_claude = prior_art_step.resolve_config(thread)
+    assert any("/anvil:ip-search <thread> --force" in w for w in cfg_claude.warnings)
+    with pytest.raises(prior_art_step.PriorArtStepError, match="/anvil:ip-search <thread> --force"):
+        prior_art_step.run_step(thread, runner=_live_runner(), runner_kwargs={"force": True})
+
+    monkeypatch.setenv("ANTIGRAVITY_AGENT", "1")
+    cfg_agy = prior_art_step.resolve_config(thread)
+    assert any("/anvil-ip-search <thread> --force" in w for w in cfg_agy.warnings)
+    with pytest.raises(prior_art_step.PriorArtStepError, match="/anvil-ip-search <thread> --force"):
+        prior_art_step.run_step(thread, runner=_live_runner(), runner_kwargs={"force": True})
+
+
 # ---------------------------------------------------------------------------
 # 4. Provenance partition
 # ---------------------------------------------------------------------------

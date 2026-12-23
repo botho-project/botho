@@ -9,13 +9,19 @@ Introspection sources, in priority order:
 1. ``.anvil/install-metadata.json`` — the authoritative ``installed_skills``
    list plus ``anvil_version`` / ``skill_versions``. Parsed defensively; a
    missing or malformed manifest is a soft-fail (``ManifestResult.ok`` is
-   ``False``), not an exception.
+   ``False``), not an exception. A *linked* manifest (``mode: "linked"``,
+   issue #1562) lists neither: it names the channel under the link root
+   that decides the version, so for it the skills are read from
+   ``.anvil/skills/`` through the link and the version from the channel's
+   ``VERSION`` file (issue #1563).
 2. ``.claude/skills/anvil-*/`` and ``.agents/skills/anvil-*/`` — fallback
    skill enumeration when the manifest is unavailable (degraded mode). The
    former is Claude Code's registration shim glob; the latter is Codex
    CLI's (issue #1004, produced by ``write_codex_shim()`` in
    ``install-anvil.sh`` since #1003). Both are unioned so a Codex-only
-   install (no ``.claude/`` at all) still reports accurately.
+   install (no ``.claude/`` at all) still reports accurately -- as is the
+   single linked ``.agents/skills/anvil/anvil-*/`` parent a linked install
+   registers every Codex skill under (issue #1562).
 3. ``.anvil/skills/<name>/SKILL.md`` frontmatter — per-skill description +
    the artifact-vs-utility classification.
 4. ``.anvil/skills/<name>/commands/*.md`` — the real command set.
@@ -34,6 +40,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from anvil.lib.harness import format_skill_cmd
+
 
 # --------------------------------------------------------------------------
 # Manifest parsing
@@ -45,9 +53,13 @@ class ManifestResult:
     """Outcome of reading ``.anvil/install-metadata.json``.
 
     ``ok`` is ``True`` only when the manifest was present, parsed as JSON,
-    and carried an ``installed_skills`` list. Otherwise ``ok`` is ``False``
+    and carried an ``installed_skills`` list -- or was a linked manifest,
+    which carries none (see ``read_manifest``). Otherwise ``ok`` is ``False``
     and ``reason`` names the degraded-mode cause; callers fall back to the
     shim glob.
+
+    ``mode`` is ``"linked"`` for a linked install (``channel`` then names the
+    channel it resolves through) and ``"copy"`` for every other manifest.
     """
 
     ok: bool
@@ -55,6 +67,8 @@ class ManifestResult:
     anvil_version: str | None = None
     skill_versions: dict[str, str] = field(default_factory=dict)
     reason: str = ""
+    mode: str = "copy"
+    channel: str | None = None
 
 
 def read_manifest(repo_root: Path) -> ManifestResult:
@@ -76,6 +90,9 @@ def read_manifest(repo_root: Path) -> ManifestResult:
         return ManifestResult(ok=False, reason="manifest is not valid JSON")
     if not isinstance(data, dict):
         return ManifestResult(ok=False, reason="manifest is not a JSON object")
+
+    if data.get("mode") == "linked":
+        return _read_linked_manifest(repo_root, data)
 
     installed = data.get("installed_skills")
     if not isinstance(installed, list) or not all(
@@ -104,6 +121,60 @@ def read_manifest(repo_root: Path) -> ManifestResult:
     )
 
 
+def _read_linked_manifest(repo_root: Path, data: dict) -> ManifestResult:
+    """Resolve a linked manifest (``mode: "linked"``, issue #1562) on disk.
+
+    The manifest records where the payload resolves -- ``link_root`` and
+    ``channel`` -- and deliberately no version and no skill list: the channel
+    decides the version, and a linked consumer resolves every skill it ships.
+    So both are read through the link rather than out of the manifest:
+
+    * ``installed_skills`` is every skill directory under ``.anvil/skills/``,
+      which the install symlinks into the channel. The source-checkout
+      fallback of ``skills_base`` is NOT used: it would list the skills of an
+      Anvil checkout this repo does not resolve. A missing or dangling link
+      yields no skills, which is what the consumer has.
+    * ``anvil_version`` is the channel's ``VERSION`` file, or ``None`` when
+      the channel is missing or dangling (nothing else states a version).
+
+    No per-skill versions are recorded, so ``skill_versions`` is empty.
+    """
+    root = data.get("link_root")
+    channel = data.get("channel")
+    channel_dir: Path | None = None
+    if isinstance(root, str) and root and isinstance(channel, str) and channel:
+        channel_dir = Path(root) / "anvil" / channel
+
+    version: str | None = None
+    version_file = channel_dir / "VERSION" if channel_dir is not None else None
+    if version_file is not None and version_file.is_file():
+        try:
+            version = version_file.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            version = None
+
+    skills_dir = repo_root / ".anvil" / "skills"
+    installed: set[str] = set()
+    if skills_dir.is_dir():
+        try:
+            installed = {
+                child.name
+                for child in skills_dir.iterdir()
+                if child.is_dir() and (child / "SKILL.md").is_file()
+            }
+        except OSError:  # pragma: no cover - unusual FS error
+            installed = set()
+
+    return ManifestResult(
+        ok=True,
+        installed_skills=tuple(sorted(installed)),
+        anvil_version=version,
+        skill_versions={},
+        mode="linked",
+        channel=channel if channel_dir is not None else None,
+    )
+
+
 def enumerate_shim_skills(repo_root: Path) -> tuple[str, ...]:
     """Fallback skill list from ``.claude/skills/anvil-*/`` and
     ``.agents/skills/anvil-*/`` shim dirs (issue #1004).
@@ -114,6 +185,10 @@ def enumerate_shim_skills(repo_root: Path) -> tuple[str, ...]:
     scanned and unioned so a Codex-only install (no ``.claude/`` directory
     at all) still reports the correct skill list, not an empty one.
 
+    A linked install (issue #1562) registers every Codex skill one level
+    below a single ``.agents/skills/anvil`` directory, so that parent is
+    scanned too: a depth-1 scan alone finds none of them.
+
     Strips the ``anvil-`` prefix. Sorted, deduplicated. Used only when the
     manifest is unavailable (degraded mode).
     """
@@ -121,6 +196,7 @@ def enumerate_shim_skills(repo_root: Path) -> tuple[str, ...]:
     for shim_root in (
         repo_root / ".claude" / "skills",
         repo_root / ".agents" / "skills",
+        repo_root / ".agents" / "skills" / "anvil",
     ):
         if not shim_root.is_dir():
             continue
@@ -380,10 +456,14 @@ def _start_here_pointer(model: InstallModel) -> str | None:
         s = artifacts[0]
         draft = f"{s.name}-draft"
         cmd = draft if draft in s.commands else (s.commands[0] if s.commands else s.name)
-        return f"/anvil:{cmd} <slug>"
+        if cmd == s.name:
+            return format_skill_cmd(s.name, args="<slug>")
+        if cmd.startswith(f"{s.name}-"):
+            return format_skill_cmd(s.name, phase=cmd[len(s.name) + 1 :], args="<slug>")
+        return format_skill_cmd(cmd, args="<slug>")
     utils = model.utility_skills
     if utils:
-        return f"/anvil:{utils[0].name} …"
+        return format_skill_cmd(utils[0].name, args="…")
     return None
 
 
@@ -504,7 +584,15 @@ def render_skill(model: InstallModel, name: str) -> str:
     lines.append("")
     if info.commands:
         for cmd in info.commands:
-            lines.append(f"- `/anvil:{cmd}`")
+            if cmd == info.name:
+                formatted = format_skill_cmd(info.name)
+            elif cmd.startswith(f"{info.name}-"):
+                formatted = format_skill_cmd(
+                    info.name, phase=cmd[len(info.name) + 1 :]
+                )
+            else:
+                formatted = format_skill_cmd(cmd)
+            lines.append(f"- `{formatted}`")
     else:
         lines.append("- _(no commands found on disk)_")
     lines.append("")

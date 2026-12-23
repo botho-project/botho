@@ -307,8 +307,7 @@ def check_scorecard(
     return findings
 
 
-# Mirrors critics._extract_ip_uspto_summary_json: pull the first
-# ```json ... ``` block out of a JSON-in-markdown _summary.md.
+# Read the first JSON object in a legacy overlay summary.
 _SUMMARY_JSON_BLOCK = re.compile(r"```json\s*(\{.+?\})\s*```", re.DOTALL)
 
 

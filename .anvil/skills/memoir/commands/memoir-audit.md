@@ -1,14 +1,14 @@
 ---
 name: memoir-audit
-description: Auditor for the memoir skill. Always writes a general factual/narrative-consistency sibling. When the corpus tier (#597) is active, ALSO writes the exhaustive kind:tool_evidence corpus-audit critic per anvil/lib/snippets/provenance.md §Section 4 as a <thread>.{N}.corpus-audit/ sibling — running the anchor-drift pre-pass (§Section 4a, #868) before inventorying every claim, classifying every provenance.md row VERIFIED/PARAPHRASE_OK/MISMATCH/NOT_FOUND/FABRICATED, running the scope-widening check (§Section 5a, #1032) against every row, and raising the six fabrication-class critical flags. Runs parallel with memoir-review. DRAFTED/REVISED → AUDITED transition.
+description: Auditor for the memoir skill. Completes the missing audits for the latest chapter version. Always requires a general factual/narrative-consistency sibling. When a corpus directory resolves, also requires the exhaustive kind:tool_evidence corpus-audit critic per anvil/lib/snippets/provenance.md §Section 4 as a <thread>.{N}.corpus-audit/ sibling — running the anchor-drift pre-pass (§Section 4a, #868) before inventorying every claim, classifying every provenance.md row VERIFIED/PARAPHRASE_OK/MISMATCH/NOT_FOUND/FABRICATED, running the scope-widening check (§Section 5a, #1032) against every row, and raising the six fabrication-class critical flags. Runs parallel with memoir-review. DRAFTED/REVISED → AUDITED transition.
 ---
 
 # memoir-audit — Auditor
 
-**Role**: auditor. Writes **two** critic siblings on a single invocation:
+**Role**: auditor. Completes the required critic siblings for a chapter version:
 a **general** factual/narrative-consistency audit (always) and an
 **exhaustive** corpus-provenance audit (conditional on the corpus tier
-being active). Runs parallel with `memoir-review` per the
+having a resolved directory). Runs parallel with `memoir-review` per the
 `report`/`primer`/`spec` two-critic shape — this command adds a THIRD
 parallel sibling when the corpus tier is active, per SKILL.md's "N
 parallel critics, one reviser" primitive (CLAUDE.md).
@@ -16,10 +16,7 @@ parallel critics, one reviser" primitive (CLAUDE.md).
 corpus tier is active), `<thread>.{N}/_progress.json`, project `BRIEF.md`
 (+ the resolved `corpus:` roots), `<thread>/refs/` + shared `research/`,
 `rubric.md`.
-**Writes**: `<thread>.{N}.audit/` (always) with `verdict.md`,
-`findings.md`, `comments.md`, `_summary.md`, `_meta.json`,
-`_progress.json`; `<thread>.{N}.corpus-audit/` (only when the corpus
-tier is active) with the same file shape.
+**Writes**: only the missing required siblings listed below.
 
 Both audit siblings are **read-only once written**. Revisions consume
 them; they never modify them.
@@ -27,7 +24,7 @@ them; they never modify them.
 ## Outputs
 
 ```
-<thread>.{N}.audit/                         (general — ALWAYS written)
+<thread>.{N}.audit/                         (general — ALWAYS required)
   verdict.md       Audit verdict + critical audit-flag paragraphs (factual + narrative consistency)
   findings.md      Per-claim table: Claim | Kind (factual/narrative) | Verified? | Evidence
   comments.md      Line-level audit comments keyed to the chapter body
@@ -36,7 +33,7 @@ them; they never modify them.
                      rubric_id: "anvil-memoir-v1", rubric_total: 44, advance_threshold: 39 }
   _progress.json   Phase state for the general auditor
 
-<thread>.{N}.corpus-audit/                  (exhaustive — ONLY when corpus tier active)
+<thread>.{N}.corpus-audit/                  (exhaustive — required when ≥1 corpus directory resolves)
   verdict.md       Corpus-audit verdict + fabrication-class critical-flag paragraphs
   findings.md      Per-provenance.md-row table: Claim | Source file | Line range | Classification | tool_calls evidence
                     (+ distinct anchor-drift rows per §Section 4a, #868 — never phrased as
@@ -51,45 +48,56 @@ them; they never modify them.
 
 **Atomicity** (issues #350, #376): each sibling is written atomically via
 `anvil/lib/sidecar.py` — files staged under its own `.tmp/` dir,
-atomically renamed on clean completion; stale staging from a prior
-interrupt of EACH critic removed by `cleanup_one_staging(...)` at entry
-(two independent sweeps, one per sibling).
+atomically renamed on clean completion. Each published sibling is a
+checkpoint for retries of the same version.
 
 ## Procedure
 
-1. **Discover state, sweep, open the general-audit sidecar**: find the
-   highest `N` with `<thread>.{N}/<thread>.tex`; run
-   `cleanup_one_staging(<thread>.{N}.audit)`; if `<thread>.{N}.audit/`
-   AND (when the corpus tier check below determines it is required)
-   `<thread>.{N}.corpus-audit/` already exist, exit early (idempotent).
-   Otherwise open `staged_sidecar(final_dir=<thread>.{N}.audit,
-   required_files=["verdict.md", "findings.md", "comments.md",
-   "_summary.md", "_meta.json", "_progress.json"])`. Initialize
-   `_progress.json` and `_meta.json` with `scorecard_kind:
-   "human-verdict"`, **`rubric_id: "anvil-memoir-v1"`, `rubric_total:
-   44`, `advance_threshold: 39`** (per-review version stamping, issue
-   #346).
+1. **Select the missing audits before cleanup or staging.** Find the highest
+   `N` with `<thread>.{N}/<thread>.tex`. Use that version's directory
+   (`version_dir`) and the project BRIEF's directory (`project_dir`) as
+   `pathlib.Path` inputs.
 
-   **Non-Python-driver ordering (fail-open, manual fallback)**: a
-   driver-less session uses the CLI shim (`uv run --project .anvil
-   python -m anvil.lib.sidecar stage/commit/cleanup <thread>.{N}.audit
-   --required verdict.md,findings.md,comments.md,_summary.md,_meta.json,
-   _progress.json`, repeated identically for `<thread>.{N}.corpus-audit`
-   when applicable) or, as a last resort, manual `mv`-based staging
-   (write every required file into the `.tmp/` dir, `_progress.json`
-   last, then `mv` as the last step; stamp `_meta.json` with
-   `"atomicity_fallback": "manual-mv"`). Never write straight into either
-   final sibling name. (If your agent harness pattern-matches and rejects
-   filenames like `verdict.md` / `findings.md` / `comments.md` on a
-   `Write`, a Bash-heredoc write into the staging dir is an accepted
-   fallback — see `anvil/lib/snippets/critics.md` §"Orchestrator
-   output-file guard collisions".)
+   ```python
+   from anvil.lib.project_brief import resolve_corpus_dirs
 
-2. **Read inputs**: the body, the matching BRIEF `documents:` entry,
-   `<thread>.{N}/_progress.json` (the drafter's self-check +
-   `metadata.corpus_dirs_resolved`), `<thread>/refs/` + shared
-   `research/`.
-3. **General factual / narrative-consistency audit (ALWAYS runs)**: walk
+   corpus_dirs = resolve_corpus_dirs(project_dir)
+   required = [version_dir.with_name(f"{version_dir.name}.audit")]
+   if any(not root.missing for root in corpus_dirs):
+       required.append(version_dir.with_name(f"{version_dir.name}.corpus-audit"))
+   pending = [final_dir for final_dir in required if not final_dir.is_dir()]
+   ```
+
+   An existing final directory satisfies its audit. If `pending` is empty,
+   go directly to step 5. The opt-in Git sync still applies.
+
+2. **For each pending sibling**, read the body, matching BRIEF `documents:`
+   entry, drafter's `_progress.json`, `<thread>/refs/`, and shared `research/`.
+   Run only the corresponding audit below. Finish its verdict and publish
+   that sibling before starting the next one. All three drivers use the
+   same selection and the six-file manifest in Outputs.
+
+   - With a **Python driver**, call `cleanup_one_staging(final_dir)`, then open
+     `staged_sidecar(final_dir, required_files=...)` with the manifest.
+     Write the audit into the staging directory, stamp `_meta.json` and
+     `_progress.json` per Scorecard kind (#346), and write `_progress.json`
+     last. Clean context exit
+     verifies the manifest and publishes the directory.
+   - For the **CLI**, use `uv run --project .anvil python -m anvil.lib.sidecar`
+     with `cleanup FINAL_DIR`, then `stage FINAL_DIR`. Write the same files
+     into the printed path in the same order, then publish with
+     `commit FINAL_DIR --required verdict.md,findings.md,comments.md,_summary.md,_meta.json,_progress.json`.
+   - For the **manual fallback**, clear stale staging only at the selected
+     sibling's `.<final-name>.tmp/` path, then create that staging directory.
+     Write the same files there, adding `"atomicity_fallback": "manual-mv"`
+     to `_meta.json`. Write `_progress.json` last, verify the six files,
+     and `mv` staging to the final name only if the destination is still absent.
+
+   If a harness rejects filenames like `verdict.md`, `findings.md`, or
+   `comments.md` on a `Write`, see `anvil/lib/snippets/critics.md`
+   §"Orchestrator output-file guard collisions" for the Bash-heredoc fallback.
+
+3. **General factual / narrative-consistency audit (when `.audit/` is pending).** Walk
    every load-bearing claim, scene, and chronological anchor in the
    chapter. For each, record a `findings.md` row (`Claim | Kind: factual
    | Verified? | Evidence`). This pass covers narrative accuracy BEYOND
@@ -101,17 +109,19 @@ interrupt of EACH critic removed by `cleanup_one_staging(...)` at entry
    incompatible ways within the same chapter) is a `major`/`blocker`
    `findings.md` row here, escalated to a critical flag only if it rises
    to a factual showstopper the reviser must fix before advance.
-4. **Resolve the corpus tier (conditional — the exhaustive
-   corpus-provenance sweep)**: invoke
-   `anvil/lib/project_brief/voice.py::resolve_corpus_dirs(<project_dir>)`
-   (project-level, per SKILL.md §Dual-corpus provenance) per
-   `anvil/lib/snippets/provenance.md` §Section 1.
-   - **When active** (>=1 resolved dir): open a SECOND
-     `staged_sidecar(final_dir=<thread>.{N}.corpus-audit,
-     required_files=["verdict.md", "findings.md", "comments.md",
-     "_summary.md", "_meta.json", "_progress.json"])` (its own
-     `cleanup_one_staging` sweep at entry). Run the **exhaustive**
-     `kind: tool_evidence` corpus-audit critic per §Section 4:
+
+   - If the BRIEF has no `corpus:` key, `corpus: null`, or `corpus: []`,
+     record a `major` finding recommending the operator declare a corpus.
+   - For each declared directory marked `missing: true`, record a `major`
+     finding for the broken declaration. The resolver never raises on a
+     missing directory. Its absence alone produces no critical flag.
+   - Record each general critical flag in `verdict.md`, or “Critical flags:
+     none.” Set `audit_clean: true` iff zero unresolved general critical flags.
+
+4. **Exhaustive corpus-provenance audit (when `.corpus-audit/` is pending).**
+   Run the `kind: tool_evidence` critic against the resolved roots per
+   `anvil/lib/snippets/provenance.md` §Section 4.
+
      1. **Inventory** every attributed quote and factual claim in the
         chapter, and every row in `<thread>.{N}/provenance.md`. A claim
         in the chapter with **no `provenance.md` row is a finding in
@@ -146,10 +156,11 @@ interrupt of EACH critic removed by `cleanup_one_staging(...)` at entry
         tool_evidence` critic; `anvil/lib/review_schema.py` already
         enforces `tool_calls` on every `tool_evidence` finding.
      5. Fabrication-class entries additionally emit the corresponding
-        **critical flag** (§Section 6 — see step 6 below), which routes
+        **critical flag** (§Section 6, listed below), which routes
         through the existing verdict machinery
         (`anvil/lib/critics.py::_compute_verdict_impl` already
         short-circuits any `critical_flags` → `Verdict.BLOCK`).
+
      `kind: tool_evidence` with `findings == []` is valid — a chapter
      whose every claim VERIFIED/PARAPHRASE_OK is a clean corpus audit
      (zero drift findings included).
@@ -159,33 +170,13 @@ interrupt of EACH critic removed by `cleanup_one_staging(...)` at entry
      plus an `anchor_drift_count` counting `DRIFTED` rows separately (a
      bookkeeping count, not one of the six that sum to `total_claims` —
      drift is orthogonal to content classification).
-     **Finalize the corpus-audit `_meta.json` + `_progress.json`**
-     (`_progress.json` LAST) and exit that `staged_sidecar` block —
-     manifest verified, staging dir atomically renamed to
-     `<thread>.{N}.corpus-audit/`.
-   - **When inactive** (no `corpus:` key, `corpus: null`, or
-     `corpus: []`): do NOT write a `<thread>.{N}.corpus-audit/` sibling
-     at all — byte-identical to the corpus-tier-absent posture. Record a
-     **`major` finding in the general `<thread>.{N}.audit/`** recommending
-     the operator declare `corpus:` (the class's defining constraint —
-     "every reconstructed detail traces to a source" — is otherwise
-     unenforceable).
-   - **Declared-but-missing dirs**: the tier ACTIVATES; `resolve_corpus_dirs`
-     returns `missing: true` entries (**never raises**). Surface the
-     broken declaration as a **`major` finding** in the general audit;
-     the exhaustive sweep does not run against a missing directory (no
-     `<thread>.{N}.corpus-audit/` sibling is written) — graceful
-     degradation, **no false critical flag**, no crash.
-5. **Identify general audit-side critical flags** (in `<thread>.{N}.audit/verdict.md`):
-   a chapter-internal factual contradiction severe enough to make the
-   narrative untrustworthy on its own terms (rare; most findings are
-   `major`/`blocker`, not critical). If none: "Critical flags: none."
-6. **Identify fabrication-class critical flags** (in
-   `<thread>.{N}.corpus-audit/verdict.md`, conditional on the active
-   sweep at step 4) — each with a one-paragraph justification quoting
+
+   **Identify fabrication-class critical flags** in the staged corpus-audit
+   `verdict.md`, each with a one-paragraph justification quoting
    the offending chapter text and the corpus evidence (or its absence).
    These are the **six #597/#1032 flags, reused verbatim — no
    memoir-specific flag types for v1**:
+
    - **`fabricated_quote`** — verbatim-quoted text absent from the
      corpus.
    - **`fabricated_fact`** — a named date/name/event not traceable to
@@ -205,21 +196,16 @@ interrupt of EACH critic removed by `cleanup_one_staging(...)` at entry
      5a scope-widening check — raised even when the row otherwise
      `VERIFIED`s or `PARAPHRASE_OK`s the underlying fact.
 
-   If none (and the corpus tier is active): "Critical flags: none." If
-   the corpus tier is inactive, the corpus-audit sibling does not exist
-   and these flags simply cannot fire — CriticalFlag.type is not raised
-   from an inactive tier.
-7. **Verdict**: `<thread>.{N}.audit/verdict.md` records `audit_clean:
-   true` iff zero unresolved general critical flags.
-   `<thread>.{N}.corpus-audit/verdict.md` (when written) records
-   `audit_clean: true` iff zero unresolved fabrication-class critical
-   flags. (Neither auditor sibling scores the /44 rubric — that is
-   `memoir-review`; the reviser combines all three siblings' verdicts.)
-8. **Report**: e.g., `Audited 00-introduction.1 → general audit clean (1
+   If none, record "Critical flags: none." Set `audit_clean: true` iff
+   zero unresolved fabrication-class critical flags.
+
+5. **Report** the verdicts for the required siblings, reading any previously
+   published verdict in place. E.g., `Audited 00-introduction.1 → general audit clean (1
    minor chapter-internal note); corpus tier active, corpus-audit clean
    (22 claims: 18 VERIFIED, 3 PARAPHRASE_OK, 1 NOT_FOUND — 0
    fabrication-class flags). Next: memoir-revise 00-introduction (after
-   memoir-review)`.
+   memoir-review)`. Finish with the Git sync step below, including on a retry
+   that found all required verdicts already published.
 
 ## What memoir-audit does NOT do
 
@@ -230,7 +216,7 @@ interrupt of EACH critic removed by `cleanup_one_staging(...)` at entry
   surfaced as a `major` finding in the general audit sibling only.
 - **Never crashes on a missing/unresolvable `corpus:`** —
   `resolve_corpus_dirs` never raises; the broken declaration is a
-  `major` finding and the exhaustive sweep is skipped.
+  `major` finding. The sweep runs only against resolved directories.
 - **Never invents a memoir-specific critical-flag vocabulary** — reuses
   the six #597/#1032 fabrication-class flags verbatim.
 - **Never populates or edits `provenance.md`** — that is the
@@ -242,21 +228,42 @@ Both critics emit the `human-verdict` scorecard kind per
 `anvil/lib/snippets/scorecard_kind.md`. Each sibling's `_meta.json` MUST
 include `"scorecard_kind": "human-verdict"` plus the three
 rubric-stamping fields (`"rubric_id": "anvil-memoir-v1"`, `"rubric_total":
-44`, `"advance_threshold": 39"`).
+44`, `"advance_threshold": 39`).
 
 ## Git sync (opt-in, off by default)
 
-Per `anvil/lib/snippets/git_sync.md`: if `.anvil/config.json` exists and
-`git.commit_per_phase` is `true`, end this phase: stage only the dirs
-this phase wrote, commit as `anvil(<skill>/<phase>): <thread>.{N}
-[<state>]`, push if `git.push` is `true`. Git failures warn and
-continue. Default off.
+Follow `anvil/lib/snippets/git_sync.md`. Skip this step unless the
+consumer's `.anvil/config.json` enables `git.commit_per_phase`. Once all
+required siblings are published, commit the tracked and non-ignored new
+files from their manifests together. This recovers files published before
+an interruption, even when `pending` was empty on entry. Limit staging
+and committing to those files so other phases can keep their staged work.
 
-This phase's specifics:
+Run this Bash script in the consumer checkout. Pass `version_dir`, the
+configured `git.push` value (`true` or `false`, default `false`), then
+each directory in step 1's `required` list as a separate argument.
+On failure, warn with the Git error and continue reporting the audit verdicts.
 
-- **Ordering**: after each staged-sidecar atomic rename (issue #350)
-  lands its final-named sibling.
-- **Staging target**: ONLY this command's own `<thread>.{N}.audit/` and
-  (when written) `<thread>.{N}.corpus-audit/`.
-- **Commit**: `anvil(memoir/audit): <thread>.{N} [AUDITED]` — a single
-  commit covering both siblings when both were written this pass.
+```bash
+set -e
+version_dir=$1
+push=$2
+shift 2
+files=()
+for sibling in "$@"; do
+    for file in "$sibling"/{verdict.md,findings.md,comments.md,_summary.md,_meta.json,_progress.json}; do
+        eligible=$(git --literal-pathspecs ls-files --cached --others --exclude-standard -- "$file")
+        if [[ -n $eligible ]]; then
+            files+=("$file")
+        fi
+    done
+done
+[[ ${#files[@]} -gt 0 ]] || exit 0
+git --literal-pathspecs add -- "${files[@]}"
+changed=$(git --literal-pathspecs diff --cached --name-only -- "${files[@]}")
+[[ -n $changed ]] || exit 0
+git --literal-pathspecs commit --only -m "anvil(memoir/audit): ${version_dir##*/} [AUDITED]" -- "${files[@]}"
+if [[ $push == true ]]; then
+    git push
+fi
+```

@@ -49,6 +49,8 @@ import warnings
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from anvil.lib.harness import format_skill_cmd
+
 from .apply import _detect_git_repo
 from .detect import (
     BRIEF_FILENAME,
@@ -315,11 +317,12 @@ def _check_existing_brief(project_dir: Path) -> List[str]:
     except (ValueError, FileNotFoundError) as exc:
         message = str(exc)
         if "Configuration drift" in message:
+            migrate_cmd = format_skill_cmd("project-migrate", args=str(project_dir))
             raise EnrollError(
                 f"Project {project_dir} contains thread-shaped "
                 f"directories not listed in its BRIEF — enrollment "
                 f"would fail post-write validation. Suggested fix: run "
-                f"/anvil:project-migrate {project_dir} first to bring "
+                f"{migrate_cmd} first to bring "
                 f"the project to the canonical shape, then enroll. "
                 f"Underlying error: {message}"
             ) from exc
@@ -503,10 +506,11 @@ def build_enroll_plan(
         # be unlisted in the synthesized BRIEF and fail validation.
         stray = sorted(_thread_shaped_dirs(project_dir))
         if stray:
+            migrate_cmd = format_skill_cmd("project-migrate", args=str(project_dir))
             raise EnrollError(
                 f"Project root {project_dir} has no BRIEF but contains "
                 f"thread-shaped directories: {stray}. Suggested fix: "
-                f"run /anvil:project-migrate {project_dir} first to "
+                f"run {migrate_cmd} first to "
                 f"generate a BRIEF covering them, then enroll."
             )
 

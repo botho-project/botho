@@ -84,6 +84,59 @@ Deterministic subset (pure regex/arithmetic — no LLM, no new deps)
    a conservative keyword heuristic and is left to the LLM review step
    per the issue #462 curation.
 
+5. **Cross-section checks** (issue #1399; advisory, same sidecar,
+   severity and suppression as every finding above). Unlike the
+   claim-vs-claim checks these compare mentions in DIFFERENT sections
+   (markdown ``#`` headings and LaTeX ``\\section``-family commands
+   delimit sections; the preamble before the first heading is its own
+   section). Mentions in the same section never pair, which bounds the
+   false-positive surface (whole-document grouping was rejected).
+
+   - ``quoted_variant``: the same quantity quoted at a different
+     rounding or as a different range in two sections. A mention is a
+     number (point, scientific ``2e-4``, or range ``0 to 14`` /
+     ``6.4-13.5``) followed by a unit (``%`` or one word). Two mentions
+     pair only when the units are equal, they share >= 2 non-unit
+     anchor words and >= 50% of the smaller anchor set, and neither
+     side carries a distinguishing qualifier (a ``mesh`` / ``case`` /
+     ``grid`` / ``model`` ... word present on only one side). They are
+     a variant when two points differ by <= 5% relative (rounding),
+     two scientific values differ within one decade, two ranges have
+     different endpoints, or a point falls outside the other's range.
+   - ``unbridged_headline_pair``: a decimal pair (``2.68/4.10``,
+     ``2.68 vs 4.10``) re-quoted in another section as a
+     near-identical but unequal pair (each member within 2%) with a
+     shared anchor word and NO bridging sentence between the two
+     occurrences. A sentence bridges when it matches a small cue list
+     (approximately, roughly, about, rounded, ``see Section``, cf.,
+     ``≈``, ``~``, ``§``) or names a value from each pair.
+     The same code is also raised by a value-set pass over HEADLINE
+     sentences (a sentence with >= 2 decimals in an abstract /
+     introduction / conclusion / summary section, or before the first
+     heading): ranges (``2.68--4.10``) and re-pairings (``1.71 and 2.70
+     ... 2.47 and 4.11``) have no written pair to compare, so each
+     decimal is compared on its own. A decimal in a later headline
+     section within 2% of, but unequal to, a decimal in an earlier one
+     (shared sentence anchor, no bridge) is flagged. Body sections are
+     never compared against each other by this pass.
+
+   Findings anchor on the LATER mention; a lint-disable on either
+   mention's line suppresses the finding.
+
+6. **Included files** (issue #1634). For a ``.tex`` body the text
+   checked is the entry file with every ``\\input`` / ``\\include``
+   child expanded where it stands
+   (``anvil/lib/tex_includes.py::flatten_tex_inputs``) — the document
+   ``paper-review`` step 4 reviews, in the order it is read. Sections,
+   paragraph windows and bridging sentences therefore run across file
+   boundaries: a value in ``sections/intro.tex`` is compared with one in
+   ``sections/discussion.tex``, and master text between two includes can
+   bridge them. Each finding then carries the ``path`` of the file its
+   claim is in, ``line`` is the line in that file, and messages cite
+   ``<path>:L<line>``. A lint-disable directive covers lines of its own
+   file only. A body with no resolved include, and every Markdown body,
+   is checked and reported exactly as before.
+
 Severity wiring (advisory v1; ``blocking=True`` for essay #460)
 ----------------------------------------------------------------
 
@@ -148,14 +201,20 @@ records.
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
-from anvil.lib.body_resolution import record_body_path, resolve_body_path
+from anvil.lib.body_resolution import (
+    record_body_path,
+    record_source_paths,
+    resolve_body_path,
+)
+from anvil.lib.lint_disable import disabled_lines_next_line
 from anvil.lib.review_schema import (
     CriticalFlag,
     Finding,
@@ -164,6 +223,7 @@ from anvil.lib.review_schema import (
     Score,
 )
 from anvil.lib.sidecar import write_critic_review_dir
+from anvil.lib.tex_includes import flatten_tex_inputs
 
 
 # ---------------------------------------------------------------------------
@@ -194,6 +254,8 @@ GAP_MISMATCH = "gap_mismatch"
 UNBRIDGED_POPULATION = "unbridged_population"
 PERCENT_MISMATCH = "percent_mismatch"
 MULTIPLIER_MISMATCH = "multiplier_mismatch"
+QUOTED_VARIANT = "quoted_variant"
+UNBRIDGED_HEADLINE_PAIR = "unbridged_headline_pair"
 
 # Internal severities. "warning" findings are the advisory surface;
 # "info" findings are suppressed hits (recorded, never gating).
@@ -209,11 +271,6 @@ REL_TOLERANCE = 0.05
 # Year heuristic: bare 4-digit integers in this range are calendar years,
 # not quantities — excluded from candidate pools.
 _YEAR_MIN, _YEAR_MAX = 1900, 2100
-
-# Suppression directive (shared shape with render_gate / parity).
-_LINT_DISABLE_RE = re.compile(
-    r"<!--\s*anvil-lint-disable:\s*(?P<rules>[a-zA-Z0-9_,\-\s]+?)\s*-->",
-)
 
 
 # ---------------------------------------------------------------------------
@@ -766,23 +823,6 @@ def within_tolerance(claimed: float, computed: float) -> bool:
     return False
 
 
-def _suppressed_lines(text: str) -> frozenset:
-    """1-based line numbers covered by a numeric_consistency lint-disable.
-
-    A directive on line L suppresses claims on line L and line L+1
-    (same-line or line-immediately-above placement, per the memo
-    lint-disable convention).
-    """
-    suppressed = set()
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        for m in _LINT_DISABLE_RE.finditer(line):
-            rules = {r.strip() for r in m.group("rules").split(",")}
-            if CHECK_NAME in rules:
-                suppressed.add(lineno)
-                suppressed.add(lineno + 1)
-    return frozenset(suppressed)
-
-
 # ---------------------------------------------------------------------------
 # Result types
 # ---------------------------------------------------------------------------
@@ -790,9 +830,14 @@ def _suppressed_lines(text: str) -> frozenset:
 
 @dataclass
 class NumericFinding:
-    """One numeric-consistency finding against a body claim."""
+    """One numeric-consistency finding against a body claim.
 
-    code: str            # gap_mismatch | unbridged_population | percent_mismatch | multiplier_mismatch
+    ``path`` is set only when the body pulls in other files (a ``.tex``
+    body with a resolved ``\\input``): it names the file the claim is in,
+    and ``line`` is then the line in that file.
+    """
+
+    code: str            # gap_mismatch | unbridged_population | percent_mismatch | multiplier_mismatch | quoted_variant | unbridged_headline_pair
     severity: str        # "warning" (active) | "info" (suppressed)
     line: int            # 1-based line of the claim
     claim: str           # verbatim claim text
@@ -800,18 +845,21 @@ class NumericFinding:
     computed: Optional[float]  # the window arithmetic (None when nothing bridges)
     message: str         # human-readable diagnostic with the actual arithmetic
     suppressed: bool = False
+    path: Optional[str] = None
 
     def to_dict(self) -> dict:
-        return {
-            "code": self.code,
-            "severity": self.severity,
-            "line": self.line,
-            "claim": self.claim,
-            "claimed": self.claimed,
-            "computed": self.computed,
-            "message": self.message,
-            "suppressed": self.suppressed,
-        }
+        out: dict = {"code": self.code, "severity": self.severity}
+        if self.path is not None:
+            out["path"] = self.path
+        out.update(
+            line=self.line,
+            claim=self.claim,
+            claimed=self.claimed,
+            computed=self.computed,
+            message=self.message,
+            suppressed=self.suppressed,
+        )
+        return out
 
 
 @dataclass
@@ -828,6 +876,13 @@ class NumericConsistencyResult:
     numbers_extracted: int = 0
     claims_checked: int = 0
     findings: List[NumericFinding] = field(default_factory=list)
+    files: List[str] = field(default_factory=list)
+    """Every file checked, body first, when the body pulls in others (a
+    ``.tex`` body with a resolved ``\\input``); empty otherwise."""
+
+    def _span(self, finding: NumericFinding) -> str:
+        """``<file>:L<line>`` for a finding — its own file when it has one."""
+        return f"{finding.path or self.body_path}:L{finding.line}"
 
     def passed(self) -> bool:
         """``True`` when no ACTIVE (unsuppressed) findings exist.
@@ -837,15 +892,22 @@ class NumericConsistencyResult:
         return not any(f.severity == SEVERITY_WARNING for f in self.findings)
 
     def to_json(self) -> dict:
-        return {
+        out: dict = {
             "check": CHECK_NAME,
             "version_dir": self.version_dir,
             "body_path": self.body_path,
-            "numbers_extracted": self.numbers_extracted,
-            "claims_checked": self.claims_checked,
-            "findings": [f.to_dict() for f in self.findings],
-            "pass": self.passed(),
         }
+        if self.files:
+            out["files"] = list(self.files)
+        out.update(
+            {
+                "numbers_extracted": self.numbers_extracted,
+                "claims_checked": self.claims_checked,
+                "findings": [f.to_dict() for f in self.findings],
+                "pass": self.passed(),
+            }
+        )
+        return out
 
     def to_critical_flags(self) -> List[CriticalFlag]:
         """One ``CriticalFlag`` per finding-code cluster (active findings only).
@@ -872,7 +934,7 @@ class NumericConsistencyResult:
                         f"{len(cluster)} {f.code} numeric-consistency "
                         f"finding(s): {sample}{more}"
                     ),
-                    evidence_span=f"{self.body_path}:L{cluster[0].line}",
+                    evidence_span=self._span(cluster[0]),
                 )
             )
         return flags
@@ -913,7 +975,7 @@ class NumericConsistencyResult:
                 Finding(
                     severity="minor" if nf.severity == SEVERITY_WARNING else "nit",
                     dimension=DIM_NUMERIC,
-                    evidence_span=f"{self.body_path}:L{nf.line}",
+                    evidence_span=self._span(nf),
                     rationale=nf.message,
                     suggested_fix=(
                         f"Reconcile the claim {nf.claim!r} with the values "
@@ -1116,16 +1178,443 @@ def _check_multiplier_claim(
 
 
 # ---------------------------------------------------------------------------
+# Cross-section checks (issue #1399)
+# ---------------------------------------------------------------------------
+
+_HEADING_RE = re.compile(
+    r"^(?:#{1,6}\s+\S|\s*\\(?:part|chapter|(?:sub){0,2}section|paragraph)\*?\s*(?:\[[^\]]*\])?\{)",
+    re.MULTILINE,
+)
+
+# A quoted quantity: range, scientific, or point. The unit is read
+# separately (see _UNIT_AFTER_RE) so "5ms" and "5 ms" both work.
+_QV_RE = re.compile(
+    r"(?<![\w.])(?:"
+    r"(?P<lo>\d+(?:\.\d+)?)\s*(?:–|—|-|\bto\b)\s*(?P<hi>\d+(?:\.\d+)?)"
+    r"|(?P<sci>\d+(?:\.\d+)?[eE][-+]?\d+)"
+    r"|(?P<pt>\d[\d,]*(?:\.\d+)?)"
+    r")(?!\d)"
+)
+_UNIT_AFTER_RE = re.compile(r"\s?(?:(?P<pct>\\?%)|(?P<word>[A-Za-z]{1,10})\b)")
+
+# Words that name WHICH instance of a quantity is meant; present on only
+# one side they mean the two mentions are distinct quantities.
+_QUALIFIER_WORDS = frozenset({
+    "mesh", "case", "grid", "run", "config", "configuration", "variant",
+    "model", "scenario", "trial", "setup", "coarse", "fine", "medium",
+    "baseline", "ablation", "subset", "fold", "seed", "batch", "stage",
+    "phase", "layer", "level", "resolution", "condition", "cohort",
+    "group", "arm",
+})
+
+_MIN_SHARED_ANCHORS = 2
+_MIN_ANCHOR_OVERLAP = 0.5
+_SCI_DECADE = 10.0
+_HEADLINE_REL_TOLERANCE = 0.02
+
+_HEADLINE_PAIR_RE = re.compile(
+    r"(?<![\w.])(?P<a>\d+\.\d+)\s*(?:/|vs\.?|and)\s*(?P<b>\d+\.\d+)(?![\w])"
+)
+
+_BRIDGE_CUE_RE = re.compile(
+    r"\b(?:approximately|approx\.?|roughly|about|rounded|rounding|cf\.|"
+    r"see\s+(?:Section|Sec\.))|§|≈|~",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class _QuotedValue:
+    """One quoted quantity (point / scientific / range) with unit + context."""
+
+    raw: str
+    lo: float
+    hi: float
+    form: str  # "point" | "sci" | "range"
+    unit: str
+    start: int
+    end: int
+    line: int
+    section: int
+    anchors: frozenset
+
+
+def _is_year_like(raw: str) -> bool:
+    return raw.isdigit() and len(raw) == 4 and _YEAR_MIN <= int(raw) <= _YEAR_MAX
+
+
+def _extract_quoted_values(
+    masked: str,
+    spans: List[Tuple[int, int, int]],
+    starts: List[int],
+    excluded: List[Tuple[int, int]],
+) -> List[_QuotedValue]:
+    para_bounds = {i: (s, e) for s, e, i in spans}
+    out: List[_QuotedValue] = []
+    for m in _QV_RE.finditer(masked):
+        s, e = m.span()
+        if any(s < xe and e > xs for xs, xe in excluded):
+            continue
+        if m.group("lo") is not None:
+            if _is_year_like(m.group("lo")) or _is_year_like(m.group("hi")):
+                continue
+            lo, hi, form = float(m.group("lo")), float(m.group("hi")), "range"
+            if lo >= hi:
+                continue
+        elif m.group("sci") is not None:
+            lo = hi = float(m.group("sci"))
+            form = "sci"
+        else:
+            if _is_year_like(m.group("pt")):
+                continue
+            lo = hi = _parse_value(m.group("pt"))
+            form = "point"
+        um = _UNIT_AFTER_RE.match(masked, e)
+        if um is None:
+            continue
+        unit = "%" if um.group("pct") else um.group("word").lower()
+        if unit in _ANCHOR_STOPWORDS:
+            continue
+        paragraph = _paragraph_of(s, spans)
+        p_start, p_end = para_bounds.get(paragraph, (0, len(masked)))
+        out.append(
+            _QuotedValue(
+                raw=m.group(0),
+                lo=lo,
+                hi=hi,
+                form=form,
+                unit=unit,
+                start=s,
+                end=e,
+                line=_line_of(s, masked),
+                section=bisect.bisect_right(starts, s),
+                anchors=_anchor_tokens(masked, s, e, p_start, p_end) - {unit},
+            )
+        )
+    return out
+
+
+def _same_context(a: _QuotedValue, b: _QuotedValue) -> bool:
+    """High anchor overlap and no one-sided distinguishing qualifier."""
+    shared = a.anchors & b.anchors
+    smaller = min(len(a.anchors), len(b.anchors))
+    if len(shared) < _MIN_SHARED_ANCHORS or len(shared) < _MIN_ANCHOR_OVERLAP * smaller:
+        return False
+    return not ((a.anchors ^ b.anchors) & _QUALIFIER_WORDS)
+
+
+def _is_variant(a: _QuotedValue, b: _QuotedValue) -> bool:
+    """True when two same-context mentions quote the quantity inconsistently."""
+    if a.form == "range" and b.form == "range":
+        return (a.lo, a.hi) != (b.lo, b.hi)
+    if a.form == "range" or b.form == "range":
+        rng, pt = (a, b) if a.form == "range" else (b, a)
+        return not (rng.lo <= pt.lo <= rng.hi)
+    if a.lo == b.lo:
+        return False
+    if a.form == "sci" and b.form == "sci":
+        if a.lo <= 0 or b.lo <= 0:
+            return False
+        return max(a.lo, b.lo) / min(a.lo, b.lo) <= _SCI_DECADE
+    denom = max(abs(a.lo), abs(b.lo))
+    return denom != 0 and abs(a.lo - b.lo) / denom <= REL_TOLERANCE
+
+
+@dataclass(frozen=True)
+class _HeadlinePair:
+    raw: str
+    a: float
+    b: float
+    a_raw: str
+    b_raw: str
+    start: int
+    end: int
+    line: int
+    section: int
+    anchors: frozenset
+
+
+def _extract_headline_pairs(
+    masked: str, spans: List[Tuple[int, int, int]], starts: List[int]
+) -> List[_HeadlinePair]:
+    para_bounds = {i: (s, e) for s, e, i in spans}
+    out: List[_HeadlinePair] = []
+    for m in _HEADLINE_PAIR_RE.finditer(masked):
+        s, e = m.span()
+        paragraph = _paragraph_of(s, spans)
+        p_start, p_end = para_bounds.get(paragraph, (0, len(masked)))
+        out.append(
+            _HeadlinePair(
+                raw=m.group(0),
+                a=float(m.group("a")),
+                b=float(m.group("b")),
+                a_raw=m.group("a"),
+                b_raw=m.group("b"),
+                start=s,
+                end=e,
+                line=_line_of(s, masked),
+                section=bisect.bisect_right(starts, s),
+                anchors=_anchor_tokens(masked, s, e, p_start, p_end),
+            )
+        )
+    return out
+
+
+def _near_identical(x: float, y: float) -> bool:
+    denom = max(abs(x), abs(y))
+    return denom != 0 and abs(x - y) / denom <= _HEADLINE_REL_TOLERANCE
+
+
+def _pair_is_bridged(
+    masked: str, p1: _HeadlinePair, p2: _HeadlinePair, para_spans: List[Tuple[int, int, int]]
+) -> bool:
+    """A sentence from p1's through p2's bridges the pair (cue or both values)."""
+    bounds = {i: (s, e) for s, e, i in para_spans}
+    ps1 = bounds.get(_paragraph_of(p1.start, para_spans), (0, len(masked)))
+    ps2 = bounds.get(_paragraph_of(p2.start, para_spans), (0, len(masked)))
+    lo, _ = _sentence_span(masked, p1.start, p1.end, *ps1)
+    _, hi = _sentence_span(masked, p2.start, p2.end, *ps2)
+    first = (p1.a_raw, p1.b_raw)
+    second = (p2.a_raw, p2.b_raw)
+    for sentence in _SENTENCE_END_RE.split(masked[lo:hi]):
+        if _BRIDGE_CUE_RE.search(sentence):
+            return True
+        if any(v in sentence for v in first) and any(v in sentence for v in second):
+            return True
+    return False
+
+
+_HEADLINE_SECTION_RE = re.compile(
+    r"abstract|introduction|intro\b|conclusions?|summary", re.IGNORECASE
+)
+_DECIMAL_RE = re.compile(r"(?<![\w.])\d+\.\d+(?![\w])")
+
+
+@dataclass(frozen=True)
+class _HeadlineValue:
+    raw: str
+    value: float
+    start: int
+    end: int
+    line: int
+    section: int
+    anchors: frozenset
+    sentence: Tuple[int, int]
+
+
+def _extract_headline_values(
+    masked: str,
+    spans: List[Tuple[int, int, int]],
+    starts: List[int],
+    excluded: List[Tuple[int, int]],
+) -> List[_HeadlineValue]:
+    """Decimals in headline sentences (>= 2 decimals, headline section)."""
+    para_bounds = {i: (s, e) for s, e, i in spans}
+
+    def is_headline_section(section: int) -> bool:
+        if section == 0:
+            return True
+        begin = starts[section - 1]
+        end = masked.find("\n", begin)
+        return _HEADLINE_SECTION_RE.search(masked[begin : end if end >= 0 else len(masked)]) is not None
+
+    by_sentence: dict = {}
+    for m in _DECIMAL_RE.finditer(masked):
+        s, e = m.span()
+        if any(s < xe and e > xs for xs, xe in excluded):
+            continue
+        section = bisect.bisect_right(starts, s)
+        if not is_headline_section(section):
+            continue
+        paragraph = _paragraph_of(s, spans)
+        p_start, p_end = para_bounds.get(paragraph, (0, len(masked)))
+        sentence = _sentence_span(masked, s, e, p_start, p_end)
+        by_sentence.setdefault(sentence, []).append((m, section, p_start, p_end))
+    out: List[_HeadlineValue] = []
+    for sentence, members in by_sentence.items():
+        if len(members) < 2:
+            continue
+        for m, section, p_start, p_end in members:
+            s, e = m.span()
+            out.append(
+                _HeadlineValue(
+                    raw=m.group(0),
+                    value=float(m.group(0)),
+                    start=s,
+                    end=e,
+                    line=_line_of(s, masked),
+                    section=section,
+                    anchors=_anchor_tokens(masked, s, e, p_start, p_end, window_words=40),
+                    sentence=sentence,
+                )
+            )
+    out.sort(key=lambda v: v.start)
+    return out
+
+
+def _values_are_bridged(
+    masked: str, earlier: _HeadlineValue, later: _HeadlineValue
+) -> bool:
+    """A sentence from earlier's through later's bridges (cue or both values)."""
+    for sentence in _SENTENCE_END_RE.split(masked[earlier.sentence[0] : later.sentence[1]]):
+        if _BRIDGE_CUE_RE.search(sentence):
+            return True
+        if earlier.raw in sentence and later.raw in sentence:
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class _FindingLocation:
+    line: int
+    suppressed: bool
+    path: Optional[str] = None
+
+    def citation(self) -> str:
+        return f"{self.path}:L{self.line}" if self.path is not None else f"line {self.line}"
+
+
+def _check_cross_section(
+    masked: str,
+    spans: List[Tuple[int, int, int]],
+    excluded: List[Tuple[int, int]],
+    locate: Callable[[int], _FindingLocation],
+) -> List[NumericFinding]:
+    """Quoted-variant and unbridged-headline-pair findings (issue #1399)."""
+    starts = [m.start() for m in _HEADING_RE.finditer(masked)]
+    findings: List[Tuple[int, NumericFinding]] = []
+
+    def cite(mention):
+        return locate(mention.start).citation()
+
+    def emit(code, earlier, later, raw, claimed, computed, message):
+        first = locate(earlier.start)
+        last = locate(later.start)
+        suppressed = first.suppressed or last.suppressed
+        finding = NumericFinding(
+            code=code,
+            severity=SEVERITY_INFO if suppressed else SEVERITY_WARNING,
+            line=last.line,
+            path=last.path,
+            claim=raw,
+            claimed=claimed,
+            computed=computed,
+            message=message
+            + (" [suppressed via anvil-lint-disable: numeric_consistency]" if suppressed else ""),
+            suppressed=suppressed,
+        )
+        findings.append((later.line, finding))
+
+    values = _extract_quoted_values(masked, spans, starts, excluded)
+    by_unit: dict = {}
+    for v in values:
+        by_unit.setdefault(v.unit, []).append(v)
+    for group in by_unit.values():
+        for i, later in enumerate(group):
+            for earlier in group[:i]:
+                if earlier.section == later.section:
+                    continue
+                if not _same_context(earlier, later) or not _is_variant(earlier, later):
+                    continue
+                emit(
+                    QUOTED_VARIANT,
+                    earlier,
+                    later,
+                    later.raw.strip(),
+                    later.lo,
+                    earlier.lo,
+                    (
+                        f"{later.raw.strip()!r} {later.unit} ({cite(later)}) "
+                        f"quotes the same quantity as {earlier.raw.strip()!r} "
+                        f"{earlier.unit} ({cite(earlier)}, a different "
+                        f"section) at a different rounding or range; shared "
+                        f"context: {', '.join(sorted(earlier.anchors & later.anchors))}."
+                    ),
+                )
+                break
+
+    flagged_pairs: List[Tuple[int, int]] = []
+    pairs = _extract_headline_pairs(masked, spans, starts)
+    for i, later in enumerate(pairs):
+        for earlier in pairs[:i]:
+            if earlier.section == later.section:
+                continue
+            if (earlier.a, earlier.b) == (later.a, later.b):
+                continue
+            if not (_near_identical(earlier.a, later.a) and _near_identical(earlier.b, later.b)):
+                continue
+            if not (earlier.anchors & later.anchors):
+                continue
+            if _pair_is_bridged(masked, earlier, later, spans):
+                continue
+            emit(
+                UNBRIDGED_HEADLINE_PAIR,
+                earlier,
+                later,
+                later.raw.strip(),
+                later.a,
+                earlier.a,
+                (
+                    f"headline pair {later.raw.strip()!r} ({cite(later)}) is "
+                    f"near-identical but unequal to {earlier.raw.strip()!r} "
+                    f"({cite(earlier)}, a different section) with no "
+                    f"sentence between them bridging the difference."
+                ),
+            )
+            flagged_pairs.append((later.start, later.end))
+            break
+
+    headline_values = _extract_headline_values(masked, spans, starts, excluded)
+    for i, later in enumerate(headline_values):
+        if any(ps <= later.start < pe for ps, pe in flagged_pairs):
+            continue
+        for earlier in headline_values[:i]:
+            if earlier.section == later.section or earlier.value == later.value:
+                continue
+            if not _near_identical(earlier.value, later.value):
+                continue
+            if not (earlier.anchors & later.anchors):
+                continue
+            if _values_are_bridged(masked, earlier, later):
+                continue
+            emit(
+                UNBRIDGED_HEADLINE_PAIR,
+                earlier,
+                later,
+                later.raw,
+                later.value,
+                earlier.value,
+                (
+                    f"headline value {later.raw!r} ({cite(later)}) is "
+                    f"near-identical but unequal to {earlier.raw!r} "
+                    f"({cite(earlier)}, a different section) with no "
+                    f"sentence between them bridging the difference."
+                ),
+            )
+            break
+    # Preserve document order even when file-local line numbers restart.
+    return [finding for _, finding in sorted(findings, key=lambda item: item[0])]
+
+
+# ---------------------------------------------------------------------------
 # Pure-text entry point
 # ---------------------------------------------------------------------------
 
 
-def check_text(text: str, *, latex: bool = False) -> Tuple[List[NumericFinding], int, int]:
+def check_text(
+    text: str,
+    *,
+    latex: bool = False,
+    locate: Optional[Callable[[int], _FindingLocation]] = None,
+) -> Tuple[List[NumericFinding], int, int]:
     """Run the numeric-consistency check over body text.
 
     Pure function of the text (no filesystem). Returns
     ``(findings, numbers_extracted, claims_checked)``. Set ``latex=True``
     for ``.tex`` bodies (enables the LaTeX ``%``-comment mask).
+
+    For split TeX documents, ``locate`` maps a match's character offset to
+    its original path, line and file-local suppression state.
     """
     masked = _mask_text(text, latex=latex)
     spans = _paragraph_index(text)
@@ -1133,7 +1622,12 @@ def check_text(text: str, *, latex: bool = False) -> Tuple[List[NumericFinding],
     claims = _extract_claims(masked, spans)
     fractions = _extract_shapes(masked, spans, _FRACTION_RES)
     pairs = _extract_shapes(masked, spans, _PAIR_RES)
-    suppressed_lines = _suppressed_lines(text)
+    if locate is None:
+        suppressed_lines = disabled_lines_next_line(text, CHECK_NAME)
+
+        def locate(offset: int) -> _FindingLocation:
+            line = _line_of(offset, text)
+            return _FindingLocation(line, line in suppressed_lines)
 
     findings: List[NumericFinding] = []
     for claim in claims:
@@ -1164,12 +1658,14 @@ def check_text(text: str, *, latex: bool = False) -> Tuple[List[NumericFinding],
         if outcome is None:
             continue
         code, computed, message = outcome
-        is_suppressed = claim.line in suppressed_lines
+        position = locate(claim.start)
+        is_suppressed = position.suppressed
         findings.append(
             NumericFinding(
                 code=code,
                 severity=SEVERITY_INFO if is_suppressed else SEVERITY_WARNING,
-                line=claim.line,
+                line=position.line,
+                path=position.path,
                 claim=claim.raw,
                 claimed=claim.value,
                 computed=computed,
@@ -1185,6 +1681,8 @@ def check_text(text: str, *, latex: bool = False) -> Tuple[List[NumericFinding],
                 suppressed=is_suppressed,
             )
         )
+    excluded = [(c.start, c.end) for c in claims]
+    findings.extend(_check_cross_section(masked, spans, excluded, locate))
     return findings, len(tokens), len(claims)
 
 
@@ -1204,6 +1702,10 @@ def check_numeric_consistency(
     chain. Raises ``FileNotFoundError`` when ``version_dir`` does not
     exist, an override path is missing, or no recognizable body file
     (``<slug>.md`` / ``main.tex``) exists.
+
+    A ``.tex`` body is checked together with its ``\\input`` /
+    ``\\include`` children, expanded in reading order (issue #1634);
+    findings in such a tree carry the path and line of the file they are in.
     """
     version_dir = Path(version_dir).resolve()
     if not version_dir.is_dir():
@@ -1214,14 +1716,33 @@ def check_numeric_consistency(
     body_file = resolve_body_path(
         version_dir, body=body, caller_name="numeric_consistency"
     )
-    text = body_file.read_text(encoding="utf-8")
-    findings, numbers, claims = check_text(text, latex=body_file.suffix == ".tex")
+    latex = body_file.suffix == ".tex"
+    flat = flatten_tex_inputs(body_file) if latex else None
+    files: List[str] = []
+    if flat is not None and len(flat.files) > 1:
+        labels = record_source_paths(version_dir, flat.files)
+        files = list(labels.values())
+
+        disabled = flat.selected_lines(
+            lambda source: disabled_lines_next_line(source, CHECK_NAME)
+        )
+
+        def locate(offset: int) -> _FindingLocation:
+            origin = flat.origin_at(offset)
+            return _FindingLocation(origin.lineno, origin in disabled, labels[origin.path])
+
+        findings, numbers, claims = check_text(flat.text, latex=True, locate=locate)
+    else:
+        # One file: ``flat.text`` is the body's own text, read as before.
+        text = flat.text if flat is not None else body_file.read_text(encoding="utf-8")
+        findings, numbers, claims = check_text(text, latex=latex)
     return NumericConsistencyResult(
         version_dir=version_dir.name,
-        body_path=record_body_path(version_dir, body_file),
+        body_path=files[0] if files else record_body_path(version_dir, body_file),
         numbers_extracted=numbers,
         claims_checked=claims,
         findings=findings,
+        files=files,
     )
 
 
@@ -1265,7 +1786,8 @@ def _build_cli_parser():
             "extracts numbers and arithmetic claims (spread/gap/lead, "
             "percent, multiplier) from a version directory's body file "
             "and validates each claim against a same-paragraph (±1) "
-            "window. Advisory by default (warn-only)."
+            "window. A .tex body is read with the files it \\input's or "
+            "\\include's, in reading order. Advisory by default (warn-only)."
         ),
     )
     p.add_argument(
@@ -1343,6 +1865,8 @@ __all__ = [
     "UNBRIDGED_POPULATION",
     "PERCENT_MISMATCH",
     "MULTIPLIER_MISMATCH",
+    "QUOTED_VARIANT",
+    "UNBRIDGED_HEADLINE_PAIR",
     "SEVERITY_WARNING",
     "SEVERITY_INFO",
     "ABS_TOLERANCE",

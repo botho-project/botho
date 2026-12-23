@@ -40,8 +40,7 @@ def _count_pages_with_pdfinfo(
     unavailable / unparsable.
 
     Surfaces ``None`` rather than raising — the gate is supposed to degrade
-    cleanly when poppler is absent (same pattern as ``render.py`` does with
-    ``pdftoppm`` falling back to ``pdf2image``).
+    cleanly when poppler is absent.
     """
     exe = _which_pdfinfo(pdfinfo_path)
     if exe is None:

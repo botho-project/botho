@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from anvil.lib.harness import format_skill_cmd
 from anvil.lib.project_detect import (
     Shape,
     _INFRASTRUCTURE_DIRS,
@@ -341,7 +342,7 @@ def _classify_cluster(
             detected_shape=shape.value,
             is_bare=True,
             threads=threads,
-            recommended_command=f"/anvil:project-migrate {rel}",
+            recommended_command=format_skill_cmd("project-migrate", args=rel),
             confidence="high",
             evidence=sorted(evidence),
             notes=[_BARE_NOTE],
@@ -354,7 +355,7 @@ def _classify_cluster(
             bucket=BUCKET_LEGACY_MIGRATABLE,
             detected_shape=shape.value,
             threads=threads,
-            recommended_command=f"/anvil:project-migrate {rel}",
+            recommended_command=format_skill_cmd("project-migrate", args=rel),
             confidence="high",
             evidence=sorted(evidence),
             _thread_root_names=thread_root_names,
@@ -464,7 +465,7 @@ def classify_tree(wr: WalkResult) -> Classification:
             command = None
             notes.append(_LOW_CONFIDENCE_NOTE)
         else:
-            command = f"/anvil:project-migrate --enroll {rel}"
+            command = format_skill_cmd("project-migrate", args=f"--enroll {rel}")
         if enclosing is None:
             notes.append(_OUTSIDE_CLUSTER_NOTE)
         doc = LooseDocument(
@@ -495,10 +496,11 @@ def classify_tree(wr: WalkResult) -> Classification:
         if len(enrollable) > 1:
             suffixes = sorted({doc.path.suffix for doc in enrollable})
             for suffix in suffixes:
-                notes.append(
-                    "batch form: /anvil:project-migrate --enroll "
-                    f"{_rel(d, wr.root)}/*{suffix}"
+                enroll_cmd = format_skill_cmd(
+                    "project-migrate",
+                    args=f"--enroll {_rel(d, wr.root)}/*{suffix}",
                 )
+                notes.append(f"batch form: {enroll_cmd}")
         clusters.append(
             Cluster(
                 root=d,

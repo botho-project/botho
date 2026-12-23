@@ -20,7 +20,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 from anvil.lib.render import XELATEX_REMEDIATION, check_xelatex_available
 from anvil.lib.render_gate import GateResult, compile_and_gate
@@ -47,7 +47,6 @@ def compile_master(
     master_doc: Path,
     out_pdf: Path,
     *,
-    extra_source_paths: Optional[List[Path]] = None,
     passes: int = 2,
     pdfinfo_path: Optional[str] = None,
 ) -> CompileResult:
@@ -61,10 +60,6 @@ def compile_master(
         Destination PDF (absolute path). ``compile_and_gate`` writes
         ``<master_stem>.pdf`` next to the master; when ``out_pdf``
         differs it is copied there after a successful compile.
-    extra_source_paths
-        Staged chapter files, scanned for placeholders by the gate (the
-        generated placeholder chapters are intentionally *not* flagged
-        as placeholder hits — see the note below).
     passes
         Number of XeLaTeX passes (default 2 for TOC/refs). The final
         pass's gate result is returned.
@@ -86,13 +81,9 @@ def compile_master(
         result.remediation = XELATEX_REMEDIATION
         return result
 
-    # The placeholder chapters carry a "[Not started ...]" body and a
-    # ``% anvil:project-book placeholder`` comment, neither of which
-    # matches the default placeholder patterns (TODO / [TBD] / (figure)),
-    # so they do not spuriously fail the gate. We deliberately do NOT
-    # pass the staged chapter files as placeholder-scan sources beyond
-    # the master itself for the same reason: a not-yet-drafted chapter is
-    # a warning in the report, never a compile blocker (AC 2 / AC 3).
+    # Only the master is placeholder-scanned (``compile_and_gate`` always
+    # scans its ``tex_path``). Chapter quality is a warning in the report,
+    # never a compile blocker (AC 2 / AC 3).
     output_dir = master_doc.parent
     gate: Optional[GateResult] = None
     for _ in range(max(1, passes)):
@@ -100,7 +91,6 @@ def compile_master(
             master_doc,
             engine="xelatex",
             output_dir=output_dir,
-            extra_source_paths=list(extra_source_paths or []),
             pdfinfo_path=pdfinfo_path,
         )
         result.passes += 1

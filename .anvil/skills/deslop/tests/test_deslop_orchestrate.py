@@ -10,8 +10,14 @@ emission (never touching the ingested source).
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import textwrap
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
+
+import pytest
 
 from _deslop_fixtures import CLEAN_MARKDOWN, PASTED_SLOPPY_TEXT, SLOPPY_MARKDOWN
 from _deslop_skill_lib import ingest, orchestrate
@@ -40,6 +46,164 @@ def test_init_thread_write_read_version_roundtrip(tmp_path: Path) -> None:
     assert (vdir / "landing-copy.md").read_text(encoding="utf-8") == SLOPPY_MARKDOWN
     assert orchestrate.read_version(thread_dir, 1) == SLOPPY_MARKDOWN
     assert orchestrate.version_dir_name(thread_dir, 1) == "landing-copy.1"
+
+
+_ABOUT_CLEAN = "# About\n\nOur team builds tools.\n"
+_PRICING_CLEAN = "# Pricing\n\nPlans start at ten dollars.\n"
+
+
+def _ingest_and_emit(
+    scratch_root: Path, src: Path, cleaned: str
+) -> orchestrate.EmitResult:
+    item = ingest.ingest_path(src)
+    thread_dir = orchestrate.init_thread(scratch_root, orchestrate.slugify(item.label))
+    return orchestrate.emit(thread_dir, item, cleaned, [f"rewrote {src.parent.name}"])
+
+
+def test_same_basename_inputs_get_separate_threads(tmp_path: Path) -> None:
+    about_src = tmp_path / "about" / "index.md"
+    pricing_src = tmp_path / "pricing" / "index.md"
+    about_src.parent.mkdir()
+    pricing_src.parent.mkdir()
+    about_src.write_text("# About\n\nOur team unlocks value.\n", encoding="utf-8")
+    pricing_src.write_text("# Pricing\n\nOur plans unlock value.\n", encoding="utf-8")
+    scratch_root = tmp_path / "scratch"
+
+    about = _ingest_and_emit(scratch_root, about_src, _ABOUT_CLEAN)
+    pricing = _ingest_and_emit(scratch_root, pricing_src, _PRICING_CLEAN)
+
+    assert about.thread_dir == scratch_root / "index"
+    assert pricing.thread_dir == scratch_root / "index-2"
+    assert sorted(p.name for p in scratch_root.iterdir()) == ["index", "index-2"]
+
+    assert about.diff_path != pricing.diff_path
+    about_diff = about.diff_path.read_text(encoding="utf-8")
+    pricing_diff = pricing.diff_path.read_text(encoding="utf-8")
+    assert "-Our team unlocks value." in about_diff
+    assert "+Our team builds tools." in about_diff
+    assert "unlocks value" not in pricing_diff
+    assert "-Our plans unlock value." in pricing_diff
+    assert "+Plans start at ten dollars." in pricing_diff
+
+    assert about.cleaned_text_path.read_text(encoding="utf-8") == _ABOUT_CLEAN
+    assert "about" in about.rationale_path.read_text(encoding="utf-8")
+    assert "pricing" in pricing.rationale_path.read_text(encoding="utf-8")
+
+
+def test_concurrent_inputs_keep_their_own_diffs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch_root = tmp_path / "scratch"
+    scratch_root.mkdir()
+    sources = [tmp_path / section / "index.md" for section in ("about", "pricing")]
+    for src in sources:
+        src.parent.mkdir()
+        src.write_text(f"{src.parent.name} draft\n", encoding="utf-8")
+
+    # Hold both callers just before they try to create the same directory.
+    barrier = Barrier(2, timeout=10)
+    mkdir = Path.mkdir
+
+    def synchronized_mkdir(path, *args, **kwargs):
+        if path == scratch_root / "index":
+            barrier.wait()
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", synchronized_mkdir)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(_ingest_and_emit, scratch_root, src, f"{src.parent.name} edited\n")
+            for src in sources
+        ]
+        results = [future.result() for future in futures]
+
+    assert {result.thread_dir.name for result in results} == {"index", "index-2"}
+    for src, result in zip(sources, results):
+        assert result.diff_path == result.thread_dir / "emit" / "changes.diff"
+        diff = result.diff_path.read_text(encoding="utf-8")
+        assert diff == result.diff
+        assert f"-{src.parent.name} draft\n+{src.parent.name} edited\n" in diff
+
+
+def test_long_same_basename_inputs_both_complete_the_loop(tmp_path: Path) -> None:
+    # The longest stem whose bare thread still fits "<slug>.1.critic".
+    stem = "a" * 246
+    scratch_root = tmp_path / "scratch"
+    results = []
+    for section in ("about", "pricing"):
+        src = tmp_path / section / f"{stem}.md"
+        src.parent.mkdir()
+        src.write_text(f"{section} draft\n", encoding="utf-8")
+        item = ingest.ingest_path(src)
+        thread_dir = orchestrate.init_thread(
+            scratch_root, orchestrate.slugify(item.label)
+        )
+        orchestrate.write_version(thread_dir, 1, item.prose)
+        review = orchestrate.new_review(
+            version_dir_name=orchestrate.version_dir_name(thread_dir, 1),
+            rhetorical_economy=9,
+            voice_adherence=None,
+        )
+        orchestrate.write_critic_review(thread_dir, 1, review)
+        assert orchestrate.aggregate_reviews(thread_dir, 1).total == 9
+        results.append(
+            orchestrate.emit(thread_dir, item, f"{section} edited\n", [])
+        )
+
+    about, pricing = results
+    assert about.thread_dir.name == stem
+    assert pricing.thread_dir.name.endswith("-2")
+    for section, result in zip(("about", "pricing"), results):
+        diff = result.diff_path.read_text(encoding="utf-8")
+        assert f"-{section} draft\n+{section} edited\n" in diff
+
+
+def test_same_stem_different_suffix_inputs_get_separate_threads(tmp_path: Path) -> None:
+    md_src = tmp_path / "about.md"
+    html_src = tmp_path / "about.html"
+    md_src.write_text("# About\n\nOur team unlocks value.\n", encoding="utf-8")
+    html_src.write_text(
+        "<html><body><p>Our team unlocks value.</p></body></html>\n", encoding="utf-8"
+    )
+    scratch_root = tmp_path / "scratch"
+
+    md = _ingest_and_emit(scratch_root, md_src, _ABOUT_CLEAN)
+    html = _ingest_and_emit(scratch_root, html_src, "Our team builds tools.\n")
+
+    assert md.thread_dir == scratch_root / "about"
+    assert html.thread_dir == scratch_root / "about-2"
+    assert md.diff_path != html.diff_path
+    assert "+Our team builds tools." in md.diff_path.read_text(encoding="utf-8")
+    html_diff = html.diff_path.read_text(encoding="utf-8")
+    assert "apply manually to the HTML source" in html_diff
+    assert "+Our team builds tools." in html_diff
+
+
+def test_init_thread_takes_next_free_suffix_and_versions_follow(tmp_path: Path) -> None:
+    scratch_root = tmp_path / "scratch"
+    first = orchestrate.init_thread(scratch_root, "index")
+    second = orchestrate.init_thread(scratch_root, "index")
+    third = orchestrate.init_thread(scratch_root, "index")
+    assert [first, second, third] == [
+        scratch_root / "index",
+        scratch_root / "index-2",
+        scratch_root / "index-3",
+    ]
+
+    orchestrate.write_version(second, 1, SLOPPY_MARKDOWN)
+    assert orchestrate.read_version(second, 1) == SLOPPY_MARKDOWN
+    assert (second / "index-2.1" / "index-2.md").is_file()
+    review = orchestrate.new_review(
+        version_dir_name=orchestrate.version_dir_name(second, 1),
+        rhetorical_economy=6,
+        voice_adherence=None,
+    )
+    critic_dir = orchestrate.write_critic_review(second, 1, review)
+    assert critic_dir == second / "index-2.1.critic"
+    assert orchestrate.aggregate_reviews(second, 1).total == 6
+
+    # A different slug is unaffected by the suffix sequence.
+    assert orchestrate.init_thread(scratch_root, "pricing") == scratch_root / "pricing"
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +503,127 @@ def test_emit_writes_diff_for_markdown_file_input(tmp_path: Path) -> None:
 
     # The source file itself is untouched.
     assert src.read_text(encoding="utf-8") == SLOPPY_MARKDOWN
+
+
+def test_emit_unedited_mixed_endings_has_empty_diff(tmp_path: Path) -> None:
+    src = tmp_path / "copy.md"
+    src.write_bytes(b"a\nb\r\n")
+    item = ingest.ingest_path(src)
+
+    result = orchestrate.emit(tmp_path / "scratch", item, item.prose, [])
+
+    assert result.diff_path is not None
+    assert result.diff_path.read_bytes() == b""
+
+
+def test_unified_diff_text_marks_missing_final_newline(tmp_path: Path) -> None:
+    src = tmp_path / "copy.md"
+    src.write_text("a\nb", encoding="utf-8")
+    item = ingest.ingest_path(src)
+
+    diff = orchestrate.unified_diff_text("a\nb", "a\nc", item=item)
+
+    assert diff == (
+        "--- a/copy.md\n"
+        "+++ b/copy.md\n"
+        "@@ -1,2 +1,2 @@\n"
+        " a\n"
+        "-b\n"
+        "\\ No newline at end of file\n"
+        "+c\n"
+        "\\ No newline at end of file\n"
+    )
+
+
+_ORIGINAL_THREE_LINES = "First line stays.\nWe leverage synergy.\nSecond line stays.\n"
+_CLEANED_THREE_LINES = "First line stays.\nWe sell widgets.\nSecond line stays.\n"
+
+_PATCH_APPLY_CASES = [
+    pytest.param(
+        _ORIGINAL_THREE_LINES, _CLEANED_THREE_LINES, _CLEANED_THREE_LINES, id="control"
+    ),
+    pytest.param(
+        _ORIGINAL_THREE_LINES.rstrip("\n"),
+        _CLEANED_THREE_LINES,
+        _CLEANED_THREE_LINES,
+        id="source-without-final-newline",
+    ),
+    pytest.param(
+        _ORIGINAL_THREE_LINES,
+        _CLEANED_THREE_LINES.rstrip("\n"),
+        _CLEANED_THREE_LINES.rstrip("\n"),
+        id="revised-without-final-newline",
+    ),
+    pytest.param(
+        _ORIGINAL_THREE_LINES.replace("\n", "\r\n"),
+        _CLEANED_THREE_LINES,
+        _CLEANED_THREE_LINES.replace("\n", "\r\n"),
+        id="crlf-source",
+    ),
+    pytest.param(
+        "First\nOld\r\nLast\n",
+        "First\nNew\nLast\n",
+        "First\nNew\r\nLast\n",
+        id="mixed-endings-replace",
+    ),
+    pytest.param(
+        "- A.\n- A!\r\n- A!\n",
+        "- A!\n- A!\n- A!\n",
+        "- A!\n- A!\r\n- A!\n",
+        id="mixed-endings-repeated-suffix",
+    ),
+    pytest.param(
+        "First\r\nRemoved\nKeep\nLast\r\n",
+        "First\nKeep\nInserted\nLast\n",
+        "First\r\nKeep\nInserted\r\nLast\r\n",
+        id="mixed-endings-delete-and-insert",
+    ),
+    pytest.param(
+        "Title\u2028Body\r\nold\r\n",
+        "Title\u2028Body\nnew\n",
+        "Title\u2028Body\r\nnew\r\n",
+        id="unicode-separator-in-context",
+    ),
+    pytest.param(
+        "Old\ftext\n", "New\ftext\n", "New\ftext\n", id="form-feed-in-changed-line"
+    ),
+    pytest.param(
+        _ORIGINAL_THREE_LINES.rstrip("\n"),
+        "Revised first line.\nWe leverage synergy.\nSecond line stays.",
+        "Revised first line.\nWe leverage synergy.\nSecond line stays.",
+        id="unchanged-last-line-without-final-newline",
+    ),
+]
+
+
+@pytest.mark.skipif(
+    shutil.which("patch") is None, reason="patch not on PATH; skipping apply-the-diff test"
+)
+@pytest.mark.parametrize("source,cleaned,expected", _PATCH_APPLY_CASES)
+def test_emit_diff_applies_with_patch(
+    tmp_path: Path, source: str, cleaned: str, expected: str
+) -> None:
+    src = tmp_path / "copy.md"
+    src.write_bytes(source.encode("utf-8"))
+    item = ingest.ingest_path(src)
+
+    thread_dir = orchestrate.init_thread(tmp_path / "scratch", "copy")
+    result = orchestrate.emit(thread_dir, item, cleaned, ["Replaced the buzzword sentence."])
+    assert result.diff_path is not None
+
+    work = tmp_path / "work"
+    work.mkdir()
+    target = work / "copy.md"
+    target.write_bytes(source.encode("utf-8"))
+    proc = subprocess.run(
+        ["patch", "-p1", "-d", str(work), "-i", str(result.diff_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert target.read_bytes() == expected.encode("utf-8")
+    assert result.cleaned_text_path.read_bytes() == cleaned.encode("utf-8")
 
 
 def test_emit_pasted_text_has_no_diff_path(tmp_path: Path) -> None:

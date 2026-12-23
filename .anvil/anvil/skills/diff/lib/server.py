@@ -4,10 +4,11 @@ Ephemeral, read-only, localhost-only: binds ``127.0.0.1`` on an
 OS-assigned port, serves ONE pre-rendered HTML page for every request,
 prints the URL, and serves until interrupted. Never re-opens or re-reads
 any input path -- the HTML is rendered once (by
-``anvil.lib.prose_diff.render_html``) *before* this module is invoked,
-and every request handler here only ever serves the same in-memory
-bytes. No daemon, no state directory, no auth (constraint per the issue:
-this is a trusted-operator local tool, not a network service).
+``anvil.lib.prose_diff.render_html`` / ``render_files_html``) *before*
+this module is invoked, and every request handler here only ever serves
+the same in-memory bytes. No daemon, no state directory, no auth
+(constraint per the issue: this is a trusted-operator local tool, not a
+network service).
 """
 
 from __future__ import annotations

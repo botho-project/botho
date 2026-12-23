@@ -30,6 +30,7 @@ import struct
 from pathlib import Path
 from typing import Optional
 
+from anvil.lib.lint_disable import disabled_lines_next_content
 from anvil.lib.rhetoric_lint import lint_rhetoric
 
 from anvil.lib.render_gate.constants import (
@@ -56,7 +57,6 @@ from anvil.lib.render_gate.helpers import _count_pages_with_pdfinfo, _which_pdfi
 from anvil.lib.render_gate.memo import (
     _coerce_image_max_px,
     _coerce_words_per_page,
-    _collect_memo_disabled_lines,
     _memo_body_filename,
     _parse_memo_overfull,
     _render_memo_source,
@@ -431,12 +431,12 @@ def _check_memo_image_dimensions(
 
     # Suppressed-line set from the body source (body-referenced images
     # only; glob-discovered images carry line=None and never suppress).
-    disabled_lines: set[int] = set()
+    disabled_lines: frozenset[int] = frozenset()
     memo_md = version_dir / _memo_body_filename(version_dir)
     if memo_md.is_file():
-        disabled_lines = _collect_memo_disabled_lines(
+        disabled_lines = disabled_lines_next_content(
             memo_md.read_text(encoding="utf-8", errors="replace"),
-            rule=DIM_MEMO_IMAGE_DIMENSIONS,
+            DIM_MEMO_IMAGE_DIMENSIONS,
         )
 
     # Preflight the optional content-bbox deps ONCE per gate run; a

@@ -5,10 +5,7 @@ This module is the "render-the-artifact-to-pixels" primitive consumed by
 external tools as subprocess shell-outs:
 
 - ``marp`` (the Marp CLI) for Markdown deck/slides → PDF.
-- ``pdftoppm`` (poppler-utils) for PDF → per-page PNGs. This is the
-  primary path; ``pdf2image`` (Python wrapper around the same library) is
-  a documented fallback for environments where ``pdftoppm`` is not on
-  PATH but the Python wheel is installed.
+- ``pdftoppm`` (poppler-utils) for PDF → per-page PNGs.
 - ``pandoc`` for prose Markdown (paper/report) → PDF.
 - Nothing — for ``render_matplotlib_figures`` which just enumerates an
   already-rendered ``figures/`` directory.
@@ -31,33 +28,57 @@ Design notes
    missing — the caller should not have to grep ``FileNotFoundError``
    tracebacks.
 
-pdftoppm vs pdf2image
----------------------
+pdftoppm
+--------
 
-The default path uses ``pdftoppm`` directly. It's the upstream tool
+``render_pdf_to_pngs`` runs ``pdftoppm`` directly. It's the upstream tool
 shipped by poppler-utils and is already documented as a ``deck-design``
 dependency. Output filenames follow pdftoppm's convention: passing
 ``page`` as the output basename produces ``page-1.png``, ``page-2.png``,
 etc. (one-indexed, no zero-padding). ``render_pdf_to_pngs`` re-walks
 the directory and returns the sorted list.
 
-The ``pdf2image`` Python wrapper (https://pypi.org/project/pdf2image/)
-calls ``pdftoppm`` under the hood. It is documented here as a fallback
-for environments where the Python wheel is preferred over a system
-package install, but is not used by default — ``pdftoppm`` directly
-keeps the dependency set minimal.
-
-If neither is available, ``render_pdf_to_pngs`` raises ``RenderError``
-with a message naming both options.
+If ``pdftoppm`` is not on PATH, ``render_pdf_to_pngs`` raises
+``RenderError`` with the poppler install commands.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import List, Optional
+
+
+DEFAULT_RENDER_TIMEOUT_S: float = 120.0
+
+
+def _resolve_timeout(timeout: Optional[float]) -> float:
+    """Resolve subprocess timeout: explicit arg > ANVIL_RENDER_TIMEOUT_S > default."""
+    if timeout is not None:
+        return float(timeout)
+    raw = os.environ.get("ANVIL_RENDER_TIMEOUT_S", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return DEFAULT_RENDER_TIMEOUT_S
+
+
+def _needs_chromium_no_sandbox() -> bool:
+    """Return True when running inside an agent/container sandbox needing --no-sandbox."""
+    for var in ("ANTIGRAVITY_AGENT", "ANVIL_CHROMIUM_NO_SANDBOX"):
+        val = os.environ.get(var, "").strip().lower()
+        if val and val not in ("0", "false"):
+            return True
+    return False
 
 
 # Default Marp config path, resolved relative to THIS module file (not the
@@ -84,6 +105,8 @@ def render_marp_to_pdf(
     deck_md: Path,
     out_pdf: Path,
     config: Optional[Path] = None,
+    *,
+    timeout: Optional[float] = None,
 ) -> Path:
     """Render a Marp Markdown deck to PDF.
 
@@ -148,13 +171,20 @@ def render_marp_to_pdf(
         str(out_pdf),
     ]
 
-    result = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        check=False,
-        stdin=subprocess.DEVNULL,
-    )
+    effective_timeout = _resolve_timeout(timeout)
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=effective_timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RenderError(
+            f"marp timed out after {effective_timeout:g}s"
+        ) from exc
     if result.returncode != 0:
         raise RenderError(
             f"marp failed (exit {result.returncode}): "
@@ -275,15 +305,22 @@ def check_mmdc_launchable(*, timeout: float = 30.0) -> bool:
         # Minimal valid mermaid grammar — a single-node flowchart. Enough to
         # force mmdc through the Puppeteer launch + SVG→PNG path.
         probe_mmd.write_text("flowchart TD\n  A[probe]\n", encoding="utf-8")
+        cmd = [
+            "mmdc",
+            "--input",
+            str(probe_mmd),
+            "--output",
+            str(probe_png),
+        ]
+        if _needs_chromium_no_sandbox():
+            puppeteer_cfg = Path(td) / "puppeteer-config.json"
+            puppeteer_cfg.write_text(
+                json.dumps({"args": ["--no-sandbox"]}), encoding="utf-8"
+            )
+            cmd.extend(["-p", str(puppeteer_cfg)])
         try:
             result = subprocess.run(
-                [
-                    "mmdc",
-                    "--input",
-                    str(probe_mmd),
-                    "--output",
-                    str(probe_png),
-                ],
+                cmd,
                 capture_output=True,
                 timeout=timeout,
             )
@@ -309,6 +346,8 @@ def render_mermaid_to_png(
     scale: int = 2,
     background_color: str = "white",
     config: Optional[Path] = None,
+    puppeteer_config: Optional[Path] = None,
+    timeout: Optional[float] = None,
 ) -> Path:
     """Render a Mermaid ``.mmd`` source to a PNG via the ``mmdc`` CLI.
 
@@ -408,9 +447,37 @@ def render_mermaid_to_png(
         str(config_path),
     ]
 
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, check=False
-    )
+    effective_timeout = _resolve_timeout(timeout)
+    temp_puppeteer_dir: Optional[tempfile.TemporaryDirectory] = None
+    try:
+        if puppeteer_config is not None:
+            cmd.extend(["-p", str(puppeteer_config)])
+        elif _needs_chromium_no_sandbox():
+            temp_puppeteer_dir = tempfile.TemporaryDirectory(
+                prefix="anvil-mmdc-puppeteer-"
+            )
+            cfg_file = Path(temp_puppeteer_dir.name) / "puppeteer-config.json"
+            cfg_file.write_text(
+                json.dumps({"args": ["--no-sandbox"]}), encoding="utf-8"
+            )
+            cmd.extend(["-p", str(cfg_file)])
+
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=effective_timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RenderError(
+                f"mmdc timed out after {effective_timeout:g}s"
+            ) from exc
+    finally:
+        if temp_puppeteer_dir is not None:
+            temp_puppeteer_dir.cleanup()
+
     if result.returncode != 0:
         raise RenderError(
             f"mmdc failed (exit {result.returncode}): "
@@ -725,17 +792,10 @@ def check_wkhtmltopdf_available() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# XeLaTeX preflight (shared Markdown-substrate PDF render path)
+# XeLaTeX preflight
 # ---------------------------------------------------------------------------
 
-# Remediation message surfaced when ``xelatex`` is absent and the shared
-# ``anvil/lib/latex_render.py`` BRIEF-configured PDF path is requested.
-# Unlike the memo xelatex fallback (which uses the memo render chain and
-# requires soul.sty / footnotehyper.sty that pandoc 3.x emits), this path
-# uses the ``anvil-doc.cls`` base class directly and drives Markdown → LaTeX
-# via pandoc --to=latex only (not the full pandoc → PDF chain). The note about
-# mactex-no-gui is intentionally carried forward from the memo remediation so
-# operators have the full context in one place.
+# project-book reports these instructions when the XeLaTeX binary is missing.
 XELATEX_REMEDIATION = (
     "xelatex not found on PATH — required for the LaTeX-substrate PDF render path. "
     "Install via `brew install --cask mactex-no-gui` (macOS; note: mactex-no-gui "
@@ -749,22 +809,7 @@ XELATEX_REMEDIATION = (
 def check_xelatex_available() -> bool:
     """Return ``True`` if the ``xelatex`` binary is on PATH.
 
-    This is the preflight guard ``anvil/lib/latex_render.py`` runs before
-    invoking the shared Markdown-substrate XeLaTeX PDF render path
-    (``anvil-doc.cls`` + ``anvil-doc.tex.j2``). It mirrors the
-    ``check_mmdc_available`` (#65), ``check_pdfjam_available`` (#85), and
-    ``check_pandoc_available`` (#168) precedents: a pure ``shutil.which``
-    test that is unit-testable with a monkeypatched ``shutil.which`` and
-    requires no real TeX Live install at test time.
-
-    The XeLaTeX path is required (not optional): skills that declare
-    ``pdf_output: true`` in their BRIEF.md need this engine to produce
-    the PDF. Callers should return ``COMPILE_UNAVAILABLE`` (not raise) when
-    this returns ``False``, per the ``render_gate.py`` graceful-degrade
-    contract.
-
-    See also :data:`XELATEX_REMEDIATION` for the install story callers
-    should surface when this returns ``False``.
+    Callers can report :data:`XELATEX_REMEDIATION` when this returns ``False``.
     """
     return shutil.which("xelatex") is not None
 
@@ -778,14 +823,13 @@ def render_pdf_to_pngs(
     pdf: Path,
     out_dir: Path,
     dpi: int = 150,
+    *,
+    timeout: Optional[float] = None,
 ) -> List[Path]:
     """Convert a PDF to one PNG per page.
 
-    Default path: ``pdftoppm -r <dpi> -png <pdf> <out_dir>/page``, which
-    writes ``page-1.png``, ``page-2.png``, ... (one-indexed, no zero-pad).
-    Fallback path: ``pdf2image.convert_from_path`` — only attempted when
-    ``pdftoppm`` is not available AND the ``pdf2image`` module is
-    importable.
+    Runs ``pdftoppm -r <dpi> -png <pdf> <out_dir>/page``, which writes
+    ``page-1.png``, ``page-2.png``, ... (one-indexed, no zero-pad).
 
     Parameters
     ----------
@@ -805,8 +849,7 @@ def render_pdf_to_pngs(
     Raises
     ------
     RenderError
-        If neither ``pdftoppm`` nor ``pdf2image`` is available, or the
-        chosen tool returns non-zero.
+        If ``pdftoppm`` is not on PATH, times out, or returns non-zero.
     FileNotFoundError
         If the input PDF does not exist.
     """
@@ -816,44 +859,40 @@ def render_pdf_to_pngs(
         raise FileNotFoundError(f"PDF not found: {pdf}")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    if shutil.which("pdftoppm") is not None:
-        # Primary path.
-        cmd = [
-            "pdftoppm",
-            "-r",
-            str(dpi),
-            "-png",
-            str(pdf),
-            str(out_dir / "page"),
-        ]
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, check=False
-        )
-        if result.returncode != 0:
-            raise RenderError(
-                f"pdftoppm failed (exit {result.returncode}): "
-                f"{result.stderr.strip() or result.stdout.strip()}"
-            )
-        return _collect_page_pngs(out_dir)
-
-    # Fallback: pdf2image (Python wrapper around the same library).
-    try:
-        from pdf2image import convert_from_path  # type: ignore
-    except ImportError as exc:
+    effective_timeout = _resolve_timeout(timeout)
+    if shutil.which("pdftoppm") is None:
         raise RenderError(
-            "Neither pdftoppm (poppler-utils) nor pdf2image is "
-            "available. Install poppler "
-            "(`brew install poppler` / `apt-get install poppler-utils`) "
-            "or `pip install pdf2image`."
-        ) from exc
+            "pdftoppm (poppler-utils) not found on PATH. Install with "
+            "`brew install poppler` (macOS) or "
+            "`apt-get install poppler-utils` (Debian)."
+        )
 
-    images = convert_from_path(str(pdf), dpi=dpi)
-    out_paths: List[Path] = []
-    for i, image in enumerate(images, start=1):
-        path = out_dir / f"page-{i}.png"
-        image.save(str(path), "PNG")
-        out_paths.append(path)
-    return sorted(out_paths)
+    cmd = [
+        "pdftoppm",
+        "-r",
+        str(dpi),
+        "-png",
+        str(pdf),
+        str(out_dir / "page"),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=effective_timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RenderError(
+            f"pdftoppm timed out after {effective_timeout:g}s"
+        ) from exc
+    if result.returncode != 0:
+        raise RenderError(
+            f"pdftoppm failed (exit {result.returncode}): "
+            f"{result.stderr.strip() or result.stdout.strip()}"
+        )
+    return _collect_page_pngs(out_dir)
 
 
 def _collect_page_pngs(out_dir: Path) -> List[Path]:
@@ -884,6 +923,8 @@ def render_pandoc_to_pdf(
     source_md: Path,
     out_pdf: Path,
     defaults: Optional[Path] = None,
+    *,
+    timeout: Optional[float] = None,
 ) -> Path:
     """Render a prose Markdown document to PDF via pandoc.
 
@@ -927,9 +968,19 @@ def render_pandoc_to_pdf(
     if defaults is not None:
         cmd.extend(["--defaults", str(defaults)])
 
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, check=False
-    )
+    effective_timeout = _resolve_timeout(timeout)
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=effective_timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RenderError(
+            f"pandoc timed out after {effective_timeout:g}s"
+        ) from exc
     if result.returncode != 0:
         raise RenderError(
             f"pandoc failed (exit {result.returncode}): "
@@ -973,6 +1024,7 @@ __all__ = [
     "AUTO_SHRINK_REMEDIATION",
     "DEFAULT_MARP_CONFIG",
     "DEFAULT_MERMAID_THEME",
+    "DEFAULT_RENDER_TIMEOUT_S",
     "IMAGE_LINT_REMEDIATION",
     "MEMO_RENDERER_REMEDIATION",
     "MMDC_LAUNCH_REMEDIATION",

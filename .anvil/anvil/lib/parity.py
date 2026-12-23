@@ -33,8 +33,8 @@ has ~10 threads on both `anvil:memo` and `anvil:deck` — every one is a
 future drift surface.
 
 The reference implementation pattern (``Finding`` / ``LintResult`` /
-``_LINT_DISABLE_RE`` / ``lint_source`` / ``lint_<artifact>``) descends from
-``anvil/skills/deck/lib/marp_lint.py`` and the parallel
+``lint_source`` / ``lint_<artifact>``) descends from
+``anvil/lib/marp_lint.py`` and the parallel
 ``anvil/skills/memo/lib/memo_image_refs.py``. The shared-lib promotion
 preserves the per-side wrapper contract (``lint_deck_memo_parity`` /
 ``lint_memo_deck_parity``) and the per-side rule name
@@ -221,8 +221,9 @@ share the same core:
    the token came from*, independent of which side is "primary".
 5. **Escape hatch.** ``<!-- anvil-lint-disable: <rule> -->`` on the
    line of (or immediately above) a deliberately-one-sided claim
-   **downgrades that finding to ``info``**. The mechanism mirrors
-   ``marp_lint`` and ``memo_image_refs`` exactly.
+   **downgrades that finding to ``info``**. The directive and its
+   placement rule are ``anvil.lib.lint_disable``'s next-content model,
+   the one ``memo_image_refs`` uses.
 
 What v0 explicitly defers (remains queued against this lib module)
 ------------------------------------------------------------------
@@ -266,6 +267,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from anvil.lib.lint_disable import LINT_DISABLE_RE, disabled_lines_next_content
+
 
 # Module-level metadata --------------------------------------------------------
 
@@ -276,15 +279,6 @@ RULES_DECK: tuple[str, ...] = ("deck_memo_parity",)
 #: Memo-side rule label. Single rule in v0; symmetric mirror of
 #: ``RULES_DECK``.
 RULES_MEMO: tuple[str, ...] = ("memo_deck_parity",)
-
-
-# Anvil lint suppression directive. Mirrors ``marp_lint._LINT_DISABLE_RE``
-# and ``memo_image_refs._LINT_DISABLE_RE`` exactly so a comma-separated
-# rule list (``<!-- anvil-lint-disable: deck_memo_parity, some-other -->``)
-# is honored across all skill-local lints.
-_LINT_DISABLE_RE = re.compile(
-    r"<!--\s*anvil-lint-disable:\s*(?P<rules>[a-zA-Z0-9_,\-\s]+?)\s*-->",
-)
 
 
 # Result types -----------------------------------------------------------------
@@ -697,7 +691,7 @@ def _extract_tokens(source: str) -> list[_Hit]:
     for line_idx, line in enumerate(source.splitlines(), start=1):
         # Scrub any anvil-lint-disable directive from the line so its inner
         # rule name (e.g., ``deck_memo_parity``) does not surface as a hit.
-        scrubbed = _LINT_DISABLE_RE.sub("", line)
+        scrubbed = LINT_DISABLE_RE.sub("", line)
         for label, pattern in EXTRACTORS:
             for m in pattern.finditer(scrubbed):
                 raw = m.group(0)
@@ -714,8 +708,9 @@ def _extract_tokens(source: str) -> list[_Hit]:
 def _collect_disabled_tokens(source: str, rule: str) -> set[str]:
     """Return the set of normalized tokens whose parity check is suppressed.
 
-    Two placements honored (mirrors ``memo_image_refs._collect_disabled_lines``
-    adapted to the parity model):
+    Two placements honored
+    (:func:`anvil.lib.lint_disable.disabled_lines_next_content`, adapted to
+    the parity model):
 
     1. **Same line**: ``<!-- anvil-lint-disable: <rule> -->`` on the
        same line as the token suppresses **every token on that line** for the
@@ -728,37 +723,15 @@ def _collect_disabled_tokens(source: str, rule: str) -> set[str]:
     downgrade matching findings to ``info`` without re-running the
     extractor for the suppressed lines.
     """
-    disabled_lines: set[int] = set()
     lines = source.splitlines()
-    for i, line in enumerate(lines):
-        for m in _LINT_DISABLE_RE.finditer(line):
-            rules = {r.strip() for r in m.group("rules").split(",") if r.strip()}
-            if rule not in rules:
-                continue
-            # Same-line: suppress every token on this line.
-            disabled_lines.add(i + 1)
-            # If the directive is the ONLY content on the line (no leading
-            # or trailing non-whitespace), also suppress the next non-blank
-            # non-directive line — same shape as memo_image_refs.
-            head = line[: m.start()].strip()
-            tail = line[m.end():].strip()
-            if head or tail:
-                continue
-            for j in range(i + 1, len(lines)):
-                next_line = lines[j]
-                if not next_line.strip():
-                    continue
-                if _LINT_DISABLE_RE.search(next_line):
-                    continue
-                disabled_lines.add(j + 1)
-                break
+    disabled_lines = disabled_lines_next_content(lines, rule)
 
     # Resolve disabled lines → disabled normalized tokens.
     disabled_tokens: set[str] = set()
     for line_idx, line in enumerate(lines, start=1):
         if line_idx not in disabled_lines:
             continue
-        scrubbed = _LINT_DISABLE_RE.sub("", line)
+        scrubbed = LINT_DISABLE_RE.sub("", line)
         for _label, pattern in EXTRACTORS:
             for m in pattern.finditer(scrubbed):
                 disabled_tokens.add(_normalize_token(m.group(0)))
@@ -1106,7 +1079,7 @@ def _classify_economic_tokens(
     # Pre-scrub source lines (drop lint-disable directives so their
     # internal rule name does not match against the vocab).
     scrubbed_lines = [
-        _LINT_DISABLE_RE.sub("", line)
+        LINT_DISABLE_RE.sub("", line)
         for line in memo_source.splitlines()
     ]
 

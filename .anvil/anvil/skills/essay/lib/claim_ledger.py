@@ -45,10 +45,10 @@ Two open questions, both resolved explicitly rather than by default:
 
    - ``Kind: corpus`` rows are exactly today's #597 rows -- a
      ``Source file`` + ``Line range`` + optional #868 ``Anchor``
-     resolved against a declared ``corpus:`` directory. Parsing and
-     anchor-drift detection for these rows is delegated directly to
+     resolved against a declared ``corpus:`` directory. Table parsing
+     and anchor-drift detection are delegated directly to
      ``anvil.lib.provenance_anchor`` (reused, not reimplemented) via
-     :func:`stale_corpus_rows`.
+     :func:`parse_claim_ledger` and :func:`stale_corpus_rows`.
    - ``Kind: derived`` rows are the new case #888 names: a claim
      grounded in ``<thread>/refs/``, shared ``research/``, an external
      repo, or a prior review's prose-logic judgment. ``Source file``
@@ -222,7 +222,6 @@ CLI entry-point
 from __future__ import annotations
 
 import json
-import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -234,7 +233,11 @@ from anvil.lib.provenance_anchor import (
     STATUS_FILE_NOT_FOUND,
     STATUS_NOT_FOUND,
     ProvenanceRow,
+    _find_col,
     _parse_line_ranges,
+    _rewrite_line_range_cell,
+    _split_row,
+    parse_provenance_table,
     resolve_anchor,
     resolve_source_file,
 )
@@ -288,29 +291,8 @@ DEFAULT_HEADER = [
 
 
 # ---------------------------------------------------------------------------
-# Table parsing (mirrors ``anvil.lib.provenance_anchor``'s header-name-based
-# column detection -- issue #868 -- extended with the three new columns).
+# Row shape (table parsing is delegated -- see :func:`parse_claim_ledger`).
 # ---------------------------------------------------------------------------
-
-
-def _split_row(line: str) -> List[str]:
-    stripped = line.strip()
-    if stripped.startswith("|"):
-        stripped = stripped[1:]
-    if stripped.endswith("|"):
-        stripped = stripped[:-1]
-    return [cell.strip() for cell in stripped.split("|")]
-
-
-def _is_separator_row(cells: Sequence[str]) -> bool:
-    return bool(cells) and all(re.fullmatch(r":?-{2,}:?", c.strip()) for c in cells)
-
-
-def _find_col(lowered_header: Sequence[str], *names: str) -> Optional[int]:
-    for i, cell in enumerate(lowered_header):
-        if any(name in cell for name in names):
-            return i
-    return None
 
 
 @dataclass
@@ -370,9 +352,11 @@ class ClaimRow:
 
 @dataclass
 class ParsedClaimLedger:
-    """A parsed claim-ledger file (single conforming table -- essay
-    threads carry one ledger, unlike the multi-table memoir-book case
-    ``anvil.lib.provenance_anchor`` handles)."""
+    """A parsed claim-ledger file: the FIRST conforming claim table's
+    rows (essay threads carry one ledger, unlike the multi-table
+    memoir-book case ``anvil.lib.provenance_anchor`` handles) plus the
+    raw ``lines`` for in-place stamping. The ``*_col`` fields describe
+    that first table's layout."""
 
     header: List[str]
     rows: List[ClaimRow]
@@ -409,9 +393,16 @@ def parse_claim_ledger(path: Path) -> ParsedClaimLedger:
     parses with ``kind=None``, ``verified_at=None``, i.e.
     :data:`VERIFICATION_NEVER`) as well as the full #1198 8-column
     shape. Column identity is derived from the header row by name, not
-    position (the same discipline as
-    ``anvil.lib.provenance_anchor.parse_provenance_table``), so a
-    consumer-reordered table still parses correctly.
+    position, so a consumer-reordered table still parses correctly.
+
+    Table structure -- header detection, table boundaries, and the
+    ``Claim`` / ``Source file`` / ``Line range`` / ``Anchor`` / ``Notes``
+    cells -- comes from
+    :func:`anvil.lib.provenance_anchor.parse_provenance_table`, the one
+    grammar for ``provenance.md`` that the lib's own ``check`` CLI uses.
+    Only the FIRST conforming claim table is kept (an essay thread
+    carries one ledger); the three columns the lib does not know about
+    are read by header name off each row's own line.
 
     Returns an empty ledger (``rows=[]``) for a missing/empty file or a
     file with no conforming ``Claim``/``Source`` header -- never
@@ -420,97 +411,57 @@ def parse_claim_ledger(path: Path) -> ParsedClaimLedger:
     if not Path(path).is_file():
         return ParsedClaimLedger(header=[], rows=[], lines=[])
 
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
-    n = len(lines)
+    parsed = parse_provenance_table(path)
+    first = parsed.tables[0] if parsed.tables else None
+    if first is None:
+        return ParsedClaimLedger(header=[], rows=[], lines=parsed.lines)
 
-    header: List[str] = []
-    kind_col = source_col = line_range_col = anchor_col = None
-    verified_against_col = verified_at_col = notes_col = None
-    claim_col: Optional[int] = None
+    lowered = [c.lower() for c in first.header]
+    kind_col = _find_col(lowered, "kind")
+    source_col = _find_col(lowered, "source")
+    verified_against_col = _find_col(lowered, "verified against")
+    verified_at_col = _find_col(lowered, "verified at")
+    notes_col = _find_col(lowered, "notes")
+
+    def _cell(cells: List[str], col: Optional[int]) -> str:
+        if col is None or col >= len(cells):
+            return ""
+        return cells[col]
+
     rows: List[ClaimRow] = []
-
-    idx = 0
-    found_header = False
-    while idx < n:
-        line = lines[idx]
-        if not line.strip().startswith("|"):
-            idx += 1
+    for prow in parsed.rows:
+        if prow.table_index != 0:
             continue
-
-        cells = _split_row(line)
-        next_line = lines[idx + 1] if idx + 1 < n else ""
-        next_is_separator = next_line.strip().startswith("|") and _is_separator_row(
-            _split_row(next_line)
-        )
-
-        if not found_header:
-            if not next_is_separator:
-                idx += 1
-                continue
-            lowered = [c.lower() for c in cells]
-            if "claim" not in lowered or not any("source" in c for c in lowered):
-                idx += 2
-                continue
-            header = cells
-            claim_col = _find_col(lowered, "claim")
-            kind_col = _find_col(lowered, "kind")
-            source_col = _find_col(lowered, "source")
-            line_range_col = _find_col(lowered, "line range", "line-range")
-            anchor_col = _find_col(lowered, "anchor")
-            verified_against_col = _find_col(lowered, "verified against")
-            verified_at_col = _find_col(lowered, "verified at")
-            notes_col = _find_col(lowered, "notes")
-            found_header = True
-            idx += 2
-            continue
-
-        if _is_separator_row(cells) or len(cells) < 2:
-            idx += 1
-            continue
-
-        def _cell(col: Optional[int]) -> str:
-            if col is None or col >= len(cells):
-                return ""
-            return cells[col]
-
-        anchor_cell = _cell(anchor_col) if anchor_col is not None else None
-        anchor = anchor_cell.strip("\"'“” ") if anchor_cell else None
-        if anchor is not None and not anchor:
-            anchor = None
-
-        verified_against = _cell(verified_against_col).strip() or None
-        verified_at = _normalize_verified_at(_cell(verified_at_col))
-
+        cells = _split_row(parsed.lines[prow.line_no - 1])
         rows.append(
             ClaimRow(
-                line_no=idx + 1,
-                claim=_cell(claim_col),
-                kind=_normalize_kind(_cell(kind_col)) if kind_col is not None else None,
-                source_file=_cell(source_col),
-                line_range_raw=_cell(line_range_col),
-                anchor=anchor,
-                verified_against=verified_against,
-                verified_at=verified_at,
-                notes=_cell(notes_col),
+                line_no=prow.line_no,
+                claim=prow.claim,
+                kind=_normalize_kind(_cell(cells, kind_col)),
+                source_file=prow.source_file,
+                line_range_raw=prow.line_range_raw,
+                anchor=prow.anchor,
+                verified_against=_cell(cells, verified_against_col) or None,
+                verified_at=_normalize_verified_at(_cell(cells, verified_at_col)),
+                notes=prow.notes,
                 kind_col=kind_col,
                 source_col=source_col,
-                line_range_col=line_range_col,
-                anchor_col=anchor_col,
+                line_range_col=prow.line_range_col,
+                anchor_col=prow.anchor_col,
                 verified_against_col=verified_against_col,
                 verified_at_col=verified_at_col,
                 notes_col=notes_col,
             )
         )
-        idx += 1
 
     return ParsedClaimLedger(
-        header=header,
+        header=first.header,
         rows=rows,
-        lines=lines,
+        lines=parsed.lines,
         kind_col=kind_col,
         source_col=source_col,
-        line_range_col=line_range_col,
-        anchor_col=anchor_col,
+        line_range_col=first.line_range_col,
+        anchor_col=first.anchor_col,
         verified_against_col=verified_against_col,
         verified_at_col=verified_at_col,
         notes_col=notes_col,
@@ -605,27 +556,6 @@ def check_claim_ledger(
 # ---------------------------------------------------------------------------
 
 
-def _rewrite_cell(line: str, col_index: int, new_value: str) -> str:
-    """Rewrite the ``col_index``-th cell of a markdown table row,
-    preserving every other cell and the row's leading/trailing pipe
-    style -- mirrors
-    ``anvil.lib.provenance_anchor._rewrite_line_range_cell``, applied to
-    an arbitrary column rather than only ``Line range``."""
-    stripped = line.strip()
-    leading = "|" if stripped.startswith("|") else ""
-    trailing = "|" if stripped.endswith("|") else ""
-    body = stripped
-    if leading:
-        body = body[1:]
-    if trailing and body.endswith("|"):
-        body = body[:-1]
-    cells = body.split("|")
-    if col_index >= len(cells):
-        return line
-    cells[col_index] = f" {new_value} "
-    return leading + "|".join(cells) + trailing
-
-
 def mark_verified(
     path: Path,
     line_nos: Sequence[int],
@@ -665,10 +595,10 @@ def mark_verified(
         if row is None:
             continue
         idx = line_no - 1
-        new_lines[idx] = _rewrite_cell(
+        new_lines[idx] = _rewrite_line_range_cell(
             new_lines[idx], ledger.verified_against_col, verified_against
         )
-        new_lines[idx] = _rewrite_cell(
+        new_lines[idx] = _rewrite_line_range_cell(
             new_lines[idx], ledger.verified_at_col, str(verified_at)
         )
         updated.append(line_no)

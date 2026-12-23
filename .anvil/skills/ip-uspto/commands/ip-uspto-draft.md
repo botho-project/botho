@@ -158,7 +158,7 @@ The renderer-per-id logic for the default sections (mapping directly onto the le
    - **20 claims total maximum** by default (USPTO charges fees beyond 20). If the inventive material justifies more, raise it but flag the cost in the operator notes.
    - **No multiple-dependent-on-multiple-dependent** claims (37 CFR 1.75(c)). Multi-dependent ("any of claims 1 to 3") is permitted but its parents must themselves be single-dependent.
    - **Antecedent basis discipline**: every claim term introduced as `a widget` must be referenced subsequently as `the widget`, never as `said widget` (modern USPTO style preference).
-   - Use `\begin{claim}...\end{claim}` for each claim; the class handles numbering.
+   - Use `\begin{claim}...\end{claim}` for each claim, and wrap all of them in one `\begin{claims}...\end{claims}` environment in `claims.tex` (it prints the CLAIMS heading and opens the list each `claim` is an item of); the class handles numbering.
 
    #### 5h. `abstract` — ABSTRACT (file: `abstract.txt`, plain text)
    ≤150 words, single paragraph. State what the invention is and the principal use. The abstract is for searchability; it does NOT limit claim scope and should not contain unnecessary detail.

@@ -3,8 +3,9 @@
 Engine selection (:func:`_select_memo_engine`), theme-context discovery
 (:func:`_discover_memo_theme_context`, issue #322), the pandoc render
 invocation (:func:`_render_memo_source`), the memo-side overfull-stderr
-parser, the placeholder scanner + lint-disable directive handling, and
-the ``words_per_page`` / ``image_max_px`` override coercers. The top-
+parser, the placeholder scanner (lint-disable directives are parsed by
+``anvil.lib.lint_disable``), and the ``words_per_page`` /
+``image_max_px`` override coercers. The top-
 level memo dispatcher (:func:`_gate_memo`) and the ``target_length``
 resolver live in ``memo_image_dimensions.py`` (unchanged physical
 section boundary from the pre-split file — see that module's docstring
@@ -21,6 +22,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+from anvil.lib.lint_disable import LINT_DISABLE_RE, disabled_lines_next_content
 from anvil.lib.render_gate.constants import (
     COMPILE_FAILED,
     COMPILE_OK,
@@ -30,7 +32,6 @@ from anvil.lib.render_gate.constants import (
     MEMO_ENGINE_WEASYPRINT,
     MEMO_ENGINE_WKHTMLTOPDF,
     MEMO_ENGINE_XELATEX,
-    _MEMO_LINT_DISABLE_RE,
     _MEMO_OVERFULL_RES,
 )
 
@@ -357,21 +358,8 @@ def _render_memo_source(
     # default — identical to the pre-#322 ``memo_lib / <asset>`` lookup.
     # Lazy import to keep the resolver module out of the load-time
     # circular dep chain with anvil.lib.render.
-    import sys as _sys
-
-    # NOTE (issue #1128 package split): this module now lives one
-    # directory deeper than the pre-split ``anvil/lib/render_gate.py``
-    # (``anvil/lib/render_gate/memo.py``), so the walk up to the
-    # ``anvil/`` package root needs one more ``.parent`` than the
-    # original ``Path(__file__).parent.parent``.
-    _memo_lib_path = (
-        Path(__file__).parent.parent.parent / "skills" / "memo" / "lib"
-    )
-    _memo_lib_str = str(_memo_lib_path)
-    if _memo_lib_str not in _sys.path:
-        _sys.path.insert(0, _memo_lib_str)
     try:
-        from theme_resolver import (  # type: ignore
+        from anvil.skills.memo.lib.theme_resolver import (
             MEMO_ASSET_STYLES_CSS,
             MEMO_ASSET_TEMPLATE_HTML,
             MEMO_ASSET_TEMPLATE_TEX,
@@ -616,42 +604,6 @@ def _parse_memo_overfull(stderr_text: str) -> list[dict]:
     return hits
 
 
-def _collect_memo_disabled_lines(
-    source: str, rule: str = DIM_MEMO_PLACEHOLDERS
-) -> set[int]:
-    """Return source-line numbers (1-based) on which ``rule`` is suppressed.
-
-    Mirrors ``memo_image_refs._collect_disabled_lines`` so the placeholder
-    scan honors the same ``<!-- anvil-lint-disable: ... -->`` directive
-    shape: same-line OR the line immediately above. Comma-separated rule
-    lists are honored.
-    """
-    disabled: set[int] = set()
-    lines = source.splitlines()
-    for i, line in enumerate(lines):
-        for m in _MEMO_LINT_DISABLE_RE.finditer(line):
-            rules = {r.strip() for r in m.group("rules").split(",") if r.strip()}
-            if rule not in rules:
-                continue
-            disabled.add(i + 1)
-            tail = line[m.end():].strip()
-            head = line[: m.start()].strip()
-            if tail or head:
-                # Inline directive — only same-line suppression.
-                continue
-            # Standalone directive line — suppress the next non-blank,
-            # non-directive line.
-            for j in range(i + 1, len(lines)):
-                next_line = lines[j]
-                if not next_line.strip():
-                    continue
-                if _MEMO_LINT_DISABLE_RE.search(next_line):
-                    continue
-                disabled.add(j + 1)
-                break
-    return disabled
-
-
 def _scan_memo_placeholders(
     source: str,
     patterns: tuple[str, ...],
@@ -665,14 +617,15 @@ def _scan_memo_placeholders(
     - ``suppressed_hits``: matched a pattern but on a disabled line —
       recorded as info-severity findings (mirrors memo_image_refs).
 
-    Each hit: ``{pattern, line, match}``. Suppression and pattern
-    semantics match :func:`_collect_memo_disabled_lines` and the
-    ``re.compile`` defaults.
+    Each hit: ``{pattern, line, match}``. Suppression placement is
+    :func:`anvil.lib.lint_disable.disabled_lines_next_content` (same line,
+    or a standalone directive on the line above); pattern semantics are
+    the ``re.compile`` defaults.
     """
     if not patterns:
         return ([], [])
     compiled = [(p, re.compile(p)) for p in patterns]
-    disabled = _collect_memo_disabled_lines(source)
+    disabled = disabled_lines_next_content(source, DIM_MEMO_PLACEHOLDERS)
     active: list[dict] = []
     suppressed: list[dict] = []
     for lineno, line in enumerate(source.splitlines(), start=1):
@@ -681,7 +634,7 @@ def _scan_memo_placeholders(
         # scan does not flag its own escape hatch.
         stripped = line.strip()
         if stripped.startswith("<!--") and stripped.endswith("-->"):
-            if _MEMO_LINT_DISABLE_RE.fullmatch(stripped):
+            if LINT_DISABLE_RE.fullmatch(stripped):
                 continue
         for pattern_str, regex in compiled:
             m = regex.search(line)

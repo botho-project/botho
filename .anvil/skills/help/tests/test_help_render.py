@@ -37,7 +37,8 @@ def test_overview_lifecycle_not_universal(tmp_path):
     assert "no lifecycle" in text.lower() or "one-shot" in text.lower()
 
 
-def test_overview_start_here_uses_real_command(tmp_path):
+def test_overview_start_here_uses_real_command(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
     build_repo(tmp_path)
     text = introspect.render_help(tmp_path)
     assert "Start here" in text
@@ -54,7 +55,8 @@ def test_overview_start_here_falls_back_to_utility(tmp_path):
     assert "project-scout" in text
 
 
-def test_deepdive_artifact_skill(tmp_path):
+def test_deepdive_artifact_skill(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
     build_repo(tmp_path)
     text = introspect.render_help(tmp_path, skill="memo")
     assert "memo" in text
@@ -63,6 +65,17 @@ def test_deepdive_artifact_skill(tmp_path):
     assert "44" in text
     assert "≥35" in text
     assert "Thread layout" in text
+
+
+def test_help_render_uses_antigravity_syntax_when_env_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTIGRAVITY_AGENT", "1")
+    build_repo(tmp_path)
+    overview = introspect.render_help(tmp_path)
+    assert "/anvil-essay draft <slug>" in overview
+    deep_dive = introspect.render_help(tmp_path, skill="memo")
+    assert "`/anvil-memo draft`" in deep_dive
+    assert "`/anvil-memo review`" in deep_dive
+    assert "/anvil:memo" not in deep_dive
 
 
 def test_deepdive_utility_skill_no_rubric(tmp_path):

@@ -4,9 +4,11 @@ Modules:
 
 - ``sources``: input-mode resolution -- version-dir pairs (through
   ``anvil.lib.latest_resolution.resolve_latest``), deslop-run pairs
-  (``emit/cleaned.txt`` against an origin file), and body-file lookup
-  inside a version dir. Filesystem-shape-only; never reads file
-  *content* and never writes anything.
+  (``emit/cleaned.txt`` against an origin file), body-file lookup
+  inside a version dir, and -- for a TeX thread -- the master's
+  ``\\input``/``\\include`` tree, paired across two versions file by
+  file (issue #1663). Filesystem-shape-only except for that include
+  walk; never writes anything.
 - ``overlay``: translates ``.review/`` sidecar critic output
   (``anvil.lib.critics`` / ``anvil.lib.review_schema``) and
   ``anvil.lib.rhetoric_lint`` findings into the plain

@@ -43,9 +43,11 @@ from __future__ import annotations
 import difflib
 import json
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from io import StringIO
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import List, Optional, Tuple, Union
 
 from anvil.lib.convergence import decide_termination
 from anvil.lib.critics import aggregate, discover_critics, load_review
@@ -61,7 +63,7 @@ from anvil.lib.review_schema import (
 )
 from anvil.lib.rhetoric_lint import RhetoricLintResult, lint_rhetoric
 
-from .ingest import IngestedItem
+from .ingest import IngestedItem, normalize_newlines
 from .no_fabrication import NoFabricationResult, diff_no_fabrication
 
 # ---------------------------------------------------------------------------
@@ -97,6 +99,11 @@ DEFAULT_CRITIC_TAG = "critic"
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
+# A suffixed thread name must leave room, within the usual 255-byte filename
+# limit, for the longest name derived from it: ``<name>.<n>.critic``. Slugs
+# are ASCII, so characters and bytes are the same count.
+_MAX_SUFFIXED_NAME = 255 - len(f".999.{DEFAULT_CRITIC_TAG}")
+
 
 def slugify(label: str) -> str:
     """Derive a filesystem-safe thread slug from an ingested item's label."""
@@ -106,10 +113,28 @@ def slugify(label: str) -> str:
 
 
 def init_thread(scratch_root: Union[str, Path], slug: str) -> Path:
-    """Create (or reuse) the scratchpad thread directory ``<scratch_root>/<slug>/``."""
-    thread_dir = Path(scratch_root) / slug
-    thread_dir.mkdir(parents=True, exist_ok=True)
-    return thread_dir
+    """Create a scratchpad thread directory no earlier item has used.
+
+    The first thread for a slug is ``<scratch_root>/<slug>/``. When that
+    path already exists — an earlier item in a multi-input run derived the
+    same basename slug, or a kept ``--scratch`` root holds an earlier run —
+    the next free name is taken instead (``<slug>-2``, ``<slug>-3``, ...),
+    so two inputs never share a thread and overwrite each other's
+    ``emit/`` deliverables (issue #1674). A long slug is shortened to fit
+    the suffix, so use the returned path's name rather than ``slug``.
+    """
+    root = Path(scratch_root)
+    root.mkdir(parents=True, exist_ok=True)
+    thread_dir = root / slug
+    suffix = 2
+    while True:
+        try:
+            thread_dir.mkdir()
+            return thread_dir
+        except FileExistsError:
+            tail = f"-{suffix}"
+            thread_dir = root / f"{slug[:_MAX_SUFFIXED_NAME - len(tail)]}{tail}"
+            suffix += 1
 
 
 def version_dir_name(thread_dir: Path, n: int) -> str:
@@ -401,18 +426,87 @@ class EmitResult:
     origin: Optional[str] = field(default=None)
 
 
+_NO_NEWLINE_MARKER = "\\ No newline at end of file"
+
+
+def _restore_source_endings(original: str, revised: str) -> str:
+    """Render normalized edits using the terminators of the aligned source lines."""
+    revised = normalize_newlines(revised)
+    if "\r" not in original:
+        return revised
+    endings = re.findall(r"\r\n|[\r\n]", original)
+    if len(set(endings)) == 1:
+        return revised.replace("\n", endings[0])
+
+    normalized = normalize_newlines(original)
+    if revised == normalized:
+        return original
+    source_lines = StringIO(original, newline="").readlines()
+    old_lines = StringIO(normalized).readlines()
+    revised_lines = StringIO(revised).readlines()
+    # Keep common edges verbatim. Matching the whole file can align a run of
+    # repeated lines to a different occurrence and move its line endings.
+    start = 0
+    old_stop, new_stop = len(old_lines), len(revised_lines)
+    while start < min(old_stop, new_stop) and old_lines[start] == revised_lines[start]:
+        start += 1
+    while (
+        old_stop > start
+        and new_stop > start
+        and old_lines[old_stop - 1] == revised_lines[new_stop - 1]
+    ):
+        old_stop -= 1
+        new_stop -= 1
+
+    edited = revised_lines[start:new_stop]
+    matcher = difflib.SequenceMatcher(None, old_lines[start:old_stop], edited, autojunk=False)
+    rendered = source_lines[:start]
+    for _, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+        # Replacements inherit the corresponding source endings. Extra lines
+        # repeat the last one in the block. An insertion uses the following
+        # line's ending, or the last available ending at EOF.
+        block_start = start + old_start
+        block_endings = endings[block_start : start + old_end]
+        if not block_endings:
+            block_endings = endings[block_start : block_start + 1] or endings[-1:]
+        for offset, line in enumerate(edited[new_start:new_end]):
+            ending = block_endings[min(offset, len(block_endings) - 1)]
+            rendered.append(line.replace("\n", ending))
+    rendered.extend(source_lines[old_stop:])
+    return "".join(rendered)
+
+
+def _mark_missing_final_newline(lines: Iterable[str]) -> str:
+    """Join unified-diff lines, marking any hunk line that lacks its newline.
+
+    ``difflib.unified_diff`` emits a last line with no newline as-is, so
+    a ``-``/``+`` line would run into the next one and ``patch`` rejects
+    the result as malformed. The standard unified-diff marker after such
+    a line restores the format ``patch`` and ``git apply`` both accept.
+    """
+    out: list[str] = []
+    for line in lines:
+        out.append(line)
+        if not line.endswith("\n"):
+            out.append("\n" + _NO_NEWLINE_MARKER + "\n")
+    return "".join(out)
+
+
 def unified_diff_text(original_prose: str, revised_prose: str, *, item: IngestedItem) -> str:
     """Build a unified diff of ``original_prose`` -> ``revised_prose``.
 
     For a markdown/plain-text file input, ``original_prose`` is expected
     to be ``item.original_text`` (the raw file content — extracted prose
     IS the file body for those kinds), so the diff is literally
-    patch-applicable to the source file. For an HTML file input,
-    ``original_prose`` is the *extracted* text (``item.prose``), NOT the
-    raw HTML — this v1 does not reconstruct HTML, so the diff is between
-    extracted-text-then and cleaned-text-now; the header says so
-    explicitly, and the operator re-applies the wording change into the
-    HTML source by hand (never auto-applied — see module docstring).
+    patch-applicable to the source file: ``revised_prose`` is rendered in
+    the source's own line endings, and a side whose last line has no
+    final newline gets the ``\\ No newline at end of file`` marker. For
+    an HTML file input, ``original_prose`` is the *extracted* text
+    (``item.prose``), NOT the raw HTML — this v1 does not reconstruct
+    HTML, so the diff is between extracted-text-then and cleaned-text-now;
+    the header says so explicitly, and the operator re-applies the wording
+    change into the HTML source by hand (never auto-applied — see module
+    docstring).
     """
     if item.origin_kind == "html-file":
         fromfile = f"a/{item.label} (extracted text — apply manually to the HTML source)"
@@ -420,13 +514,16 @@ def unified_diff_text(original_prose: str, revised_prose: str, *, item: Ingested
     else:
         fromfile = f"a/{item.label}"
         tofile = f"b/{item.label}"
+        revised_prose = _restore_source_endings(original_prose, revised_prose)
+    # Unified diff counts physical LF-delimited lines. StringIO retains CR
+    # and embedded separators such as form feeds as part of those lines.
     diff = difflib.unified_diff(
-        original_prose.splitlines(keepends=True),
-        revised_prose.splitlines(keepends=True),
+        StringIO(original_prose).readlines(),
+        StringIO(revised_prose).readlines(),
         fromfile=fromfile,
         tofile=tofile,
     )
-    return "".join(diff)
+    return _mark_missing_final_newline(diff)
 
 
 def emit(
@@ -460,7 +557,8 @@ def emit(
         baseline = item.original_text if item.origin_kind != "html-file" else item.prose
         diff_text = unified_diff_text(baseline, final_prose, item=item)
         diff_path = emit_dir / "changes.diff"
-        diff_path.write_text(diff_text, encoding="utf-8")
+        with diff_path.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(diff_text)
 
     return EmitResult(
         thread_dir=thread_dir,

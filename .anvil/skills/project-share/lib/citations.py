@@ -26,7 +26,8 @@ intentional — an internal cross-reference the recipient isn't meant to
 follow) per the issue's acceptance criteria. Findings surface in the run
 summary (``--dry-run`` and apply mode alike, since the check only reads
 already-collected plan data — nothing about it requires the out dir to
-exist) and in ``EXPORT.md``.
+exist) and in ``EXPORT.md``. The generated index omits target details
+for citations to PDFs excluded by strip.
 
 Resolution is intentionally conservative: a candidate is only reported
 when it resolves to a file that actually exists on disk somewhere in
@@ -73,6 +74,7 @@ class DanglingCitation:
     source_rel: str  # citing file's path, relative to the project root
     citation_text: str  # raw path/filename as written in the source
     resolved_rel: str  # resolved target's path, relative to the project root
+    stripped_pdf: bool = False
 
 
 @dataclass
@@ -167,6 +169,7 @@ def _scan_file(
     doc_slug: Optional[str],
     project_dir: Path,
     exported_sources: Set[Path],
+    stripped_pdfs: Set[Path],
     findings: List[DanglingCitation],
 ) -> None:
     if fp.source.suffix.lower() not in (".md", ".markdown"):
@@ -193,6 +196,7 @@ def _scan_file(
                 source_rel=_rel(fp.source, project_dir),
                 citation_text=candidate,
                 resolved_rel=_rel(resolved, project_dir),
+                stripped_pdf=resolved in stripped_pdfs,
             )
         )
 
@@ -207,17 +211,25 @@ def find_dangling_citations(plan: SharePlan) -> CitationLintResult:
     result = CitationLintResult()
     project_dir = plan.project_dir
     exported_sources = {fp.source.resolve() for fp in plan.all_file_plans}
+    stripped_pdfs = {path.resolve() for path in plan.stripped_pdfs}
 
     for doc in plan.docs:
         if doc.failed:
             continue
         for fp in doc.files:
             _scan_file(
-                fp, doc.slug, project_dir, exported_sources, result.findings
+                fp,
+                doc.slug,
+                project_dir,
+                exported_sources,
+                stripped_pdfs,
+                result.findings,
             )
 
     for fp in plan.research_files:
-        _scan_file(fp, None, project_dir, exported_sources, result.findings)
+        _scan_file(
+            fp, None, project_dir, exported_sources, stripped_pdfs, result.findings
+        )
 
     return result
 

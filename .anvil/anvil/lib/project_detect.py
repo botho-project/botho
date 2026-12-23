@@ -44,12 +44,8 @@ Design notes
   ``anvil/skills/project-migrate/lib/`` per the CLAUDE.md pattern until
   ``anvil:project-scout`` (#407) became the second consumer; now canonical
   here, with the skill-local path kept as a re-export shim.
-- **No new Python deps.** Uses ``pyyaml`` (already a base dep via
-  ``project_brief.py``) only for ``.anvil.json`` is JSON-only (stdlib) and
-  the BRIEF frontmatter check is a thin reuse of the existing
-  ``project_discovery.has_project_brief`` helper through a path manipulation
-  shim (we vendor the small predicate logic here to avoid a fragile import
-  chain at install time).
+- **BRIEF detection.** Uses the same YAML frontmatter parser as lifecycle
+  discovery and requires a non-empty ``documents`` list.
 
 Public API
 ----------
@@ -70,6 +66,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from anvil.lib.frontmatter import extract_frontmatter as _extract_frontmatter
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -79,11 +77,6 @@ from typing import Dict, List, Optional
 BRIEF_FILENAME = "BRIEF.md"
 ANVIL_JSON_FILENAME = ".anvil.json"
 MEMO_BODY_FILENAME = "memo.md"
-
-# Frontmatter delimiter — three hyphens on their own line. Mirrors the
-# convention used by ``project_discovery._extract_frontmatter`` so the two
-# parsers accept the same on-disk shape.
-_FRONTMATTER_DELIM = "---"
 
 # Version-dir naming: <stem>.<N> where N is one or more digits.
 _VERSION_DIR_RE = re.compile(r"^(?P<stem>.+)\.(?P<num>\d+)$")
@@ -99,10 +92,16 @@ _VERSION_DIR_RE = re.compile(r"^(?P<stem>.+)\.(?P<num>\d+)$")
 # scoped out because the filenames are consumed by external tooling
 # (marp CLI, xelatex, anvil-proposal.cls). The migration for those
 # skills is directory nesting only.
+#
+# NOTE (issue #1669): ``report.md`` is likewise NOT here. It is the body
+# filename anvil:report still writes today (its commands find a version
+# by ``<thread>.{N}/report.md`` and its libs default to that name), so
+# it is a retained body — see ``_RETAINED_BODY_FILENAMES``. The
+# migration for anvil:report is directory nesting only, like deck and
+# proposal.
 _SKILL_FIXED_BODY_FILENAMES = (
     "memo.md",
     "proposal.md",
-    "report.md",
     "installation.md",
     # Legacy pre-#295 body filename for the `pub` skill (renamed to
     # `paper` under #694; the current skill body is `main.tex`). A
@@ -111,19 +110,24 @@ _SKILL_FIXED_BODY_FILENAMES = (
 )
 
 # Body filenames that are canonical *as-is* for skills that retained a
-# skill-fixed body name post-#295 (issue #382). A version dir carrying
-# one of these (plus any auxiliary markdown like ``speaker-notes.md``)
-# counts as fully migrated; only the ``_SKILL_FIXED_BODY_FILENAMES``
-# above are pre-#295 evidence.
+# skill-fixed body name post-#295 (issue #382; ``report.md`` joined
+# under issue #1669). A version dir carrying one of these (plus any
+# auxiliary markdown like ``speaker-notes.md``) counts as fully
+# migrated; only the ``_SKILL_FIXED_BODY_FILENAMES`` above are pre-#295
+# evidence.
 #
 # These are observed on a SEPARATE inventory surface
 # (``ThreadInventory.retained_body_filenames`` — issue #386) so the
 # planner can infer the BRIEF's artifact_type and surface the
-# inference note for ``.tex``-bodied proposal threads too. They are
-# deliberately kept OUT of ``ThreadInventory.body_filenames`` /
-# ``_classify`` evidence: ``body_filenames`` collects ``*.md`` only,
-# and ``proposal.tex`` is not pre-#295 shape evidence.
-_RETAINED_BODY_FILENAMES = frozenset({"deck.md", "proposal.tex"})
+# inference note for ``.tex``-bodied proposal threads too. Membership
+# here is what keeps a name OUT of ``_classify``'s pre-#295 evidence:
+# the ``.md`` members also land in ``ThreadInventory.body_filenames``
+# (it collects every ``*.md``), which is harmless — ``_classify`` only
+# reads ``_SKILL_FIXED_BODY_FILENAMES`` out of that list, and
+# ``proposal.tex`` never reaches it at all.
+_RETAINED_BODY_FILENAMES = frozenset(
+    {"deck.md", "proposal.tex", "report.md"}
+)
 
 # Extensions scanned for OBSERVED candidate bodies (issue #408): non-`.md`,
 # non-retained files inside a version dir that look like a hand-rolled
@@ -241,11 +245,11 @@ class ThreadInventory:
         shape evidence).
     retained_body_filenames
         Filenames from `_RETAINED_BODY_FILENAMES` (`deck.md`,
-        `proposal.tex`) observed across the version dirs (issue #386).
-        A separate surface from `body_filenames` so the planner can
-        infer the BRIEF entry's artifact_type (deck.md → deck,
-        proposal.tex → proposal) without contaminating `_classify`
-        evidence.
+        `proposal.tex`, `report.md`) observed across the version dirs
+        (issue #386). A separate surface from `body_filenames` so the
+        planner can infer the BRIEF entry's artifact_type (deck.md →
+        deck, proposal.tex → proposal, report.md → report) without
+        contaminating `_classify` evidence.
     observed_body_files
         Non-``.md``, non-retained candidate body filenames observed
         across the version dirs (issue #408 — ``*.tex`` at minimum,
@@ -440,10 +444,12 @@ def _observed_retained_body_filenames(version_dir: Path) -> List[str]:
 
     Second scan (issue #386), separate from :func:`_observed_body_filenames`:
     checks for the `_RETAINED_BODY_FILENAMES` allowlist (`deck.md`,
-    `proposal.tex`) so a `.tex`-bodied proposal thread is visible to
-    the planner's artifact-type inference. Kept OUT of
-    ``ThreadInventory.body_filenames`` — `_classify` must not see
-    `.tex` files as shape evidence.
+    `proposal.tex`, `report.md`) so a `.tex`-bodied proposal thread is
+    visible to the planner's artifact-type inference. A separate surface
+    from ``ThreadInventory.body_filenames``: the ``.md`` members appear
+    on both lists (harmless — only ``_SKILL_FIXED_BODY_FILENAMES`` is
+    pre-#295 evidence), while ``.tex`` files stay out of the ``*.md``
+    shape evidence ``_classify`` reads.
     """
     if not version_dir.is_dir():
         return []
@@ -509,16 +515,8 @@ def has_counsel_memo_companion(filenames) -> bool:
 def _has_project_brief(project_dir: Path) -> bool:
     """Return True iff ``<project_dir>/BRIEF.md`` has a non-empty documents: list.
 
-    Inlined copy of ``project_discovery.has_project_brief`` — we duplicate
-    the small predicate here so the detector has no runtime import
-    dependency on the memo skill. The contract: a project BRIEF qualifies
-    when it has YAML frontmatter with a ``documents:`` key whose value is a
-    non-empty list. Malformed YAML or missing frontmatter → False.
-
-    Uses ``yaml`` only if pyyaml is available. If it isn't, falls back to a
-    cheap regex-based check ("documents:\\n  - " near the top of the file)
-    so the detector keeps working in install layouts that haven't synced
-    deps yet.
+    As in ``project_discovery.has_project_brief``, malformed YAML or missing
+    frontmatter disqualifies the file.
     """
     brief = project_dir / BRIEF_FILENAME
     if not brief.is_file():
@@ -534,79 +532,6 @@ def _has_project_brief(project_dir: Path) -> bool:
     if not isinstance(docs, list):
         return False
     return len(docs) > 0
-
-
-def _extract_frontmatter(text: str) -> Optional[dict]:
-    """Extract YAML frontmatter from ``text`` as a dict, or return None.
-
-    Pure-stdlib-first: tries ``yaml.safe_load`` when pyyaml is on the path
-    (the normal install case), falls back to a minimal hand-rolled parser
-    that handles the canonical project BRIEF shape (``documents:`` list of
-    ``slug:`` / ``artifact_type:`` mappings) when pyyaml is absent.
-
-    Returns ``None`` when the text has no frontmatter or the frontmatter
-    can't be parsed under either path.
-    """
-    lines = text.splitlines()
-    if lines and lines[0].startswith("﻿"):
-        lines[0] = lines[0][1:]
-    first_idx = 0
-    while first_idx < len(lines) and lines[first_idx].strip() == "":
-        first_idx += 1
-    if first_idx >= len(lines):
-        return None
-    if lines[first_idx].strip() != _FRONTMATTER_DELIM:
-        return None
-    close_idx = None
-    for i in range(first_idx + 1, len(lines)):
-        if lines[i].strip() == _FRONTMATTER_DELIM:
-            close_idx = i
-            break
-    if close_idx is None:
-        return None
-    yaml_text = "\n".join(lines[first_idx + 1:close_idx])
-    try:
-        import yaml  # type: ignore
-        parsed = yaml.safe_load(yaml_text)
-    except Exception:
-        # Fallback: very narrow hand-rolled parse. We only need to detect
-        # "documents:" with at least one "- slug:" child. Anything else is
-        # treated as absent so the detector errs toward "not a project
-        # brief" rather than confidently claiming one exists.
-        parsed = _hand_parse_minimal_yaml(yaml_text)
-    if not isinstance(parsed, dict):
-        return None
-    return parsed
-
-
-def _hand_parse_minimal_yaml(yaml_text: str) -> Optional[dict]:
-    """Minimal hand-rolled YAML parser for the project BRIEF shape.
-
-    Recognizes only ``documents:`` followed by ``- slug: <name>`` entries.
-    Used as a last-resort fallback when pyyaml isn't importable (an unusual
-    install state). Returns ``{"documents": [{"slug": ...}, ...]}`` or
-    ``None``.
-    """
-    docs: List[dict] = []
-    in_documents = False
-    for raw_line in yaml_text.splitlines():
-        line = raw_line.rstrip()
-        if not line.strip():
-            continue
-        if line.startswith("documents:"):
-            in_documents = True
-            continue
-        if in_documents and re.match(r"^\s*-\s+slug:\s*", line):
-            slug_match = re.match(r"^\s*-\s+slug:\s*(\S+)", line)
-            if slug_match:
-                docs.append({"slug": slug_match.group(1).strip('"\'')})
-            continue
-        if in_documents and re.match(r"^[A-Za-z_]+:", line):
-            # New top-level key — exit documents.
-            in_documents = False
-    if docs:
-        return {"documents": docs}
-    return None
 
 
 def _project_brief_slugs(project_dir: Path) -> List[str]:
@@ -837,9 +762,10 @@ def _classify(inv: ProjectInventory) -> Shape:
         # The check is "no skill-fixed body present", NOT "every body is
         # `<slug>.md`": skills that retained their body filenames
         # post-#295 (deck/slides keep `deck.md` per issue #382's
-        # slug-echo scope-out; auxiliary markdown like
-        # `speaker-notes.md` is artifact content, not a body) must
-        # classify as fully migrated once nested. Only the filenames in
+        # slug-echo scope-out; report keeps `report.md` per issue
+        # #1669; auxiliary markdown like `speaker-notes.md` is
+        # artifact content, not a body) must classify as fully
+        # migrated once nested. Only the filenames in
         # `_SKILL_FIXED_BODY_FILENAMES` are pre-#295 evidence.
         fully = not has_skill_fixed_body
         if fully:

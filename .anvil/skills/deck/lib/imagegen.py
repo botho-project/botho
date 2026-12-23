@@ -69,12 +69,12 @@ from typing import Any, Mapping
 
 # Canonical ``.latest`` resolver (issue #948): promoted to ``anvil/lib/``
 # and already consumed the same way — a direct module-level import —
-# by ``anvil/skills/deck/lib/parity_lint.py`` and
-# ``anvil/skills/deck/lib/marp_lint.py`` (both re-export from
+# by ``anvil/skills/deck/lib/parity_lint.py`` (it re-exports from
 # ``anvil.lib.*`` at import time). See ``_latest_version_dir`` below for
 # how it composes with the pre-#382 flat-layout fallback.
 from anvil.lib.atomic_write import atomic_write_json
 from anvil.lib.latest_resolution import resolve_latest
+from anvil.lib.sidecar import redact_home_paths
 
 # Import the prompt-journal primitive from the sibling module. The
 # fallback path mirrors the test-import convention in
@@ -1249,6 +1249,13 @@ def _write_failed_stub(
     """Write the ``<slot>.png-FAILED.md`` stub per deck-imagegen § Procedure 6.
 
     The stub records the prompt, style, and the str() of the exception.
+    The exception text passes through
+    :func:`anvil.lib.sidecar.redact_home_paths` before it is written
+    (issue #1546, the #1534 redaction contract extended to failure
+    stubs): adapter errors routinely name absolute paths
+    (``/home/<user>/venv/...``), and a tracked stub in a public consumer
+    repo cannot be un-pushed. The prompt echo is the author's own text,
+    not captured tool output, so it is deliberately left untouched.
     Any pre-existing PNG at ``<slot>.png`` is left in place (per the
     spec: "leave any prior PNG in place, and continue with the next
     prompt"). The auditor can read the stub to see why a slide's image
@@ -1262,7 +1269,7 @@ def _write_failed_stub(
         f"- **Exception type**: `{type(exc).__name__}`\n"
         f"- **Message**:\n"
         f"\n"
-        f"```\n{exc}\n```\n"
+        f"```\n{redact_home_paths(str(exc))}\n```\n"
         f"\n"
         f"## Prompt sent to backend\n"
         f"\n"
@@ -1475,8 +1482,9 @@ def run_imagegen(
                 raise ImagegenError(hint)
             raise ImagegenError(
                 f"no ``deck.imagegen.backend`` registered in {cfg_path}. "
-                f"deck-imagegen needs a consumer-registered adapter — anvil "
-                f"ships zero backends. See commands/deck-imagegen-adapter.md "
+                f"deck-imagegen needs a registered adapter — anvil ships only "
+                f"reference backends (placeholder, gemini), no production "
+                f"default. See commands/deck-imagegen-adapter.md "
                 f"§ 'Consumer registration'."
             )
         adapter_obj = load_adapter(backend_spec)

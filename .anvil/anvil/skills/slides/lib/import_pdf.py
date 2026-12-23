@@ -125,18 +125,19 @@ def _slide_name(page: int, pages: int) -> str:
 def render_deck_md(page_texts: list[str]) -> str:
     """Build the image-backed ``deck.md`` for ``page_texts`` (one per page)."""
     pages = len(page_texts)
-    parts = [
-        "---\nmarp: true\ntheme: anvil-slides-theme\nsize: 16:9\n"
-        "paginate: false\nhtml: true\n---\n"
-    ]
+    slides = []
     for i, raw in enumerate(page_texts, start=1):
         text = sanitize_comment_text(raw) or "(no extractable text)"
-        parts.append(
+        slides.append(
             f"![bg fit](figures/{_slide_name(i, pages)}.png)\n\n"
             f"<!--\nPage {i} text (imported from PDF, reading order):\n"
             f"{text}\n-->\n"
         )
-    return "\n---\n\n".join(parts)
+    front_matter = (
+        "---\nmarp: true\ntheme: anvil-slides-theme\nsize: 16:9\n"
+        "paginate: false\nhtml: true\n---\n\n"
+    )
+    return front_matter + "\n---\n\n".join(slides)
 
 
 def _sha256(path: Path) -> str:

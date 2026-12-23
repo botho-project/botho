@@ -75,8 +75,12 @@ class DocCollection:
         decision (``include_refs``) is the planner's job — collection
         just reports what is on disk.
     pdfs
-        Top-level ``*.pdf`` files in the resolved version dir, with
-        SHA-256 fingerprints for EXPORT.md provenance (AC 11).
+        Raw on-disk inventory: top-level ``*.pdf`` files in the resolved
+        version dir, with SHA-256 fingerprints — recorded BEFORE the
+        planner applies ``export.strip``, so this may name a PDF the
+        export leaves out. What the package actually carries is
+        ``DocPlan.pdfs`` in :mod:`plan` (derived from the filtered
+        copy manifest); read that for anything the recipient sees.
     failure
         Human-readable reason when the thread could not be resolved;
         ``None`` on success.

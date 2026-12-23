@@ -23,6 +23,10 @@ collections into a typed :class:`SharePlan`:
   thread-root-shaped directory — a blow-away rebuild aimed at a
   source-of-truth directory is refused at plan time with a clear
   error (defense-in-depth on top of the marker guard in :mod:`apply`).
+  No two distinct source files may claim the same export path either
+  (issue #1662): a version-dir ``refs/<name>`` and a thread-root
+  ``refs/<name>`` both land at ``NN-<slug>/refs/<name>``, and apply
+  would have silently kept only the last copy.
 
 The plan is pure — building it never writes to disk, which is what
 makes the ``--dry-run`` flag SHA-256-verifiably side-effect-free.
@@ -33,14 +37,16 @@ from __future__ import annotations
 import fnmatch
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Set, Tuple
 
 from .collect import (
     REFS_DIRNAME,
     RESEARCH_DIRNAME,
     DocCollection,
+    PdfInfo,
     collect_doc,
     collect_research,
+    sha256_file,
 )
 from .config import BRIEF_FILENAME, ExportConfig
 
@@ -93,6 +99,33 @@ class DocPlan:
     def failure(self) -> Optional[str]:
         return self.collection.failure
 
+    @property
+    def pdfs(self) -> List[PdfInfo]:
+        """Top-level rendered PDFs this plan actually packages.
+
+        Derived from the strip-filtered copy manifest (``files``), not
+        from the collector's raw on-disk inventory
+        (:attr:`DocCollection.pdfs`). Both the dry-run PDF list and
+        the ``EXPORT.md`` PDF table use this selection (issue #1661).
+        Only direct children of the resolved version dir count as
+        rendered document PDFs.
+        """
+        resolved = self.collection.resolved_dir
+        if resolved is None:
+            return []
+        fingerprinted = {p.filename: p for p in self.collection.pdfs}
+        out: List[PdfInfo] = []
+        for fp in self.files:
+            if fp.source.parent != resolved:
+                continue
+            if fp.source.suffix.lower() != ".pdf":
+                continue
+            info = fingerprinted.get(fp.source.name)
+            if info is None:
+                info = PdfInfo(fp.source.name, sha256_file(fp.source))
+            out.append(info)
+        return out
+
 
 @dataclass
 class SharePlan:
@@ -108,6 +141,7 @@ class SharePlan:
     research_files: List[FilePlan] = field(default_factory=list)
     cover_file: Optional[FilePlan] = None
     notes: List[str] = field(default_factory=list)
+    stripped_pdfs: Set[Path] = field(default_factory=set)
 
     @property
     def failed_docs(self) -> List[DocPlan]:
@@ -165,15 +199,18 @@ def _manifest_for_tree(
     target_root: Path,
     strip: Sequence[str],
     *,
+    stripped_pdfs: Set[Path],
     top_level_only: bool = False,
 ) -> List[FilePlan]:
-    """Build the strip-filtered copy manifest for one source tree."""
+    """Build the copy manifest and record PDFs excluded by strip."""
     files: List[FilePlan] = []
     for path in sorted(source_root.rglob("*")):
         if not path.is_file():
             continue
         rel = path.relative_to(source_root)
         if is_stripped(rel.parts, strip):
+            if path.suffix.lower() == ".pdf":
+                stripped_pdfs.add(path)
             continue
         if top_level_only and len(rel.parts) > 1:
             continue
@@ -227,6 +264,54 @@ def _check_out_collisions(
         )
 
 
+def _check_target_collisions(files: Sequence[FilePlan]) -> None:
+    """Refuse two distinct source files that claim one export path.
+
+    A version-dir file and a thread-root ``refs/`` file both land under
+    the same ``NN-<slug>/`` folder, so ``<version>/refs/<name>`` and
+    ``<thread>/refs/<name>`` map to the same ``target_rel``. Apply
+    copies in list order and verify only asks that a file exists at
+    each target, so the earlier copy was overwritten with every check
+    green (issue #1662). Raises ``ValueError`` naming the shared
+    destination and every source claiming it.
+    """
+    sources_by_target: Dict[Path, List[Path]] = {}
+    for fp in files:
+        sources_by_target.setdefault(fp.target_rel, []).append(fp.source)
+    for target_rel, sources in sources_by_target.items():
+        distinct = list(dict.fromkeys(sources))
+        if len(distinct) < 2:
+            continue
+        raise ValueError(
+            f"{len(distinct)} source files map to the same export path "
+            f"`{target_rel}`:\n"
+            + "".join(f"  - {source}\n" for source in distinct)
+            + "Only the last copy would reach the package. Suggested "
+            "fix: rename one of the files, or exclude one of them from "
+            "the export (`export.strip` / `export.include_refs`)."
+        )
+
+
+def _cover_uses_output(cover_path: Path, out_dir: Path) -> bool:
+    """Does looking up the cover pass through the directory we rebuild?"""
+    out_exists = out_dir.is_dir()
+    current = out_dir.parent
+    pending = list(reversed(cover_path.relative_to(current).parts))
+    while pending:
+        current = current / pending.pop()
+        if not current.exists():
+            # A cover configured under a future export also needs to move.
+            return current == out_dir
+        if out_exists and current.samefile(out_dir):
+            return True
+        # Visit the link target before the rest of the path. Resolving the
+        # whole path at once would hide links that enter and leave the export.
+        if current.is_symlink():
+            pending.extend(reversed(current.readlink().parts))
+            current = current.parent
+    return False
+
+
 def _resolve_cover(
     project_dir: Path,
     config: ExportConfig,
@@ -239,9 +324,7 @@ def _resolve_cover(
     AC's explicit collision requirement) or any other reserved top-level
     export-root name (``research/``, a planned ``NN-<slug>/`` doc dir —
     defense-in-depth, same posture as :func:`_check_out_collisions`), or
-    when ``export.cover`` does not resolve to an existing file under
-    ``project_dir``. All checks here are pure config checks (no
-    filesystem I/O) and run before the filesystem check.
+    when the cover source is missing or depends on the output directory.
     """
     if config.cover is None:
         return None
@@ -254,14 +337,21 @@ def _resolve_cover(
             f"directory) — refusing. Suggested fix: choose a different "
             f"`export.cover_as` name."
         )
-    source = (project_dir / config.cover).resolve()
-    if not source.is_file():
+    cover_path = project_dir / config.cover
+    if _cover_uses_output(cover_path, project_dir / config.out):
+        raise ValueError(
+            f"export.cover={config.cover!r} depends on the output directory "
+            f"{config.out!r}, which is deleted on rebuild. "
+            f"Move the cover to a durable project location outside {config.out!r} "
+            f"and update `export.cover` in BRIEF.md."
+        )
+    if not cover_path.is_file():
         raise ValueError(
             f"export.cover={config.cover!r} does not resolve to a file at "
-            f"{source}. Suggested fix: check the path is relative to the "
+            f"{cover_path}. Suggested fix: check the path is relative to the "
             f"project root and that the file exists."
         )
-    return FilePlan(source=source, target_rel=Path(config.cover_as))
+    return FilePlan(source=cover_path.resolve(), target_rel=Path(config.cover_as))
 
 
 def build_plan(
@@ -278,8 +368,10 @@ def build_plan(
         colliding with a source-of-truth directory, an ``export.cover_as``
         colliding with a reserved top-level export-root name (the
         ``EXPORT.md`` marker, ``research/``, or a planned document
-        directory), or an ``export.cover`` path that does not resolve to
-        an existing file.
+        directory), an ``export.cover`` source that is missing or
+        depends on the output directory, or two distinct source files
+        mapped to the same export path (a version-dir ``refs/`` file
+        and a thread-root ``refs/`` file of the same name — issue #1662).
     """
     project_dir = Path(project_dir).resolve()
     _check_out_collisions(project_dir, brief, config)
@@ -322,6 +414,7 @@ def build_plan(
             collection.resolved_dir,
             Path(target_dirname),
             config.strip,
+            stripped_pdfs=plan.stripped_pdfs,
             top_level_only=not config.include_assets,
         )
         if not config.include_assets:
@@ -329,8 +422,8 @@ def build_plan(
                 "include_assets=false: subdirectories of the version dir "
                 "were skipped (top-level files only)."
             )
-        if not collection.pdfs:
-            doc.notes.append("no rendered PDF in the resolved version dir.")
+        if not doc.pdfs:
+            doc.notes.append("no PDF included.")
 
         if config.include_refs and collection.refs_dir is not None:
             doc.files.extend(
@@ -338,6 +431,7 @@ def build_plan(
                     collection.refs_dir,
                     Path(target_dirname) / REFS_DIRNAME,
                     config.strip,
+                    stripped_pdfs=plan.stripped_pdfs,
                 )
             )
         plan.docs.append(doc)
@@ -349,7 +443,10 @@ def build_plan(
                 research_dir,
                 Path(RESEARCH_DIRNAME),
                 config.strip,
+                stripped_pdfs=plan.stripped_pdfs,
             )
+
+    _check_target_collisions(plan.all_file_plans)
 
     return plan
 
