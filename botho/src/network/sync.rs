@@ -451,6 +451,9 @@ pub struct PeerStatus {
     pub height: u64,
     pub tip_hash: [u8; 32],
     pub last_updated: Instant,
+    /// Whether the peer reported this height itself. False when the node
+    /// inferred it from a gossiped block or from its own decision.
+    pub self_reported: bool,
 }
 
 /// Cheap, owned snapshot of sync progress for surfacing over the RPC layer
@@ -1210,6 +1213,7 @@ impl ChainSyncManager {
                 height,
                 tip_hash,
                 last_updated: Instant::now(),
+                self_reported: true,
             },
         );
 
@@ -1414,6 +1418,7 @@ impl ChainSyncManager {
                     height,
                     tip_hash,
                     last_updated: Instant::now(),
+                    self_reported: false,
                 },
             );
         }
@@ -1456,9 +1461,10 @@ impl ChainSyncManager {
         // clear the guard so `tick()` may issue the next batch request (#641).
         // Cleared unconditionally, including for an empty batch, so an empty
         // response does not wedge the state machine with a stuck guard.
-        self.pending_request = None;
+        let requested = self.pending_request.take();
 
         if blocks.is_empty() {
+            self.on_empty_batch(peer, requested);
             return None;
         }
 
@@ -1476,6 +1482,58 @@ impl ChainSyncManager {
         // `commands/run.rs`. The committed height is advanced via
         // `on_blocks_added`, which is also what anchors the next request.
         Some(SyncAction::AddBlocks(blocks))
+    }
+
+    /// Handle an empty reply to a `GetBlocks` request that started at
+    /// `requested` (#2136).
+    ///
+    /// If that was our next block, the peer does not have it, whatever height
+    /// is recorded for it. Height outranks reputation in [`Self::best_peer`],
+    /// so a false height would otherwise keep the download on this peer
+    /// forever. Fewer than [`OVERLAP_THRESHOLD`] consecutive empty replies are
+    /// tolerated. After that the recorded height is lowered to ours and the
+    /// download moves to a peer that is still ahead, or backs off if none is.
+    ///
+    /// Only a height the peer reported itself costs it reputation. A height
+    /// inferred from gossip was not its claim.
+    fn on_empty_batch(&mut self, peer: &PeerId, requested: Option<u64>) {
+        let is_download_peer = matches!(
+            &self.state,
+            SyncState::Downloading { peer: dp, .. } if dp == peer
+        );
+        if !is_download_peer || requested != self.local_height.checked_add(1) {
+            return;
+        }
+        let count = self.peer_overlap_counts.entry(*peer).or_insert(0);
+        *count += 1;
+        if *count < OVERLAP_THRESHOLD {
+            return;
+        }
+        *count = 0;
+
+        if let Some(status) = self.peer_statuses.get_mut(peer) {
+            warn!(
+                %peer,
+                claimed_height = status.height,
+                self_reported = status.self_reported,
+                local_height = self.local_height,
+                "Peer does not have the next block; discarding its recorded height"
+            );
+            status.height = status.height.min(self.local_height);
+            if status.self_reported {
+                self.reputation.request_failed(peer);
+            }
+        }
+
+        match self.best_peer().map(|(p, status)| (p, status.height)) {
+            Some((next_peer, height)) if height > self.local_height => {
+                self.state = SyncState::Downloading {
+                    peer: next_peer,
+                    target_height: height,
+                };
+            }
+            _ => self.on_failure(None, "no peer has the next block".to_string()),
+        }
     }
 
     /// Report how a batch from `peer` (handed out by [`Self::on_blocks`]) fared
@@ -2326,6 +2384,7 @@ mod tests {
                     height,
                     tip_hash: [1u8; 32],
                     last_updated: Instant::now(),
+                    self_reported: true,
                 },
             );
         }
@@ -2362,6 +2421,7 @@ mod tests {
                 height: 100,
                 tip_hash: [1u8; 32],
                 last_updated: Instant::now(),
+                self_reported: true,
             },
         );
         assert!(matches!(manager.tick(&[peer]), Some(SyncAction::Synced)));
@@ -2551,6 +2611,7 @@ mod tests {
                 height: 5_000,
                 tip_hash: [9u8; 32],
                 last_updated: Instant::now(),
+                self_reported: true,
             },
         );
         manager.incompatible_peers.insert(zombie);
@@ -3390,6 +3451,84 @@ mod tests {
     }
 
     // ========================================================================
+    // Empty replies to a request for the next block (#2136)
+    // ========================================================================
+
+    /// Tick and answer each block request until `peer` has sent `n` empty
+    /// replies. Returns the peers asked.
+    fn answer_empty(manager: &mut ChainSyncManager, peers: &[PeerId], n: u32) -> Vec<PeerId> {
+        (0..n)
+            .map(|_| {
+                let (peer, start, _) = requested_blocks(manager.tick(peers)).expect("a request");
+                assert_eq!(start, manager.local_height + 1);
+                assert!(manager.on_blocks(&peer, vec![], false).is_none());
+                peer
+            })
+            .collect()
+    }
+
+    #[test]
+    fn empty_replies_move_the_download_to_a_peer_with_blocks() {
+        let (hostile, honest) = (make_peer_id(), make_peer_id());
+        let peers = [honest, hostile];
+        let mut manager = ChainSyncManager::new(100);
+        manager.on_status(hostile, 1_000_000, [2; 32]);
+        manager.on_status(honest, 150, [1; 32]);
+
+        let asked = answer_empty(&mut manager, &peers, OVERLAP_THRESHOLD);
+        assert!(asked.iter().all(|peer| *peer == hostile));
+        assert_eq!(
+            requested_blocks(manager.tick(&peers)),
+            Some((honest, 101, BLOCKS_PER_REQUEST))
+        );
+        manager.on_blocks_added(150);
+        assert!(
+            manager.is_synced(),
+            "the false height must not remain a target"
+        );
+        assert_eq!(manager.reputation.get(&hostile).unwrap().failures, 1);
+        assert!(manager.reputation.get(&honest).is_none());
+    }
+
+    #[test]
+    fn peer_that_repeats_a_false_height_is_banned() {
+        let (hostile, honest) = (make_peer_id(), make_peer_id());
+        let peers = [honest, hostile];
+        let mut manager = ChainSyncManager::new(100);
+        for _ in 0..3 {
+            manager.on_status(honest, 100, [1; 32]);
+            manager.on_status(hostile, 1_000_000, [2; 32]);
+            answer_empty(&mut manager, &peers, OVERLAP_THRESHOLD);
+            assert!(matches!(manager.state(), SyncState::Failed { .. }));
+        }
+        assert!(manager.reputation.is_banned(&hostile));
+        manager.on_status(hostile, 1_000_000, [2; 32]);
+        manager.on_status(honest, 100, [1; 32]);
+        assert_eq!(manager.best_peer().unwrap().0, honest);
+    }
+
+    #[test]
+    fn false_gossiped_height_does_not_cost_peers_reputation() {
+        let peers = [make_peer_id(), make_peer_id()];
+        let mut manager = ChainSyncManager::new(100);
+        for peer in peers {
+            manager.on_status(peer, 100, [1; 32]);
+        }
+        manager.note_gossiped_tip(&peers, 1_000_000, [2; 32]);
+
+        // Each peer is asked in turn, then the node stops chasing the height.
+        let asked = answer_empty(&mut manager, &peers, 2 * OVERLAP_THRESHOLD);
+        assert!(peers.iter().all(|peer| asked.contains(peer)));
+        assert!(matches!(manager.state(), SyncState::Failed { .. }));
+        for peer in peers {
+            assert!(manager
+                .reputation
+                .get(&peer)
+                .is_none_or(|r| r.failures == 0));
+        }
+    }
+
+    // ========================================================================
     // on_zero_progress (persistent-overlap soft failure) tests (#644)
     // ========================================================================
 
@@ -3606,6 +3745,7 @@ mod tests {
             height: 100,
             tip_hash: [42u8; 32],
             last_updated: Instant::now(),
+            self_reported: true,
         };
 
         let cloned = status.clone();
@@ -4829,6 +4969,7 @@ mod tests {
                 height,
                 tip_hash: [7u8; 32],
                 last_updated: Instant::now(),
+                self_reported: true,
             },
         );
         assert!(matches!(manager.state(), SyncState::Discovery));
