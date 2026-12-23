@@ -3,6 +3,8 @@ use super::*;
 use rand::{rngs::StdRng, SeedableRng};
 use std::io::{BufWriter, Write};
 
+mod single_receipt;
+
 const BTH: u64 = 1_000_000_000_000;
 const TIP: u64 = 17_290;
 const ISSUED: u128 = 863_950 * BTH as u128;

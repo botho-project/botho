@@ -138,6 +138,19 @@ impl Round {
     pub fn ids(&self) -> BTreeSet<Hash> {
         self.admitted.read().keys().copied().collect()
     }
+    /// Whether this slot has reached its candidate limit. Peers' proposals
+    /// count towards it, and it resets only when the slot finalizes.
+    pub fn is_full(&self) -> bool {
+        self.admitted.read().len() >= MAX_MEMBERS
+    }
+    #[cfg(test)]
+    pub fn fill_candidates(&mut self) {
+        let mut admitted = self.admitted.write();
+        for n in 0..MAX_MEMBERS {
+            let hash = [n as u8 + 1; 32];
+            admitted.insert(hash, ConsensusValue::from_minting_tx(hash, 0));
+        }
+    }
     pub fn admit(
         &mut self,
         l: &ConfidentialLedger,
@@ -155,7 +168,7 @@ impl Round {
         if self.ids().contains(&h) {
             return Ok(h);
         }
-        ensure!(self.ids().len() < MAX_MEMBERS, "candidate cache full");
+        ensure!(!self.is_full(), "candidate cache full");
         l.save_proposal(&b)?;
         println!(
             "{}",
@@ -203,7 +216,14 @@ impl Round {
             );
         }
         let statement = Statement::sign(k, c, self.parent, &msg)?;
-        statement.verify(c, self.height, self.parent)?;
+        statement
+            .verify(c, self.height, self.parent)
+            .with_context(|| {
+                format!(
+                    "verifying local SCP statement {msg} for parent {}",
+                    hex::encode(self.parent)
+                )
+            })?;
         if self.latest.as_ref() == Some(&statement) {
             return Ok(());
         }

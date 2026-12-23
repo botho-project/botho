@@ -87,53 +87,9 @@ pub(super) async fn discover(
                 "discontinuous funding history"
             );
             block_id = Some(block);
-            for raw in page.records {
-                let (point, created) = raw.location();
-                ensure!(created == height, "funding output at wrong height");
-                let (record, kem) = raw.unpack(&point)?;
-                let (epoch, weight) = match &record {
-                    SettledRecord::Reward(r) => {
-                        ensure!(
-                            offset == 0 && r.block == block && r.amount > 0,
-                            "invalid mining reward in history"
-                        );
-                        let epoch = height / ORIGIN_EPOCH_BLOCKS;
-                        let funds = history.epochs.entry(epoch).or_default();
-                        funds.issued = funds
-                            .issued
-                            .checked_add(r.amount.into())
-                            .context("epoch issuance overflow")?;
-                        (epoch, 1_000_000)
-                    }
-                    SettledRecord::Payment { index, bytes, .. } => (
-                        bth_ct1_archive::payment_epoch(magic, genesis, *index, bytes)
-                            .map_err(anyhow::Error::msg)?,
-                        950_000,
-                    ),
-                };
-                let epoch_members = &mut history.epochs.entry(epoch).or_default().members;
-                if let Some((opening, key)) =
-                    funding::recover_owned(&record, kem, magic, genesis, keys, scanner)?
-                {
-                    let image = *KeyImage::from(&key).as_bytes();
-                    ensure!(
-                        history
-                            .owned
-                            .insert(image, (epoch, epoch_members.len(), opening.amount))
-                            .is_none(),
-                        "repeated owned target"
-                    );
-                }
-                epoch_members.push(Member {
-                    id: point.binary()?,
-                    height,
-                    weight,
-                });
-            }
-            for image in page.key_images {
-                history.owned.remove(&decode(&image)?);
-            }
-            match page.next_offset {
+            let next_offset = page.next_offset;
+            history.scan_page(page, block, magic, genesis, keys, scanner)?;
+            match next_offset {
                 Some(next) => {
                     ensure!(next > offset, "nonadvancing funding page");
                     offset = next;
@@ -283,6 +239,66 @@ fn quote_choices(
 }
 
 impl History {
+    fn scan_page(
+        &mut self,
+        page: Page,
+        block: [u8; 32],
+        magic: u32,
+        genesis: [u8; 32],
+        keys: &WalletKeys,
+        scanner: &WalletScanner<'_>,
+    ) -> Result<()> {
+        for raw in page.records {
+            let (point, created) = raw.location();
+            ensure!(created == page.height, "funding output at wrong height");
+            let (mut record, kem) = raw.unpack(&point)?;
+            let (epoch, weight) = match &mut record {
+                SettledRecord::Reward(r) => {
+                    ensure!(
+                        page.offset == 0 && r.block == block && r.amount > 0,
+                        "invalid mining reward in history"
+                    );
+                    let epoch = page.height / ORIGIN_EPOCH_BLOCKS;
+                    let funds = self.epochs.entry(epoch).or_default();
+                    funds.issued = funds
+                        .issued
+                        .checked_add(r.amount.into())
+                        .context("epoch issuance overflow")?;
+                    // Scan pages carry the entire mint. Only the miner payout can
+                    // fund this input; the lottery share still counts toward issuance.
+                    r.amount = botho::monetary::miner_payout(r.height, r.amount);
+                    (epoch, 1_000_000)
+                }
+                SettledRecord::Payment { index, bytes, .. } => (
+                    bth_ct1_archive::payment_epoch(magic, genesis, *index, bytes)
+                        .map_err(anyhow::Error::msg)?,
+                    950_000,
+                ),
+            };
+            let epoch_members = &mut self.epochs.entry(epoch).or_default().members;
+            if let Some((opening, key)) =
+                funding::recover_owned(&record, kem, magic, genesis, keys, scanner)?
+            {
+                let image = *KeyImage::from(&key).as_bytes();
+                ensure!(
+                    self.owned
+                        .insert(image, (epoch, epoch_members.len(), opening.amount))
+                        .is_none(),
+                    "repeated owned target"
+                );
+            }
+            epoch_members.push(Member {
+                id: point.binary()?,
+                height: page.height,
+                weight,
+            });
+        }
+        for image in page.key_images {
+            self.owned.remove(&decode(&image)?);
+        }
+        Ok(())
+    }
+
     fn choose(
         &self,
         mut anchor: LedgerAnchor,
@@ -292,6 +308,10 @@ impl History {
     ) -> Result<Plan> {
         let mut groups: BTreeMap<u64, Vec<(usize, u64)>> = BTreeMap::new();
         let mut lowest_over_limit: Option<u64> = None;
+        let mut record_over_limit = |fee| {
+            lowest_over_limit = Some(lowest_over_limit.map_or(fee, |prior| prior.min(fee)));
+        };
+        let mut untried_singles = Vec::new();
         for &(epoch, index, value) in self.owned.values() {
             groups.entry(epoch).or_default().push((index, value));
         }
@@ -308,6 +328,12 @@ impl History {
             let mut sets = [Vec::new(), Vec::new()];
             let mut reached_ceiling = false;
             for (i, value) in owned {
+                if value <= amount
+                    && sets[0].len() == 16
+                    && (!reached_ceiling || sets[1].len() == 16)
+                {
+                    break;
+                }
                 let member = &pool.members[i];
                 let age = anchor.height - member.height;
                 if age < MIN_DECOY_AGE_BLOCKS {
@@ -325,6 +351,7 @@ impl History {
                     value,
                     window: &pool.members[first..end],
                 };
+                let mut tried_alone = false;
                 for (index, picked) in sets.iter_mut().enumerate() {
                     if index == 1 && !reached_ceiling {
                         break;
@@ -332,6 +359,7 @@ impl History {
                     if picked.len() == 16 {
                         continue;
                     }
+                    tried_alone |= picked.is_empty();
                     picked.push(choice);
                     match quote_choices(picked, anchor, amount, limit.max_fee, rng)? {
                         FundingQuote::Funded(plan) => return Ok(plan),
@@ -339,8 +367,7 @@ impl History {
                         FundingQuote::MissingDecoys => {}
                         FundingQuote::OverLimit(fee) => {
                             reached_ceiling = true;
-                            lowest_over_limit =
-                                Some(lowest_over_limit.map_or(fee, |prior| prior.min(fee)));
+                            record_over_limit(fee);
                         }
                     }
                     picked.pop();
@@ -349,9 +376,23 @@ impl History {
                         break;
                     }
                 }
-                if sets[0].len() == 16 && (!reached_ceiling || sets[1].len() == 16) {
-                    break;
+                if !tried_alone
+                    && value > amount
+                    && choice.window.len() >= bth_ct1_archive::MIN_FUNDING_RECORDS
+                {
+                    untried_singles.push((anchor, choice));
                 }
+            }
+        }
+        // A second disjoint ring or a change output can make a combination
+        // impossible even when a single input covers the exact payment. Try
+        // previously unquoted singles with their original age windows after
+        // the usual selection across all epochs has failed.
+        for (anchor, choice) in untried_singles {
+            match quote_choices(&[choice], anchor, amount, limit.max_fee, rng)? {
+                FundingQuote::Funded(plan) => return Ok(plan),
+                FundingQuote::OverLimit(fee) => record_over_limit(fee),
+                FundingQuote::MissingDecoys | FundingQuote::NeedsMoreValue => {}
             }
         }
         if let Some(fee) = lowest_over_limit {
@@ -502,6 +543,44 @@ mod tests {
     }
 
     #[test]
+    fn exact_spend_remains_available_when_a_larger_note_cannot_share_its_ring() {
+        // The larger receipts cannot pay the 0.5 BTH fee with change. The
+        // final receipt exactly covers the principal and one-output fee.
+        for preceding in [1, 2, 17] {
+            let mut owned: Vec<_> = (0..preceding).map(|i| (i, 13 * BTH / 10)).collect();
+            owned.push((preceding, 5 * BTH / 4));
+            for members in [19, 20, 39, 40] {
+                let funds = history(members, &owned, 950_000);
+                for (cap, expected_inputs) in [
+                    (None, if members == 40 { 2 } else { 1 }),
+                    (Some(BTH / 4), 1),
+                    (Some(BTH / 4 - 1), 0),
+                ] {
+                    let plan = funds.choose(
+                        anchor(220),
+                        BTH,
+                        &FeeLimit { max_fee: cap },
+                        &mut StdRng::seed_from_u64(9),
+                    );
+                    if members < 20 || expected_inputs == 0 {
+                        assert!(plan.is_err());
+                        continue;
+                    }
+                    let plan = plan.unwrap();
+                    assert_eq!(plan.rings.len(), expected_inputs);
+                    assert_eq!(plan.public.len(), 20 * expected_inputs);
+                    if expected_inputs == 1 {
+                        assert_eq!(
+                            plan.rings[0].spend.binary().unwrap(),
+                            ([preceding as u8; 32], 0)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn two_inputs_require_forty_distinct_ring_members() {
         for seed in 0..32 {
             assert!(choose(39, &[(0, 50 * BTH), (1, 50 * BTH)], 220, 75 * BTH, seed).is_err());
@@ -571,3 +650,6 @@ mod tests {
         assert!(choose(20, &[(0, 50 * BTH)], 10, BTH, 12).is_ok());
     }
 }
+
+#[cfg(test)]
+mod miner_rewards;

@@ -1,0 +1,51 @@
+SUMMARY (fee model consensus, seed 1696, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| wealth | honest | 10 | 0.9302 | 0.9366 | 0.9369 | -0.0064 | +0.0003 | 100.0% |
+| wealth | honest | 20 | 0.9302 | 0.9375 | 0.9386 | -0.0074 | +0.0010 | 100.0% |
+| egalitarian | honest | 10 | 0.9302 | 0.2869 | 0.3234 | +0.6432 | +0.0365 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.3271 | 0.3890 | +0.6030 | +0.0618 | 100.0% |
+SUMMARY (fee model consensus, seed 2, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| wealth | honest | 10 | 0.9302 | 0.9382 | 0.9394 | -0.0081 | +0.0012 | 100.0% |
+| wealth | honest | 20 | 0.9302 | 0.9390 | 0.9367 | -0.0088 | -0.0023 | 100.0% |
+| egalitarian | honest | 10 | 0.9302 | 0.3154 | 0.3133 | +0.6148 | -0.0021 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.3631 | 0.3810 | +0.5671 | +0.0179 | 100.0% |
+SUMMARY (fee model consensus, seed 3, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| wealth | honest | 10 | 0.9302 | 0.9353 | 0.9373 | -0.0051 | +0.0021 | 100.0% |
+| wealth | honest | 20 | 0.9302 | 0.9399 | 0.9384 | -0.0097 | -0.0015 | 100.0% |
+| egalitarian | honest | 10 | 0.9302 | 0.2798 | 0.2832 | +0.6504 | +0.0034 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.3696 | 0.3702 | +0.5606 | +0.0006 | 100.0% |
+SUMMARY (fee model consensus, seed 2052, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| egalitarian | honest | 10 | 0.9302 | 0.3308 | 0.3364 | +0.5994 | +0.0056 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.4145 | 0.4075 | +0.5156 | -0.0071 | 100.0% |
+SUMMARY (fee model consensus, seed 2053, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| egalitarian | honest | 10 | 0.9302 | 0.3101 | 0.3350 | +0.6201 | +0.0249 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.4068 | 0.4521 | +0.5233 | +0.0452 | 100.0% |
+SUMMARY (fee model consensus, seed 2054, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| egalitarian | honest | 10 | 0.9302 | 0.2977 | 0.3046 | +0.6324 | +0.0068 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.3767 | 0.3775 | +0.5535 | +0.0008 | 100.0% |
+SUMMARY (fee model consensus, seed 2055, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| egalitarian | honest | 10 | 0.9302 | 0.3197 | 0.3179 | +0.6104 | -0.0019 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.4102 | 0.4179 | +0.5200 | +0.0077 | 100.0% |
+SUMMARY (fee model consensus, seed 2056, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| egalitarian | honest | 10 | 0.9302 | 0.2824 | 0.2882 | +0.6477 | +0.0057 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.4124 | 0.4008 | +0.5178 | -0.0116 | 100.0% |
+SUMMARY (fee model consensus, seed 2057, tx-scale 1, candidate rule node)
+| mining | whale | yr | gini0 | giniF on | giniF off | dGini raw | dGini mechanism | top-decile <1.5x |
+|---|---|---|---|---|---|---|---|---|
+| egalitarian | honest | 10 | 0.9302 | 0.2803 | 0.3016 | +0.6499 | +0.0213 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.3567 | 0.3851 | +0.5735 | +0.0284 | 100.0% |
