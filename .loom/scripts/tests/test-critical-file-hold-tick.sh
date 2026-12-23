@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-critical-file-hold-tick.sh - runs the SHIPPED criterion #3 hold tick
+# test-critical-file-hold-tick.sh - runs the SHIPPED critical-files criterion hold tick
 # (#10875).
 #
 # test-champion-critical-file-check.sh mirrors the tick in local functions, and
@@ -24,6 +24,12 @@
 # verdict-equivalent` stub answers `tree` only when the two commits' trees are
 # identical in that repository, and never reads a commit message. The real
 # verb's proofs are unit-tested in loom-daemon/src/verdict_equivalence/.
+#
+# #16798: the gate that kept two operator-released PRs silent on 2026-12-04
+# was upstream of this tick — the daemon step draw's re-evaluation ladder
+# (loom-daemon/src/step_dispatch/, its own tests). The last block replays
+# the recorded critical-file release. Once dispatched, the tick re-arms the
+# hold at the current head or hands the carried release to the queue.
 #
 # Usage: ./.loom/scripts/tests/test-critical-file-hold-tick.sh
 
@@ -58,6 +64,14 @@ check() { # <expected> <actual> <message>
         echo "    expected: '$1'"
         echo "    actual:   '$2'"
     fi
+}
+
+check_no_equivalence_call() {
+    local trace=absent
+    if [[ -e "$T/ve.argv" ]]; then
+        trace=present
+    fi
+    check absent "$trace" "$1"
 }
 
 # --- the shipped tick, verbatim but for the PR number placeholder -----------
@@ -114,13 +128,35 @@ cat >"$T/bin/loom-daemon" <<EOF
 S="$T"
 case "\$1 \$2" in
   "park-record apply")
+    echo "TRIGGER:\${LOOM_HOLD_EQUIVALENCE:-}" >>"\$S/triggers"
     echo "LABEL+:loom:blocked" >>"\$S/writes"; grep -qxF loom:blocked "\$S/labels" || echo loom:blocked >>"\$S/labels" ;;
   "forge trusted-comments")
     [ -e "\$S/trust_down" ] && { echo "forge trusted-comments: --fetch failed" >&2; exit 1; }
     jq -c --arg bot "$BOT" '[.[] | select(.author.login == \$bot or .author.login == "rjwalters")]' "\$S/comments.json" ;;
+  "config get")   # #17695: "<tier> <digest>" in \$S/auth; absent = no answer
+    [ -e "\$S/auth" ] || exit 1
+    read -r tier digest <"\$S/auth"
+    case "\$4" in
+      --json) echo "{\"found\":true,\"value\":[],\"tier\":\"\$tier\"}" ;;
+      --digest) echo "\$digest" ;;
+    esac ;;
+  "forge merge-queue")
+    [ "\$3" = mode ] || exit 0
+    case "\$(cat "\$S/qmode" 2>/dev/null)" in
+      queue) echo "merge-queue: mode=queue source=config execution=enabled" ;;
+      broken) exit 2 ;;
+      *) echo "merge-queue: mode=direct source=config execution=enabled" ;;
+    esac ;;
   "forge verdict-equivalent")
     rec=\$4 head=\$5
+    printf '%s\n' "\$*" >>"\$S/ve.argv"
     case "\$(cat "\$S/mode")" in
+      unread) echo "loom-daemon forge verdict-equivalent: could not decide — Why: rebase-patch-identical: equivalence=unread — forge compare unreadable after retries" >&2; exit 1 ;;
+      baseunread) echo "loom-daemon forge verdict-equivalent: could not decide — Why: equivalence=base-unread — could not read PR #$PR's base branch from the forge: gh exited with status 1" >&2; exit 1 ;;
+      scoped)
+        # The real verb's rule, stubbed: carry only when --allowed-paths names the whole delta.
+        case "\$*" in *"--allowed-paths docs/run.md"*) echo VERDICT_EQUIVALENT=1; echo EQUIVALENCE_KIND=requested-change; exit 0 ;; esac
+        echo VERDICT_EQUIVALENT=0; exit 0 ;;
       unknown) echo "loom-daemon forge verdict-equivalent: could not decide — Why: tree: forge compare \$rec...\$head unavailable" >&2; exit 1 ;;
       disabled) echo "loom-daemon forge verdict-equivalent: could not decide — Why: verdict equivalence is switched off (LOOM_VERDICT_TREE_CARVEOUT)" >&2; exit 1 ;;
     esac
@@ -157,16 +193,36 @@ cat >"$T/w/.loom/scripts/merge-pr.sh" <<EOF
 #!/usr/bin/env bash
 echo "MERGE" >>"$T/writes"
 EOF
-chmod +x "$T/bin/gh" "$T/bin/loom-daemon" "$T/w/.loom/scripts/"*.sh
+# BSD `paste` (macOS) has no implicit-stdin mode: with no file operand it prints its
+# usage line and exits 1, where GNU `paste` reads stdin. Shadow `paste` on the tick's
+# PATH with that rule so a bare `... | paste -sd' '` fails here as it does on the macOS
+# leg (#13155); `paste -sd' ' -` and a file operand still work on both.
+cat >"$T/bin/paste" <<'EOF'
+#!/usr/bin/env bash
+ops=0; skip=0
+for a in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$a" in
+    -d) skip=1 ;;
+    -) ops=$((ops + 1)) ;;   # a bare `-` is the stdin operand
+    -*) ;;
+    *) ops=$((ops + 1)) ;;
+  esac
+done
+[ "$ops" -gt 0 ] || { echo "usage: paste [-s] [-d delimiters] file ..." >&2; exit 1; }
+PATH=${PATH#*:} exec paste "$@"
+EOF
+chmod +x "$T/bin/gh" "$T/bin/loom-daemon" "$T/bin/paste" "$T/w/.loom/scripts/"*.sh
 
 # --- harness -------------------------------------------------------------------
 reset() { # <head>
     echo '[]' >"$T/comments.json"; echo '[]' >"$T/events.json"; : >"$T/labels"; echo "$1" >"$T/head"
-    echo repo >"$T/mode"; rm -f "$T/trust_down" "$T/last_why"
+    echo repo >"$T/mode"; echo direct >"$T/qmode"; rm -f "$T/trust_down" "$T/last_why" "$T/ve.argv" "$T/triggers" "$T/auth"
 }
+unset LOOM_PRIVATE_WORKSPACE   # this test can itself run in a Codex seat (#17695)
 tick() { # [FAIL|PASS] — sets WRITES (";"-joined) and OUT
     : >"$T/writes"
-    OUT=$(cd "$T/w" && env -u LOOM_DAEMON_BIN PATH="$T/bin:$PATH" CRITERION3_RESULT="${1:-FAIL}" bash "$T/tick.sh" 2>&1)
+    OUT=$(cd "$T/w" && env -u LOOM_DAEMON_BIN PATH="$T/bin:$PATH" CRITICAL_FILES_RESULT="${1:-FAIL}" bash "$T/tick.sh" 2>&1)
     WRITES=$(paste -sd';' "$T/writes")
 }
 label() { grep -qxF loom:blocked "$T/labels" && echo present || echo absent; }
@@ -183,6 +239,40 @@ comment_as() { # <author> <body>
     jq --arg b "$2" --arg a "$1" '. + [{author: {login: $a}, body: $b}]' "$T/comments.json" >"$T/c.tmp"
     mv "$T/c.tmp" "$T/comments.json"
 }
+
+echo "--- #14833: a FAIL standing across a head move re-records its notice at the new head ---"
+# The consumer-repo regression: the label never left (a Doctor round-trip keeps
+# it, #11861), the head moved, and the tick stood silent — so no hold-state
+# record named the new head and `merge-pr.sh --release-hold` refused forever.
+reset "$A"
+tick
+push "$B"
+rm -f "$T/ve.argv"
+tick; check "COMMENT:hold;LABEL+:loom:blocked" "$WRITES" "label present, notice at A, head B: fresh notice for B, label stays"
+check_no_equivalence_call "no equivalence call — the label's presence is the operator's standing decision"
+check 1 "$(jq -r --arg h "$B" '[.[] | select(.body | startswith("<!-- champion:critical-file-hold -->")) | select(.body | contains("hold-state head=" + $h))] | length' "$T/comments.json")" "exactly one hold notice records head B"
+tick; check "LABEL+:loom:blocked" "$WRITES" "repeat tick at B: hold stands, no second notice for B"
+check 1 "$(jq -r --arg h "$B" '[.[] | select(.body | startswith("<!-- champion:critical-file-hold -->")) | select(.body | contains("hold-state head=" + $h))] | length' "$T/comments.json")" "still exactly one notice for B"
+
+echo "--- #17695: a private-clone seat records only its dispatching host's digest ---"
+last_body() { jq -r 'last | .body' "$T/comments.json"; }
+UNRESOLVED='<!-- champion:standing-auth state=unresolved -->'
+export LOOM_PRIVATE_WORKSPACE=1
+reset "$A"
+echo "committed 542c7f5ddba394e7" >"$T/auth"
+tick; check "COMMENT:hold;LABEL+:loom:blocked" "$WRITES" "unresolved seat: the hold is placed"
+check "<!-- champion:hold-state head=$A -->
+$UNRESOLVED" "$(last_body | sed -n 2,3p)" "it records the head and no digest, and says the set is unresolved"
+tick; check "LABEL+:loom:blocked" "$WRITES" "a second unresolved run records nothing"
+check 1 "$(grep -c 'Standing authorizations unresolved in this seat' <<<"$OUT")" "and its output says why"
+echo "dispatcher f2045b9eba13d482" >"$T/auth"
+tick; check "COMMENT:other;LABEL+:loom:blocked" "$WRITES" "the first run that knows the set records its digest"
+check "<!-- champion:hold-state head=$A auth=f2045b9eba13d482 -->" "$(last_body | head -1)" "the digest is the dispatching host's"
+echo "committed 542c7f5ddba394e7" >"$T/auth"
+tick; check "LABEL+:loom:blocked" "$WRITES" "a later unresolved run does not replace it"
+unset LOOM_PRIVATE_WORKSPACE
+echo "fleet-repo f2045b9eba13d482" >"$T/auth"
+tick; check "LABEL+:loom:blocked" "$WRITES" "bare metal with the same set: nothing to record"
 
 echo "--- release survives repository-proven tree-identical moves; a real change re-arms ---"
 reset "$A"
@@ -220,8 +310,10 @@ operator_reassert
 tick; check "" "$WRITES" "operator re-added the label at the released head: nothing written"
 check "present" "$(label)" "label stays on"
 push "$C"
-tick; check "LABEL+:loom:blocked" "$WRITES" "a no-op move after the reassertion: hold stands, the old release is NOT carried"
+rm -f "$T/ve.argv"
+tick; check "COMMENT:hold;LABEL+:loom:blocked" "$WRITES" "a move after the reassertion: the hold is re-recorded at the new head, the old release is NOT carried (#14833)"
 check "present" "$(label)" "label still on after the move"
+check_no_equivalence_call "reasserted hold across a move: no equivalence call — the label is the operator's standing decision"
 
 echo "--- every unknown fails closed, naming why ---"
 for mode in unknown disabled; do
@@ -243,6 +335,41 @@ comment_as "$BOT" "<!-- champion:critical-file-hold -->
 **Champion: Holding for Human Merge — Critical File**"
 tick; check "COMMENT:hold(rearm);LABEL+:loom:blocked" "$WRITES" "legacy hold (no recorded head), label absent: re-arms"
 grep -q "legacy hold" "$T/last_why"; check 0 "$?" "legacy hold: reason surfaced"
+
+echo "--- #13114: unread compare, requested-change carry ---"
+reset "$A"; tick; operator_release; tick; echo unread >"$T/mode"; push "$D"
+tick; check "COMMENT:hold(rearm);LABEL+:loom:blocked" "$WRITES" "unreadable compare: re-arms"
+grep -q "equivalence=unread" "$T/last_why"; check 0 "$?" "unread: the notice quotes equivalence=unread"
+grep -qx "TRIGGER:unread" "$T/triggers"; check 0 "$?" "unread: the park write is tagged for hold.transition telemetry"
+reset "$A"; tick; operator_release; tick; echo unknown >"$T/mode"; push "$D"; tick
+grep -qx "TRIGGER:" "$T/triggers"; check 0 "$?" "a changed/unknown re-arm is not tagged unread"
+
+echo "--- #13149: unreadable PR base branch ---"
+reset "$A"; tick; operator_release; tick; echo baseunread >"$T/mode"; push "$D"; tick
+grep -qx "TRIGGER:base-unread" "$T/triggers"; check 0 "$?" "base-unread: the park write carries the closed cause token only"
+
+reset "$A"; tick; operator_release; tick
+echo scoped >"$T/mode"; push "$D"
+comment_as rjwalters "Doctor: please fix the runbook.
+release-scope: docs/run.md"
+tick; check "COMMENT:released:requested-change" "$WRITES" "operator release-scope naming the delta: carried as requested-change"
+grep -q -- "--allowed-paths docs/run.md" "$T/ve.argv"; check 0 "$?" "the named path is passed to the verb"
+reset "$A"; tick; operator_release; tick; echo repo >"$T/mode"; rm -f "$T/ve.argv"; push "$D"
+LOOM_REPO=acme/widgets tick
+grep -q -- "forge verdict-equivalent --repo acme/widgets" "$T/ve.argv"; check 0 "$?" "LOOM_REPO known: --repo is passed to the verb (#13150)"
+reset "$A"; tick; operator_release; tick; echo repo >"$T/mode"; rm -f "$T/ve.argv"; push "$D"; tick
+grep -q -- "--repo" "$T/ve.argv"; check 1 "$?" "no LOOM_REPO: the flag is omitted (#13150)"
+reset "$A"; tick; operator_release; tick; echo scoped >"$T/mode"; push "$D"
+tick; check "COMMENT:hold(rearm);LABEL+:loom:blocked" "$WRITES" "no release-scope line: re-arms"
+grep -q -- "--allowed-paths" "$T/ve.argv"; check 1 "$?" "no line, no --allowed-paths"
+reset "$A"; tick; operator_release; tick; echo scoped >"$T/mode"; push "$D"
+comment_as rjwalters "release-scope: src/other.rs"
+tick; check "COMMENT:hold(rearm);LABEL+:loom:blocked" "$WRITES" "release-scope naming a different path: verb refuses, re-arms"
+reset "$A"; tick; operator_release; tick; echo scoped >"$T/mode"; push "$D"
+comment_as "$BOT" "release-scope: docs/run.md"
+tick; check "COMMENT:hold(rearm);LABEL+:loom:blocked" "$WRITES" "a bot's release-scope line is ignored"
+reset "$A"; comment_as rjwalters "release-scope: docs/run.md"; tick; operator_release; tick; echo scoped >"$T/mode"; push "$D"
+tick; check "COMMENT:hold(rearm);LABEL+:loom:blocked" "$WRITES" "a release-scope line posted BEFORE the hold is ignored"
 
 echo "--- untrusted and quoted markers never carry a release ---"
 forged="<!-- champion:critical-file-release-respected -->
@@ -292,6 +419,87 @@ tick PASS; check "" "$WRITES" "trust filter down + PASS: no clear, no label writ
 check "present" "$(label)" "loom:blocked kept while the trusted read fails"
 rm -f "$T/trust_down"
 tick PASS; check "LABEL-:loom:blocked;COMMENT:cleared" "$WRITES" "trust filter back: the clear lands"
+
+echo "--- #12999: the hold notice names the matched suspect line ---"
+reset "$A"
+CRITERION3_SUSPECT_LINE='+serde = "1"' CRITERION3_SUSPECT_SECTION=dependencies tick
+check "COMMENT:hold;LABEL+:loom:blocked" "$WRITES" "a suspect-line FAIL holds as before"
+check "1" "$(jq -r '[.[].body | select(contains("**Matched suspect line** (in `[dependencies]`): `+serde = \"1\"`"))] | length' "$T/comments.json")" \
+    "the hold comment shows the matched line and its section"
+reset "$A"
+tick
+check "0" "$(jq -r '[.[].body | select(contains("Matched suspect line"))] | length' "$T/comments.json")" \
+    "a plain pattern hit (no suspect line) carries no matched-line bullet"
+
+handoff() { grep -q "^CF-RELEASED-HANDOFF pr=$PR head=$1" <<<"$OUT" && echo yes || echo no; }
+
+echo "--- #13321: a released critical-file PR on a queue repo is handed to the queue ---"
+reset "$A"; echo queue >"$T/qmode"
+tick; check "no" "$(handoff "$A")" "fresh hold on a queue repo: not handed off"
+operator_release
+tick; check "COMMENT:released:same-head" "$WRITES" "queue repo: release recorded as before"
+check "yes" "$(handoff "$A")" "release at the current head: handoff pinned to the released head"
+grep -q 'merge queue' "$T/comments.json"; check 0 "$?" "release comment says the queue merges it, not the operator"
+tick; check "yes" "$(handoff "$A")" "repeat tick at the released head: handoff persists"
+push "$B"; tick
+check "yes" "$(handoff "$B")" "tree-identical head move: carried by equivalence, handoff at the new head"
+push "$D"; tick
+check "COMMENT:hold(rearm);LABEL+:loom:blocked" "$WRITES" "a new head that is not equivalent re-arms the hold"
+check "no" "$(handoff "$D")" "re-armed at a moved head: no handoff"
+tick; check "no" "$(handoff "$D")" "label back on: still no handoff"
+
+echo "--- #13321: unreleased, untrusted, shared-label and direct cases never hand off ---"
+reset "$A"; echo queue >"$T/qmode"; tick; tick
+check "no" "$(handoff "$A")" "held, never released: no handoff"
+reset "$A"; echo queue >"$T/qmode"; tick; operator_release; tick; operator_reassert; tick
+check "no" "$(handoff "$A")" "operator re-added loom:blocked (shared with merge-risk): no handoff"
+reset "$A"; echo queue >"$T/qmode"; comment_as outsider "$forged"
+tick; check "no" "$(handoff "$A")" "outsider-forged release marker: no handoff"
+reset "$A"; echo queue >"$T/qmode"; comment_as outsider "$forged"; touch "$T/trust_down"
+tick; check "no" "$(handoff "$A")" "forged release, trust filter down: no handoff"
+reset "$A"; echo queue >"$T/qmode"; tick; operator_release; tick; push "$B"; touch "$T/trust_down"
+tick; check "no" "$(handoff "$B")" "genuine release but trust filter down: deferred, no handoff"
+reset "$A"; echo queue >"$T/qmode"; comment_as "$BOT" "As the notice said:
+> $forged"
+tick; check "no" "$(handoff "$A")" "quoted release marker: no handoff"
+reset "$A"; tick; operator_release; tick
+check "no" "$(handoff "$A")" "direct-mode repo: released PR is not handed off (operator merges)"
+grep -q 'merge-pr.sh' "$T/comments.json"; check 0 "$?" "direct mode: release comment still points at merge-pr.sh"
+reset "$A"; echo broken >"$T/qmode"; tick; operator_release; tick
+check "no" "$(handoff "$A")" "mode unreadable: fails closed to direct, no handoff"
+reset "$A"; echo queue >"$T/qmode"; tick PASS
+check "no" "$(handoff "$A")" "PASS (no critical file): the tick emits no handoff"
+
+echo "--- #16798: recorded critical-file release — once the step is dispatched, the tick leaves a record ---"
+# What the PR carried on 2026-12-04, as the daemon's step_dispatch tests
+# replay it too: the hold notice at an older head, the operator's release
+# comment, a new approval at a moved head, and loom:blocked off. No Champion
+# step reached this tick for 12 h (the step draw's ladder held it), and these
+# legs pin the other half: dispatched, it is not silent. $A stands for
+# d18b493db, $D for a997bad5b (a conflict repair that changed the PR's own
+# diff), $B for a tree-identical move.
+seq_7362() { # <the approved head>
+    comment_as "$BOT" "<!-- champion:critical-file-hold -->
+<!-- champion:hold-state head=$A auth=f2045b9eba13d482 -->
+**Champion: Holding for Human Merge — Critical File**"
+    comment_as rjwalters "clear the hold — re-affirming the operator release of 2026-12-03 (rjwalters, attended \`/fleet:decide\` round 20261203-r24, question r24-loomui-7362, option 1), applied in round 20261204-r25."
+    comment_as "$BOT" "✅ **Approved!** Reviewed \`$1\` against \`main\`.
+<!-- loom:verdict-sha sha=$1 verdict=approved -->"
+    comment_as rjwalters "clear the hold — re-affirmed in round 20261204-r25, at the current head \`$1\`."
+}
+reset "$A"; echo queue >"$T/qmode"; seq_7362 "$D"; push "$D"; rm -f "$T/ve.argv"
+tick
+check "COMMENT:hold(rearm);LABEL+:loom:blocked" "$WRITES" "label off, notice at the older head, head moved by a real change: the hold is re-armed AT THE CURRENT HEAD"
+check "no" "$(handoff "$D")" "no handoff: the release was for another head"
+check 1 "$(jq -r --arg h "$D" '[.[] | select(.body | startswith("<!-- champion:critical-file-hold -->")) | select(.body | contains("hold-state head=" + $h))] | length' "$T/comments.json")" "the re-armed notice records the current head: the record names PR and head"
+needle="The head moved to \`$D\` after a release of \`$A\`"
+check 1 "$(jq -r --arg n "$needle" '[.[] | select(.body | contains($n))] | length' "$T/comments.json")" "the notice says the head moved after the release, naming both heads"
+tick; check "LABEL+:loom:blocked" "$WRITES" "repeat tick: the re-armed hold stands, no second notice"
+
+reset "$A"; echo queue >"$T/qmode"; seq_7362 "$B"; push "$B"; tick
+check "COMMENT:released:tree" "$WRITES" "a tree-identical move: the release is carried to the new head"
+check "yes" "$(handoff "$B")" "and handed to the queue, pinned to that head"
+check "absent" "$(label)" "no label put back on a carried release"
 
 echo
 echo "Results: $((TESTS_RUN - TESTS_FAILED))/$TESTS_RUN passed, $TESTS_FAILED failed"

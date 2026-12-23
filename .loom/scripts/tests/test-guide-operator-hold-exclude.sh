@@ -44,21 +44,6 @@ fi
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/assert.sh"
 
-assert_eq() {
-    local actual="$1" expected="$2" msg="$3"
-    if [[ "$actual" == "$expected" ]]; then pass "$msg"; else fail "$msg (got '$actual', expected '$expected')"; fi
-}
-
-assert_grep() {
-    local pattern="$1" file="$2" msg="$3"
-    if grep -qE "$pattern" "$file"; then pass "$msg"; else fail "$msg (missing pattern: $pattern)"; fi
-}
-
-assert_no_grep() {
-    local pattern="$1" file="$2" msg="$3"
-    if grep -qE "$pattern" "$file"; then fail "$msg (found pattern: $pattern)"; else pass "$msg"; fi
-}
-
 if [[ ! -f "$GUIDE_MD" ]]; then
     echo -e "${RED}FATAL${NC}: guide.md not found at $GUIDE_MD"
     exit 1
@@ -103,7 +88,9 @@ assert_grep 'label the blocker yourself' "$GUIDE_MD" \
 echo ""
 echo "Test 4: render_plan_body() renders one section per priority level"
 
-RPB_BODY="$(awk '/^render_plan_body\(\) \{/{flag=1} flag{print} /^\}/{if(flag){exit}}' "$GUIDE_MD")"
+GUIDE_DOCS="$(dirname "$GUIDE_MD")/guide-documents.md"
+RPB_BODY="$(awk '/^render_plan_body\(\) \{/{flag=1} flag{print} /^\}/{if(flag){exit}}' "$GUIDE_DOCS")"
+HELPERS_BODY="$(awk -f "$SCRIPT_DIR/lib/guide-plan-helpers.awk" "$GUIDE_DOCS")" || exit 1
 if [[ -z "$RPB_BODY" ]]; then
     fail "could not extract render_plan_body() from guide.md"
 elif ! command -v jq >/dev/null 2>&1; then
@@ -137,7 +124,7 @@ STUB
     printf '%s' '[{"number":9001,"title":"Very important issue"}]' \
         > "$FIX/issue-loom_very-important.json"
 
-    RENDER="$(LOOM_FIXTURE_DIR="$FIX" GH_READ="$GH_STUB" RPB_SRC="$RPB_BODY" bash -c 'eval "$RPB_SRC"; render_plan_body')"
+    RENDER="$(LOOM_FIXTURE_DIR="$FIX" GH_READ="$GH_STUB" HELPERS_SRC="$HELPERS_BODY" RPB_SRC="$RPB_BODY" bash -c 'eval "$HELPERS_SRC"; eval "$RPB_SRC"; render_plan_body')"
     SECTION="$(awk '/^## Important$/{f=1;next} f && /^## /{exit} f' <<<"$RENDER")"
     if grep -q '^- \*\*#4765\*\*: Important issue A$' <<<"$SECTION" && grep -q '^- \*\*#8191\*\*: Important issue B$' <<<"$SECTION"; then
         pass "the Important section lists every loom:important issue"
@@ -145,9 +132,9 @@ STUB
         fail "expected both important issues in the Important section (got: $SECTION)"
     fi
     FIRST="$(grep -m1 '^- ' <<<"$SECTION")"
-    assert_eq "$FIRST" "- **#4765**: Important issue A" "important issues render in stable number order"
+    assert_eq "- **#4765**: Important issue A" "$FIRST" "important issues render in stable number order"
     VSECTION="$(awk '/^## Very Important$/{f=1;next} f && /^## /{exit} f' <<<"$RENDER")"
-    assert_eq "$(grep -m1 '^- ' <<<"$VSECTION")" "- **#9001**: Very important issue" \
+    assert_eq "- **#9001**: Very important issue" "$(grep -m1 '^- ' <<<"$VSECTION")" \
         "the Very Important section lists the loom:very-important issue"
     if grep -q '^| Important | 2 |$' <<<"$RENDER" && grep -q '^| Very important | 1 |$' <<<"$RENDER"; then
         pass "the Backlog Balance table counts both levels"

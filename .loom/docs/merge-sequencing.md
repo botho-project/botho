@@ -9,6 +9,46 @@ the label, re-evaluates them every tick, and removes the label when the
 recorded predecessor lands, closes, or the ordering no longer applies.
 Read-only inspection: `loom-daemon merge-pr sequence-plan`.
 
+## Only stacked PRs are ordered automatically (#12775, part of #12344)
+
+The pass **no longer orders PRs that merely overlap.** Before #12775 it
+chained any open PRs whose heads really conflicted (`git merge-tree`) into a
+landing order, writing a durable `source=pass` marker and `loom:sequenced`
+label for each follower. That machinery is gone from the planner: two
+independent PRs are never held against each other, however much they change
+the same files. The accepted trade-off is more conflict-resolution work and CI
+reruns when overlapping PRs land one after another. That cost is unmeasured
+(a conflict-versus-review-churn measurement is still outstanding; #12506
+owns kept/released explanations), so nothing here claims a runtime improvement.
+
+What is still ordered, and still held by `merge-pr.sh`:
+
+- **Stacked PRs.** A follower whose base branch is a predecessor's head branch
+  (conflict stacking above, or a hand-stacked PR) still gets a `StackedBase`
+  edge when the pair shares a changed file. Only those PRs' changed files are
+  read.
+- **Explicit constraints.** A trusted `loom:sequence` marker without
+  `source=pass`, and a bare `loom:sequenced` label, are human holds; the pass
+  never writes, re-plans or releases them on its own.
+- **Consolidation reservations** (`cons-` plans) and the sticky operator
+  release below.
+
+**Holds recorded before #12775.** A recorded hold is released, once, with a
+comment saying the automatic ordering was retired, **only on positive
+evidence** that this pass generated it between independent PRs: a trusted
+`source=pass` marker, a plan id that does not start with `cons-`, a
+predecessor present in this tick's open listing, and a follower that is not
+stacked on that predecessor or on any other open PR (an empty branch name
+never proves "not stacked"). Everything else stays held for a human to look at:
+hard and markerless holds, an unrecognized `source=`, consolidation plans,
+stacked pairs, an unreadable comments thread, and a predecessor outside the
+listing (the existing landed/closed/moved-head rules still apply to it). The
+label is never bulk-removed. `sequence-plan` prints
+`would release #F (after #P): automatic ordering retired` for each candidate.
+The older soft-hold release rules below (expiry, stalled head, no overlap,
+not ready) remain only for the soft holds that are still stacked; they are
+candidates for the remaining #12344 rows.
+
 ## Conflict stacking and the sequencer (#12759)
 
 With `stacking.onConflict.enabled` (#12758), a Builder whose committed work
@@ -27,7 +67,8 @@ treats it as a conflict.
 - **Interaction.** A stacked child is a follower of its parent through the
   existing `StackedBase` edge, so once the plan triggers (more than two open
   PRs) the child is held `loom:sequenced` behind P. Conflicts stacking did not
-  absorb (siblings, a PR at `maxDepth`) are sequenced as above.
+  absorb (siblings, a PR at `maxDepth`) are no longer ordered (#12775); they
+  are plain conflicting PRs that the Doctor rebases.
 - **Parent merges.** The child retargets to the default branch and the
   post-merge reconcile rebases it. `reconcile-child` defers a `loom:building`
   child only while its issue lease is live (`route_with_lease`); the label alone
@@ -38,8 +79,8 @@ treats it as a conflict.
   `stacking.onConflict.enabled` **off fleet-wide** until that path has been
   qualified on a real orphan, or the operator accepts the flag-only behaviour.
 - **#11708 / #12344.** Stacking does not depend on their ruling. If either
-  deletes or simplifies the sequencer, `merge_tree_conflicts` must stay: the
-  stacking verb uses it.
+  deletes or simplifies the sequencer further, `merge_tree_conflicts` must
+  stay: the stacking verb uses it (#12775 kept it).
 
 ## Tick cadence: "the next tick" is minutes, not seconds (#12595)
 
@@ -55,14 +96,15 @@ the first `with_readiness` condition keeping each hold (human hold, predecessor
 outside the listing or moved off the recorded head, stacked base, or
 "predecessor is ready"). It writes nothing.
 
-## A `CHANGELOG.md`-only conflict creates no landing order (#12595)
+## A `CHANGELOG.md`-only conflict is not a conflict (#12595)
 
 Two PRs that both add an entry at the same spot of `CHANGELOG.md` do conflict
-textually, but the Doctor resolves that on the rebase; ordering their merges
-saves nothing. The pair check (`git merge-tree --write-tree --name-only`) treats
-a conflict whose **only** conflicted path is `CHANGELOG.md` as a clean merge. Any
-other conflicted path, or an unavailable path list, keeps the edge (fail closed).
-Stacked-base edges are unaffected.
+textually, but the Doctor resolves that on the rebase. The pair check (`git
+merge-tree --write-tree --name-only`, shared with conflict stacking) treats a
+conflict whose **only** conflicted path is `CHANGELOG.md` as a clean merge. Any
+other conflicted path, or an unavailable path list, counts as a conflict (fail
+closed). The planner no longer consults it (#12775); stacking and the
+no-overlap release do.
 
 ## One landing-order comment per PR (#10634)
 
@@ -92,19 +134,30 @@ that is not sharded.
 
 ## Only a landable predecessor anchors a hold (#12010)
 
-A PR is only ever held behind a predecessor that is ready to land: `loom:pr`,
+A hold is only ever anchored on a predecessor that is ready to land: `loom:pr`,
 with no `loom:changes-requested`, `loom:ci-failure`, `loom:blocked` or
 `loom:operator` (#10371), not itself sequenced behind such a PR (#10465), and
 **landable now**. Each tick the pass reads every such approved PR's check runs
 on its current head and its mergeability, both as conditional (ETag'd) REST
 reads that cost nothing for an unchanged head. A PR with a completed `failure`
 or `timed_out` check, or that GitHub reports as conflicting with its base, is
-treated as not ready: no new hold is planned behind it, and an existing soft
-hold behind it is released on that tick, with a comment naming the red checks
+treated as not ready: an existing soft hold behind it is released on that tick, with a comment naming the red checks
 or the conflict. Pending CI, a `cancelled` run, and unknown mergeability change
 nothing, so a freshly re-dated head does not churn holds. Human holds (no
 `source=pass`), stacked bases and consolidation reservations are unaffected.
-Once the predecessor is green again it is ordered oldest-first as before.
+
+A stacked follower can enter the Doctor draw while its parent is held when
+it already carries both `loom:changes-requested` and `loom:merge-conflict`
+(#14812). Doctor repairs it against the parent's branch, which remains its PR
+base. The `StackedBase` hold and `loom:sequenced` still gate the merge
+(`merge-pr.sh`, #9378). The conflict pass still defers a new automatic flag
+while a trusted sequence is in flight at the recorded heads (#9686).
+
+The follower's linked issue can show a Doctor step in the pick record.
+Without both repair labels, the pass reason is `sequenced` unless a prior
+guard applies. A follower's own `frozen`, `operator` and `blocked` reasons
+still apply, including `blocked` for a Doctor-cycle cap on a held PR.
+`sequence-plan` continues to show the landing constraint.
 
 ## A pinned head that moves
 
@@ -151,3 +204,60 @@ The release is scoped to the (PR, predecessor) pair. An edge to a different
 predecessor, such as an ADR-0023 consolidation reservation, is unaffected.
 Removing the label is the supported way to release an order. `merge-pr.sh`
 still has no flag that bypasses a label that is present.
+
+## An aged bare hold reaches the operator digest (#17035)
+
+The human-hold contract above is unchanged: a bare `loom:sequenced` label, and
+a trusted marker without `source=pass`, are never written, re-planned or
+released by the pass. What was missing is a signal when such a hold had
+outlived its subject. On one consumer repository a stacked PR stayed held for
+33 hours after the parent it named had merged, labelled `loom:review-requested`
+the whole time, because the work finder passes a sequenced PR over before it
+reaches Judge.
+
+Champion's pinned Merge-Risk Hold Digest now lists them
+(`champion-pr-merge.md` → "Per-PR Digest" → Step 1c).
+`loom-daemon merge-pr aged-holds` is the read-only scan behind that table. It
+visits every open PR carrying the label and reports one once it is:
+
+- **aged** — its newest `labeled loom:sequenced` event is older than the
+  sequencing stall window (`LOOM_MERGE_SEQUENCE_STALL_HOURS`, 12 h by default),
+  measured from that latest application;
+- **bare** — no trusted sequence marker. A hold with one is the pass's to
+  evaluate, and `merge-pr sequence-plan` says why it is kept;
+- **and one reason holds, on positive evidence:**
+  - **Predecessor gone.** The PR body names its parent with `Stacked on #N`
+    (the phrase `builder-pr.md` tells a conflict-stacked Builder to write) and
+    that PR has merged or closed.
+  - **Base rewritten.** The PR's base branch was force-pushed after the label
+    was applied (the repository activity feed's `force_push`) and the push is
+    not an ordinary fast-forward: a compare of its two tips says `behind` or
+    `diverged`. A force push whose compare cannot be read still counts, as
+    unverified.
+
+A fresh hold, an unrelated `#N` mention, a predecessor still open, and a base
+that only advanced never qualify. A read that fails where it decides age or
+bareness is reported under `unreadable`, a failed evidence read under
+`evidence_unreadable`; neither is guessed past, and a failed open-PR listing is
+an error rather than an empty report.
+
+The scan makes only `GET` reads, so a digest refresh leaves `loom:sequenced`
+and every review label as it found them. Once a human lifts the hold the PR is
+no longer visited and its row disappears on the next refresh. A row is a prompt
+to look, never a release: removing the label is still the supported way to
+release an order.
+
+## A stale `loom:merge-conflict` at re-review is removed (#17035)
+
+A Doctor hand-back restores `loom:review-requested` but does not touch the
+`loom:merge-conflict` it found beside it. The review-conflict pass
+(`claim_reconciliation/review_conflict.rs`) removes that label, and nothing
+else, when GitHub reports the head `MERGEABLE` — the label-only cleanup the
+approved-PR path already did, reached from the review queue. A second pass
+finds nothing to edit. An `UNKNOWN` or still-`CONFLICTING` head keeps the
+label, the hold and in-flight guards still apply, and a current-head
+`<!-- loom:orphan-stack flagged … -->` recovery signal (#12760) is never
+cleared as stale.
+
+Clearing the label is not clearing a hold: a sequenced PR still waits for a
+human, which is what the digest table above is for.

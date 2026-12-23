@@ -26,8 +26,8 @@
 #      shape as #2, PLUS an atomicity check -- the REST fallback's payload
 #      carries `labels` in the SAME POST as `title`/`body`, never a
 #      create-then-label two-step.
-#   4. merge-pr.sh source wiring: the four mutating call sites this issue
-#      is about actually route through the new wrappers.
+#   4. Check the remaining merge-pr.sh wrapper calls and identify the tests
+#      that cover the retired call sites.
 #   5. create-issue.sh (#5047/#5077): the CLI wrapper role prompts actually
 #      invoke -- flag parsing, --body-file, and both the primary and REST
 #      paths end to end. Regression guard: no role prompt under
@@ -547,43 +547,42 @@ assert_eq "1" "$rc" "create-issue.sh: a non-rate-limit gh failure exits 1"
 
 rm -rf "$STUB_DIR"
 
-# --- 3. merge-pr.sh source wiring: the four #4856 call sites use the wrappers ---
+# --- 3. merge-pr.sh source wiring and retired call sites (#4856) ---
 echo ""
 echo "Testing merge-pr.sh source wiring (#4856)..."
 
-TESTS_RUN=$((TESTS_RUN + 1))
-if grep -q 'forge_gh_reopen_issue_rl_safe "\$REPO_NWO" "\$issue_num"' "$MERGE_PR_SRC"; then
-    TESTS_PASSED=$((TESTS_PASSED + 1))
-    echo -e "  ${GREEN}PASS${NC}: merge-pr.sh's premature-auto-close reopen uses forge_gh_reopen_issue_rl_safe"
-else
-    TESTS_FAILED=$((TESTS_FAILED + 1))
-    echo -e "  ${RED}FAIL${NC}: merge-pr.sh missing forge_gh_reopen_issue_rl_safe at the reopen call site"
-fi
-
-TESTS_RUN=$((TESTS_RUN + 1))
-if grep -q 'forge_gh_swap_label_rl_safe "\$REPO_NWO" "\$issue_num" "loom:building" "\${text:-loom:issue}"' "$MERGE_PR_SRC"; then
-    TESTS_PASSED=$((TESTS_PASSED + 1))
-    echo -e "  ${GREEN}PASS${NC}: merge-pr.sh's partial-increment label reset uses forge_gh_swap_label_rl_safe"
-else
-    TESTS_FAILED=$((TESTS_FAILED + 1))
-    echo -e "  ${RED}FAIL${NC}: merge-pr.sh missing forge_gh_swap_label_rl_safe at the label-swap call site"
-fi
+# #8191 slice 2: the reopen, the label swap and the partial-increment comments
+# are no longer call sites in merge-pr.sh. `merge-pr post-merge-bookkeeping`
+# (loom-daemon/src/merge_pr/post_merge_bookkeeping.rs) makes them, through a
+# child bash that sources THIS library, so they still reach the #4856 wrappers.
+# The three source greps cannot pass against merge-pr.sh any more; each is
+# retired under the three-part test (defaults/docs/verification-recipes.md §6).
+_moved="the call moved into the Rust orchestrator, which reaches the wrapper through a child bash; merge-pr.sh no longer contains the call text"
+retired "merge-pr.sh's premature-auto-close reopen uses forge_gh_reopen_issue_rl_safe" \
+    "the #4569 revert reopens through the rate-limit-safe wrapper, never a raw gh issue reopen" \
+    "$_moved" \
+    "post_merge_bookkeeping::tests::partial_reset_reverts_a_premature_close_before_swapping asserts the orchestrator calls forge_gh_reopen_issue_rl_safe, and test-merge-pr-partial-increment.sh drives the real wrapper against the stub gh"
+retired "merge-pr.sh's partial-increment label reset uses forge_gh_swap_label_rl_safe" \
+    "the loom:building -> loom:issue swap goes through the rate-limit-safe wrapper" \
+    "$_moved" \
+    "post_merge_bookkeeping::tests::partial_reset_swaps_and_comments asserts the exact wrapper call, and test-merge-pr-partial-increment.sh T1/T2 assert the recorded gh call"
 
 comment_call_count="$(grep -c 'forge_gh_comment_rl_safe "\$REPO_NWO"' "$MERGE_PR_SRC" || true)"
-assert_eq "3" "$comment_call_count" "merge-pr.sh routes all 3 comment call sites (PR override, shared partial-increment helper, stacked-child PR) through forge_gh_comment_rl_safe"
+# 2 sites: the PR-override comment and the --release-hold audit comment (#13517).
+assert_eq "2" "$comment_call_count" "merge-pr.sh's remaining comment call sites (PR override, --release-hold audit) go through forge_gh_comment_rl_safe"
 
-# The two partial-increment comments (partial-merged, premature-close) share
-# one helper that owns the single wrapper call above; both kinds must still
-# reach it, so the #4856 rate-limit-safe coverage of each is preserved.
-partial_helper_calls="$(grep -c '^ *_mp_post_partial_comment \(partial-merged\|premature-close\) ' "$MERGE_PR_SRC" || true)"
-assert_eq "2" "$partial_helper_calls" "both partial-increment comment kinds route through _mp_post_partial_comment"
+retired "merge-pr.sh's stacked-child deferred-reconciliation comment uses forge_gh_comment_rl_safe" \
+    "the shell routed the deferral comment through the #4856 rate-limit-safe wrapper" \
+    "#14905 retired the shell's post-merge restack. The daemon's merged-stack pass posts deferrals through GhStackForge::comment using the REST issue comments endpoint." \
+    "In claim_reconciliation/merged_stack_tests.rs, builder_active_child_defers_once_and_pushes_nothing checks that two ticks post one deferral for an active Builder and leave the child head and base in place."
 
-# ...and nothing posts a comment by invoking gh directly. The two assertions
-# above pin the shape of the call sites that DO exist; this one pins that no
-# fourth, unwrapped one was added beside them -- which a count of 3 would
-# otherwise happily accept as "3 wrapped calls plus a raw one". The `gh issue
-# reopen` check further down is the same idea for its own call site, but it
-# names one exact retired line and so says nothing about `comment`.
+retired "both partial-increment comment kinds route through _mp_post_partial_comment" \
+    "the two partial-increment audit comments are posted through the one #4856 comment wrapper" \
+    "$_moved" \
+    "post_merge_bookkeeping::tests::partial_reset_reverts_a_premature_close_before_swapping asserts both bodies reach forge_gh_comment_rl_safe, and the raw-gh-comment assertion below still pins that nothing posts around the wrapper"
+
+# The count of wrapper calls would still pass if merge-pr.sh also invoked
+# `gh issue comment` or `gh pr comment` directly. Scan the shell script for both.
 #
 # Comment lines are stripped first: merge-pr.sh's operator-advice strings name
 # these commands as prose ("may need manual 'gh issue edit'"), and those must
@@ -687,7 +686,7 @@ fi
 # `loom-daemon forge issue` must not silently look like an escape hatch: the
 # passthrough either gains the fallback or says out loud that it has none.
 # The `loom-daemon/` Rust crate is vendored only in the source repo
-# (rjwalters/loom itself) -- an installed consumer repo never has a
+# (2AMLogic/loom itself) -- an installed consumer repo never has a
 # `loom-daemon/src/` directory at all, so its absence is a legitimate,
 # SKIPpable state, not a failure (#6736). Only fail when the directory *is*
 # present but forge_cmd.rs lacks the documentation string.

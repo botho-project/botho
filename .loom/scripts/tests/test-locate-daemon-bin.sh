@@ -421,7 +421,8 @@ assert_eq "MOCK invoked: strip-ansi" "$stdout_out" \
 
 # ---------- 22. the stub's not-found error names BOTH knobs, so an operator
 #                who lands there learns which one pins the implementation. ----------
-stderr_out=$( env -i PATH="$MINIMAL_PATH" HOME="$WORKDIR/t22-nohome" \
+# Keep a build in the checkout running this suite out of the no-binary fixture.
+stderr_out=$( env -i PATH="$MINIMAL_PATH" HOME="$WORKDIR/t22-nohome" LOOM_PROJECT_ROOT="$WORKDIR" \
     bash "$STUB" </dev/null 2>&1 >/dev/null )
 assert_contains "LOOM_DAEMON_SELF_BIN" "$stderr_out" \
     "the 'loom-daemon not found' error names \$LOOM_DAEMON_SELF_BIN as the implementation knob"
@@ -594,13 +595,45 @@ slice() { # <env assignments...> -- <sub>; echoes "<kind>|<bin>"
 }
 assert_eq "tools|$T31/path/loom-tools" "$(slice PATH="$T31/path:$MINIMAL_PATH" strip-ansi)" \
     "slice command resolves loom-tools before loom-daemon (#12939)"
+assert_eq "tools|$T31/path/loom-tools" "$(slice PATH="$T31/path:$MINIMAL_PATH" resolve-model)" \
+    "resolve-model is in the slice: loom-tools before loom-daemon (#13878)"
 rm "$T31/path/loom-tools"
 assert_eq "daemon-transitional|$T31/path/loom-daemon" "$(slice PATH="$T31/path:$MINIMAL_PATH" strip-ansi)" \
     "no loom-tools: the loom-daemon fallback is marked transitional (#12939)"
 assert_eq "|" "$(slice PATH="$T31/path:$MINIMAL_PATH" LOOM_MODE=session strip-ansi)" \
     "session mode never uses the daemon fallback (#12939)"
-assert_eq "daemon|$T31/path/loom-daemon" "$(slice PATH="$T31/path:$MINIMAL_PATH" resolve-model)" \
+assert_eq "daemon-transitional|$T31/path/loom-daemon" "$(slice PATH="$T31/path:$MINIMAL_PATH" resolve-model)" \
+    "no loom-tools: resolve-model takes the transitional daemon fallback (#13878)"
+# `claim` is still daemon-only (design 10.1: out of the slice, slice 2/3).
+assert_eq "daemon|$T31/path/loom-daemon" "$(slice PATH="$T31/path:$MINIMAL_PATH" claim)" \
     "a command outside the slice keeps the daemon-only resolution"
+
+# The optional script recorder only resolves installed binaries (#17622).
+# Put a usable checkout build in every scenario, even with the preference set.
+journal_repo="$WORKDIR/recorder"
+make_fake_bin "$journal_repo/target/release/loom-daemon"
+installed_lookup() {
+    (cd "$journal_repo" && env -i PATH="$journal_repo" LOOM_PREFER_REPO_BUILD=1 \
+        CARGO_TARGET_DIR="$journal_repo/target" "$@" "$BASH" -u -c '
+            source "$1"
+            loom_locate_installed_daemon_bin
+        ' bash "$LIB")
+}
+
+out=$(installed_lookup LOOM_DAEMON_BIN="$BIN1" PATH="$PATH_BIN_DIR" LOOM_DAEMON_BIN_DIR="$CUSTOM_DIR")
+assert_eq "$BIN1" "$out" "recorder prefers the explicit pin to PATH and the machine install"
+out=$(installed_lookup PATH="$PATH_BIN_DIR" LOOM_DAEMON_BIN_DIR="$CUSTOM_DIR")
+assert_eq "$PATH_BIN_DIR/loom-daemon" "$out" "recorder prefers PATH to the machine install"
+out=$(installed_lookup LOOM_DAEMON_BIN_DIR="$CUSTOM_DIR" HOME="$SSH_HOME")
+assert_eq "$CUSTOM_BIN" "$out" "recorder uses the configured install before the default"
+out=$(installed_lookup HOME="$SSH_HOME")
+assert_eq "$SSH_BIN" "$out" "recorder finds the default install under HOME"
+rc=0
+out=$(installed_lookup HOME="$WORKDIR/no-install" 2>&1) || rc=$?
+assert_eq "1|" "$rc|$out" "recorder ignores a preferred checkout build when no install resolves"
+rc=0
+out=$(installed_lookup 2>&1) || rc=$?
+assert_eq "1|" "$rc|$out" "recorder returns a silent miss under set -u with HOME unset"
 
 # ---------- summary ----------
 echo

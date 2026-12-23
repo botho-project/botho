@@ -1,8 +1,11 @@
+---
+disable-model-invocation: true
+---
 # Sweep — Stop conditions, pre-wave advisory checks, working-set contract, coexistence
 
 > **Reference file for [`sweep.md`](sweep.md)**, the `/loom:sweep` dispatcher.
 >
-> **Load when:** **before the first wave** (or, on the daemon path, before the first `mcp__loom__dispatch_sweep` call) for the five advisory checks, and whenever a peer `/loom:sweep` or a daemon may be sharing this repo.
+> **Load when:** **before the first wave** (or, on the daemon path, before the first `mcp__loom__dispatch_sweep` call) for the six advisory checks, and whenever a peer `/loom:sweep` or a daemon may be sharing this repo.
 >
 > **Flat, one level deep.** `sweep.md` names every file a given run needs up
 > front; nothing here needs a *third* file. An unresolved "above"/"below" points
@@ -20,6 +23,7 @@
 - [Outstanding Quarantine Stashes (#5185)](#outstanding-quarantine-stashes-5185)
 - [Stale / Undocumented `loom:blocked` Issues (#8927)](#stale--undocumented-loomblocked-issues-8927)
 - [Silent PR Queues (#8923)](#silent-pr-queues-8923)
+- [Missing Hold / State Labels (#13330)](#missing-hold--state-labels-13330)
 - [Sweep Child Working-Set Contract (#3980)](#sweep-child-working-set-contract-3980)
 - [Coexistence (peer `/loom:sweep` and legacy daemon)](#coexistence-peer-loomsweep-and-legacy-daemon)
 
@@ -112,7 +116,7 @@ If the check warns, the operator should reconcile each listed stash into the iss
 ./.loom/scripts/check-stale-blocked.sh
 ```
 
-Advisory-only: always exits `0`, **must not block** the sweep, strictly **read-only** — it never adds, removes, or edits a label, and never comments. It enumerates every open `loom:blocked` issue (`gh issue list --label="loom:blocked" --state=open`) and re-runs `dep-recheck-fingerprint.sh`'s *existing* extraction per issue — the `## Dependencies` checklist matcher, the prose `Blocked by #N`/`Depends on #N`/`Requires #N`/`**Epic** #N` matcher over the body plus every non-bot comment, and the linked-closing-PR read — rather than adding a second parser over the same data. It reports to stderr: a **stale block** (the cited blocker has closed/merged — including a partially resolved set, per `operator-premise`'s own "any reference no longer OPEN" rule), an **undocumented block** (no parseable reference anywhere; a block whose justification cannot be checked is a defect whether or not the block is real), and **not evaluated** (a forge read that did not answer — its own category, never folded into stale or clear). Nothing found prints nothing to stderr and a one-line stdout confirmation, suppressible with `--quiet`.
+Advisory-only: always exits `0`, **must not block** the sweep, strictly **read-only** — it never adds, removes, or edits a label, and never comments. It enumerates every open `loom:blocked` issue (`gh issue list --label="loom:blocked" --state=open`) and re-runs `dep-recheck-fingerprint.sh`'s *existing* extraction per issue — the `## Dependencies` checklist matcher, the prose `Blocked by #N`/`Depends on #N`/`Requires #N`/`**Epic** #N` matcher over the body plus every non-bot comment (a `loom:epic-phase` issue's `**Epic** #N` is its parent, not a blocker, and is skipped there — #17442), and the linked-closing-PR read — rather than adding a second parser over the same data. It reports to stderr: a **stale block** (the cited blocker has closed/merged — including a partially resolved set, per `operator-premise`'s own "any reference no longer OPEN" rule), an **undocumented block** (no parseable reference anywhere; a block whose justification cannot be checked is a defect whether or not the block is real), and **not evaluated** (a forge read that did not answer — its own category, never folded into stale or clear). Nothing found prints nothing to stderr and a one-line stdout confirmation, suppressible with `--quiet`.
 
 If it warns, the operator (or a later Curator pass on that issue) should drop the label, record a machine-checkable `Blocked by #N`, or confirm the block. Acting is deliberately not this check's job — the two follow-ups that would act rather than report (enforcing a machine-checkable reason at apply time, re-checking the instant a blocker closes) are named out of scope on #8927.
 
@@ -125,6 +129,23 @@ loom-daemon pr-latency --advise
 ```
 
 Advisory-only: always exits `0`, **must not block** the sweep, strictly **read-only** (never writes a label, never comments). If it warns, the operator should merge the PR, clear the hold, or say why it stands (`./.loom/scripts/merge-pr.sh <PR>`) — it reports the **silence**, never judges the hold. Why the unshipped side needs a view at all, dwell vs. age, the four disjoint populations, and the gated-exclusion rationale: [`pr-latency.md`](../../../.loom/docs/pr-latency.md).
+
+## Missing Hold / State Labels (#13330)
+
+A park written to a forge that lacks `loom:operator` (a consumer repo that never ran `sync-labels.sh`) fails with `'loom:operator' not found`; if nothing notices, the issue keeps `loom:curated` with no hold and a later pass can promote it.
+
+**Same pre-wave timing and sibling role as the five checks above** — run it and surface its output to the user:
+
+```bash
+out=$(./.loom/scripts/sync-labels.sh --check 2>&1); rc=$?   # capture first: a pipe would hide the exit status
+printf '%s\n' "$out" | grep -E '^[[:space:]]*MISSING[[:space:]]+loom:(operator|blocked|frozen|issue|curated|building)[[:space:]]'
+```
+
+`--check` prints each line as `  MISSING       <label> (declared in labels.yml, absent on <repo>)` (leading spaces, padded), and exits `3` on drift, so match with `[[:space:]]` and read `$rc`, not the `grep` status.
+
+Advisory-only: **must not block** the sweep, strictly **read-only** (`--check` never creates a label). Reuse `sync-labels.sh --check` (it reads the live label set once); do not write a second lister. Print **one line** naming the missing hold/state labels (`loom:operator`, `loom:blocked`, `loom:frozen`, `loom:issue`, `loom:curated`, `loom:building`) and pointing at `./.loom/scripts/sync-labels.sh`. Every other missing label is out of this check's scope. If `$rc` is `4` (forge unreachable), say "hold labels not evaluated" — never claim they exist. All present: print nothing to stderr.
+
+If a park write later fails anyway (`park-record apply` / `operator-decision apply` exit non-zero with a `sync-labels.sh` hint), the summary reports it as `park failed (label missing)` — see `sweep-summary-output.md`.
 
 ## Sweep Child Working-Set Contract (#3980)
 
