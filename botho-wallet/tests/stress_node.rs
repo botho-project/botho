@@ -677,29 +677,69 @@ async fn v2_payout_round_trip(source: ContextSource) {
         .await;
         assert_eq!(paid["key_images"], json!([payout["key_image"]]));
         let blocks = outputs(height()).await;
-        let respent = spend(source.clone(), blocks, 10_000_000_000, false, "source").await;
+        let respent = spend(source.clone(), blocks.clone(), 10_000_000_000, false, "source").await;
         assert_eq!(respent["key_images"], json!([source["key_image"]]));
-        // #2001: since protocol 10.0.0 these spends owe the epoch-0 class-exit
-        // charge (#1685), far above MIN_TX_FEE. A draft signed at the local
-        // estimate was refused as `Fee too low`; the node-quoted re-sign was
-        // accepted and mined.
-        for spend in [&paid, &respent] {
-            eprintln!(
-                "#2001 spend fee {} after {} refused draft(s)",
-                spend["fee"], spend["rejected_underpaid"]
-            );
-        }
+        // #1935: with complete history, the offline signer prices the Protocol
+        // 10.0.0 class-exit and ring-floor terms locally (including
+        // `FEE_HEADROOM_BLOCKS` inclusion headroom), so `respent` prices above
+        // `MIN_TX_FEE` and settles on pass 0 without an underpaying draft.
+        assert_eq!(paid["rejected_underpaid"], json!(0), "{paid}");
+        assert_eq!(respent["rejected_underpaid"], json!(0), "{respent}");
         assert!(
-            [&paid, &respent]
+            respent["fee"].as_u64().unwrap() > bth_transaction_clsag::MIN_TX_FEE,
+            "full-history source spend must price the 10.0.0 exit charge on pass 0: {respent}"
+        );
+
+        // #2001: when the offline signer sees only a bounded/partial block
+        // slice (`1..=20`, omitting block 741 where `funding`'s cluster grew to
+        // ~96.55 BTH), its local pass-0 estimate underpays the node's ring
+        // floor on `funding`; `prepare_priced` verifies the underpaying draft is
+        // refused as `Fee too low` and re-signs at the node's `resignFee`.
+        let blocks = outputs(height()).await;
+        let sliced_blocks = Value::Array(
+            blocks
+                .as_array()
+                .unwrap()
                 .iter()
-                .any(|p| p["rejected_underpaid"].as_u64().unwrap() >= 1
-                    && p["fee"].as_u64().unwrap() > bth_transaction_clsag::MIN_TX_FEE),
-            "an underpaying draft must have been refused and re-signed: {paid} {respent}"
+                .filter(|block| {
+                    let h = block["height"].as_u64().unwrap();
+                    (1..=20).contains(&h)
+                })
+                .cloned()
+                .collect(),
+        );
+        let sliced_scan = adapter(json!({"operation":"scan","wallet":a,"blocks":sliced_blocks}));
+        let sliced_input = sliced_scan["owned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| {
+                let key = target_hex(o);
+                key != funding_target && json!(key) != source_row["targetKey"]
+            })
+            .expect("an unspent early coinbase in 2..=20")
+            .clone();
+        let repriced = spend(
+            sliced_input.clone(),
+            sliced_blocks,
+            10_000_000_000,
+            false,
+            "sliced",
+        )
+        .await;
+        eprintln!(
+            "#2001/#1935 sliced spend fee {} after {} refused draft(s); full-history source fee {}",
+            repriced["fee"], repriced["rejected_underpaid"], respent["fee"]
+        );
+        assert!(
+            repriced["rejected_underpaid"].as_u64().unwrap() >= 1
+                && repriced["fee"].as_u64().unwrap() > respent["fee"].as_u64().unwrap(),
+            "partial-history draft must underpay `funding`'s 2-hop ring floor, be refused, and re-sign: {repriced}"
         );
         let spent = rpc(
             &url,
             "chain_areKeyImagesSpent",
-            json!({"keyImages":[payout["key_image"], source["key_image"]]}),
+            json!({"keyImages":[payout["key_image"], source["key_image"], sliced_input["key_image"]]}),
         )
         .await;
         assert!(spent.as_array().unwrap().iter().all(|s| s["spent"] == true));
