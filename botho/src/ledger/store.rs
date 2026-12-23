@@ -1485,13 +1485,10 @@ impl Ledger {
         Ok(utxos)
     }
 
-    /// Get balance for an address (sum of all UTXOs, capped at `u64::MAX`)
+    /// Get balance for an address (sum of all UTXOs)
     pub fn get_balance(&self, address: &PublicAddress) -> Result<u64, LedgerError> {
         let utxos = self.get_utxos_for_address(address)?;
-        Ok(utxos
-            .iter()
-            .map(|u| u.output.amount)
-            .fold(0, u64::saturating_add))
+        Ok(utxos.iter().map(|u| u.output.amount).sum())
     }
 
     /// Scan all UTXOs and return candidate outputs for the given account key.

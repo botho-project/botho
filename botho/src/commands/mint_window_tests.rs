@@ -1,7 +1,8 @@
 //! Bounded, serial resource regression for the real node loop (#1958).
 //! The fixture's funded LMDB rows are synthetic, not an accepted-chain witness.
-//! Clock/scan inputs are injected only in the second attempt; minting, stop,
-//! bookkeeping, status publication, wallet scanning and shutdown stay real.
+//! Clock/scan inputs are injected only in the controlled attempts; minting,
+//! stop, bookkeeping, status publication, wallet scanning and shutdown stay
+//! real.
 
 use super::*;
 use crate::{
@@ -189,7 +190,7 @@ impl Harness {
         );
         drop(ledger);
         // Complete schema/reopen validation during fixture setup, before the
-        // two runtime attempts begin. A synthetic non-genesis V1 snapshot
+        // runtime attempts begin. A synthetic non-genesis V1 snapshot
         // lacks the persisted MTP window and cannot be reopened by a node.
         let reopened =
             Ledger::open(&crate::config::ledger_db_path_from_config(&config_path)).unwrap();

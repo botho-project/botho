@@ -124,7 +124,7 @@ impl TestnetMintWindow {
             return true;
         }
         self.deadline = None;
-        info!("Testnet continuous-minting window expired; normal balance pause restored");
+        info!("Testnet continuous-minting window expired; the configured balance policy applies");
         false
     }
 }
