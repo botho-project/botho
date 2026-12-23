@@ -184,7 +184,11 @@ impl<V: Value> SlotCheckpoint<V> {
         slot.B = state.B;
         slot.P = state.P;
         slot.PP = state.PP;
-        slot.C = state.C;
+        // Older builds could save a commit vote at counter zero, which peers
+        // read as no vote. Clear it so that the Prepare phase recomputes one.
+        slot.C = state
+            .C
+            .filter(|c| c.N > 0 || !matches!(state.phase, Phase::NominatePrepare | Phase::Prepare));
         slot.H = state.H;
         slot.phase = state.phase;
         slot.last_sent_msg = state.last_sent_msg;

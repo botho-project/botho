@@ -1,0 +1,630 @@
+{
+  "date": "2026-12-05",
+  "platform": "macOS ARM64, Apple M3 Ultra",
+  "packet": "ct-wallet-single-approval-35b08c36-20261205",
+  "base": "49b3aa757ae17ba18d1d630f81d28bfb315cbb33",
+  "comparisonWallet": "f857b91b2a1ad643793d5675cddc7966c8a5c45c",
+  "comparisonImmediateNode": "d904b0feb4aea0045f7a853fee7eac85acf66999",
+  "comparisonWindowNode": "20934958634b096830843b5144d0b4f5257767b3",
+  "combinedWalletAndNode": "35b08c3636248fbfecf356a6a102cf35c425b90b",
+  "workload": "Five loopback validators, four-signature threshold, two proof-of-work producers and one nonproducing RPC relay. All arms forked the same isolated checkpoint at height 17002. The first three runs compare prototype binaries. The last two use the same combined build for all roles. Block and proposal clocks refer to the local log observer. Each approval refers to one invocation of the standalone wallet.",
+  "controls": [
+    {
+      "operation": "decline",
+      "inputs": 1,
+      "approvalsShown": 1,
+      "submissions": 0,
+      "receiptWritten": false
+    },
+    {
+      "operation": "decline",
+      "inputs": 16,
+      "approvalsShown": 1,
+      "submissions": 0,
+      "receiptWritten": false
+    },
+    {
+      "operation": "fee-limit",
+      "inputs": 16,
+      "approvalsShown": 0,
+      "submissions": 0,
+      "receiptWritten": false
+    },
+    {
+      "operation": "parent-change",
+      "inputs": 16,
+      "approvalsShown": 2,
+      "submissions": 0,
+      "receiptWritten": false
+    },
+    {
+      "operation": "expired",
+      "inputs": 1,
+      "approvalsShown": 1,
+      "submissions": 0,
+      "receiptWritten": false
+    }
+  ],
+  "runs": [
+    {
+      "run": "one-review",
+      "producersWithTwoSecondWait": 0,
+      "reviewSchedule": "short",
+      "confirmed": 3,
+      "approvals": 6,
+      "accepted": 28,
+      "certifiedExclusions": 25,
+      "signedAttemptsOpened": 28,
+      "certifiedBlocks": 46,
+      "certificateCopies": 230,
+      "signatureChecks": 1120,
+      "certifiedTip": "3f76823bc243da885a98eaf9dde20e4cb1a6c19e239c867b4877849d8294f590",
+      "blockIntervalSeconds": {
+        "count": 45,
+        "median": 4.208,
+        "p95": 5.552,
+        "max": 11.559
+      },
+      "proposalTimeAfterRelayTipSeconds": {
+        "count": 45,
+        "median": 0.751,
+        "p95": 1.766,
+        "max": 8.121
+      },
+      "winningProducerArrival": {
+        "statusCounts": {
+          "pending": 25,
+          "unknown": 3
+        },
+        "medianAnd95thLowerBoundMs": {
+          "count": 25,
+          "median": 336.967,
+          "p95": 948.987,
+          "max": 973.802
+        },
+        "medianAnd95thUpperBoundMs": {
+          "count": 25,
+          "median": 634.712,
+          "p95": 1240.961,
+          "max": 1347.608
+        },
+        "maxSamplingGapsMs": {
+          "count": 28,
+          "median": 90.904,
+          "p95": 148.44,
+          "max": 158.436
+        }
+      },
+      "certifiedProposalsByProducer": {
+        "3": 19,
+        "4": 27
+      },
+      "cases": [
+        {
+          "inputs": 1,
+          "reviewSeconds": 1,
+          "approvedParentHeight": 17046,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 14.486
+        },
+        {
+          "inputs": 1,
+          "reviewSeconds": 10,
+          "approvedParentHeight": 17037,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 4,
+          "secondsFromApprovalToCertifiedBlock": 7.164
+        },
+        {
+          "inputs": 1,
+          "reviewSeconds": 3,
+          "approvedParentHeight": 17007,
+          "confirmed": false,
+          "submitted": 8,
+          "certifiedExclusions": 8,
+          "heightsFromReviewToInclusion": null,
+          "secondsFromApprovalToCertifiedBlock": null
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 1,
+          "approvedParentHeight": 17042,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 6.991
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 10,
+          "approvedParentHeight": 17017,
+          "confirmed": false,
+          "submitted": 6,
+          "certifiedExclusions": 6,
+          "heightsFromReviewToInclusion": null,
+          "secondsFromApprovalToCertifiedBlock": null
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 3,
+          "approvedParentHeight": 17027,
+          "confirmed": false,
+          "submitted": 8,
+          "certifiedExclusions": 8,
+          "heightsFromReviewToInclusion": null,
+          "secondsFromApprovalToCertifiedBlock": null
+        }
+      ]
+    },
+    {
+      "run": "mixed-arm",
+      "producersWithTwoSecondWait": 1,
+      "reviewSchedule": "short",
+      "confirmed": 5,
+      "approvals": 6,
+      "accepted": 21,
+      "certifiedExclusions": 16,
+      "signedAttemptsOpened": 22,
+      "certifiedBlocks": 41,
+      "certificateCopies": 205,
+      "signatureChecks": 967,
+      "certifiedTip": "fd022f2d27c4bb6b9e3e69ec99d5bd413e5ada907299e8ec9cb4c7e3d998241e",
+      "blockIntervalSeconds": {
+        "count": 40,
+        "median": 4.024,
+        "p95": 5.581,
+        "max": 12.102
+      },
+      "proposalTimeAfterRelayTipSeconds": {
+        "count": 40,
+        "median": 0.774,
+        "p95": 2.502,
+        "max": 9.388
+      },
+      "winningProducerArrival": {
+        "statusCounts": {
+          "pending": 20,
+          "unknown": 1
+        },
+        "medianAnd95thLowerBoundMs": {
+          "count": 20,
+          "median": 504.366,
+          "p95": 825.432,
+          "max": 936.802
+        },
+        "medianAnd95thUpperBoundMs": {
+          "count": 20,
+          "median": 877.704,
+          "p95": 1165.446,
+          "max": 1289.777
+        },
+        "maxSamplingGapsMs": {
+          "count": 21,
+          "median": 82.098,
+          "p95": 120.944,
+          "max": 130.125
+        }
+      },
+      "certifiedProposalsByProducer": {
+        "3": 35,
+        "4": 6
+      },
+      "cases": [
+        {
+          "inputs": 1,
+          "reviewSeconds": 1,
+          "approvedParentHeight": 17041,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 7.262
+        },
+        {
+          "inputs": 1,
+          "reviewSeconds": 10,
+          "approvedParentHeight": 17026,
+          "confirmed": true,
+          "submitted": 3,
+          "certifiedExclusions": 2,
+          "heightsFromReviewToInclusion": 5,
+          "secondsFromApprovalToCertifiedBlock": 12.914
+        },
+        {
+          "inputs": 1,
+          "reviewSeconds": 3,
+          "approvedParentHeight": 17007,
+          "confirmed": true,
+          "submitted": 3,
+          "certifiedExclusions": 2,
+          "heightsFromReviewToInclusion": 4,
+          "secondsFromApprovalToCertifiedBlock": 10.366
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 1,
+          "approvedParentHeight": 17032,
+          "confirmed": true,
+          "submitted": 7,
+          "certifiedExclusions": 6,
+          "heightsFromReviewToInclusion": 7,
+          "secondsFromApprovalToCertifiedBlock": 32.515
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 10,
+          "approvedParentHeight": 17013,
+          "confirmed": false,
+          "submitted": 4,
+          "certifiedExclusions": 4,
+          "heightsFromReviewToInclusion": null,
+          "secondsFromApprovalToCertifiedBlock": null
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 3,
+          "approvedParentHeight": 17023,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 3,
+          "secondsFromApprovalToCertifiedBlock": 9.577
+        }
+      ]
+    },
+    {
+      "run": "second-arm",
+      "producersWithTwoSecondWait": 2,
+      "reviewSchedule": "short",
+      "confirmed": 6,
+      "approvals": 6,
+      "accepted": 13,
+      "certifiedExclusions": 7,
+      "signedAttemptsOpened": 13,
+      "certifiedBlocks": 27,
+      "certificateCopies": 135,
+      "signatureChecks": 644,
+      "certifiedTip": "1ebba214dc30dd679d2cd5d529bf16bca9778e0a7a0e5e049656eba1e3a15bb4",
+      "blockIntervalSeconds": {
+        "count": 26,
+        "median": 5.564,
+        "p95": 6.303,
+        "max": 6.645
+      },
+      "proposalTimeAfterRelayTipSeconds": {
+        "count": 26,
+        "median": 2.417,
+        "p95": 2.776,
+        "max": 2.843
+      },
+      "winningProducerArrival": {
+        "statusCounts": {
+          "unknown": 3,
+          "pending": 10
+        },
+        "medianAnd95thLowerBoundMs": {
+          "count": 10,
+          "median": 587.0,
+          "p95": 952.527,
+          "max": 952.527
+        },
+        "medianAnd95thUpperBoundMs": {
+          "count": 10,
+          "median": 887.012,
+          "p95": 1289.082,
+          "max": 1289.082
+        },
+        "maxSamplingGapsMs": {
+          "count": 13,
+          "median": 57.548,
+          "p95": 123.075,
+          "max": 123.075
+        }
+      },
+      "certifiedProposalsByProducer": {
+        "3": 9,
+        "4": 18
+      },
+      "cases": [
+        {
+          "inputs": 1,
+          "reviewSeconds": 1,
+          "approvedParentHeight": 17027,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 4.957
+        },
+        {
+          "inputs": 1,
+          "reviewSeconds": 10,
+          "approvedParentHeight": 17019,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 4,
+          "secondsFromApprovalToCertifiedBlock": 6.946
+        },
+        {
+          "inputs": 1,
+          "reviewSeconds": 3,
+          "approvedParentHeight": 17006,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 4.133
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 1,
+          "approvedParentHeight": 17024,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 5.734
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 10,
+          "approvedParentHeight": 17009,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 4,
+          "secondsFromApprovalToCertifiedBlock": 8.293
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 3,
+          "approvedParentHeight": 17014,
+          "confirmed": true,
+          "submitted": 3,
+          "certifiedExclusions": 2,
+          "heightsFromReviewToInclusion": 4,
+          "secondsFromApprovalToCertifiedBlock": 16.207
+        }
+      ]
+    },
+    {
+      "run": "release-arm",
+      "producersWithTwoSecondWait": 2,
+      "reviewSchedule": "short",
+      "confirmed": 6,
+      "approvals": 6,
+      "accepted": 10,
+      "certifiedExclusions": 4,
+      "signedAttemptsOpened": 11,
+      "certifiedBlocks": 24,
+      "certificateCopies": 120,
+      "signatureChecks": 566,
+      "certifiedTip": "90a3e5a02cb843fab603d454a4187f89539b710ceb1a6d2e622e3a6f1c214883",
+      "blockIntervalSeconds": {
+        "count": 23,
+        "median": 5.938,
+        "p95": 6.317,
+        "max": 6.802
+      },
+      "proposalTimeAfterRelayTipSeconds": {
+        "count": 23,
+        "median": 2.453,
+        "p95": 2.876,
+        "max": 2.932
+      },
+      "winningProducerArrival": {
+        "statusCounts": {
+          "pending": 9,
+          "unknown": 1
+        },
+        "medianAnd95thLowerBoundMs": {
+          "count": 9,
+          "median": 612.346,
+          "p95": 958.245,
+          "max": 958.245
+        },
+        "medianAnd95thUpperBoundMs": {
+          "count": 9,
+          "median": 825.373,
+          "p95": 1691.261,
+          "max": 1691.261
+        },
+        "maxSamplingGapsMs": {
+          "count": 10,
+          "median": 46.951,
+          "p95": 89.052,
+          "max": 89.052
+        }
+      },
+      "certifiedProposalsByProducer": {
+        "3": 13,
+        "4": 11
+      },
+      "cases": [
+        {
+          "inputs": 1,
+          "reviewSeconds": 1,
+          "approvedParentHeight": 17024,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 6.476
+        },
+        {
+          "inputs": 1,
+          "reviewSeconds": 10,
+          "approvedParentHeight": 17017,
+          "confirmed": true,
+          "submitted": 1,
+          "certifiedExclusions": 0,
+          "heightsFromReviewToInclusion": 3,
+          "secondsFromApprovalToCertifiedBlock": 4.531
+        },
+        {
+          "inputs": 1,
+          "reviewSeconds": 3,
+          "approvedParentHeight": 17006,
+          "confirmed": true,
+          "submitted": 1,
+          "certifiedExclusions": 0,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 5.199
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 1,
+          "approvedParentHeight": 17021,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 8.019
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 10,
+          "approvedParentHeight": 17009,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 4,
+          "secondsFromApprovalToCertifiedBlock": 11.712
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 3,
+          "approvedParentHeight": 17014,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 2,
+          "secondsFromApprovalToCertifiedBlock": 7.281
+        }
+      ]
+    },
+    {
+      "run": "reading-arm",
+      "producersWithTwoSecondWait": 2,
+      "reviewSchedule": "long",
+      "confirmed": 6,
+      "approvals": 6,
+      "accepted": 10,
+      "certifiedExclusions": 4,
+      "signedAttemptsOpened": 10,
+      "certifiedBlocks": 48,
+      "certificateCopies": 240,
+      "signatureChecks": 1138,
+      "certifiedTip": "e68bd31ebc06bd37e4d181837bb01ae7829d4861b050bb2e48ae20c399c2cdfc",
+      "blockIntervalSeconds": {
+        "count": 47,
+        "median": 5.26,
+        "p95": 5.949,
+        "max": 6.668
+      },
+      "proposalTimeAfterRelayTipSeconds": {
+        "count": 47,
+        "median": 2.505,
+        "p95": 2.832,
+        "max": 2.852
+      },
+      "winningProducerArrival": {
+        "statusCounts": {
+          "pending": 9,
+          "unknown": 1
+        },
+        "medianAnd95thLowerBoundMs": {
+          "count": 9,
+          "median": 694.74,
+          "p95": 990.612,
+          "max": 990.612
+        },
+        "medianAnd95thUpperBoundMs": {
+          "count": 9,
+          "median": 980.603,
+          "p95": 1395.79,
+          "max": 1395.79
+        },
+        "maxSamplingGapsMs": {
+          "count": 10,
+          "median": 46.565,
+          "p95": 89.262,
+          "max": 89.262
+        }
+      },
+      "certifiedProposalsByProducer": {
+        "3": 26,
+        "4": 22
+      },
+      "cases": [
+        {
+          "inputs": 1,
+          "reviewSeconds": 30,
+          "approvedParentHeight": 17006,
+          "confirmed": true,
+          "submitted": 1,
+          "certifiedExclusions": 0,
+          "heightsFromReviewToInclusion": 7,
+          "secondsFromApprovalToCertifiedBlock": 4.098
+        },
+        {
+          "inputs": 3,
+          "reviewSeconds": 15,
+          "approvedParentHeight": 17014,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 5,
+          "secondsFromApprovalToCertifiedBlock": 7.453
+        },
+        {
+          "inputs": 3,
+          "reviewSeconds": 30,
+          "approvedParentHeight": 17034,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 7,
+          "secondsFromApprovalToCertifiedBlock": 5.233
+        },
+        {
+          "inputs": 8,
+          "reviewSeconds": 15,
+          "approvedParentHeight": 17020,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 5,
+          "secondsFromApprovalToCertifiedBlock": 8.759
+        },
+        {
+          "inputs": 8,
+          "reviewSeconds": 30,
+          "approvedParentHeight": 17042,
+          "confirmed": true,
+          "submitted": 2,
+          "certifiedExclusions": 1,
+          "heightsFromReviewToInclusion": 8,
+          "secondsFromApprovalToCertifiedBlock": 8.007
+        },
+        {
+          "inputs": 16,
+          "reviewSeconds": 30,
+          "approvedParentHeight": 17026,
+          "confirmed": true,
+          "submitted": 1,
+          "certifiedExclusions": 0,
+          "heightsFromReviewToInclusion": 7,
+          "secondsFromApprovalToCertifiedBlock": 5.404
+        }
+      ]
+    }
+  ]
+}

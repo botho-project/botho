@@ -831,6 +831,15 @@ selected network's genesis through the pinned tip. The method requires
 archival blocks and the local node authenticates each body against its
 commitment. Page requests are independent of wallet keys and ownership.
 
+For automatic `ct1-send` funding, `--max-fee` is an inclusive limit on
+the total network fee. If a funded combination costs more, the wallet
+continues through its mature outputs. It can combine smaller outputs from
+the same epoch. The search considers a largest-first set and a second set
+for outputs that could not join the first. Each input gets one age window.
+The wallet requests the selected rings from the node and checks the final
+fee again before approval. An explicit `--rings` file fixes the input set,
+and the same ceiling applies.
+
 An explicitly configured CT1 committee node serves `wallet_getFundingContext` on
 its local wallet RPC. Pass the `parent` hash from that endpoint’s
 `node_getStatus` and an `outpoints` array of objects with a hexadecimal

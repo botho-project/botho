@@ -671,7 +671,9 @@ impl Mempool {
             .update(tx_count, max_tx_count, at_min_block_time)
     }
 
-    pub(crate) fn record_committed_fee(
+    /// Update relay pricing and bind it to the header of a committed block.
+    /// Call once per block, in chain order, with the active slot parameters.
+    pub fn record_committed_fee(
         &mut self,
         header: &crate::block::BlockHeader,
         slot_seconds: u64,
