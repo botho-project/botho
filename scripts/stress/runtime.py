@@ -24,6 +24,7 @@ HOSTS = ('seed.botho.io', 'seed2.botho.io', 'faucet.botho.io',
 # receives staging.CODE: fleet_nodes re-exports it to render configs, and
 # check_quorum reads it to verify the installed quorum (#1605).
 QUORUM_THRESHOLD = 4
+SOFTWARE_VERSION = '0.7.0'
 TERMINAL = ('reconciled', 'skipped', 'rejected', 'expired', 'aborted')
 PENDING = ('prepared', 'submitting', 'accepted', 'unknown', 'confirmed', 'recipient_verified')
 # The subset of PENDING still occupying chain/ingress capacity: not yet
@@ -712,7 +713,7 @@ async def read_metrics(rpc, host, timeout=10):
 
 def check_identity(status, plan):
     if (status.get('network') != plan['network'] or status.get('gitCommit') != plan['node_commit']
-            or status.get('version') != '0.6.0'):
+            or status.get('version') != SOFTWARE_VERSION):
         raise Gate('network or software identity changed')
 
 

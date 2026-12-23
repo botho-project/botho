@@ -211,7 +211,7 @@ class ResourceTests(unittest.TestCase):
 
     def test_network_and_build_identity_are_required(self):
         plan=json.loads(Path(__file__).with_name('testnet-72h-plan.json').read_text())
-        status={'network':plan['network'],'gitCommit':plan['node_commit'],'version':'0.6.0'}
+        status={'network':plan['network'],'gitCommit':plan['node_commit'],'version':'0.7.0'}
         check_identity(status,plan)
         for key in status:
             with self.subTest(key=key),self.assertRaises(Gate):

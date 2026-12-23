@@ -258,7 +258,7 @@ class QualifiedBaselineTests(unittest.IsolatedAsyncioTestCase):
                 c.fresh = 0
                 c.statuses = {}
                 c.state = Path(name)
-                status = {'network':'botho-testnet','gitCommit':'commit','version':'0.6.0',
+                status = {'network':'botho-testnet','gitCommit':'commit','version':'0.7.0',
                           'synced':True,'chainHeight':100,'tipHash':f'{100:064x}'}
                 # A persisted fleet height is not fresh in-memory state after restart.
                 c.j.set('fleet_latest', {'at': 900, 'nodes': {h: status for h in HOSTS}})

@@ -107,7 +107,7 @@ class Fleet:
             raise ConnectionError("connection refused: " + host)
         if method == "node_getStatus":
             return {"network": "botho-testnet", "gitCommit": "commit",
-                    "version": "0.6.0", "synced": self.synced[host],
+                    "version": "0.7.0", "synced": self.synced[host],
                     "chainHeight": self.height[host],
                     "tipHash": f"{self.height[host]:064x}",
                     "peerCount": 0 if host in self.frozen else 4,
@@ -1098,7 +1098,7 @@ class DegradeControllerTests(unittest.IsolatedAsyncioTestCase):
                 expected += [(h, "getBlockByHeight") for h in HOSTS]
         self.assertEqual([c[:2] for c in self.fleet.calls], expected)
         self.assertEqual(self.c.statuses[A], {"network": "botho-testnet",
-            "gitCommit": "commit", "version": "0.6.0", "synced": True, "chainHeight": 101,
+            "gitCommit": "commit", "version": "0.7.0", "synced": True, "chainHeight": 101,
             "tipHash": f"{101:064x}", "peerCount": 4, "scpPeerCount": 4})
 
         self.fleet.calls.clear()

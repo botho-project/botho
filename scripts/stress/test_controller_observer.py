@@ -131,7 +131,7 @@ class ControllerObserverToleranceTests(unittest.IsolatedAsyncioTestCase):
             if method == 'node_getStatus':
                 base = {
                     'network': 'botho-testnet', 'gitCommit': 'commit',
-                    'version': '0.6.0', 'synced': True,
+                    'version': '0.7.0', 'synced': True,
                     'chainHeight': self.height, 'tipHash': f'{self.height:064x}',
                     'mintingActive': False, 'mempoolSize': 0,
                     'peerCount': 4, 'scpPeerCount': 4,

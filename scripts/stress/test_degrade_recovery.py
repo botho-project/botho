@@ -167,7 +167,7 @@ class RpcMetricsTests(unittest.IsolatedAsyncioTestCase):
 
 
 def status(height, synced=True, **extra):
-    return {"network": "botho-testnet", "gitCommit": "commit", "version": "0.6.0",
+    return {"network": "botho-testnet", "gitCommit": "commit", "version": "0.7.0",
             "synced": synced, "chainHeight": height, "tipHash": f"{height:064x}",
             "peerCount": 4, "scpPeerCount": 4, **extra}
 
