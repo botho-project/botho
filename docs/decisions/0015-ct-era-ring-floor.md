@@ -1,9 +1,9 @@
 # ADR 0015: The Ring Floor — Amount-Matched Max per Input Now, Max over the Ring under Confidential Amounts
 
-**Status**: Accepted for protocol 10.0.0 (operator ruling 2026-11-10, recorded on #1686). The CT-era successor is the agreed plan; it has two open questions (below) and needs its own spec before it can ship.
-**Date**: 2026-11-10
+**Status**: Accepted for protocol 10.0.0 (operator ruling 2026-11-10, recorded on #1686). The CT-era mixed-input specification and technical evaluation are recorded below ([#2052](https://github.com/botho-project/botho/issues/2052)); final policy ratification remains under [#902](https://github.com/botho-project/botho/issues/902) / [#1306](https://github.com/botho-project/botho/issues/1306) and implementation/activation remain gated under [#1307](https://github.com/botho-project/botho/issues/1307) / [#904](https://github.com/botho-project/botho/issues/904).
+**Date**: 2026-11-10 (updated 2026-12-23 for [#2052](https://github.com/botho-project/botho/issues/2052))
 **Decision Makers**: Operator
-**Related**: issues [#1686](https://github.com/botho-project/botho/issues/1686) (this decision), [#1687](https://github.com/botho-project/botho/issues/1687) (shared spend-candidate selection, PR #2000), [#2001](https://github.com/botho-project/botho/issues/2001) (wallets compute the consensus floor), [#902](https://github.com/botho-project/botho/issues/902) (confidential amounts), [#925](https://github.com/botho-project/botho/issues/925) (downgrade charge), [#1757](https://github.com/botho-project/botho/issues/1757) (production decoy routes), epic [#1683](https://github.com/botho-project/botho/issues/1683); [ADR 0006](0006-pq-architecture-ratification.md) (CT is the target), [ADR 0009](0009-confidential-amounts-economics.md) (CT economics); `docs/research/ring-floor-dilution-sweep.md`, `docs/research/ct-economics-gadgets.md` §4 and §5.3
+**Related**: issues [#1686](https://github.com/botho-project/botho/issues/1686) (this decision), [#2052](https://github.com/botho-project/botho/issues/2052) (CT mixed-input holding-charge floor specification), [#1687](https://github.com/botho-project/botho/issues/1687) (shared spend-candidate selection, PR #2000), [#2001](https://github.com/botho-project/botho/issues/2001) (wallets compute the consensus floor), [#902](https://github.com/botho-project/botho/issues/902) (confidential amounts), [#1306](https://github.com/botho-project/botho/issues/1306) (CT origin/circulation economics), [#1307](https://github.com/botho-project/botho/issues/1307) (combined CT proof), [#925](https://github.com/botho-project/botho/issues/925) (downgrade charge), [#1757](https://github.com/botho-project/botho/issues/1757) (production decoy routes), epic [#1683](https://github.com/botho-project/botho/issues/1683); [ADR 0006](0006-pq-architecture-ratification.md) (CT is the target), [ADR 0009](0009-confidential-amounts-economics.md) (CT economics); `docs/design/ct-transaction-contract.md` §2–§4, `docs/research/ring-floor-dilution-sweep.md`, `docs/research/ct-mixed-input-fees.md`, `docs/research/ct-privacy-progressivity.md`, `docs/research/ct-mixed-invoice-access.md`
 
 ## Context
 
@@ -87,23 +87,40 @@ Under CT neither member amounts nor `pseudo_output_amount` are public, so rule
    band and has no production caller; the successor needs the one-sided form
    wired into every production route (#1757: node, CLI, web).
 
-## Open questions (must be resolved before the CT successor ships)
+## CT-era mixed-input specification and evaluation ([#2052](https://github.com/botho-project/botho/issues/2052))
 
-1. **Combining inputs without amounts.** Rule (2) weights each input's floor by
-   its pseudo-output amount, which becomes a commitment under CT. A pooled max
-   over all inputs over-charges every honest class blend (100% of the sweep's
-   wealthy-plus-background two-input spends), and per-input max with equal
-   weights over-charges any blend of unequal values. Candidates: a committed
-   weighted floor proved in zero knowledge against the input commitments (the
-   §2 gadget's machinery), weights from a public value bucket, or a rule that
-   requires multi-input spends to declare a per-input class split and proves it.
-   None is designed.
-2. **Cluster wealth under CT (`ct-economics-gadgets.md` §4).** Every member's
-   implied factor still needs that member's cluster wealth, and cluster wealth
-   is a sum of hidden amounts. This is the same irreducible core as the claimed
-   factor: Option A (a bucketed curve evaluation over a committed wealth) or
-   Option B (a value-free provenance factor). The ring floor inherits whichever
-   is chosen; it adds no new primitive, but it cannot ship before it.
+1. **Provenance wealth under CT (formerly Open Question 2 — resolved at the origin layer by [#902](https://github.com/botho-project/botho/issues/902#issuecomment-4986600535)).**
+   Ratified D2 (**EpochOrigin**) replaces hidden holder cluster wealth with authenticated cumulative **gross publicly authorized issuance** `W(c, h)` per 41-byte origin `c = kind:u8 || domain:32 || epoch:u64LE` (`K = 17,280` blocks, origin base floor `F = 1500`) through parent height `h - 1`. At spend height `h`, a validator resolves each of the 20 distinct mature ring members of input `i` from the accepted parent ledger, computes `B(c, h) = max(1500, ClusterFactorCurve::default_params().factor(W(c, h)))`, derives each member's implied factor `f(tags_{i,m}, h) = 1000 + floor(sum_c weight[c] * (B(c, h) - 1000) / 1_000_000)`, and takes the value-free whole-ring maxima `f_i = max_m f(tags_{i,m}, h)` and `a_i = max_m (h - creation_height_{i,m})`, alongside output floor `g = min_j f(tags_out_j, h)` and height-derived split rates `r_hold = MonetaryPolicy::demurrage_rate_bps(h)`, `r_exit = MonetaryPolicy::exit_pricing_rate_bps(h)`.
+
+2. **Comparing mixed-input combination rules on identical inputs (formerly Open Question 1).**
+   Reproducible integer examples (`cargo test --locked -p botho --test ct1_spec_vectors` and `docs/research/ct-mixed-input-fees.md`) evaluate one domestic EpochOrigin class (`W = 10,000,000 BTH`, `f_dom = 5745`) and background (`f_bg = 1000`) at age `H = 31,536,000` blocks (`5` reference years), `r_hold = r_exit = 200` bps, and background outputs (`g = 1000`), using Protocol 9's exact single-floor rational kernel (`bth_cluster_tax::demurrage_charge`). Holding the charge principal fixed at `output_sum = 0.9 * sum(v_i)` isolates the factor-aggregation rule (values in picocredits; `1 BTH = 10^12`):
+
+   | Domestic / background BTH | Protocol 9 diluted ring (`19 x 100k` bg decoys) | Protocol 10 (`curve` over weighted wealth) | Hidden exact factor weights | Public binary-bucket weights | Declared class split | Equal weights (unweighted) | Pooled maximum (`max_i f_i`) |
+   |---|---:|---:|---:|---:|---:|---:|---:|
+   | 10 / 0 (single input) | 5760000000 | 854100000000 | 854100000000 | 854100000000 | 854100000000 | 854100000000 | 854100000000 |
+   | 5 / 5 (equal values) | 2160000000 | 831420000000 | 426960000000 | 426960000000 | 426960000000 | 426960000000 | 854100000000 |
+   | 1 / 9 (small wealthy) | 0 | 736740000000 | 85320000000 | 50220000000 | 85320000000 | 426960000000 | 854100000000 |
+   | 9 / 1 (large wealthy) | 5220000000 | 851040000000 | 768600000000 | 803700000000 | 768600000000 | 426960000000 | 854100000000 |
+   | 5 / 7 (same `2^42` bucket) | 2592000000 | 990144000000 | 427032000000 | 512352000000 | 427032000000 | 512352000000 | 1024920000000 |
+
+   Reversing the input order (e.g. `9 BTH` background followed by `1 BTH` domestic) leaves every column unchanged. Notice the structural difference between **Protocol 10** and **any linear factor blend**: Protocol 10 averages *wealths* before applying the concave `log2`/LUT curve (`curve(5M BTH) = 5619` on `5 / 5`), whereas EpochOrigin assigns each ring a public factor `f_i` first (`(5745 + 1000) / 2 = 3372` on `5 / 5`). Even exact hidden input weights therefore do not reproduce Protocol 10's wealth-domain curve.
+
+3. **Why four confidential alternatives fail technical acceptance:**
+   - **Pooled maximum across inputs (`max_i f_i`):** Publicly computable with zero extra circuit gates and zero wire metadata beyond ring factors, but overcharges 100% of mixed-class spends (`10.01x` overcharge on `1 / 9`) and prevented the 51-BTH two-epoch wallet portfolio from funding a 50-BTH invoice (`2.149267 BTH` required fee in `docs/research/ct-mixed-invoice-access.md`).
+   - **Equal weights (`floor(sum_i f_i / n)`):** Publicly computable with zero wire disclosure, but overcharges `1 / 9` by `5.00x` (`426,960,000,000` vs `85,320,000,000`) and **fails dilution resistance against dust-input stuffing**: a spender moving `10,000 BTH` at `f = 5745` who attaches `15` self-owned `1,000,000`-picocredit background dust inputs lowers the unweighted factor to `floor((5745 + 15 * 1000) / 16) = 1296`, cutting the gross-input reset charge from `949.0 BTH` (`949,000,000,000,000`) to `59.200000088800 BTH` (`6.24%` collected, failing the #1686 `>= 95%` collection bar).
+   - **Public binary-bucket weights (`w_i = 2^floor(log2 v_i)`):** Publishes a factor-of-two interval for every input amount directly on wire (even when the holding/reset charge is zero), requires per-input bucket range constraints, and still errs in both directions (`50,220,000,000` on `1 / 9`; equal weights `512,352,000,000` on unequal `5 / 7`).
+   - **Declared per-class value split:** Achieves zero charge error relative to hidden factor weights, **but publishes the exact integer ratio `v_1 : v_2` in plaintext** whenever two inputs belong to distinct visible classes (`1:9`, `1:1`, `9:1`, `5:7`), disclosing `100%` of mix entropy (`4.25` bits on 19 shares; `9.96` bits on 999 shares in `docs/research/ct-privacy-progressivity.md`) for no accuracy advantage over proving per-input charges in zero knowledge.
+
+4. **Recommended technical rule for [#1307](https://github.com/botho-project/botho/issues/1307) — Per-input committed exact charge sum (`D_total = sum_i d_i`, `fee = B + Q_s(D_total)`):**
+   Rather than computing an in-circuit variable-denominator factor average `floor(sum(v_i * f_i) / sum(v_i))` (which adds nonlinear variable products and conflates inputs of different ages `a_i`), each input `i` is priced on its own committed principal `v_i` (opened in pseudo-output `P_i = v_i * H + z_i * G`) using **Protocol 9's exact single-floor rational kernel** and **Protocol 10's height-derived split rates** `(r_hold(h), r_exit(h))` against public `(f_i, a_i, g)`:
+   - `d_i = max(D_exact(v_i, f_i, a_i, r_hold(h), Y), reset_exact(v_i, f_i, g, H, r_exit(h), Y))`
+   - `D_total = sum_{i=0}^{n-1} d_i` (in `[0, 16 * (2^64 - 1)]`, `< 2^68`), quantized once as `fee = B + Q_s(D_total)` (recommended `s = 2`).
+   - **Charge accuracy:** Weights each input's holding and reset rate by its exact hidden amount `v_i` and its own ring age `a_i`, differing from a pooled exact-weight factor charge on `sum v_i` (at equal ages) by at most `n` picocredits of floor rounding and resisting 16-input dust-stuffing (`100%` of the `949.0 BTH` whale charge preserved).
+   - **Amount privacy (observer inference):** Publishes no per-input buckets or class ratios. From public `(B, fee, f_i, a_i, g)`, a chain observer computes `q = fee - B` and exact preimage `[L, H_hi] = Q_s^{-1}(q)`, learning only `L <= sum_i d_i(v_i) <= H_hi`. On the two-input fixture (`f_1 = 5745, f_2 = 1000, g = 1000, B = 0.5 BTH, s = 2`), `5 / 5` and `5 / 7` produce the exact same fee (`1,049,755,813,888` picocredits; `v_dom in [4.344750900074, 5.793001200094] BTH`, `v_bg` unconstrained by `Q_2`), `9 / 1` and `10 / 0` share the same `Q_2` surcharge (`1,099,511,627,776` picocredits; `v_dom in [8.689501800137, 11.586002400179] BTH`), and `1 / 9` and reversed `9_bg / 1_dom` both pay `603,079,215,104` picocredits (`v_dom in [0.724125150022, 1.086187725026] BTH`). On a known 10-BTH 2-input total (`ct-privacy-progressivity.md`), `s = 2` discloses `2.72 / 4.25` bits (`19` shares) or `3.09 / 9.96` bits (`999` shares), reducible to `1.28` bits if #1306 adopts coarse price bands.
+   - **Proof cost:** Because `(f_i, a_i, g, r_hold, r_exit, Y, H)` are public constants per input, the R1CS relation needs only constant-divisor Euclidean divisions (`1,562 * n + 64 * m + 136` multipliers and `3,140 * n + 129 * m + 275` constraints in general form: `26,152` multipliers and `1,377` arithmetic proof bytes at `16/16` in `scripts/research/ct-demurrage/EXACT-RESOURCES.md`, or `3,336` multipliers under public-ratio specialization), well inside the `65,536`-multiplier and `32,768`-byte candidate caps.
+
+5. **Remaining policy decisions owned by [#1306](https://github.com/botho-project/botho/issues/1306) and maintainer ratification ([#902](https://github.com/botho-project/botho/issues/902)):**
+   - **Explicit maintainer sign-off required:** Accepting linear per-input EpochOrigin pricing (`sum_i d_i`) in place of Protocol 10's concave wealth-pooled curve; selecting the mixed-origin **output-tag propagation rule** (proportional output tags leak `100%` of hidden input ratios in `ct-mixed-invoice-access.md` even when the fee is constant, so mixed spends require a value-independent output-tag rule or priced deflation); calibrating decoy-filter supply after epoch close, base fee `B`, and `Q_s` vs coarse fee bands; and qualifying confidential outputs for Path C lottery draws. No consensus rule changes or activates without explicit maintainer ratification on #902 and engineering completion on #1307/#904.
 
 ## Consequences
 
@@ -134,8 +151,13 @@ Under CT neither member amounts nor `pseudo_output_amount` are public, so rule
   shed paths, so any exemption would be a separate rule with its own analysis.
   The operator accepted this cost on 2026-11-10 (#1686): exempting per-hop decay would reopen the churn and shed paths, and deferring would leave decoy dilution open in 10.0.0.
 - Consensus now depends on public amounts in one more place. ADR 0006 makes
-  CT the target, so the rule has a known end of life and its successor still
-  has two open questions.
+  CT the target, so the rule has a known end of life; its CT-era successor
+  (`D_total = sum_i d_i` over EpochOrigin ring maxima, specified above for
+  [#2052](https://github.com/botho-project/botho/issues/2052)) still awaits
+  [#902](https://github.com/botho-project/botho/issues/902) /
+  [#1306](https://github.com/botho-project/botho/issues/1306) policy sign-off
+  and [#1307](https://github.com/botho-project/botho/issues/1307) /
+  [#904](https://github.com/botho-project/botho/issues/904) integration.
 - A spender can raise their own floor by adding a same-amount decoy from a
   wealthier cluster. That costs only them, so it is not an attack.
 - An honest spend whose ring by chance holds a same-amount decoy from a
