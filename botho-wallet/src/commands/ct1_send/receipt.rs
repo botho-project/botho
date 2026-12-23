@@ -35,7 +35,7 @@ impl Receipt {
             }
         }
         println!("Committee: {}", self.committee);
-        println!("Reviewed parent: {} ({})", self.parent, self.parent_height);
+        println!("Payment parent: {} ({})", self.parent, self.parent_height);
     }
 }
 

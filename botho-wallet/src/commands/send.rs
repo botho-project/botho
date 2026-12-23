@@ -4,10 +4,8 @@ use anyhow::{anyhow, ensure, Context, Result};
 use std::path::Path;
 
 use crate::{
-    discovery::NodeDiscovery,
     fee_estimation::{format_fee_estimate, FeeEstimator, PendingChangeTags, StoredTags},
     keys::WalletKeys,
-    rpc_pool::RpcPool,
     storage::EncryptedWallet,
     transaction::{
         apply_pending_change_tags, format_amount, format_balance, parse_amount, to_tx_hex,
@@ -18,6 +16,7 @@ use crate::{
 
 use super::{
     decrypt_wallet_with_rate_limiting, print_error, print_success, print_warning, prompt_confirm,
+    NodeChoice,
 };
 
 /// Optional sender-selected ceiling on the signed network fee.
@@ -25,7 +24,7 @@ use super::{
 pub struct FeeLimit {
     /// Maximum fee for this payment in BTH, inclusive
     #[arg(long, value_name = "BTH", value_parser = parse_amount)]
-    max_fee: Option<u64>,
+    pub(super) max_fee: Option<u64>,
 }
 
 impl FeeLimit {
@@ -50,6 +49,7 @@ pub async fn run(
     skip_confirm: bool,
     quantum_private: bool,
     fee_limit: FeeLimit,
+    node: NodeChoice,
 ) -> Result<()> {
     // Handle deprecated quantum-private flag (per ADR-0001)
     if quantum_private {
@@ -64,7 +64,15 @@ pub async fn run(
 
     // Standard transaction flow with CLSAG ring signatures
     let picocredits = parse_amount(&amount.to_string())?;
-    run_classical(wallet_path, address, picocredits, skip_confirm, fee_limit).await
+    run_classical(
+        wallet_path,
+        address,
+        picocredits,
+        skip_confirm,
+        fee_limit,
+        node,
+    )
+    .await
 }
 
 /// Run a classical (non-PQ) transaction
@@ -74,6 +82,7 @@ async fn run_classical(
     amount_picocredits: u64,
     skip_confirm: bool,
     fee_limit: FeeLimit,
+    node: NodeChoice,
 ) -> Result<()> {
     // Check wallet exists
     if !EncryptedWallet::exists(wallet_path) {
@@ -119,14 +128,9 @@ async fn run_classical(
     println!();
     println!("Connecting to network...");
 
-    let discovery = wallet
-        .get_discovery_state(&password)?
-        .unwrap_or_else(NodeDiscovery::new);
+    let mut rpc = node.connect(&wallet, &password).await?;
 
-    let mut rpc = RpcPool::for_network(discovery, network);
-    rpc.connect().await?;
-
-    println!("Connected to {} nodes", rpc.connected_count());
+    println!("Connected to {}", rpc.describe_connection());
 
     #[cfg(not(feature = "pq"))]
     {

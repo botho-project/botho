@@ -23,7 +23,33 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-use crate::storage::{DecryptionRateLimiter, EncryptedWallet};
+use crate::{
+    rpc_pool::RpcPool,
+    storage::{DecryptionRateLimiter, EncryptedWallet},
+};
+
+/// Which node a command talks to
+#[derive(Debug, Default, clap::Args)]
+pub struct NodeChoice {
+    /// Use only this node, for example https://seed.botho.io/rpc. By default
+    /// the wallet uses a node on this computer, then a public node
+    #[arg(long = "node", value_name = "URL")]
+    pub url: Option<String>,
+}
+
+impl NodeChoice {
+    /// Connect to the chosen node, or to one found automatically.
+    pub async fn connect(&self, wallet: &EncryptedWallet, password: &str) -> Result<RpcPool> {
+        let discovery = wallet.get_discovery_state(password)?.unwrap_or_default();
+        let network = wallet.address_network()?;
+        let mut rpc = match &self.url {
+            Some(url) => RpcPool::for_endpoint(discovery, url, network)?,
+            None => RpcPool::for_network(discovery, network),
+        };
+        rpc.connect().await?;
+        Ok(rpc)
+    }
+}
 
 /// Prompt for password input (hidden)
 pub fn prompt_password(prompt: &str) -> Result<String> {

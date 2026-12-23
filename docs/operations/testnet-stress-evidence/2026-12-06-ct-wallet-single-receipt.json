@@ -1,0 +1,245 @@
+{
+  "dateUtc": "2026-12-06",
+  "packet": "ct-wallet-single-receipt-0b715784-20261206",
+  "walletSource": "0b715784730f27ef3c2d99fdafa088a4ebed1b9e",
+  "parentCandidate": "679e940fa7e113ca7529ecbf93d71c49c40c4055",
+  "parentWalletBinarySource": "e634282afdc5aacc4a7c0ec35d2425019b98b65d",
+  "nodeSource": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+  "setting": "A copied private five-validator ledger on one ARM64 Mac. All peer and wallet connections were confined to loopback. The customer received two confidential payments in origin epoch 1.",
+  "startingState": {
+    "difficulty": 8294400000000000000,
+    "fees_burned": "3496538054050",
+    "height": 18114,
+    "lottery_pool": "0",
+    "tip": "7d9ca5e93a0b9a2a7781765e7b290cbde19ffa09d9dbcc02b06b7d822f1ee437",
+    "total_mined": "905700000000000000",
+    "total_tx": 27
+  },
+  "closingState": {
+    "difficulty": 42196000317060433,
+    "fees_burned": "3788413985187",
+    "height": 18278,
+    "lottery_pool": "0",
+    "tip": "31cc9596bb09bbdbd5abf5221cece2c3ae4b10fffaceb77ed3ef5a60ad4894aa",
+    "total_mined": "913900000000000000",
+    "total_tx": 30
+  },
+  "deposits": [
+    {
+      "tx": "65a914dc4f87d6ec631d2293f056b8eda52c7467cba624896038b52668ccd782",
+      "index": 0,
+      "height": 18115,
+      "amountPico": 1300000000000
+    },
+    {
+      "tx": "2293c8cded4d6b776e4854dd08e13e60392b4c465356abe4f0ba424167ae54e5",
+      "index": 0,
+      "height": 18116,
+      "amountPico": 1250000000000
+    }
+  ],
+  "walletTrials": {
+    "fixedTip": 18276,
+    "offeredQuotes": {
+      "parent-wallet": [
+        false,
+        false,
+        false
+      ],
+      "candidate-wallet": [
+        true,
+        true,
+        true
+      ]
+    },
+    "belowFeeSubmissions": 0,
+    "saleAttempt": "ordinary-sale",
+    "tx": "687ccab25d0a133d1057b7d121eb477f1133d19103f30a441952f265967d4de2",
+    "height": 18278,
+    "block": "31cc9596bb09bbdbd5abf5221cece2c3ae4b10fffaceb77ed3ef5a60ad4894aa",
+    "signedParent": "0f108ee30a93fa1ac57eb782967087418a012f512ba4e3350e398b2cf1b9f619",
+    "quote": {
+      "parent": "9ff5d965ca0f53636ab7acd401e31f9693b45ff3dc2190b58f503c0a05503d6c",
+      "height": 18276,
+      "amount": 996778774528,
+      "fee": 253221225472,
+      "change": 0
+    },
+    "approvalHeight": 18277,
+    "approvals": 1,
+    "reviewSeconds": 36.58684333390556,
+    "submissions": 1,
+    "feeShareOfPrincipal": 0.2540395441224224,
+    "startingInventory": {
+      "height": 18276,
+      "tip": "9ff5d965ca0f53636ab7acd401e31f9693b45ff3dc2190b58f503c0a05503d6c",
+      "unspent": 2,
+      "balancePico": 2550000000000
+    },
+    "closingInventory": {
+      "height": 18278,
+      "tip": "31cc9596bb09bbdbd5abf5221cece2c3ae4b10fffaceb77ed3ef5a60ad4894aa",
+      "unspent": 1,
+      "balancePico": 1300000000000
+    }
+  },
+  "collectorRecovery": "The live approval-count assertion passed and the wallet journal recorded confirmation. A missing JSON import interrupted export of certified outputs. A read-only collection pass reopened the stopped committee, checked all five receipts against the saved wire and confirmed journal, and recovered the opening quote from its fixed-parent confirmation control. There was one relay submission.",
+  "binarySha256": {
+    "wallet": "3680db03683691c2926db68b1e689224c8f482ec136bde80c3afec2d945ae0c1",
+    "parentWallet": "2aa5d27590a50cbdf6123dba86053f0a0c184755d8ac44363c0e2ba67ea25e7d",
+    "node": "2b948822077f80aa975b2d66c3940b9c1228cf48447fdf0e366b1e5a50451735"
+  },
+  "selectionStudy": {
+    "publicOutputs": 64,
+    "firstHeight": 18088,
+    "lastHeight": 18143,
+    "replayHeight": 18276,
+    "seeds": 4096,
+    "principalPico": 996778774528,
+    "exactFeePico": 253221225472,
+    "parent": [
+      {
+        "cap": null,
+        "declined": 4046,
+        "oneInput": 0,
+        "twoInputs": 50
+      },
+      {
+        "cap": 253221225472,
+        "declined": 4046,
+        "oneInput": 50,
+        "twoInputs": 0
+      },
+      {
+        "cap": 253221225471,
+        "declined": 4096,
+        "oneInput": 0,
+        "twoInputs": 0
+      }
+    ],
+    "candidate": [
+      {
+        "cap": null,
+        "declined": 251,
+        "oneInput": 3795,
+        "twoInputs": 50
+      },
+      {
+        "cap": 253221225472,
+        "declined": 251,
+        "oneInput": 3845,
+        "twoInputs": 0
+      },
+      {
+        "cap": 253221225471,
+        "declined": 4096,
+        "oneInput": 0,
+        "twoInputs": 0
+      }
+    ],
+    "actualWindowCounts": {
+      "height": 18276,
+      "birthHeights": [
+        18115,
+        18116
+      ],
+      "pairs": 289,
+      "largerHasRing": 289,
+      "smallerHasRing": 272,
+      "bothRings": 4,
+      "missedExact": 268,
+      "counts": {
+        "1/1/0": 268,
+        "1/1/1": 4,
+        "1/0/0": 17
+      }
+    },
+    "ages": [
+      {
+        "age": 100,
+        "height": 18216,
+        "amountPico": 996778774528,
+        "feeCapPico": 253221225472,
+        "windowPairs": 121,
+        "parentFeasibleWindowPairs": 0,
+        "candidateFeasibleWindowPairs": 0,
+        "parentFundedSeeds": 0,
+        "candidateFundedSeeds": 0
+      },
+      {
+        "age": 120,
+        "height": 18236,
+        "amountPico": 996778774528,
+        "feeCapPico": 253221225472,
+        "windowPairs": 169,
+        "parentFeasibleWindowPairs": 36,
+        "candidateFeasibleWindowPairs": 117,
+        "parentFundedSeeds": 823,
+        "candidateFundedSeeds": 2789
+      },
+      {
+        "age": 140,
+        "height": 18256,
+        "amountPico": 996778774528,
+        "feeCapPico": 253221225472,
+        "windowPairs": 225,
+        "parentFeasibleWindowPairs": 13,
+        "candidateFeasibleWindowPairs": 195,
+        "parentFundedSeeds": 244,
+        "candidateFundedSeeds": 3566
+      },
+      {
+        "age": 160,
+        "height": 18276,
+        "amountPico": 996778774528,
+        "feeCapPico": 253221225472,
+        "windowPairs": 289,
+        "parentFeasibleWindowPairs": 4,
+        "candidateFeasibleWindowPairs": 272,
+        "parentFundedSeeds": 50,
+        "candidateFundedSeeds": 3845
+      },
+      {
+        "age": 180,
+        "height": 18296,
+        "amountPico": 996778774528,
+        "feeCapPico": 253221225472,
+        "windowPairs": 361,
+        "parentFeasibleWindowPairs": 43,
+        "candidateFeasibleWindowPairs": 361,
+        "parentFundedSeeds": 538,
+        "candidateFundedSeeds": 4096
+      },
+      {
+        "age": 200,
+        "height": 18316,
+        "amountPico": 996778774528,
+        "feeCapPico": 253221225472,
+        "windowPairs": 441,
+        "parentFeasibleWindowPairs": 111,
+        "candidateFeasibleWindowPairs": 441,
+        "parentFundedSeeds": 1089,
+        "candidateFundedSeeds": 4096
+      }
+    ]
+  },
+  "checks": {
+    "snapshot": {
+      "height": 18278,
+      "tip": "31cc9596bb09bbdbd5abf5221cece2c3ae4b10fffaceb77ed3ef5a60ad4894aa",
+      "stateRoot": "40abfc0c5cb2c6897619570d7b2f567270e5eacf74131314532418455ce46982",
+      "transfers": 30,
+      "verifiedOutputs": 5,
+      "publicNeighborhood": 64
+    },
+    "priorFeeGridRows": 1792,
+    "priorFeeGridSha256": "64be6d1056eb3df562070f520d8fde1d827b8fbce99a62ff45d9b1c956c84e0b",
+    "proofReplaySha256": "d4409a609e69b29c3f913f6ff1d9eddf6d84ef8c0b0529272fcb496e33552244",
+    "networkIsolatedLinuxAndMacAgree": true
+  },
+  "limitations": [
+    "These modeled frequencies describe this schedule, wallet, payment amount and decoy distribution. Each seed selects a new set of age windows for the same two stored receipts.",
+    "The input selector still uses same-epoch funds and the original randomized age windows. Mixed-epoch atomic settlement and fee policy remain open.",
+    "The committee and both platform replays used one physical host."
+  ]
+}

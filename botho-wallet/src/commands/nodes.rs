@@ -3,12 +3,16 @@
 use anyhow::Result;
 use std::path::Path;
 
-use crate::{discovery::NodeDiscovery, rpc_pool::RpcPool, storage::EncryptedWallet};
+use crate::{discovery::NodeDiscovery, storage::EncryptedWallet};
 
-use super::{decrypt_wallet_with_rate_limiting, print_error, print_success};
+use super::{decrypt_wallet_with_rate_limiting, print_error, print_success, NodeChoice};
 
 /// Run the nodes command
-pub async fn run(wallet_path: &Path, discover: bool) -> Result<()> {
+pub async fn run(wallet_path: &Path, discover: bool, node: NodeChoice) -> Result<()> {
+    anyhow::ensure!(
+        discover || node.url.is_none(),
+        "Use --node together with --discover"
+    );
     // Check wallet exists
     if !EncryptedWallet::exists(wallet_path) {
         print_error("No wallet found. Run 'botho-wallet init' first.");
@@ -27,24 +31,12 @@ pub async fn run(wallet_path: &Path, discover: bool) -> Result<()> {
         println!();
         println!("Discovering nodes...");
 
-        // Discover new nodes
-        let network = wallet.address_network()?;
-        let nodes = discovery.discover_for_network(network).await;
-
-        if nodes.is_empty() {
-            print_error("No nodes found");
-        } else {
-            print_success(&format!("Found {} nodes", nodes.len()));
-        }
-
-        // Try to connect and get more peers
-        let mut rpc = RpcPool::for_network(discovery, network);
-        if rpc.connect().await.is_ok() {
-            // Request peers from connected nodes
-            if let Ok(peers) = rpc.get_peers().await {
-                println!("Discovered {} additional peers via gossip", peers.len());
-                rpc.discovery_mut().add_peers(&peers);
-            }
+        let mut rpc = node.connect(&wallet, &password).await?;
+        print_success(&format!("Connected to {}", rpc.describe_connection()));
+        // Request peers from the connected node
+        if let Ok(peers) = rpc.get_peers().await {
+            println!("Discovered {} additional peers via gossip", peers.len());
+            rpc.discovery_mut().add_peers(&peers);
         }
 
         // Save updated discovery state

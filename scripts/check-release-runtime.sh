@@ -52,7 +52,8 @@ check_file archive-checksums.txt "$archive"
 
 cd "$work"
 if [[ "$extension" == zip ]]; then
-    unzip -q "$assets/$archive"
+    # Hosted Windows runners do not always provide unzip.
+    "$python" -m zipfile -e "$assets/$archive" .
 else
     tar -xzf "$assets/$archive"
 fi

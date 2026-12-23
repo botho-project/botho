@@ -63,7 +63,7 @@ pub(super) fn mine_with(
 }
 
 /// A chain of `n` mined blocks (enough coinbases for a full ring of decoys).
-pub(super) fn chain(n: usize) -> (TempDir, Ledger, Wallet, Vec<Block>) {
+pub(crate) fn chain(n: usize) -> (TempDir, Ledger, Wallet, Vec<Block>) {
     let dir = TempDir::new().unwrap();
     let ledger = open(dir.path());
     let wallet = Wallet::from_mnemonic(WORDS).unwrap();
@@ -71,7 +71,7 @@ pub(super) fn chain(n: usize) -> (TempDir, Ledger, Wallet, Vec<Block>) {
     (dir, ledger, wallet, blocks)
 }
 
-pub(super) fn coinbase(ledger: &Ledger, block: &Block) -> Utxo {
+pub(crate) fn coinbase(ledger: &Ledger, block: &Block) -> Utxo {
     ledger
         .get_utxo(&UtxoId::new(block.hash(), 0))
         .unwrap()
@@ -80,7 +80,7 @@ pub(super) fn coinbase(ledger: &Ledger, block: &Block) -> Utxo {
 
 /// The stock wallet's signed one-input spend of `input` to one output of
 /// `input.amount - fee` (its tags are the wallet's inherited tags).
-pub(super) fn stock_spend(ledger: &Ledger, wallet: &Wallet, input: &Utxo, fee: u64) -> Transaction {
+pub(crate) fn stock_spend(ledger: &Ledger, wallet: &Wallet, input: &Utxo, fee: u64) -> Transaction {
     let height = ledger.get_chain_state().unwrap().height;
     wallet
         .create_private_transaction(

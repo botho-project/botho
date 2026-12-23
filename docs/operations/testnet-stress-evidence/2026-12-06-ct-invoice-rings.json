@@ -1,0 +1,495 @@
+{
+  "checkpoint": {
+    "height": 17885,
+    "tip": "1fdc0ecb496b4a421009748dc879255179d5ccafc11a9c8171d75e55a4776461",
+    "state_root": "bdb58609eaad5719941c73b712ba847858a33051a1bbe895ee25addf45c04eb5",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+  },
+  "grossIssuancePico": [
+    "863950000000000000",
+    "30300000000000000"
+  ],
+  "rings": [
+    {
+      "real": {
+        "id": "aa5742a24c6c32bb8c067309f4644076ad4f536d50b0e2b2454f0c91206bc7b2",
+        "index": 0
+      },
+      "height": 17361,
+      "epoch": 0,
+      "notePico": 1000000000000,
+      "oldest": 17360,
+      "maxWeight": 950000,
+      "members": [
+        {
+          "id": "e34226026425298a2802ce93de551561e72e78150c253ec1ba19e8d879d7402c",
+          "index": 0
+        },
+        {
+          "id": "e34226026425298a2802ce93de551561e72e78150c253ec1ba19e8d879d7402c",
+          "index": 1
+        },
+        {
+          "id": "aa5742a24c6c32bb8c067309f4644076ad4f536d50b0e2b2454f0c91206bc7b2",
+          "index": 0
+        },
+        {
+          "id": "aa5742a24c6c32bb8c067309f4644076ad4f536d50b0e2b2454f0c91206bc7b2",
+          "index": 1
+        },
+        {
+          "id": "1731014f04bd2636dbc44664b6c787a5c0f0796a4302d173ae4a12800f92f4b7",
+          "index": 0
+        },
+        {
+          "id": "1731014f04bd2636dbc44664b6c787a5c0f0796a4302d173ae4a12800f92f4b7",
+          "index": 1
+        },
+        {
+          "id": "3e3d870e6b5131ee61b5ddc538a2a383db8a595cc41d6adb58f32d3b8f29260c",
+          "index": 0
+        },
+        {
+          "id": "3e3d870e6b5131ee61b5ddc538a2a383db8a595cc41d6adb58f32d3b8f29260c",
+          "index": 1
+        },
+        {
+          "id": "87aee46d7c1a0e2f9d649cc219d4d4f3fa1cb6b2eb2bf0e6179cee92ca6b67c0",
+          "index": 0
+        },
+        {
+          "id": "87aee46d7c1a0e2f9d649cc219d4d4f3fa1cb6b2eb2bf0e6179cee92ca6b67c0",
+          "index": 1
+        },
+        {
+          "id": "f437c70272a1843c7481a230b3540f24b5eaf3c517b4cc2186784f5891d9995b",
+          "index": 0
+        },
+        {
+          "id": "f437c70272a1843c7481a230b3540f24b5eaf3c517b4cc2186784f5891d9995b",
+          "index": 1
+        },
+        {
+          "id": "3c972909ace90ddafd3cf1c2bc5231d6339ce5a1f2165e4855f8810df5c87f39",
+          "index": 0
+        },
+        {
+          "id": "3c972909ace90ddafd3cf1c2bc5231d6339ce5a1f2165e4855f8810df5c87f39",
+          "index": 1
+        },
+        {
+          "id": "13599819296475b317c7614c44d919b132d8b93f3d3122b13be8c5f98c32cf9a",
+          "index": 0
+        },
+        {
+          "id": "13599819296475b317c7614c44d919b132d8b93f3d3122b13be8c5f98c32cf9a",
+          "index": 1
+        },
+        {
+          "id": "2863a5b2774f800ed795ae4f69deaf0e3e68da84d516d2f98e02d8a505b7495f",
+          "index": 0
+        },
+        {
+          "id": "2863a5b2774f800ed795ae4f69deaf0e3e68da84d516d2f98e02d8a505b7495f",
+          "index": 1
+        },
+        {
+          "id": "c04cf0a617bb5db08125bdcf8627c1cb55e18685f769c7b0dae6b5330ebdc3bc",
+          "index": 0
+        },
+        {
+          "id": "c04cf0a617bb5db08125bdcf8627c1cb55e18685f769c7b0dae6b5330ebdc3bc",
+          "index": 1
+        }
+      ],
+      "withChangeFeePico": 500000000000,
+      "drainFeePico": 250000000000
+    },
+    {
+      "real": {
+        "id": "3c972909ace90ddafd3cf1c2bc5231d6339ce5a1f2165e4855f8810df5c87f39",
+        "index": 1
+      },
+      "height": 17366,
+      "epoch": 0,
+      "notePico": 25293841569792,
+      "oldest": 17360,
+      "maxWeight": 950000,
+      "members": [
+        {
+          "id": "e34226026425298a2802ce93de551561e72e78150c253ec1ba19e8d879d7402c",
+          "index": 0
+        },
+        {
+          "id": "e34226026425298a2802ce93de551561e72e78150c253ec1ba19e8d879d7402c",
+          "index": 1
+        },
+        {
+          "id": "aa5742a24c6c32bb8c067309f4644076ad4f536d50b0e2b2454f0c91206bc7b2",
+          "index": 0
+        },
+        {
+          "id": "aa5742a24c6c32bb8c067309f4644076ad4f536d50b0e2b2454f0c91206bc7b2",
+          "index": 1
+        },
+        {
+          "id": "1731014f04bd2636dbc44664b6c787a5c0f0796a4302d173ae4a12800f92f4b7",
+          "index": 0
+        },
+        {
+          "id": "1731014f04bd2636dbc44664b6c787a5c0f0796a4302d173ae4a12800f92f4b7",
+          "index": 1
+        },
+        {
+          "id": "3e3d870e6b5131ee61b5ddc538a2a383db8a595cc41d6adb58f32d3b8f29260c",
+          "index": 0
+        },
+        {
+          "id": "3e3d870e6b5131ee61b5ddc538a2a383db8a595cc41d6adb58f32d3b8f29260c",
+          "index": 1
+        },
+        {
+          "id": "87aee46d7c1a0e2f9d649cc219d4d4f3fa1cb6b2eb2bf0e6179cee92ca6b67c0",
+          "index": 0
+        },
+        {
+          "id": "87aee46d7c1a0e2f9d649cc219d4d4f3fa1cb6b2eb2bf0e6179cee92ca6b67c0",
+          "index": 1
+        },
+        {
+          "id": "f437c70272a1843c7481a230b3540f24b5eaf3c517b4cc2186784f5891d9995b",
+          "index": 0
+        },
+        {
+          "id": "f437c70272a1843c7481a230b3540f24b5eaf3c517b4cc2186784f5891d9995b",
+          "index": 1
+        },
+        {
+          "id": "3c972909ace90ddafd3cf1c2bc5231d6339ce5a1f2165e4855f8810df5c87f39",
+          "index": 0
+        },
+        {
+          "id": "3c972909ace90ddafd3cf1c2bc5231d6339ce5a1f2165e4855f8810df5c87f39",
+          "index": 1
+        },
+        {
+          "id": "13599819296475b317c7614c44d919b132d8b93f3d3122b13be8c5f98c32cf9a",
+          "index": 0
+        },
+        {
+          "id": "13599819296475b317c7614c44d919b132d8b93f3d3122b13be8c5f98c32cf9a",
+          "index": 1
+        },
+        {
+          "id": "2863a5b2774f800ed795ae4f69deaf0e3e68da84d516d2f98e02d8a505b7495f",
+          "index": 0
+        },
+        {
+          "id": "2863a5b2774f800ed795ae4f69deaf0e3e68da84d516d2f98e02d8a505b7495f",
+          "index": 1
+        },
+        {
+          "id": "c04cf0a617bb5db08125bdcf8627c1cb55e18685f769c7b0dae6b5330ebdc3bc",
+          "index": 0
+        },
+        {
+          "id": "c04cf0a617bb5db08125bdcf8627c1cb55e18685f769c7b0dae6b5330ebdc3bc",
+          "index": 1
+        }
+      ],
+      "withChangeFeePico": 500000000000,
+      "drainFeePico": 250000000000
+    },
+    {
+      "real": {
+        "id": "e34226026425298a2802ce93de551561e72e78150c253ec1ba19e8d879d7402c",
+        "index": 1
+      },
+      "height": 17360,
+      "epoch": 0,
+      "notePico": 48293841569792,
+      "oldest": 17360,
+      "maxWeight": 950000,
+      "members": [
+        {
+          "id": "e34226026425298a2802ce93de551561e72e78150c253ec1ba19e8d879d7402c",
+          "index": 0
+        },
+        {
+          "id": "e34226026425298a2802ce93de551561e72e78150c253ec1ba19e8d879d7402c",
+          "index": 1
+        },
+        {
+          "id": "aa5742a24c6c32bb8c067309f4644076ad4f536d50b0e2b2454f0c91206bc7b2",
+          "index": 0
+        },
+        {
+          "id": "aa5742a24c6c32bb8c067309f4644076ad4f536d50b0e2b2454f0c91206bc7b2",
+          "index": 1
+        },
+        {
+          "id": "1731014f04bd2636dbc44664b6c787a5c0f0796a4302d173ae4a12800f92f4b7",
+          "index": 0
+        },
+        {
+          "id": "1731014f04bd2636dbc44664b6c787a5c0f0796a4302d173ae4a12800f92f4b7",
+          "index": 1
+        },
+        {
+          "id": "3e3d870e6b5131ee61b5ddc538a2a383db8a595cc41d6adb58f32d3b8f29260c",
+          "index": 0
+        },
+        {
+          "id": "3e3d870e6b5131ee61b5ddc538a2a383db8a595cc41d6adb58f32d3b8f29260c",
+          "index": 1
+        },
+        {
+          "id": "87aee46d7c1a0e2f9d649cc219d4d4f3fa1cb6b2eb2bf0e6179cee92ca6b67c0",
+          "index": 0
+        },
+        {
+          "id": "87aee46d7c1a0e2f9d649cc219d4d4f3fa1cb6b2eb2bf0e6179cee92ca6b67c0",
+          "index": 1
+        },
+        {
+          "id": "f437c70272a1843c7481a230b3540f24b5eaf3c517b4cc2186784f5891d9995b",
+          "index": 0
+        },
+        {
+          "id": "f437c70272a1843c7481a230b3540f24b5eaf3c517b4cc2186784f5891d9995b",
+          "index": 1
+        },
+        {
+          "id": "3c972909ace90ddafd3cf1c2bc5231d6339ce5a1f2165e4855f8810df5c87f39",
+          "index": 0
+        },
+        {
+          "id": "3c972909ace90ddafd3cf1c2bc5231d6339ce5a1f2165e4855f8810df5c87f39",
+          "index": 1
+        },
+        {
+          "id": "13599819296475b317c7614c44d919b132d8b93f3d3122b13be8c5f98c32cf9a",
+          "index": 0
+        },
+        {
+          "id": "13599819296475b317c7614c44d919b132d8b93f3d3122b13be8c5f98c32cf9a",
+          "index": 1
+        },
+        {
+          "id": "2863a5b2774f800ed795ae4f69deaf0e3e68da84d516d2f98e02d8a505b7495f",
+          "index": 0
+        },
+        {
+          "id": "2863a5b2774f800ed795ae4f69deaf0e3e68da84d516d2f98e02d8a505b7495f",
+          "index": 1
+        },
+        {
+          "id": "c04cf0a617bb5db08125bdcf8627c1cb55e18685f769c7b0dae6b5330ebdc3bc",
+          "index": 0
+        },
+        {
+          "id": "c04cf0a617bb5db08125bdcf8627c1cb55e18685f769c7b0dae6b5330ebdc3bc",
+          "index": 1
+        }
+      ],
+      "withChangeFeePico": 500000000000,
+      "drainFeePico": 250000000000
+    },
+    {
+      "real": {
+        "id": "522886339c10ac78ede15887695c50d6cd20e6d099a1810bcc6cbffad525e4b8",
+        "index": 0
+      },
+      "height": 17279,
+      "epoch": 0,
+      "notePico": 50000000000000,
+      "oldest": 17260,
+      "maxWeight": 1000000,
+      "members": [
+        {
+          "id": "522886339c10ac78ede15887695c50d6cd20e6d099a1810bcc6cbffad525e4b8",
+          "index": 0
+        },
+        {
+          "id": "d421be113b291927361469aee1689e7c627fdfc7bb585dfcc24361b69e0b1506",
+          "index": 0
+        },
+        {
+          "id": "d9179e7b4332c5b512124e84be109481d509af079553de07142089db36015acb",
+          "index": 0
+        },
+        {
+          "id": "e0b33f16c38445534560abb675c992abfd82be39ce951e4fbc334ca87791cba0",
+          "index": 0
+        },
+        {
+          "id": "66238210965c574830674029d50f320248a3ec172d1690253784013fc9476c6f",
+          "index": 0
+        },
+        {
+          "id": "c6f5b50a75531d0ca2c95448b03c3a93e9cf3c16cb54d1df174dd929ff337ab9",
+          "index": 0
+        },
+        {
+          "id": "eae6bba71f348bb2add9a7992e17e17eeea1d13656fd135f21ea486f7a12fdad",
+          "index": 0
+        },
+        {
+          "id": "9bd26230a73d1329b6cb24cc4c9fbc9f011442d5a9110353e227ab65ffbaeafc",
+          "index": 0
+        },
+        {
+          "id": "cc498ff80c2722a6c8cbd026982c809b1ea1dd3599ccba9bca12c7b2d3e621a4",
+          "index": 0
+        },
+        {
+          "id": "3fc36d8e24b5df70c518046e4f9b4270adc13c1a18bab5b9cfdbe4a031b96f30",
+          "index": 0
+        },
+        {
+          "id": "e24658aa105102fa2c46eeec8b58a8c9098092021a03b9a2626ddc1a545e9a54",
+          "index": 0
+        },
+        {
+          "id": "34df87b7ab2c6c682851a94d8fa6ec6e703508c44dd779a358a2f78aead4f39b",
+          "index": 0
+        },
+        {
+          "id": "580f5d859dc112ded68f3b14e14681771eb48735c91b7a67d00af048f093006c",
+          "index": 0
+        },
+        {
+          "id": "d35a556a2368cf63f66ead317ac4e050431aa4c6d8ffbdf9a8ed37cbed31c2c8",
+          "index": 0
+        },
+        {
+          "id": "1ec4738188d7cfd4d783bc287eb552941b734dfb16c439ba24201c42989c3ffa",
+          "index": 0
+        },
+        {
+          "id": "7311428ac7d8fbb313f6e817675b53e9e40509779064309a142830bc4ca7ec2c",
+          "index": 0
+        },
+        {
+          "id": "849954ad8a27be1ebf3966005b71f5593a49d955841b71a57e7003cd4a898108",
+          "index": 0
+        },
+        {
+          "id": "ee9f88affb7e95083ac7faa116ec12d9700cbbed41ec2f174e927dd1304f7958",
+          "index": 0
+        },
+        {
+          "id": "d113a48583dc687e7ed55f5767f46f5350af03053880e290d53b90a94d7b2f3f",
+          "index": 0
+        },
+        {
+          "id": "32c5101be128a0ecad09901ef22ce476533ee4763ad5b28f11b7ad3dc0ebbfbe",
+          "index": 0
+        }
+      ],
+      "withChangeFeePico": 706158430208,
+      "drainFeePico": 456158430208
+    },
+    {
+      "real": {
+        "id": "fe79d579952e8f27c0cf0d9afd194d93da736814052d139e1d8ef5fb1861cb40",
+        "index": 0
+      },
+      "height": 17282,
+      "epoch": 1,
+      "notePico": 50000000000000,
+      "oldest": 17280,
+      "maxWeight": 1000000,
+      "members": [
+        {
+          "id": "fe79d579952e8f27c0cf0d9afd194d93da736814052d139e1d8ef5fb1861cb40",
+          "index": 0
+        },
+        {
+          "id": "14c43c9676cc5bd622560d2919b9e843e100cfaa1017b905127d033f10ff6837",
+          "index": 0
+        },
+        {
+          "id": "b209467c9a77ad7e93e23441a9b709242efee00f2af323b0ea1d950fcd2b0b80",
+          "index": 0
+        },
+        {
+          "id": "b2bb0d6ea132ce2efec9e6ac822bd40011ab5be01dd6ffbe722b4d94f9c5f61f",
+          "index": 0
+        },
+        {
+          "id": "35069d7798c201e6a754cfe6076f32e64f6aea6585396f73945107406cdf2d53",
+          "index": 0
+        },
+        {
+          "id": "69f6f504d43e8f787bb32bb8b14a145f8942d3cb48025c3d57121b01bb4aa458",
+          "index": 0
+        },
+        {
+          "id": "eb86eb2e0b2f0fabb262298de5ef9c993c02082f7dab5ff3434c1186c39abce0",
+          "index": 0
+        },
+        {
+          "id": "267806bdbe3b8665edc40a8bd65ddfe308854b25270a1e0f3b390cf7ecb67184",
+          "index": 0
+        },
+        {
+          "id": "7edfb916c2c1cd2ba67992002ad8b49f955de16a8ccda925c4806557c0b831b0",
+          "index": 0
+        },
+        {
+          "id": "af3231c9fea2df125b47140455051f40bc2cad6b5c2f83f79cae7e4725b88e4c",
+          "index": 0
+        },
+        {
+          "id": "70df8030d65d4879c8c9e9eaae3adb5ab62db5c7d08fd1234a8b0dc0af87a776",
+          "index": 0
+        },
+        {
+          "id": "c578b6fe139fb0f09d961d4a092f680bcbee15c6a4c92754d1afe7f850718b6d",
+          "index": 0
+        },
+        {
+          "id": "bbdc4b55cc7ec9433deb9b844990dd2c62093eb71b92f2f195e3dcb2f3c638f9",
+          "index": 0
+        },
+        {
+          "id": "2fb8413cf4d62415ee32765b35de6ba51d9e33f9a7364fa6b95eb7bde89760ff",
+          "index": 0
+        },
+        {
+          "id": "340496a8d07cd35cbbae7a5c8cee9ef703530a9bb143c956093fdb5396e40452",
+          "index": 0
+        },
+        {
+          "id": "205b9ab1a4967966828738aee68f2aa080654480fb4647c2b920dfd2b1f0d533",
+          "index": 0
+        },
+        {
+          "id": "3cb22839f4ea76914667a33f32e7420eb547dd9de510356023964f03cff47e5b",
+          "index": 0
+        },
+        {
+          "id": "59d1b5d7c0a3efa5019831c830575f3650b142ea8b7fefb69c38663de81081b8",
+          "index": 0
+        },
+        {
+          "id": "91a822aa52712b85fb2399da23d882e287c10bc4c5a93d33481e0878ae47e060",
+          "index": 0
+        },
+        {
+          "id": "5061d6a1bdfb2faf3148b20a681ae40b27ef4823da4445776fc38c2da5d7e763",
+          "index": 0
+        }
+      ],
+      "withChangeFeePico": 603079215104,
+      "drainFeePico": 353079215104
+    }
+  ],
+  "sharedPaymentRingValueCounts": {
+    "1000000000000": 9,
+    "24000000000000": 1,
+    "25293841569792": 1,
+    "48293841569792": 9
+  }
+}

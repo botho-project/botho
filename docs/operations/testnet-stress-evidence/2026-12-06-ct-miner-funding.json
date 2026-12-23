@@ -1,0 +1,105 @@
+{
+  "walletFix": "472b1a5a7378f3af1e5e457b40599e71e678c237",
+  "integratedCandidate": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+  "network": "isolated four-of-five committee using mainnet genesis and test funds",
+  "syntheticStartingHeight": 6307198,
+  "validatedNativeSuffix": 341,
+  "fundingPlan": "production scanner and selector replayed only the 341-block fixture suffix, then the unmodified CLI loaded their two rings",
+  "trials": [
+    {
+      "label": "one producer, cold start",
+      "approvedHeight": 6307539,
+      "heightAtApproval": null,
+      "includedHeight": 6307540,
+      "reviewSeconds": 15.01,
+      "approvalCount": 1,
+      "relayAcknowledgments": 1,
+      "tx": "b4907dc18bc8fc7303180a0e9b4366823e0f455f538c38c25497c31b423ef8c3",
+      "block": "a27e7a7bb8ca58cfd975ca6545e8edffc54a23089f96bac1c5c9f42b0447f2d2",
+      "signatureCount": 5,
+      "amountPico": 23000000000000,
+      "feePico": 551539607552,
+      "changePico": 21448460392448,
+      "fundingRecords": 40,
+      "grossOriginIssuanceAtSigningPico": "8500000000000000",
+      "certifiedOutputCount": 2,
+      "wireBytes": 7056,
+      "replicas": 5,
+      "closingState": {
+        "difficulty": 13824000000000000000,
+        "fees_burned": "110307921511",
+        "height": 6307540,
+        "lottery_pool": "852941231686041",
+        "tip": "a27e7a7bb8ca58cfd975ca6545e8edffc54a23089f96bac1c5c9f42b0447f2d2",
+        "total_mined": "315368475000000000000",
+        "total_tx": 1
+      },
+      "submissionDecisions": [
+        {
+          "tx": "b4907dc18bc8fc7303180a0e9b4366823e0f455f538c38c25497c31b423ef8c3",
+          "height": 6307540,
+          "block": "a27e7a7bb8ca58cfd975ca6545e8edffc54a23089f96bac1c5c9f42b0447f2d2",
+          "parent": "d48d1b43e0f6799924ee33384459a9b33698b4efabcd34eb0d7b2dd03ceeab25",
+          "signers": 5,
+          "included": true
+        }
+      ],
+      "scheduledLotteryEmissionPico": "852500000000000",
+      "feeToLotteryPico": "441231686041"
+    },
+    {
+      "label": "two advancing producers",
+      "approvedHeight": 6307541,
+      "heightAtApproval": 6307544,
+      "includedHeight": 6307546,
+      "reviewSeconds": 15.01,
+      "approvalCount": 1,
+      "relayAcknowledgments": 2,
+      "tx": "02055a879b29355d0937840e20757257a00f244425f5fdc9d6105ed01daf445e",
+      "block": "1699594ad9ccf3fcefe1c89f1337141f796f1f41b501bc87801caeef0a538424",
+      "signatureCount": 5,
+      "amountPico": 23000000000000,
+      "feePico": 551539607552,
+      "changePico": 21448460392448,
+      "fundingRecords": 40,
+      "grossOriginIssuanceAtSigningPico": "8650000000000000",
+      "certifiedOutputCount": 2,
+      "wireBytes": 7056,
+      "replicas": 5,
+      "closingState": {
+        "difficulty": 10616832000000000000,
+        "fees_burned": "110307921511",
+        "height": 6307546,
+        "lottery_pool": "867941231686041",
+        "tip": "1699594ad9ccf3fcefe1c89f1337141f796f1f41b501bc87801caeef0a538424",
+        "total_mined": "315368625000000000000",
+        "total_tx": 1
+      },
+      "submissionDecisions": [
+        {
+          "tx": "291006099a87bc08b22cf9f6ce7d1bc873e971a11b7f2ce6ef69543c7284018c",
+          "height": 6307545,
+          "block": "221cf4b25135ca2da875552e513d553e0aac80dbf42be6f0a45cb932251fee95",
+          "parent": "73e3aef3feaa63236e7ece216d9391b343f88b86ec37fc98b03e7a7088adb043",
+          "signers": 4,
+          "included": false
+        },
+        {
+          "tx": "02055a879b29355d0937840e20757257a00f244425f5fdc9d6105ed01daf445e",
+          "height": 6307546,
+          "block": "1699594ad9ccf3fcefe1c89f1337141f796f1f41b501bc87801caeef0a538424",
+          "parent": "221cf4b25135ca2da875552e513d553e0aac80dbf42be6f0a45cb932251fee95",
+          "signers": 5,
+          "included": true
+        }
+      ],
+      "scheduledLotteryEmissionPico": "867500000000000",
+      "feeToLotteryPico": "441231686041"
+    }
+  ],
+  "dateUtc": "2026-12-06",
+  "sourceBaseline": "49b3aa757ae17ba18d1d630f81d28bfb315cbb33",
+  "environment": "Five isolated validator processes on one macOS ARM64 host per trial. Each trial used a fresh four-signature committee, a nonproducing wallet relay and public training accounts.",
+  "assumptions": "A synthetic parent at 6,307,198 supplies the starting height and cumulative issuance. The fixture has no earlier eligible lottery outputs. The native writer validated all 341 following blocks. The scan harness supplied the payer\u2019s birth height and passed the production selector\u2019s rings into the CLI. The integrated build also includes the validator, archive and one-approval candidates.",
+  "packet": "ct-miner-funding-472b1a5a-20261206"
+}

@@ -146,8 +146,8 @@ jobs:
           from pathlib import Path
           log = Path(os.environ['RUNNER_TEMP'], 'botho-unit-tests', 'mint-window.log').read_text()
           assert re.search(r'test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured;', log), 'expected exactly one resource test'
-          assert log.count('MINT_WINDOW_ATTEMPT ') == 2, 'expected two bounded attempts'
-          assert log.count('MINT_WINDOW_JOIN ') == 2, 'expected both worker joins'
+          assert log.count('MINT_WINDOW_ATTEMPT ') == 3, 'expected three bounded attempts'
+          assert log.count('MINT_WINDOW_JOIN ') == 3, 'expected every worker to join'
           PYCODE
       - name: Retain build, inventory and execution evidence
         if: always()

@@ -124,7 +124,7 @@ impl TestnetMintWindow {
             return true;
         }
         self.deadline = None;
-        info!("Testnet continuous-minting window expired; normal balance pause restored");
+        info!("Testnet continuous-minting window expired; the configured balance policy applies");
         false
     }
 }
@@ -139,6 +139,12 @@ fn expired_window_requires_pause(was_enabled: bool, active: bool, minting: bool)
 /// Only the balance-control path may clear that pause after its own checks.
 fn should_recheck_minting(mint_requested: bool, minting: bool, balance_paused: bool) -> bool {
     mint_requested && !minting && !balance_paused
+}
+
+/// Whether minting ignores the wallet balance: for good when the operator
+/// turned the pause off (#2145), or until a testnet mint window ends.
+fn balance_pause_disabled(minting: &crate::config::MintingConfig, window_active: bool) -> bool {
+    !minting.pause_on_high_balance || window_active
 }
 
 /// Whether a balance tick has a decision for the balance/UTXO scan to feed.
@@ -1743,17 +1749,7 @@ async fn run_async_with_shutdown(
                                         }
                                     },
                                     SyncRequest::GetBlocks { start_height, count } => {
-                                        let mut blocks = Vec::new();
-                                        let end_height = start_height.saturating_add(count as u64).saturating_sub(1);
-                                        for height in start_height..=end_height.min(start_height + 99) {
-                                            if let Ok(block) = ledger.get_block(height) {
-                                                blocks.push(block);
-                                            } else {
-                                                break;
-                                            }
-                                        }
-                                        let has_more = blocks.len() == count as usize;
-                                        SyncResponse::Blocks { blocks, has_more }
+                                        SyncResponse::blocks_from_ledger(&ledger, start_height, count)
                                     }
                                 },
                                 Err(_) => SyncResponse::Error("Internal error".to_string()),
@@ -1763,12 +1759,17 @@ async fn run_async_with_shutdown(
                                 warn!("Failed to send sync response: {:?}", e);
                             }
                         }
+                        NetworkEvent::SyncResponseTooLarge { request_id } => {
+                            sync_manager.on_response_too_large(sync_request_tokens.remove(&request_id));
+                        }
                         NetworkEvent::SyncResponse { peer, request_id, response } => {
                             let token = sync_request_tokens.remove(&request_id);
-                            // A successful reply resolves the request here. A
-                            // failure is resolved by `on_request_failed` below.
-                            if let Some(token) = token.filter(|_| !matches!(response, SyncResponse::Error(_))) {
-                                sync_manager.on_request_resolved(token);
+                            // A reply of the requested type resolves the request
+                            // here, and one of the wrong type fails it (#2139). An
+                            // error is resolved by `on_request_failed` below.
+                            if !sync_manager.accept_reply(token, &response) {
+                                warn!(%peer, ?request_id, "Peer sent the wrong type of sync reply");
+                                continue;
                             }
                             match response {
                                 SyncResponse::Blocks { blocks, has_more } => {
@@ -2769,7 +2770,7 @@ async fn run_async_with_shutdown(
                             debug!(
                                 "Sync: requesting blocks [{}..{}] from {:?}",
                                 start_height,
-                                start_height + count as u64 - 1,
+                                start_height.saturating_add(u64::from(count - 1)),
                                 peer
                             );
                             let request_id = NetworkDiscovery::send_sync_request(
@@ -3031,7 +3032,9 @@ async fn run_async_with_shutdown(
                 #[cfg(test)]
                 let (wall, clock) = step.clock.unwrap_or((wall, clock));
                 let window_was_enabled = mint_window.deadline.is_some();
-                let continuous = mint_window.active(wall, clock);
+                let window_active = mint_window.active(wall, clock);
+                let continuous =
+                    balance_pause_disabled(&config.minting, window_active);
                 if expired_window_requires_pause(window_was_enabled, continuous, minting_enabled) {
                     node.pause_minting();
                     minting_enabled = false;
@@ -3157,7 +3160,7 @@ async fn run_async_with_shutdown(
                     let (can_mint, _) = check_minting_eligibility(&config, &connected, mint);
                     if should_arm_minting(can_mint, initial_sync_complete) {
                         let reason = if continuous {
-                            "bounded testnet continuous-minting window".to_string()
+                            "the balance pause is off".to_string()
                         } else if mempool_len > 0 {
                             format!("{} pending transaction(s) to mine", mempool_len)
                         } else {
@@ -4356,7 +4359,7 @@ fn spawn_balance_scan(
                     .is_some_and(|mp| mp.is_key_image_pending(&o.key_image))
             })
             .map(|o| o.utxo.output.amount)
-            .sum())
+            .fold(0, u64::saturating_add))
     });
     BalanceScan {
         handle,
@@ -5164,6 +5167,19 @@ mod tests {
         let continuous = window.active(Some(110), clock);
         assert!(balance_scan_required(continuous, true, false));
         assert!(balance_scan_required(continuous, false, true));
+    }
+
+    #[test]
+    fn balance_pause_is_on_unless_configured_off_or_in_a_window() {
+        let on = crate::config::MintingConfig::default();
+        assert!(!balance_pause_disabled(&on, false));
+        assert!(balance_pause_disabled(&on, true));
+        let off = crate::config::MintingConfig {
+            pause_on_high_balance: false,
+            ..on
+        };
+        assert!(balance_pause_disabled(&off, false));
+        assert!(balance_pause_disabled(&off, true));
     }
 
     /// #1984: minting stopped for anything but a balance pause (quorum loss,

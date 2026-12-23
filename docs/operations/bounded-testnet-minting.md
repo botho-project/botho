@@ -38,6 +38,11 @@ payments. A monotonic timer bounds the running process even if the wall clock
 moves backward; an observed expiry or clock failure cannot reactivate the
 window. Keep the host clock synchronized, including across restarts.
 
+The window has no effect on a node with `pause_on_high_balance = false` under
+`[minting]`: that node never pauses for its balance, so it keeps minting after
+the deadline. Leave the setting at its default for experiments that need
+minting to stop.
+
 ## Experiment deployment
 
 Record an explicit revised experiment plan before use. The existing stress

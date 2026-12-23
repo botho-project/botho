@@ -4,17 +4,16 @@ use std::path::Path;
 
 use anyhow::{bail, ensure, Context, Result};
 
-use super::decrypt_wallet_with_rate_limiting;
-use crate::rpc_pool::{RpcPool, TransactionStatus};
+use super::{decrypt_wallet_with_rate_limiting, NodeChoice};
+use crate::rpc_pool::TransactionStatus;
 
-pub async fn run(wallet_path: &Path, tx_hash: &str) -> Result<()> {
+pub async fn run(wallet_path: &Path, tx_hash: &str, node: NodeChoice) -> Result<()> {
     let mut hash = [0u8; 32];
     hex::decode_to_slice(tx_hash, &mut hash)
         .context("Expected the full 64-character hexadecimal transaction hash")?;
     let (wallet, _mnemonic, password) = decrypt_wallet_with_rate_limiting(wallet_path)?;
-    let discovery = wallet.get_discovery_state(&password)?.unwrap_or_default();
-    let mut rpc = RpcPool::for_network(discovery, wallet.address_network()?);
-    rpc.connect().await?;
+    let mut rpc = node.connect(&wallet, &password).await?;
+    println!("Connected to {}", rpc.describe_connection());
     let status = rpc.get_transaction_status(&hex::encode(hash)).await?;
     println!("{}", describe(tx_hash, &status)?);
     Ok(())
