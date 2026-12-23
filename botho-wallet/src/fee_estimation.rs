@@ -903,22 +903,35 @@ pub struct DraftFeeQuote {
     pub consensus_fee_floor: u64,
     /// The relay admission floor at `tip + 1` (>= the consensus floor).
     pub relay_fee_floor: u64,
-    /// Inclusion-delay headroom window (`FEE_HEADROOM_BLOCKS`, #1926).
-    #[serde(default)]
-    pub headroom_blocks: Option<u64>,
-    /// `tip + 1 + headroom_blocks` (#1926).
-    #[serde(default)]
-    pub headroom_height: Option<u64>,
-    /// Consensus fee floor across `[tip + 1, headroom_height]` (#1926).
-    #[serde(default)]
-    pub headroom_consensus_fee_floor: Option<u64>,
-    /// Relay fee floor across `[tip + 1, headroom_height]` (#1926).
-    #[serde(default)]
-    pub headroom_relay_fee_floor: Option<u64>,
-    /// A draft whose fee is at least this is priced.
+    /// A draft whose fee is at least this is priced (covers both 1/64 jitter
+    /// above `relay_fee_floor` and `tip + 1 + FEE_HEADROOM_BLOCKS`, #1926).
     pub settle_fee: u64,
     /// The fee to re-sign at when the draft does not settle.
     pub resign_fee: u64,
+}
+
+impl DraftFeeQuote {
+    /// Build a quote from the consensus and relay floors at `tip + 1` and
+    /// `tip + 1 + FEE_HEADROOM_BLOCKS`, matching the node's `DraftFeeQuote`
+    /// pricing (#1926).
+    pub fn from_headroom_floors(
+        consensus_floor_next: u64,
+        consensus_floor_headroom: u64,
+        relay_floor_next: u64,
+        relay_floor_headroom: u64,
+    ) -> Self {
+        use bth_cluster_tax::{resign_fee, settle_fee, RELAY_MIN_TX_FEE};
+        let headroom_consensus = consensus_floor_headroom.max(consensus_floor_next);
+        let relay_next = relay_floor_next.max(consensus_floor_next);
+        let headroom_relay = relay_floor_headroom.max(headroom_consensus).max(relay_next);
+        Self {
+            minimum_fee: relay_next.max(RELAY_MIN_TX_FEE),
+            consensus_fee_floor: consensus_floor_next,
+            relay_fee_floor: relay_next,
+            settle_fee: settle_fee(relay_next).max(headroom_relay.max(RELAY_MIN_TX_FEE)),
+            resign_fee: resign_fee(relay_next).max(settle_fee(headroom_relay)),
+        }
+    }
 }
 
 /// Maximum pricing passes per send. The floor can change with the chain or
@@ -928,13 +941,14 @@ pub const MAX_FEE_PASSES: usize = 8;
 /// One pricing pass: `None` when a draft signed at `fee` settles against
 /// `quote`, else `Some(fee to re-sign at)` (#2001, #1926).
 ///
-/// Enforces the `tip + 1 + FEE_HEADROOM_BLOCKS` floor on EVERY pass (including
-/// pass 0) so a first-pass hit without inclusion-delay headroom cannot settle.
+/// Enforces `quote.settle_fee` (which the node sizes across
+/// `[tip + 1, tip + 1 + FEE_HEADROOM_BLOCKS]`) on EVERY pass, including pass 0,
+/// so a first-pass hit without inclusion-delay headroom cannot settle.
 pub fn next_fee_pass(fee: u64, quote: &DraftFeeQuote) -> Option<u64> {
     let required_settle = quote
         .settle_fee
-        .max(quote.headroom_relay_fee_floor.unwrap_or(0))
-        .max(quote.headroom_consensus_fee_floor.unwrap_or(0))
+        .max(quote.relay_fee_floor)
+        .max(quote.consensus_fee_floor)
         .max(quote.minimum_fee);
     if fee >= required_settle {
         None
@@ -1406,17 +1420,27 @@ mod tests {
             if tip == 8_000_000 {
                 let legacy_settle = bth_cluster_tax::settle_fee(floor_next);
                 assert!(legacy_settle < expected_floor_at_k);
-                let quote = DraftFeeQuote {
-                    minimum_fee: floor_next,
-                    consensus_fee_floor: floor_next,
-                    relay_fee_floor: floor_next,
-                    headroom_blocks: Some(FEE_HEADROOM_BLOCKS),
-                    headroom_height: Some(headroom_height),
-                    headroom_consensus_fee_floor: Some(expected_floor_at_k),
-                    headroom_relay_fee_floor: Some(expected_floor_at_k),
-                    settle_fee: expected_floor_at_k,
-                    resign_fee: bth_cluster_tax::settle_fee(expected_floor_at_k),
-                };
+                let quote = DraftFeeQuote::from_headroom_floors(
+                    floor_next,
+                    expected_floor_at_k,
+                    floor_next,
+                    expected_floor_at_k,
+                );
+                // Also verify node JSON with additive headroom fields parses into
+                // `DraftFeeQuote`.
+                let parsed: DraftFeeQuote = serde_json::from_value(serde_json::json!({
+                    "minimumFee": quote.minimum_fee,
+                    "consensusFeeFloor": quote.consensus_fee_floor,
+                    "relayFeeFloor": quote.relay_fee_floor,
+                    "headroomBlocks": FEE_HEADROOM_BLOCKS,
+                    "headroomHeight": headroom_height,
+                    "headroomConsensusFeeFloor": expected_floor_at_k,
+                    "headroomRelayFeeFloor": expected_floor_at_k,
+                    "settleFee": quote.settle_fee,
+                    "resignFee": quote.resign_fee,
+                }))
+                .unwrap();
+                assert_eq!(parsed, quote);
                 assert!(
                     next_fee_pass(legacy_settle, &quote).is_some(),
                     "pass-0 draft below tip+1+K headroom floor must not settle"
