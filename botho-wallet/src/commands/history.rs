@@ -114,6 +114,8 @@ pub async fn run(wallet_path: &Path, limit: usize, node: NodeChoice) -> Result<(
         }
     };
 
+    println!("Connected to {}", rpc.describe_connection());
+
     // Fetch transaction details from RPC
     let mut history: Vec<HistoryEntry> = Vec::new();
 

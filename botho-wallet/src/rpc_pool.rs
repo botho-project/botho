@@ -176,7 +176,8 @@ pub struct RpcPool {
     /// Public nodes to try, in order, when no node on this computer answers.
     public_endpoints: Vec<String>,
     /// The public node in use. Kept apart from `pinned` because the user did
-    /// not choose it, so it must never receive the wallet's key images.
+    /// not choose it, so it must never be asked which of the wallet's key
+    /// images are spent. A submitted payment still reveals its own.
     public: Option<RpcClient>,
     /// Node discovery for finding new nodes
     discovery: NodeDiscovery,
@@ -309,6 +310,24 @@ impl RpcPool {
             None => self.discovery.discover().await,
         };
 
+        self.connect_candidates(nodes).await;
+
+        if self.clients.is_empty() && self.public.is_none() {
+            if let Some(network) = self.network {
+                return Err(anyhow!(
+                    "No reachable nodes matched the network and genesis for {}. \
+                     Use --node <URL> to choose one.",
+                    network.chain_id()
+                ));
+            }
+            return Err(anyhow!("Failed to connect to any nodes"));
+        }
+
+        Ok(())
+    }
+
+    /// Connect to `nodes` and the public nodes in order of trust.
+    async fn connect_candidates(&mut self, nodes: Vec<SocketAddr>) {
         // A node on this computer comes first, then a public node over HTTPS.
         // Peers learned from other nodes are used without HTTPS, so they only
         // join a local node or stand in when no public node answers.
@@ -321,7 +340,7 @@ impl RpcPool {
             self.connect_public().await;
         }
         if self.public.is_some() {
-            return Ok(());
+            return;
         }
         for addr in peers.into_iter().take(MAX_CONNECTIONS) {
             if self.clients.len() >= MAX_CONNECTIONS {
@@ -329,19 +348,6 @@ impl RpcPool {
             }
             self.connect_discovered(addr).await;
         }
-
-        if self.clients.is_empty() {
-            if let Some(network) = self.network {
-                return Err(anyhow!(
-                    "No reachable nodes matched the network and genesis for {}. \
-                     Use --node <URL> to choose one.",
-                    network.chain_id()
-                ));
-            }
-            return Err(anyhow!("Failed to connect to any nodes"));
-        }
-
-        Ok(())
     }
 
     /// Execute an RPC call with automatic failover
@@ -1287,21 +1293,29 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn local_node_is_preferred_to_public_nodes() {
-        let local = testnet_node().await;
-        let addr: SocketAddr = local
-            .trim_start_matches("http://")
-            .trim_end_matches("/rpc")
-            .parse()
-            .unwrap();
-        let mut discovery = NodeDiscovery::new();
-        discovery.add_bootstrap_node(addr);
-        let mut pool = RpcPool::for_network(discovery, Network::Testnet);
-        // Reaching this endpoint would fail the test.
-        pool.public_endpoints = vec!["http://127.0.0.1:1/rpc".into()];
-        pool.connect().await.unwrap();
+    async fn local_node_then_public_node_then_saved_peers() {
+        let addr = |url: &str| -> SocketAddr {
+            url.trim_start_matches("http://")
+                .trim_end_matches("/rpc")
+                .parse()
+                .unwrap()
+        };
+        let local = addr(&testnet_node().await);
+        let public = testnet_node().await;
+        let saved: SocketAddr = "192.0.2.1:17101".parse().unwrap();
+        let mut pool = RpcPool::for_network(NodeDiscovery::new(), Network::Testnet);
+
+        // Both nodes work, so only the order decides.
+        pool.public_endpoints = vec![public.clone()];
+        pool.connect_candidates(vec![local]).await;
         assert!(pool.public.is_none());
-        assert!(pool.clients.contains_key(&addr));
+        assert_eq!(pool.describe_connection(), local.to_string());
+
+        // Without a local node, the saved peer is not even tried.
+        pool.clients.clear();
+        pool.connect_candidates(vec![saved]).await;
+        assert_eq!(pool.describe_connection(), public);
+        assert!(pool.discovery().get_health(&saved).is_none());
     }
 
     #[tokio::test]

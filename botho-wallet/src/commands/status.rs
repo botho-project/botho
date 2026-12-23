@@ -13,6 +13,7 @@ pub async fn run(wallet_path: &Path, tx_hash: &str, node: NodeChoice) -> Result<
         .context("Expected the full 64-character hexadecimal transaction hash")?;
     let (wallet, _mnemonic, password) = decrypt_wallet_with_rate_limiting(wallet_path)?;
     let mut rpc = node.connect(&wallet, &password).await?;
+    println!("Connected to {}", rpc.describe_connection());
     let status = rpc.get_transaction_status(&hex::encode(hash)).await?;
     println!("{}", describe(tx_hash, &status)?);
     Ok(())
