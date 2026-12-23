@@ -401,6 +401,27 @@ height boundedness nor scaling proves fee behavior, a principal bound or
 general factor dilution resistance. Production age selection is unchanged;
 dependency/executable provenance remains specific to each run.
 
+`Botho.Demurrage.ringFloorFactor` (`Botho/Demurrage/RingFloor.lean`, #1686)
+models the protocol 10.0.0 amount-matched ring floor (`amountMatched`,
+`inputFloorWealth`, `ringFloorWealth`, `ringFloorFactor`), **tested** against
+`bth_cluster_tax::amount_matched_ring_floor_factor` by the `ring_floor_factor`
+DRT leg. The #2017 increment adds five **proven (model)** full-Nat properties
+reusing preserved proposal `5ac5f060` after [PR #2033](https://github.com/botho-project/botho/pull/2033)
+(#2032) approved their statement records (273 stored blocks: 269 active claims
+plus four pending tag records): `inputFloorWealth_ge_spent` under `(p, w) ∈ members`;
+`inputFloorWealth_insert_other` (also requiring `a ≠ p`) and
+`inputFloorWealth_insert_same_mono` under an existing match `∃ w, (p, w) ∈ left ++ right`;
+`ringFloorWealth_ge_spent_mean` under per-sample spent membership and floored
+spent mean `≤ U128_MAX` (including zero total); and unconditional
+`ringFloorWealth_insert_zero`. Sixteen unnamed kernel-checked examples include
+12 boundary cases and four negative controls showing why existing-match and
+clamp premises are required and why richer same-amount decoys (`[(1, 1), (1, 100)]`)
+refute any general no-overcharge claim. Finite DRT stays **tested**
+correspondence; universal Rust/extraction equivalence, width/overflow/panic/cardinality
+safety, arbitrary-curve monotonicity, composed fee-floor/economic/privacy
+guarantees, accepted-chain reachability and CT-era behavior remain separate.
+See [the five contracts and negative controls](DEMURRAGE.md#proven-ring-floor-model-properties-2017).
+
 
 ## The cluster-tag model
 
@@ -616,6 +637,7 @@ and `botho::ledger::formal_drt`, which runs the production
 | `merge_weighted` | `ClusterTagVector::merge_weighted` since #1863 (saturating; a panic would be reported as `{"panic": true}` and mismatch) | `Botho.Tags.mergeWeightedSafe` |
 | `ring_elapsed_centroid` | `bth_cluster_tax::ring_elapsed_centroid` | `Botho.Demurrage.ringElapsedCentroid`; exact weighted saturated ages, one final floor, zero total weight gives zero |
 | `ring_elapsed_quantile` | `bth_cluster_tax::ring_elapsed_quantile` | `Botho.Demurrage.ringElapsedQuantile`; one scalar, saturated sorted ages and clamped nearest rank; values ignored |
+| `ring_floor_factor` | `bth_cluster_tax::amount_matched_ring_floor_factor` | `Botho.Demurrage.ringFloorFactor`; per-input max wealth over pseudo-amount matches (whole-ring fallback), pseudo-weighted exact mean clamped to `U128_MAX`, then `defaultFactor` |
 | `demurrage_composition` | `bth_cluster_tax::{capitalized_reset_charge, demurrage_settlement_charge, spend_demurrage_charge}` | `Botho.Demurrage.{exactResetCharge, exactSettlementCharge, exactSpendCharge}`; three results per case, independent typed inputs and fixed production wrapper horizon |
 | `monetary` | Actual mainnet policy phase/halving, both tail wrappers, library and node block reward, lottery bps/share and demurrage | `Botho.Monetary` and `Botho.Supply.Block`; independent u64 inputs and arithmetic-safe wide supply 0..A, including modulo cast loss; see [domain/coverage](MONETARY.md#monetary-drt-domain-and-replay-1922) |
 | `cluster_tag_inheritance` | 8.0.0 (#1870): `first_malformed_output_tags` (Rule 1), then `ValidationReads::verify_cluster_tag_inheritance(tx, height)` (Rule 2, C6) over the in-memory double `botho::ledger::formal_drt_tags`; fixtures include #1870's `rules_golden_vectors` | `Botho.Tags.inheritOk₈`, the import cluster derived from the height in the DRT driver (and the failing rule's numbers) |

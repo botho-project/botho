@@ -369,13 +369,15 @@ Namespace: \path{Botho.Demurrage}.
 \toprule
 Claim & Evidence and premises \\
 \midrule
-Model & \path{ringFloorFactor} mirrors \path{bth_cluster_tax::amount_matched_ring_floor_factor} (\#1686, ADR~0015): per input, the largest member wealth among members of the pseudo-output amount; pseudo-weighted exact mean across inputs; the default curve. No theorem is stated yet. \\
-Tested (DRT) & \path{ring_floor_factor}: the Rust kernel versus \path{ringFloorFactor}; seed 1686, 100,000 cases, zero mismatches. \\
+Model definitions & \path{amountMatched}, \path{inputFloorWealth}, \path{ringFloorWealth}, and \path{ringFloorFactor} mirror \path{bth_cluster_tax::amount_matched_ring_floor_factor} (\#1686, ADR~0015): per input, the largest wealth among members matching the pseudo-output amount (all members if none matches); across inputs, the pseudo-weighted exact integer mean clamped to \path{U128_MAX} (zero at zero total); then \path{defaultFactor}. \\
+Proven (model) & \path{inputFloorWealth_ge_spent} requires \path{(p, w)} in the ring and bounds \path{inputFloorWealth} below by \path{w}. Assuming an existing match in \path{left ++ right}, \path{inputFloorWealth_insert_other} (additionally requiring \path{a} unequal to \path{p}) proves other-amount insertion inert anywhere, and \path{inputFloorWealth_insert_same_mono} proves same-amount insertion nondecreasing anywhere (\#2017). \\
+Proven (model) & \path{ringFloorWealth_ge_spent_mean} requires every sample's selected spent pair \path{(p, w)} to lie in its ring and the floored natural-number spent mean to fit \path{U128_MAX} (including zero total, where natural division by zero is zero); it bounds \path{ringFloorWealth} below by that floored mean. \path{ringFloorWealth_insert_zero} proves inserting a zero-pseudo input anywhere is unconditionally inert. \\
+Tested (DRT) & \path{ring_floor_factor}: \path{bth_cluster_tax::amount_matched_ring_floor_factor} versus \path{ringFloorFactor} (historical seed 1686 receipt: 100,000 generated cases, zero mismatches, plus per-PR DRT). \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-Since protocol 10.0.0 this kernel, not \path{ring_centroid_implied_factor}, is the consensus ring floor. Dilution resistance is shown by simulation and store tests, not yet by a model theorem.
+Since protocol 10.0.0 this kernel, not \path{ring_centroid_implied_factor}, is the consensus ring floor. Kernel-checked negative controls show why the existing-match and \path{U128_MAX} clamp premises are necessary (inserting the first match or an unmatched member alters the whole-ring fallback, and a spent mean above \path{U128_MAX} clamps) and refute any general no-overcharge theorem (a richer same-amount decoy in \path{[(1, 1), (1, 100)]} raises \path{inputFloorWealth} above spent wealth \path{1} to \path{100}). These full-\path{Nat} model proofs and finite DRT checks do not establish universal Rust or extraction equivalence, integer-width/overflow/panic/cardinality safety, arbitrary-curve monotonicity, composed fee-floor/economic/privacy guarantees, accepted-chain reachability, or confidential-amount behavior; \#1711 retains its wider obligations.
 \end{minipage}
 \par\medskip
 
