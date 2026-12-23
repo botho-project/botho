@@ -943,7 +943,8 @@ impl<V: Value, ValidationError: Display> Slot<V, ValidationError> {
 
         if let (None, Some(h)) = (&self.C, &self.H) {
             // C may never have been set before, or may have been cleared in step (1).
-            if self.B <= *h {
+            // Prepared counter zero may select the next value. Commit votes start at one.
+            if h.N > 0 && self.B <= *h {
                 // "If p is greater-than-and-incompatible with h"
                 let p_aborts_h = self.P.as_ref().is_some_and(|p| p > h && p.X != h.X);
 
@@ -962,7 +963,7 @@ impl<V: Value, ValidationError: Display> Slot<V, ValidationError> {
                     // greater-than-or-equal-to B.
 
                     let mut c = if h.X >= self.B.X {
-                        Ballot::new(self.B.N, &h.X)
+                        Ballot::new(self.B.N.max(1), &h.X)
                     } else {
                         Ballot::new(self.B.N + 1, &h.X)
                     };
@@ -1542,40 +1543,12 @@ impl<V: Value, ValidationError: Display> Slot<V, ValidationError> {
     /// Calculate the message to send to the network based on our current state.
     /// Any duplicate messages are suppressed.
     fn out_msg(&mut self) -> Option<Msg<V>> {
-        // Prepared is " the highest accepted prepared ballot not exceeding the "ballot"
-        // field... if "ballot = <n, x>" and the highest prepared ballot is "<n,
-        // y>" where "x < y", then the "prepared" field in sent messages must be
-        // set to "<n-1, y>" instead of "<n, y>"" See p.15 of the [IETF draft](https://tools.ietf.org/pdf/draft-mazieres-dinrg-scp-04.pdf).
-
-        let mut clamped_P: Option<Ballot<V>> = None;
-        if let Some(P) = &self.P {
-            if *P > self.B {
-                if P.X > self.B.X {
-                    clamped_P = Some(Ballot::new(self.B.N - 1, &P.X));
-                } else {
-                    clamped_P = Some(Ballot::new(self.B.N, &P.X));
-                }
-            } else {
-                clamped_P = Some(P.clone())
-            }
-        }
-
-        let mut clamped_PP: Option<Ballot<V>> = None;
-        if let (Some(clamped_P), Some(PP)) = (&clamped_P, &self.PP) {
-            if PP > clamped_P {
-                if PP.N > 0 {
-                    if PP.X > clamped_P.X {
-                        clamped_PP = Some(Ballot::new(clamped_P.N - 1, &PP.X))
-                    } else {
-                        clamped_PP = Some(Ballot::new(clamped_P.N, &PP.X))
-                    }
-                } else {
-                    clamped_PP = None;
-                }
-            } else {
-                clamped_PP = Some(PP.clone())
-            }
-        }
+        // SCP draft §3.6 permits a prepared counter of zero. Omit a prepared
+        // field only if no counter for its value fits below the upper bound.
+        let clamped_P = self.P.as_ref().and_then(|p| p.highest_at_or_below(&self.B));
+        let clamped_PP = clamped_P
+            .as_ref()
+            .and_then(|p| self.PP.as_ref().and_then(|pp| pp.highest_at_or_below(p)));
 
         let topic_opt = match self.phase {
             Phase::NominatePrepare => {
@@ -4338,6 +4311,116 @@ mod ballot_protocol_tests {
             );
 
             assert_eq!(emitted_msg, expected_msg);
+        }
+    }
+
+    // === Commit votes at the zero counter ===
+
+    type TestSlot = Slot<u32, TransactionValidationError>;
+
+    /// A fresh slot for node 1 of five, and its four peers.
+    fn slot_and_quorum(logger: &Logger) -> (TestSlot, Vec<(NodeID, QuorumSet)>) {
+        let member = |id: u32| {
+            let others = (1..=5).filter(|n| *n != id).map(test_node_id).collect();
+            (test_node_id(id), QuorumSet::new_with_node_ids(3, others))
+        };
+        let (node_id, quorum_set) = member(1);
+        let slot = Slot::new(
+            node_id,
+            quorum_set,
+            0,
+            Arc::new(trivial_validity_fn),
+            Arc::new(trivial_combine_fn),
+            logger.clone(),
+        );
+        (slot, (2..=5).map(member).collect())
+    }
+
+    /// Deliver the same prepare statement from each peer in one batch, as a
+    /// node that fell behind receives them. One at a time, the node would
+    /// raise its own ballot before a quorum had prepared anything.
+    fn deliver(
+        slot: &mut TestSlot,
+        peers: &[(NodeID, QuorumSet)],
+        B: &Ballot<u32>,
+        P: &Ballot<u32>,
+        (HN, CN): (u32, u32),
+    ) {
+        let msgs: Vec<_> = peers
+            .iter()
+            .map(|(node_id, quorum_set)| {
+                let (B, P, PP) = (B.clone(), Some(P.clone()), None);
+                let topic = Topic::Prepare(PreparePayload { B, P, PP, HN, CN });
+                Msg::new(node_id.clone(), quorum_set.clone(), 0, topic)
+            })
+            .collect();
+        slot.handle_messages(&msgs).unwrap();
+    }
+
+    fn sent_prepare(slot: &TestSlot) -> PreparePayload<u32> {
+        match slot.last_sent_msg.clone().expect("no msg emitted").topic {
+            Topic::Prepare(payload) => payload,
+            topic => panic!("expected a prepare statement, got {topic:?}"),
+        }
+    }
+
+    #[test_with_logger]
+    // A node without its own ballot votes to commit from counter one. A vote at
+    // counter zero would reach its peers as no vote.
+    fn test_first_commit_vote_starts_at_counter_one(logger: Logger) {
+        let (mut slot, peers) = slot_and_quorum(&logger);
+        assert!(slot.B.is_zero());
+        let ballot = Ballot::new(1, &[1234]);
+        deliver(&mut slot, &peers, &ballot, &ballot, (0, 0));
+
+        let sent = sent_prepare(&slot);
+        assert_eq!(sent.B, ballot);
+        assert_eq!((sent.HN, sent.CN), (1, 1));
+    }
+
+    #[test_with_logger]
+    // Confirming `prepare <0,y>` selects the value y without a commit vote. The
+    // vote follows once y is prepared at a positive counter.
+    fn test_prepared_counter_zero_selects_a_value_without_a_commit_vote(logger: Logger) {
+        let (mut slot, peers) = slot_and_quorum(&logger);
+        let (active, prepared) = (Ballot::new(1, &[1111]), Ballot::new(0, &[2222]));
+        deliver(&mut slot, &peers, &active, &prepared, (0, 0));
+
+        assert_eq!(slot.H, Some(prepared.clone()));
+        assert_eq!(slot.C, None);
+        assert_eq!(slot.B.X, prepared.X);
+        let sent = sent_prepare(&slot);
+        assert_eq!((sent.HN, sent.CN), (0, 0));
+
+        let next = Ballot::new(2, &prepared.X);
+        deliver(&mut slot, &peers, &next, &next, (0, 0));
+        let sent = sent_prepare(&slot);
+        assert_eq!(sent.HN, 2);
+        assert!((1..=2).contains(&sent.CN));
+    }
+
+    #[test_with_logger]
+    // Older builds could save a commit vote at counter zero. Restoring one must
+    // not keep the node from voting in the rest of the slot.
+    fn test_restored_zero_counter_commit_vote_is_recomputed(logger: Logger) {
+        for saved_counter in [0, 1] {
+            let (mut saved, peers) = slot_and_quorum(&logger);
+            let ballot = Ballot::new(1, &[1234]);
+            deliver(&mut saved, &peers, &ballot, &ballot, (0, 0));
+            saved.C = Some(Ballot::new(saved_counter, &[1234]));
+            saved.last_sent_msg = None;
+            let expected = saved.out_msg().unwrap();
+            assert_eq!(sent_prepare(&saved).CN, saved_counter);
+
+            let (mut slot, _) = slot_and_quorum(&logger);
+            saved.checkpoint().install(&mut slot, &expected).unwrap();
+            assert_eq!(slot.C.is_some(), saved_counter > 0);
+
+            // Any newer statement from a peer is enough to vote again.
+            deliver(&mut slot, &peers[..1], &ballot, &ballot, (1, 1));
+            let sent = sent_prepare(&slot);
+            assert_eq!((sent.HN, sent.CN), (1, 1));
+            assert!(slot.last_sent_msg.unwrap().topic >= expected.topic);
         }
     }
 

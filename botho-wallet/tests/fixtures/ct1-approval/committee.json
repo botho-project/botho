@@ -1,0 +1,12 @@
+{
+  "anchor_height": 17002,
+  "anchor_hash": "54d59d52cab2a68a95c443062402334a34450fa6be51ac1e33e650bace9dd6c2",
+  "threshold": 4,
+  "members": [
+    "/ip4/127.0.0.1/tcp/62513/p2p/12D3KooWN2DQcsmeTThkz4DqnnAjLidtrjVLzQudVKuT8PVWzBtQ",
+    "/ip4/127.0.0.1/tcp/62514/p2p/12D3KooWMCUfU1jtFkCyyon13ugCtELzzwsGTbLz4n3xHFVciiW9",
+    "/ip4/127.0.0.1/tcp/62515/p2p/12D3KooWERcUqrEVJZTtMQQuTNfpgU2e4XpojBjRKuVyQ9bs9zEZ",
+    "/ip4/127.0.0.1/tcp/62516/p2p/12D3KooWSp3ypssLoHFqz93gqr9wVDprRrtnWT9vAzRgQUWGv4or",
+    "/ip4/127.0.0.1/tcp/62517/p2p/12D3KooWRdFJFKT4WMRxLGor5worbmbfCUk3ki1LqfdpPeVfqMkW"
+  ]
+}

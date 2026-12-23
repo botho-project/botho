@@ -1743,17 +1743,7 @@ async fn run_async_with_shutdown(
                                         }
                                     },
                                     SyncRequest::GetBlocks { start_height, count } => {
-                                        let mut blocks = Vec::new();
-                                        let end_height = start_height.saturating_add(count as u64).saturating_sub(1);
-                                        for height in start_height..=end_height.min(start_height + 99) {
-                                            if let Ok(block) = ledger.get_block(height) {
-                                                blocks.push(block);
-                                            } else {
-                                                break;
-                                            }
-                                        }
-                                        let has_more = blocks.len() == count as usize;
-                                        SyncResponse::Blocks { blocks, has_more }
+                                        SyncResponse::blocks_from_ledger(&ledger, start_height, count)
                                     }
                                 },
                                 Err(_) => SyncResponse::Error("Internal error".to_string()),
@@ -1762,6 +1752,9 @@ async fn run_async_with_shutdown(
                             if let Err(e) = NetworkDiscovery::send_sync_response(&mut swarm, channel, response) {
                                 warn!("Failed to send sync response: {:?}", e);
                             }
+                        }
+                        NetworkEvent::SyncResponseTooLarge { request_id } => {
+                            sync_manager.on_response_too_large(sync_request_tokens.remove(&request_id));
                         }
                         NetworkEvent::SyncResponse { peer, request_id, response } => {
                             let token = sync_request_tokens.remove(&request_id);
@@ -2769,7 +2762,7 @@ async fn run_async_with_shutdown(
                             debug!(
                                 "Sync: requesting blocks [{}..{}] from {:?}",
                                 start_height,
-                                start_height + count as u64 - 1,
+                                start_height.saturating_add(u64::from(count - 1)),
                                 peer
                             );
                             let request_id = NetworkDiscovery::send_sync_request(
