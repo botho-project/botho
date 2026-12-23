@@ -40,6 +40,41 @@ Each node runs `botho-stress-observer-1404.service`, independently of RPC. It sa
 
 The controller holds only a dedicated SSH key restricted to the fixed observer export command. The unit requests a private user/mount namespace and home masking, but the worker did not apply that isolation (the live process retained the host mount namespace). Files are therefore protected by owner-only permissions under the existing Ubuntu account; this is not a separate OS security principal. No operator private SSH key is present on the worker or copied by deployment; outbound observer SSH uses `IdentitiesOnly=yes`. Shared per-endpoint RPC quotas include all controller reads/writes and persist across restarts. Every 15 seconds it checks node identity, independent resources, sync and common-height block hashes. Receipt polls run every 30 seconds. All money arithmetic uses integers.
 
+**Observer SSH diagnostics and transient tolerance (#1946).** An 80-hour run
+executes about 96,000 restricted SSH observer exports (`5 hosts × 4 ticks/min ×
+80 h`). Every failed export attempt—including transient ones that recover—is
+recorded as an `observer_export_failed` journal event carrying `host`,
+`attempt`, `consecutive_failures`, `returncode`, `stderr_tail` (UTF-8 with
+replacement, control characters collapsed to spaces, bounded to 512 UTF-8
+bytes), `retry`, `phase`, and `at` (plus `error` on timeouts or malformed
+zero-exit output, and `expected_down` / `step` when an active degrade step
+names the host). Non-faulted hosts use a two-layer fail-closed tolerance policy:
+
+- **In-tick immediate retry:** A non-zero SSH/export exit or 10-second timeout
+  retries once immediately after a 1-second backoff
+  (`OBSERVER_RETRY_BACKOFF_SECONDS`), except during initial `setup` before a
+  host has a baseline when `latest.json` is not yet written (`EX_TEMPFAIL`,
+  exit 75), which retries twice at 10-second intervals. If the retry succeeds,
+  all five hosts are observed on that tick and the host's failure counters
+  reset to zero.
+- **Cross-tick bound (`MAX_CONSECUTIVE_OBSERVER_FAILURES = 2`):** If both
+  in-tick attempts fail on a non-faulted host that already has a verified
+  baseline and a fresh (`<= 60 s`) `latest:<host>` sample, `monitor()` allows
+  at most **one** missed 15-second tick for at most **one** host while at least
+  `QUORUM_THRESHOLD` (4 of 5) validators supply fresh observer samples.
+  `latest:<host>` keeps its genuine prior timestamp, `observer_export_tolerated`
+  is journaled (`host`, `consecutive_failed_ticks`,
+  `max_consecutive_failed_ticks`, `attempts`, `returncode`, `stderr_tail`,
+  `last_sample_at`, `phase`, `at`), and when the next tick succeeds the
+  observer's 30-record (150-second) local ring still checks every 5-second
+  sample across the missed tick and resets the counters. Two consecutive failed
+  ticks on a host (`>= 2`), any failure before a baseline exists or with a
+  stale `latest:<host>`, simultaneous failures dropping below 4 observed hosts,
+  or any zero-exit malformed/oversized payload raise `Gate` fail-closed with
+  the host, attempt/consecutive-tick count, return code, and bounded `stderr`
+  tail. Hosts named by an active degrade step keep `tolerate()`'s single-shot
+  `expected_down_unreachable` handling.
+
 A health/accounting/identity failure pauses admission and requires explicit investigation. A signed payment unresolved for 15 minutes, the eight-hour setup deadline, or the 72-hour end stops admission. Read-only reconciliation is bounded to another 30 minutes. A stopped run cannot silently move its end or refill missed events. The service itself has an 82-hour runtime ceiling and bounded CPU/memory; the controller also checks its own disk headroom.
 
 Accounting records `legacy_lottery` evidence when distinct owned outpoints share
@@ -651,11 +686,18 @@ The controller waits for each observer's first sample during setup. If the
 restricted export reports that `latest.json` is missing (exit 75) and the host
 has no recorded baseline, it retries twice at ten-second intervals. Each read
 has a ten-second timeout. Hosts are polled in parallel and the first successful
-fleet check still requires fresh samples from all five. After a baseline exists,
-a missing export holds the run on the first failure. Other nonzero exits also
-hold immediately, subject to the existing exception for hosts expected down.
-The `observer_export_failed` journal event records the host, attempt, exit code,
-last 512 bytes of stderr and retry decision.
+fleet check still requires fresh samples from all five. Other unexpected
+non-zero exits or SSH timeouts retry once after a one-second backoff within the
+tick, and once a host has a recorded baseline and a fresh (`<= 60 s`) sample,
+`monitor()` tolerates at most one missed tick on at most one non-faulted host
+while at least four of five validators are observed, holding on two consecutive
+failed ticks (`MAX_CONSECUTIVE_OBSERVER_FAILURES = 2`) or any malformed
+zero-exit payload (#1946; see "Observation and stop behavior" above). Hosts
+named by an active degrade step keep their single-shot expected-down handling.
+The `observer_export_failed` journal event records `host`, `attempt`,
+`consecutive_failures`, `returncode`, the sanitized 512-byte `stderr_tail`,
+`retry`, `phase` and `at`, and `Gate` reasons include the return code and
+bounded `stderr` tail.
 
 All ordinary rehearsal gates remain: measured submission cadence and receipts,
 exact full-scan accounting, post-rehearsal input/decoy inventory, fresh fee
