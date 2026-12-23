@@ -23,7 +23,7 @@ registration, and a minimal synthetic worked example. See SKILL.md
 | `commands/memoir.md` | Per-chapter-thread status orchestrator (read-only) — NOT a portfolio view; use `/anvil:project-book` for that. |
 | `commands/memoir-draft.md` | Drafter. Wires `corpus:` + `voice:` (author + subjects) tiers, writes `provenance.md` before prose. |
 | `commands/memoir-review.md` | Reviewer. Scores the /44 rubric; runs the provenance back-check sample; scores the dual voice tiers. |
-| `commands/memoir-audit.md` | Auditor. Always writes a general factual/narrative-consistency sibling; when the corpus tier is active, ALSO writes the exhaustive `<thread>.{N}.corpus-audit/` sibling (five-way classification, fabrication-class flags). |
+| `commands/memoir-audit.md` | Auditor. Completes the general factual/narrative-consistency audit and, when a corpus directory resolves, the exhaustive `<thread>.{N}.corpus-audit/` (five-way classification, fabrication-class flags). A retry runs only the missing audits for that version. |
 | `commands/memoir-revise.md` | Reviser. Consumes review + audit + (when present) corpus-audit; never fabricates a `provenance.md` mapping. |
 | `commands/memoir-figures.md` | Figurer. Diagrams (`mmdc → PNG`) + the memoir-local photo-placement macros (`\famphoto`/`\fullphoto`/`\marginphoto`) resolved against `project-photos`' `manifest.json` + optional PDF. |
 | `templates/BRIEF.md.example` | Project-level BRIEF with a `documents:` list (multiple `artifact_type: memoir` chapters), a `corpus:` list, and a `voice:` block with `subjects:`. |

@@ -102,7 +102,7 @@ portfolio command here.
    - A critic sibling dir without a matching `<slug>.{N}/` — orphan;
      report.
    - A gap in version numbers — report.
-   - A project declaring `corpus:` with no `<slug>.{N}.corpus-audit/`
+   - A project with at least one resolved `corpus:` directory and no `<slug>.{N}.corpus-audit/`
      sibling at the latest reviewed/audited `N` — the exhaustive
      provenance sweep has not run; recommend `memoir-audit <thread>`.
    - An `AUDITED` thread whose critic siblings carry a stale rubric stamp

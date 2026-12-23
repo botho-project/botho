@@ -224,22 +224,6 @@ _LABEL_CLASS_NORMALIZATION = {
     "chart": LABEL_CLASS_CHART,
 }
 
-# Map canonical class to common LaTeX label-prefix tags
-# (used during label-validation against ``\\label{fig:foo}`` etc.).
-_LABEL_CLASS_TO_LATEX_PREFIXES = {
-    LABEL_CLASS_FIGURE: ("fig", "figure"),
-    LABEL_CLASS_TABLE: ("tab", "table"),
-    LABEL_CLASS_CHART: ("chart", "fig"),  # charts are often labeled fig:
-}
-
-# Map canonical class to common filename prefixes (used during figure-file
-# roster discovery in ``figures/`` / ``exhibits/``).
-_LABEL_CLASS_TO_FILE_PREFIXES = {
-    LABEL_CLASS_FIGURE: ("figure", "fig"),
-    LABEL_CLASS_TABLE: ("table", "tbl"),
-    LABEL_CLASS_CHART: ("chart", "figure", "fig"),
-}
-
 
 # ---------------------------------------------------------------------------
 # Regex inventory (compiled once)

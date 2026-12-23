@@ -140,9 +140,10 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 from anvil.lib.body_resolution import record_body_path, resolve_body_path
+from anvil.lib.lint_disable import disabled_lines_next_line
 from anvil.lib.review_schema import Finding, Kind, Review, Score
 from anvil.lib.sidecar import write_critic_review_dir
 
@@ -303,6 +304,9 @@ _SEGMENT_SPLIT_RE = re.compile(r"\n\s*\n+|(?<=[.!?])\s+(?=[A-Z\\])")
 # Masking
 # ---------------------------------------------------------------------------
 
+# Wider than ``lint_disable.LINT_DISABLE_RE``: besides the HTML-comment form
+# it accepts the LaTeX comment form ``% anvil-lint-disable: <rule>``, which
+# runs to end of line.
 _LINT_DISABLE_RE = re.compile(
     r"(?:<!--|%)\s*anvil-lint-disable:\s*(?P<rules>[a-zA-Z0-9_,\- ]+?)\s*(?:-->|$)",
 )
@@ -359,15 +363,13 @@ def _mask_links(line: str) -> str:
     return line
 
 
-def _suppressed_lines(text: str) -> frozenset:
-    suppressed = set()
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        for m in _LINT_DISABLE_RE.finditer(line):
-            rules = {r.strip() for r in m.group("rules").split(",")}
-            if CHECK_NAME in rules:
-                suppressed.add(lineno)
-                suppressed.add(lineno + 1)
-    return frozenset(suppressed)
+def _suppressed_lines(source: Union[str, Sequence[str]], rule: str) -> frozenset:
+    """1-based lines ``rule`` is suppressed on: a directive's line and the next.
+
+    Takes the rule so ``reader_flow_lint`` gets this module's wider
+    directive pattern (HTML comment or LaTeX ``%``) without importing it.
+    """
+    return disabled_lines_next_line(source, rule, pattern=_LINT_DISABLE_RE)
 
 
 # ---------------------------------------------------------------------------
@@ -406,7 +408,7 @@ _APPENDIX_TITLE_RE = re.compile(r"^\s*appendi(?:x|ces)\b", re.IGNORECASE)
 def _file_lines(text: str, path: str, *, latex: bool) -> List[_Line]:
     base = _mask_base(text, latex=latex)
     prose = _mask_prose(base, latex=latex)
-    suppressed = _suppressed_lines(text)
+    suppressed = _suppressed_lines(text, CHECK_NAME)
     raw_lines = text.split("\n")
     base_lines = base.split("\n")
     prose_lines = prose.split("\n")

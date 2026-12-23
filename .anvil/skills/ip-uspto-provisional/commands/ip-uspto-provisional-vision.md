@@ -131,7 +131,7 @@ This flag short-circuits the aggregated verdict to `BLOCK`. Other drawing defect
 - **Drawings directory**: `<thread>.{N}/drawings/`.
   - **matplotlib-sourced drawings** (data-plot figures produced by a `figures` step that ran matplotlib): enumerate the already-rendered PNGs via `anvil.lib.render.render_matplotlib_figures(<thread>.{N}/drawings/)`. This is a no-op walker — it does not re-render.
   - **SVG / PNG / PDF line-art drawings** (the default illustrator / TikZ output): enumerate per-drawing image files directly (`fig-1.svg` / `fig-1.png` / `fig-1.pdf`, ...). SVGs/PDFs are rasterized to PNG for the VLM (see "Rasterizing drawings").
-- **VLM**: Anthropic SDK by default; consumers without an API key inject a `callback=` per `anvil/lib/vision.py`.
+- **VLM**: Anthropic SDK by default (`vlm_mode: sdk`), Gemini (`GEMINI_API_KEY` / `GOOGLE_API_KEY`) or headless `agy` fallback per `anvil/lib/vision.py`; consumers without an API key either inject a `callback=` (`vlm_mode: callback`) or let the invoking agent act as the VLM (`vlm_mode: agent`, step 7).
 
 This critic does **not** read `spec.tex` for rendering — it reads it only to build the cross-reference context string passed to the VLM (the master numeral → part-name list, so the VLM can score `cross_reference_accuracy`).
 
@@ -142,7 +142,8 @@ This critic does **not** read `spec.tex` for rendering — it reads it only to b
   drawings/
     fig-1.png, fig-2.png, ...      Per-drawing PNGs the VLM evaluated (rasterized from SVG/PDF when needed)
   _review.json                     Canonical schema, kind=vision, rendered_artifact=drawings/
-  _meta.json                       { critic, role, started, finished, model, scorecard_kind, rubric stamps }
+  _meta.json                       { critic, role, started, finished, model, vlm_mode, scorecard_kind, rubric stamps }
+                                   vlm_mode: sdk | callback | agent (when agent, model = the agent's actual model id)
   _progress.json                   { version, thread, for_version, phases.vision.{state,started,completed} }
 ```
 
@@ -154,7 +155,7 @@ This critic does **not** read `spec.tex` for rendering — it reads it only to b
 
 ```
 _meta.json  { critic: "vision", role: "ip-uspto-provisional-vision.md",
-              started, finished, model, schema_version: 1,
+              started, finished, model, vlm_mode, schema_version: 1,
               scorecard_kind: "machine-summary",
               rubric_id: "anvil-ip-provisional-v1", rubric_total: 45, advance_threshold: 39 }
 ```
@@ -219,7 +220,9 @@ The three rubric-stamping fields (`rubric_id: "anvil-ip-provisional-v1"`, `rubri
        ),
    )
    ```
-   Consumers without an Anthropic API key (CI, offline development) construct the critic with a `callback=` instead.
+   Consumers without an Anthropic API key (CI, offline development) construct the critic with a `callback=` instead. When `ANTHROPIC_API_KEY` is unset, `VisionCritic` automatically falls back to Gemini (`GEMINI_API_KEY` / `GOOGLE_API_KEY`) or headless `agy -p ... --output-format json` when `agy` is on PATH.
+
+   **Agent-as-VLM (supported, no API key)**: the invoking agent can be the VLM (`vlm_mode: "agent"`). It views the drawing PNGs via `read_file`, uses `build_prompt(rubric)` output as its rubric (with the spec cross-reference context), and writes `_review.json` itself in the callback payload shape, then wraps it with the same `Review` validation (`rendered_artifact="drawings/"`). Set `vlm_mode` to `"agent"` in `_meta.json` and record the agent's actual model id in `model`. The staged-sidecar flow and mandatory rubric-stamping fields are unchanged.
 8. **Write `_review.json`**: the `critique` call already validated the `Review` against the canonical schema. Serialize with `review.model_dump_json(indent=2)` to the staging `_review.json`.
 9. **Update `_progress.json`** and `_meta.json` inside the staging dir to `state: done` / `finished: <ISO>`. The `_progress.json` write MUST be the LAST file write before the context manager exits — the manifest verification + atomic rename at exit (issue #350) requires it to be present. Then **exit the `staged_sidecar` context block**: the primitive verifies the manifest, then atomically renames `.<thread>.{N}.vision.tmp/` → `<thread>.{N}.vision/`. The final-named dir only ever exists in **complete** form.
 10. **Report**: one-line status, e.g. `Vision critic on acme-widget-prov.2 → acme-widget-prov.2.vision/ (drawing vision total 11/15; 2 findings; 1 critical flag: rendered_overflow_unrecoverable on fig-2 — §119(e) scope loss)`.
@@ -241,6 +244,8 @@ Whether the skipped state writes a bare `<thread>.{N}.vision/` carrying only `_p
 
 The VLM consumes raster images (PNG / JPEG). When a drawing is an SVG or PDF (the default illustrator / TikZ vector output), rasterize it to PNG before passing it to the critic:
 
+**Scratch-directory confinement**: create a fresh private subdirectory (e.g. `mktemp -d`) for ALL scratch/build/render work and run every compile inside it. Never move, rename, delete, or overwrite anything already present in a scratch/temp directory, and never build in a directory that existed before the run; clean up only what you created.
+
 - SVG: `rsvg-convert -d 300 -p 300 fig-1.svg -o fig-1.png` (librsvg), or `inkscape --export-type=png --export-dpi=300 fig-1.svg`, or `cairosvg fig-1.svg -o fig-1.png`.
 - PDF: `pdftoppm -png -r 300 fig-1.pdf fig-1` (poppler) — the same `pdftoppm` the `render.py` PDF→PNG path uses.
 - Use a high DPI (≥300) — reference-numeral legibility is the headline dimension, and under-rasterized line art reads as "illegible" when the cause is the rasterizer, not the drawing.
@@ -257,7 +262,9 @@ Rasterization is a per-drawing **shell-out at the command layer**; it is intenti
 - **For matplotlib-sourced data plots**: no renderer dependency — `anvil.lib.render.render_matplotlib_figures` enumerates already-produced PNGs (it does not re-execute the figure scripts).
 - **For SVG / PDF line art**: an SVG/PDF rasterizer — `rsvg-convert` (librsvg), `inkscape`, `cairosvg`, or `pdftoppm` (poppler). See "Rasterizing drawings". Unavailable → that drawing degrades to not-rendered (no hard failure).
 - **No spec PDF render**: this critic never invokes Marp, pandoc, or xelatex on the spec; it does not render the spec.
-- **Anthropic SDK** (default VLM path): `pip install anthropic`. Pass a different `model=` to override.
+- **Anthropic SDK** (default VLM path when `ANTHROPIC_API_KEY` is set): `pip install anthropic`. Pass a different `model=` to override.
+- **Gemini API** (zero-dep stdlib fallback): set `GEMINI_API_KEY` or `GOOGLE_API_KEY` (or pass `provider="gemini"` / `model="gemini-2.5-pro"`). Uses stdlib `urllib.request`.
+- **Headless `agy` CLI / Agent-as-VLM** (`vlm_mode: "agent"`): when neither API key is set, `VisionCritic` falls back to `agy -p ... --output-format json` if `agy` is on PATH, or the invoking agent can inspect the PNGs directly via `read_file` and write `_review.json` (`vlm_mode: "agent"`).
 - **No SDK required** (callback path): consumers without an API key inject a `callback=` per `anvil/lib/vision.py`. This is the path the provisional-vision unit tests use.
 
 ## Aggregation behavior

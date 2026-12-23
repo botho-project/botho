@@ -142,13 +142,13 @@ Public API
     Run the lint over a single ``deck.md`` file. Returns errors/warnings/infos
     keyed to slide number and source line.
 
-Promoted to ``anvil/lib/`` per issue #318; both skill-side modules
-(``anvil/skills/deck/lib/marp_lint.py`` and
-``anvil/skills/slides/lib/marp_lint.py``) are now thin re-exports of this
-canonical implementation. The previous ``importlib.util.spec_from_file_location``
-shim in the slides skill (the install-order fragility that fired when slides
-was installed without deck) is gone — consumers ``from anvil.lib.marp_lint
-import …`` directly.
+Promoted to ``anvil/lib/`` per issue #318. The re-export modules that the
+promotion left behind in the deck and slides skills were removed per issue
+#1620, so this module is the lint's only import path and consumers
+``from anvil.lib.marp_lint import …`` directly. The earlier
+``importlib.util.spec_from_file_location`` shim in the slides skill (the
+install-order fragility that fired when slides was installed without deck)
+went away with the promotion.
 """
 
 from __future__ import annotations

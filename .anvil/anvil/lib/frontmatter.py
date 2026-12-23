@@ -10,15 +10,10 @@ manual mirror of an earlier copy:
 - ``anvil/skills/project-book/lib/config.py``
 - ``anvil/skills/proposal/lib/project_brief.py``
 
-``pyyaml>=6.0.3`` is a declared base dependency (``pyproject.toml``), so
-every one of those five call sites can rely on it unconditionally. This
-module intentionally does NOT absorb the two lookalikes that keep a
-hand-rolled pyyaml-fallback parser for when pyyaml is absent —
-``anvil/lib/project_detect.py`` and
-``anvil/skills/rubric-rebackport/lib/detect.py`` — those have a
-materially different contract and stay separate. It also does not touch
-``anvil/lib/marp_lint.py``'s same-named helper, which returns the raw
-frontmatter *string* (for CSS-class scanning), not a parsed dict.
+The project detector and rubric-rebackport also use this parser so their
+BRIEF checks agree with lifecycle discovery on malformed YAML. PyYAML is
+a declared base dependency. Marp lint reads the raw frontmatter string
+for CSS-class scanning.
 
 Convention parsed: optional UTF-8 BOM strip, skip leading blank lines,
 require an opening ``---`` delimiter, find the matching closing ``---``,
@@ -39,7 +34,8 @@ def extract_frontmatter(text: str) -> Optional[dict]:
     """Extract the YAML frontmatter from ``text`` and return it as a dict.
 
     Returns ``None`` when the text has no frontmatter, the frontmatter is
-    malformed, or the parsed value isn't a dict. Intentionally
+    malformed or holds a value YAML cannot convert (an unquoted date such
+    as ``2026-02-30``), or the parsed value isn't a dict. Intentionally
     **tolerant** — every consumer of this helper treats an unparseable or
     absent frontmatter block as "not present" rather than raising.
     """
@@ -73,7 +69,11 @@ def extract_frontmatter(text: str) -> Optional[dict]:
     yaml_text = "\n".join(lines[body_start:close_idx])
     try:
         parsed = yaml.safe_load(yaml_text)
-    except yaml.YAMLError:
+    except Exception:
+        # Broader than ``yaml.YAMLError`` on purpose. PyYAML converts scalars
+        # with builtins and lets their errors through: an unquoted
+        # ``2026-02-30`` raises ``ValueError`` and ``!!bool maybe`` raises
+        # ``KeyError``.
         return None
     if not isinstance(parsed, dict):
         return None

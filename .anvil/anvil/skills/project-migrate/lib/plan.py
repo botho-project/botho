@@ -105,10 +105,13 @@ def _validate_migrate_artifact_type(value: str, project_dir: Path) -> str:
 # defaulting to 'investment-memo'. ``deck.md`` is ambiguous between
 # anvil:deck and anvil:slides (both use it) — the planner defaults to
 # 'deck' and the inference note tells the operator to edit the BRIEF
-# entry to 'slides' for talk decks.
+# entry to 'slides' for talk decks. ``report.md`` (issue #1669) maps to
+# 'report' — the same type ``--adopt-vn`` infers for a vN report-dir
+# family (#432).
 _RETAINED_BODY_ARTIFACT_TYPES: Dict[str, str] = {
     "deck.md": "deck",
     "proposal.tex": "proposal",
+    "report.md": "report",
 }
 
 
@@ -471,13 +474,11 @@ def _find_cross_thread_refs(
     Example: with ``stems_to_rewrite={"memo": "investment-memo"}``, a body
     containing ``"see memo.7 §3"`` returns ``[("memo.7", "investment-memo.7", 1)]``.
     """
-    if not body_path.is_file():
+    if not stems_to_rewrite or not body_path.is_file():
         return []
     try:
         text = body_path.read_text(encoding="utf-8")
     except OSError:
-        return []
-    if not stems_to_rewrite:
         return []
     pattern = _cross_thread_ref_re(list(stems_to_rewrite.keys()))
     counts: Dict[str, Tuple[str, int]] = {}
@@ -545,13 +546,12 @@ def _plan_post_283_doc(
                     f"{target.relative_to(inv.project_dir)}"
                 )
 
-    # Cross-thread refs in the renamed bodies (and existing <slug>.md bodies).
+    # Scan slug-named bodies and retained report bodies in place. A flat
+    # sibling can change stems even when this thread keeps its filenames.
+    in_place_body_names = [target_body]
+    if target_body != "report.md":
+        in_place_body_names.append("report.md")
     for version_dir in thread.version_dirs:
-        candidates: List[Path] = []
-        # Already-correct body filename — scan in place.
-        existing = version_dir / target_body
-        if existing.is_file():
-            candidates.append(existing)
         # Bodies we're about to rename in — read from source, but the rewrite
         # is recorded against the target path (the apply step renames first).
         for body_filename in _SKILL_FIXED_BODY_FILENAMES:
@@ -572,7 +572,8 @@ def _plan_post_283_doc(
                         )
                     )
                 continue
-        for body in candidates:
+        for body_filename in in_place_body_names:
+            body = version_dir / body_filename
             refs = _find_cross_thread_refs(body, stems_to_rewrite)
             for old, new, count in refs:
                 plan.content_rewrites.append(
@@ -609,8 +610,9 @@ def _plan_post_283_doc(
         # checks the existing entry to avoid clobbering operator-set fields.
         plan.brief_merge = BriefMergeOp(slug=thread.slug)
 
-    # Nested-but-unmigrated deck/slides/proposal threads carry retained
-    # bodies too — apply the same artifact-type inference (#386).
+    # Nested-but-unmigrated deck/slides/proposal/report threads carry
+    # retained bodies too — apply the same artifact-type inference
+    # (#386).
     _apply_retained_body_inference(plan, thread)
 
     return plan
@@ -636,8 +638,9 @@ def _plan_pre_283_doc(
     2. Rename each ``<stem>.N/`` → ``<slug>/<slug>.N/`` (critic
        siblings move alongside).
     3. Rename skill-fixed body files inside (``memo.md`` → ``<slug>.md``).
-       Retained body filenames (``deck.md``, ``proposal.tex``) are NOT
-       renamed — the slug-echo migration is scoped out for those skills.
+       Retained body filenames (``deck.md``, ``proposal.tex``,
+       ``report.md``) are NOT renamed — the slug-echo migration is
+       scoped out for those skills.
     4. Cross-thread refs use old stems → rewrite.
     5. Per-thread ``.anvil.json`` (inside the thread root) or the
        project-root ``.anvil.json`` (if it claims this thread) → merge
@@ -678,7 +681,9 @@ def _plan_pre_283_doc(
             f"{target_version_dir.relative_to(inv.project_dir)}"
         )
 
-        # Inside each renamed version dir, rename the body file.
+        # Reports retain their filename and may still reference an old stem.
+        body_paths = [(version_dir / "report.md", target_version_dir / "report.md")]
+        # Inside each renamed version dir, rename skill-fixed bodies.
         for body_filename in _SKILL_FIXED_BODY_FILENAMES:
             if body_filename == target_body:
                 continue
@@ -698,18 +703,19 @@ def _plan_pre_283_doc(
                     f"{src_body.relative_to(inv.project_dir)} → "
                     f"{target_body_path.relative_to(inv.project_dir)}"
                 )
-                # Cross-thread refs scanned from current source path; the
-                # rewrite is recorded against the FINAL target body path.
-                refs = _find_cross_thread_refs(src_body, stems_to_rewrite)
-                for old, new, count in refs:
-                    plan.content_rewrites.append(
-                        ContentRewrite(
-                            file_path=target_body_path,
-                            old_string=old,
-                            new_string=new,
-                            occurrences=count,
-                        )
+                body_paths.append((src_body, target_body_path))
+
+        # Read the original files and record rewrites for their final paths.
+        for src_body, final_body in body_paths:
+            for old, new, count in _find_cross_thread_refs(src_body, stems_to_rewrite):
+                plan.content_rewrites.append(
+                    ContentRewrite(
+                        file_path=final_body,
+                        old_string=old,
+                        new_string=new,
+                        occurrences=count,
                     )
+                )
         # Also consider critic sibling dirs (<stem>.N.review/, etc.) for
         # rename. We rename them so the discovery walk continues to work.
         for sibling in _iter_critic_siblings(version_dir):
@@ -802,10 +808,10 @@ def _apply_retained_body_inference(
     """Infer the BRIEF artifact_type from a retained body filename (#386).
 
     When the thread's inventory observed a retained body
-    (``deck.md`` / ``proposal.tex``), set the inferred skill-identity
-    artifact_type on the plan's :class:`BriefMergeOp` and surface an
-    operator-facing note. ``deck.md`` infers ``deck`` with an explicit
-    slides-ambiguity caveat (``anvil:slides`` threads also use
+    (``deck.md`` / ``proposal.tex`` / ``report.md``), set the inferred
+    skill-identity artifact_type on the plan's :class:`BriefMergeOp` and
+    surface an operator-facing note. ``deck.md`` infers ``deck`` with an
+    explicit slides-ambiguity caveat (``anvil:slides`` threads also use
     ``deck.md`` — body shape alone cannot distinguish them). No retained
     body → no-op (memo-shaped threads keep the 'investment-memo'
     default with no note, as before).
@@ -823,8 +829,8 @@ def _apply_retained_body_inference(
     )
     note = (
         f"{thread.slug}: body filename {', '.join(retained)} retained "
-        f"(slug-echo rename is scoped out for deck/slides/proposal per "
-        f"issue #382)"
+        f"(slug-echo rename is scoped out for deck/slides/proposal/"
+        f"report per issues #382 and #1669)"
     )
     if len(inferred_types) == 1:
         inferred = inferred_types[0]

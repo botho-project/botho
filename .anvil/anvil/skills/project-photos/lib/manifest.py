@@ -46,10 +46,9 @@ from typing import Optional
 
 SCHEMA_VERSION = 1
 
-# Required + optional column names in the numbering doc. Matched
+# Required column names in the numbering doc. Matched
 # case-insensitively; surrounding whitespace stripped.
 _REQUIRED_COLUMNS = ("original", "stable", "archive_ids")
-_OPTIONAL_COLUMNS = ("rotation_hint",)
 
 # Canonical clockwise-degree rotations the pipeline understands.
 _VALID_ANGLES = (0, 90, 180, 270)

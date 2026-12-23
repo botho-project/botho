@@ -256,7 +256,6 @@ def run(
         compile_result = compile_master(
             master,
             out_pdf,
-            extra_source_paths=list(stage_result.staged),
             pdfinfo_path=pdfinfo_path,
         )
         result.compile_result = compile_result

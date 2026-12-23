@@ -42,6 +42,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from anvil.lib.frontmatter import extract_frontmatter as _extract_frontmatter
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -425,79 +427,6 @@ def _walk_for_briefs(project_tree: Path) -> List[Path]:
             continue
         out.append(path)
     return out
-
-
-def _extract_frontmatter(text: str) -> Optional[Dict[str, object]]:
-    """Extract YAML frontmatter dict, or None when absent / unparseable.
-
-    Mirrors the project-migrate detector's helper — tries pyyaml when
-    available and falls back to a tiny hand-rolled parser. Anvil ships
-    pyyaml as a base dep, so the fallback is just for paranoid hosts.
-    """
-    lines = text.splitlines()
-    if not lines:
-        return None
-    if lines[0].startswith("﻿"):
-        lines[0] = lines[0][1:]
-    first_idx = 0
-    while first_idx < len(lines) and lines[first_idx].strip() == "":
-        first_idx += 1
-    if first_idx >= len(lines):
-        return None
-    if lines[first_idx].strip() != "---":
-        return None
-    close_idx = None
-    for i in range(first_idx + 1, len(lines)):
-        if lines[i].strip() == "---":
-            close_idx = i
-            break
-    if close_idx is None:
-        return None
-    yaml_text = "\n".join(lines[first_idx + 1:close_idx])
-    try:
-        import yaml  # type: ignore
-        parsed = yaml.safe_load(yaml_text)
-    except Exception:
-        return _hand_parse_minimal_yaml(yaml_text)
-    if not isinstance(parsed, dict):
-        return None
-    return parsed
-
-
-def _hand_parse_minimal_yaml(yaml_text: str) -> Optional[Dict[str, object]]:
-    """Minimal hand-rolled YAML parser for the project BRIEF shape.
-
-    Recognizes ``documents:`` with ``- slug: <name>`` and optional
-    ``artifact_type: <type>`` entries. Returns ``None`` when nothing
-    matches.
-    """
-    docs: List[Dict[str, str]] = []
-    in_documents = False
-    current_entry: Optional[Dict[str, str]] = None
-    for raw_line in yaml_text.splitlines():
-        line = raw_line.rstrip()
-        if not line.strip():
-            continue
-        if line.startswith("documents:"):
-            in_documents = True
-            continue
-        if not in_documents:
-            continue
-        m_slug = re.match(r"^\s*-\s+slug:\s*(\S+)", line)
-        if m_slug:
-            current_entry = {"slug": m_slug.group(1).strip('"\'')}
-            docs.append(current_entry)
-            continue
-        m_at = re.match(r"^\s+artifact_type:\s*(\S+)", line)
-        if m_at and current_entry is not None:
-            current_entry["artifact_type"] = m_at.group(1).strip('"\'')
-            continue
-        # Top-level key — exit documents block.
-        if re.match(r"^[A-Za-z_]+:", line):
-            in_documents = False
-    if docs:
-        return {"documents": docs}
-    return None
 
 
 def _is_review_dir(directory: Path) -> bool:

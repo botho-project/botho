@@ -1,10 +1,12 @@
 """Pre-flight lint: every image reference in ``memo.md`` resolves to a file on disk.
 
 The reference implementation pattern (``Finding`` / ``LintResult`` /
-``_LINT_DISABLE_RE`` / ``lint_source`` / ``lint_<artifact>``) is intentionally
+``lint_source`` / ``lint_<artifact>``) is intentionally
 mirrored from ``anvil/lib/marp_lint.py`` so that promoting this
 module to ``anvil/lib/`` later (per the CLAUDE.md "skill-local first, lib
-promotion later" pattern) is a one-line import-path swap.
+promotion later" pattern) is a one-line import-path swap. The
+``anvil-lint-disable`` directive handling has already made that move: it
+is ``anvil/lib/lint_disable.py`` (#1614).
 
 Canary friction (issue #146)
 ----------------------------
@@ -57,6 +59,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from anvil.lib.lint_disable import disabled_lines_next_content
 
 
 # Module-level metadata --------------------------------------------------------
@@ -139,12 +143,6 @@ _HTML_IMG_SQ_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Anvil lint suppression directive (mirrors ``marp_lint._LINT_DISABLE_RE``).
-# Comma-separated rule names supported.
-_LINT_DISABLE_RE = re.compile(
-    r"<!--\s*anvil-lint-disable:\s*(?P<rules>[a-zA-Z0-9_,\-\s]+?)\s*-->",
-)
-
 # Schemes that mean "external resource, not a filesystem path." Refs starting
 # with any of these (case-insensitive) are skipped.
 _URL_SCHEMES: tuple[str, ...] = (
@@ -194,58 +192,6 @@ def _is_skipped(ref_path: str) -> bool:
     if ref_path.startswith("/"):
         return True
     return False
-
-
-def _collect_disabled_lines(source: str) -> set[int]:
-    """Return the set of source lines on which ``memo_image_refs_exist`` is
-    suppressed.
-
-    Two placements honored (mirrors marp_lint's per-slide directive shape,
-    adapted to memo's no-slide reality):
-
-    1. **Same line**: a ``<!-- anvil-lint-disable: memo_image_refs_exist -->``
-       on the same line as the image ref suppresses the ref on that line.
-    2. **Line above**: a directive on the immediately preceding line (only
-       whitespace allowed between the directive's ``-->`` close and the EOL)
-       suppresses the next non-blank, non-directive line.
-
-    Comma-separated rule lists are honored — ``<!-- anvil-lint-disable:
-    memo_image_refs_exist, some-other-rule -->`` suppresses both rules.
-    """
-    disabled: set[int] = set()
-    lines = source.splitlines()
-    for i, line in enumerate(lines):
-        for m in _LINT_DISABLE_RE.finditer(line):
-            rules = {r.strip() for r in m.group("rules").split(",") if r.strip()}
-            if "memo_image_refs_exist" not in rules:
-                continue
-            # Same-line: suppress this line.
-            disabled.add(i + 1)
-            # If the rest of the line (after the directive) is empty/whitespace,
-            # also suppress the next non-blank, non-directive line.
-            tail = line[m.end():].strip()
-            if tail:
-                # Inline with content after the directive — only same-line.
-                continue
-            # Check whether the part of the line BEFORE the directive is also
-            # empty (i.e., the directive is the only thing on the line). If
-            # so, the directive applies to the next non-blank line.
-            head = line[: m.start()].strip()
-            if head:
-                # There is content before the directive on this line — same-
-                # line suppression only.
-                continue
-            # Standalone directive line — find the next non-blank, non-
-            # directive line and suppress it.
-            for j in range(i + 1, len(lines)):
-                next_line = lines[j]
-                if not next_line.strip():
-                    continue
-                if _LINT_DISABLE_RE.search(next_line):
-                    continue
-                disabled.add(j + 1)
-                break
-    return disabled
 
 
 # Diagnostic message construction ---------------------------------------------
@@ -299,7 +245,8 @@ def lint_source(source: str, version_dir: Path) -> LintResult:
 
     result = LintResult()
     refs = _extract_refs(source)
-    disabled_lines = _collect_disabled_lines(source)
+    # Same line as the ref, or a standalone directive on the line above.
+    disabled_lines = disabled_lines_next_content(source, "memo_image_refs_exist")
 
     for ref in refs:
         if _is_skipped(ref.path):

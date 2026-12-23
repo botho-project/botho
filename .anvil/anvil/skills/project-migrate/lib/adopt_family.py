@@ -92,6 +92,8 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from anvil.lib.harness import format_skill_cmd
+
 from .adopt_vn import _FOREIGN_TAG_SUFFIX_RE, _format_ambiguous_slot
 from .detect import (
     BRIEF_FILENAME,
@@ -552,10 +554,11 @@ def build_adopt_family_plan(
             if d not in stems_by_slug
         )
         if other_threads:
+            migrate_cmd = format_skill_cmd("project-migrate", args=str(project_dir))
             raise AdoptFamilyError(
                 f"Project root {project_dir} has no BRIEF but contains "
                 f"thread-shaped directories: {other_threads}. Suggested "
-                f"fix: run /anvil:project-migrate {project_dir} first "
+                f"fix: run {migrate_cmd} first "
                 f"to generate a BRIEF covering them, then re-run "
                 f"--adopt-family."
             )

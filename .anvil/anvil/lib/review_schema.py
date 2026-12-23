@@ -210,9 +210,8 @@ def parse_timestamp(value: object) -> Optional[datetime]:
     """Parse an ISO-8601 timestamp, tolerating a trailing ``Z``.
 
     Returns ``None`` for anything unparseable. Python's
-    ``datetime.fromisoformat`` only learned ``Z`` in 3.11 and Anvil
-    supports 3.10 (see ``requires-python``), so the suffix is normalized
-    by hand.
+    ``datetime.fromisoformat`` learned ``Z`` in 3.11; the suffix is
+    still normalized by hand (a leftover from when Anvil supported 3.10).
     """
     if not isinstance(value, str):
         return None
@@ -611,15 +610,22 @@ class Review(BaseModel):
     unscored: bool = Field(
         False,
         description=(
-            "True ONLY for honest unscored-foreign stubs produced by "
-            "`anvil:project-migrate --adopt-review` (issue #454). A "
-            "foreign critic sidecar's prose `review.md` was never scored "
-            "on any anvil rubric, so the stub carries empty `scores` and "
-            "null `total`/`threshold`/`verdict` rather than fabricated "
-            "values. This flag is the ONLY condition under which `scores` "
-            "may be empty; for every real (scored) review the validator "
-            "still requires a full scorecard. Absent (the default `False`) "
-            "is byte-identical to a pre-#454 Review."
+            "True ONLY for a review that honestly owns no rubric dimension, "
+            "so it carries empty `scores` rather than fabricated rows. Two "
+            "producers: (a) unscored-foreign stubs written by "
+            "`anvil:project-migrate --adopt-review` (issue #454), where a "
+            "foreign critic sidecar's prose `review.md` was never scored on "
+            "any anvil rubric and the stub carries null "
+            "`total`/`threshold`/`verdict`; and (b) audit siblings the "
+            "legacy adapter in `anvil/lib/critics.py` reads from "
+            "`audit_clean` (issue #1677), where the audit records a "
+            "clean/flagged verdict and never a scorecard — its result is "
+            "its `critical_flags`, and `threshold` is echoed from "
+            "`_meta.json` like any other per-review stamp. This flag is the "
+            "ONLY condition under which `scores` may be empty; for every "
+            "real (scored) review the validator still requires a full "
+            "scorecard. Absent (the default `False`) is byte-identical to a "
+            "pre-#454 Review."
         ),
     )
 
@@ -636,17 +642,20 @@ class Review(BaseModel):
                         f"kind='tool_evidence' requires tool_calls on every "
                         f"finding; finding[{i}] is missing tool_calls"
                     )
-        # Empty `scores` is valid ONLY for an honest unscored-foreign stub
-        # (issue #454): such a stub carries no fabricated dimensions. Every
-        # real (scored) review must still enumerate its full scorecard so
-        # the aggregator can mean-of-non-null cleanly. The check lives here
-        # (model-level, after `unscored` is bound) rather than as a
-        # standalone field_validator so it can consult `self.unscored`.
+        # Empty `scores` is valid ONLY for a review that honestly owns no
+        # rubric dimension: an unscored-foreign stub (issue #454) or an
+        # audit sibling bridged from `audit_clean` (issue #1677). Neither
+        # carries fabricated dimensions. Every real (scored) review must
+        # still enumerate its full scorecard so the aggregator can
+        # mean-of-non-null cleanly. The check lives here (model-level,
+        # after `unscored` is bound) rather than as a standalone
+        # field_validator so it can consult `self.unscored`.
         if not self.scores and not self.unscored:
             raise ValueError(
                 "scores must enumerate every rubric dimension; empty list "
                 "is not valid even for null-everywhere critics (set "
-                "unscored=True only for an honest unscored-foreign stub)"
+                "unscored=True only for a review that owns no rubric "
+                "dimension: an unscored-foreign stub or an audit sibling)"
             )
         if self.scores and self.unscored:
             raise ValueError(
@@ -715,7 +724,8 @@ class AggregatedReview(BaseModel):
             "Final verdict. NO_GO if any critical flag of type 'no_go' is "
             "present (issue #559 — thesis-failure terminal sink, highest "
             "priority); else BLOCK if any other critical flag; else "
-            "ADVANCE if total >= threshold; else REVISE. STALLED is "
+            "ADVANCE if a scorecard exists and total >= threshold; else "
+            "REVISE. STALLED is "
             "reserved for #27 (convergence-time stable-score plateau, "
             "lowest priority)."
         ),

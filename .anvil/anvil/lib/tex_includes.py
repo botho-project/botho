@@ -36,9 +36,26 @@ Resolver behavior (each verified explicitly in ``tests/lib/test_tex_includes.py`
   (``latex=True``): the ``(?<!\\)%[^\n]*`` rule.
 - Missing target: an ``\input``/``\include`` whose file is absent on disk
   does NOT crash — it is surfaced as a ``missing`` entry (a dangling
-  ``\input`` is itself useful reviewer signal: a broken document).
+  ``\input`` is itself useful reviewer signal: a broken document). The
+  same holds for a child that cannot be read; ``unreached`` keeps each
+  such include's name and key, so a comparison can still place the
+  section it stands for.
 - Cycle guard: two files ``\input``-ing each other (malformed but possible)
   do NOT infinite-loop — visited real paths are tracked.
+
+Reading order and source lines (issue #1634)
+---------------------------------------------
+
+``ResolvedTex.body`` joins whole files end to end, master first. That is
+enough to find a quote, but it is not the order a reader meets the text
+in: master text that follows an ``\input`` lands ahead of the included
+section, and a line number in the joined text names no file.
+:func:`flatten_tex_inputs` is the walk for a check that depends on either.
+It expands each ``\input``/``\include`` where it stands, under the same
+rules as above, and maps character offsets back to source files and lines.
+``numeric_consistency.py`` and ``pending_marker.py`` scan that text, so a
+section file is compared against its neighbours and a finding cites
+the file it is in.
 
 The module is pure-stdlib (no third-party deps), mirroring
 ``numeric_consistency.py``'s subprocess-free posture.
@@ -47,10 +64,13 @@ The module is pure-stdlib (no third-party deps), mirroring
 from __future__ import annotations
 
 import re
+import os
+import stat
 import sys
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -95,23 +115,27 @@ _BRACED_INCLUDE_RE = re.compile(r"\\(?:input|include)\s*\{([^}]*)\}")
 _BARE_INPUT_RE = re.compile(r"\\input(?!\s*\{)\s+([^\s%{}]+)")
 
 
-def _extract_targets(text: str) -> List[str]:
-    """Return the raw ``\\input``/``\\include`` target strings in document order.
+def _include_spans(text: str) -> List[Tuple[int, int, str]]:
+    """Return ``(start, end, target)`` for each include command, in document order.
 
-    Comments are masked first so a commented-out include is invisible.
+    ``start``/``end`` are the command's offsets in ``text``. Comments are
+    masked first so a commented-out include is invisible; masking keeps
+    offsets, so the spans index the original text.
     """
     masked = _strip_latex_comments(text)
-    hits: List[tuple[int, str]] = []
-    for m in _BRACED_INCLUDE_RE.finditer(masked):
-        target = m.group(1).strip()
-        if target:
-            hits.append((m.start(), target))
-    for m in _BARE_INPUT_RE.finditer(masked):
-        target = m.group(1).strip()
-        if target:
-            hits.append((m.start(), target))
-    hits.sort(key=lambda pair: pair[0])
-    return [target for _, target in hits]
+    hits: List[Tuple[int, int, str]] = []
+    for pattern in (_BRACED_INCLUDE_RE, _BARE_INPUT_RE):
+        for m in pattern.finditer(masked):
+            target = m.group(1).strip()
+            if target:
+                hits.append((m.start(), m.end(), target))
+    hits.sort(key=lambda hit: hit[0])
+    return hits
+
+
+def _extract_targets(text: str) -> List[str]:
+    """Return the raw ``\\input``/``\\include`` target strings in document order."""
+    return [target for _start, _end, target in _include_spans(text)]
 
 
 def _candidate_paths(target: str, including_dir: Path, job_dir: Path) -> List[Path]:
@@ -147,6 +171,115 @@ def _candidate_paths(target: str, including_dir: Path, job_dir: Path) -> List[Pa
     return [job_candidate, including_candidate]
 
 
+def _simplify_path(path: Path, base: Optional[Path] = None) -> Path:
+    """Drop each ``..`` that can be dropped without changing the file named.
+
+    After a symlinked directory, ``..`` leaves the link's *target*, so
+    ``tables/../x`` names a different file there and is kept as written.
+    For a relative path, ``base`` is the actual directory it was resolved
+    from, even when the displayed name points somewhere else.
+    """
+    out = Path(path.anchor)
+    for part in path.parts[1:] if path.anchor else path.parts:
+        actual = out if base is None else base / out
+        if part == ".." and out.name not in ("", "..") and not actual.is_symlink():
+            out = out.parent
+        else:
+            out = out / part
+    return out
+
+
+def _locate_master(master: Path) -> Tuple[Path, Path]:
+    """Return ``(master, job_dir)``, keeping a symlinked master's own name.
+
+    A compile run is rooted in the directory holding the master as it was
+    selected, so relative includes are looked up there even when the
+    master is a link to a file elsewhere.
+    """
+    master = Path(master)
+    job_dir = master.parent.resolve()
+    master = job_dir / master.name
+    if not master.is_file():
+        raise FileNotFoundError(
+            f"tex_includes: master file {master!s} does not exist."
+        )
+    return master, job_dir
+
+
+@dataclass(frozen=True)
+class TexInclude:
+    """A reached file and the include relationship used to reach it.
+
+    A job-relative include has a one-component key (its absolute include
+    path). A child-relative include appends its relative target to its
+    includer's key. The key records the include independently of other
+    files reached during the walk.
+    """
+
+    name: Path
+    file: Path
+    key: Tuple[Path, ...]
+
+
+def _resolve_child(target: str, parent: TexInclude, job_dir: Path) -> Optional[TexInclude]:
+    """Locate one include, keeping its written path independent of its display name."""
+    directory = parent.file.parent
+    candidates = _candidate_paths(target, directory, job_dir)
+    for path in candidates:
+        try:
+            if stat.S_ISREG(path.stat().st_mode):
+                break
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    else:
+        return None
+
+    real = path.resolve()
+    if path == candidates[0]:
+        return TexInclude(_simplify_path(path), real, (path,))
+
+    # Found beside the including file: project the name beside the includer's
+    # name, but simplify ".." only against the directory actually traversed.
+    relative = path.relative_to(directory)
+    name = (
+        _simplify_path(path)
+        if parent.name.parent == directory
+        else parent.name.parent / _simplify_path(relative, directory)
+    )
+    return TexInclude(name, real, (*parent.key, relative))
+
+
+def _unlocated_child(target: str, parent: TexInclude, job_dir: Path) -> TexInclude:
+    """The include relationship of a target that could not be located.
+
+    It takes the job-relative path as both its name and its key -- the
+    form a missing target is reported under -- and that path as its
+    ``file``, whether or not anything is there.
+    """
+
+    path = _candidate_paths(target, parent.file.parent, job_dir)[0]
+    return TexInclude(_simplify_path(path), path, (path,))
+
+
+def _name_includes(reached: List[TexInclude]) -> List[Tuple[Path, Path]]:
+    """Return ``(name, real)`` pairs, telling apart files that share a name.
+
+    A child found beside its includer whose name also belongs to a
+    different file is renamed ``<includer> > <target>``.
+    """
+    files_named: Dict[Path, set] = {}
+    for include in reached:
+        files_named.setdefault(include.name, set()).add(include.file)
+
+    named = []
+    for include in reached:
+        name = include.name
+        if len(files_named[name]) > 1:
+            name = Path(" > ".join(map(str, include.key)))
+        named.append((name, include.file))
+    return list(dict.fromkeys(named))
+
+
 # ---------------------------------------------------------------------------
 # Result type
 # ---------------------------------------------------------------------------
@@ -162,19 +295,40 @@ class ResolvedTex:
             children, recursively). Every entry is an existing file on
             disk. De-duplicated: a file included twice appears once, at its
             first-seen position (the cycle/repeat guard).
-        missing: ``(target, including_file)`` pairs for every
-            ``\input``/``\include`` whose resolved path does not exist on
-            disk — surfaced, never raised. A non-empty ``missing`` list is
-            useful reviewer signal (a dangling include is a broken document).
+        missing: ``(target, including_file)`` pairs for includes that could
+            not be located or read. The target is spelled as written in
+            the including file.
+        unreached: One entry per ``missing`` pair for a child, in the same
+            order: the include relationship whose file was not read, with
+            the name and key it would have under :attr:`include_sources`
+            had its file been readable. ``file`` is where the target is
+            expected, which may be nowhere. A comparison of two trees uses
+            these to place a section one side could not read; they are
+            never walked and their text is never read.
         body: The concatenated text of every file in ``files``, in order,
             joined by a single newline. This is the reviewable document —
             the master PLUS its resolved children — for scoring,
             quoted-evidence checks, and section-keyed comments.
+        includes: ``(name, file)`` pairs in document order, master first:
+            ``name`` is the path a file was included under, symlinks NOT
+            followed, and ``file`` is its entry in ``files``. Unlike
+            ``files``, two names for one backing file are both listed.
+            A child found beside its including file is named beside that
+            file's *name*. Where that would give two different files one
+            name (includers that are file symlinks), each such child is
+            named ``<includer> > <target>``. Names depend only on the
+            includes that resolved, never on unreached files.
+        include_sources: Each distinct include relationship, before
+            disambiguation of names. A comparison of two trees can use these
+            keys to disambiguate the same name consistently on both sides.
     """
 
     files: List[Path] = field(default_factory=list)
     missing: List[tuple] = field(default_factory=list)
+    unreached: List[TexInclude] = field(default_factory=list)
     body: str = ""
+    includes: List[tuple] = field(default_factory=list)
+    include_sources: List[TexInclude] = field(default_factory=list)
 
     @property
     def has_missing(self) -> bool:
@@ -185,6 +339,7 @@ def resolve_tex_inputs(
     master: Path,
     *,
     encoding: str = "utf-8",
+    errors: str = "strict",
 ) -> ResolvedTex:
     r"""Recursively resolve a master ``.tex`` file's ``\input``/``\include`` tree.
 
@@ -197,6 +352,8 @@ def resolve_tex_inputs(
     Args:
         master: Path to the master file (e.g. ``<thread>.{N}/main.tex``).
         encoding: Text encoding for reads (default ``utf-8``).
+        errors: Decoding error handler used for every read (default
+            ``strict``).
 
     Returns:
         A :class:`ResolvedTex` whose ``files`` lists every resolved file
@@ -207,43 +364,231 @@ def resolve_tex_inputs(
         FileNotFoundError: only when ``master`` itself does not exist. A
         missing CHILD is surfaced in ``missing``, never raised.
     """
-    master = Path(master).resolve()
-    if not master.is_file():
-        raise FileNotFoundError(
-            f"tex_includes: master file {master!s} does not exist."
-        )
+    master, job_dir = _locate_master(master)
 
     result = ResolvedTex()
-    visited: set = set()
-    job_dir = master.parent
+    texts: dict = {}  # real file -> text, ``None`` when unreadable
+    expanded: set = set()  # include keys whose children were walked
+    ancestors: set = set()  # real files on the current include chain
+    reached: Dict[Tuple[Path, ...], TexInclude] = {}
 
-    def walk(path: Path) -> None:
-        real = path.resolve()
-        if real in visited:
-            # Cycle / repeat guard: a file included twice (or two files
-            # \input-ing each other) is walked once, at first-seen position.
-            return
-        visited.add(real)
-        try:
-            text = real.read_text(encoding=encoding)
-        except OSError:
-            # Unreadable file that nonetheless exists — treat like a missing
-            # target for robustness (never crash the resolver).
-            result.missing.append((str(real), str(path)))
-            return
+    def walk(include: TexInclude) -> bool:
+        """Walk a reached include. Return False when its file cannot be read."""
+        if include.key in expanded:
+            return True
+        real = include.file
+        first = real not in texts
+        if first:
+            try:
+                texts[real] = real.read_text(encoding=encoding, errors=errors)
+            except OSError:
+                texts[real] = None
+            else:
+                result.files.append(real)
+        if texts[real] is None:
+            return False
+        reached.setdefault(include.key, include)
+        if real in ancestors:
+            # Cycle guard: two files \input-ing each other stop here.
+            return True
+        expanded.add(include.key)
+        ancestors.add(real)
+        # Reuse the cached text while walking each include relationship:
+        # two aliases of the same file can give its children distinct keys.
+        for target in _extract_targets(texts[real]):
+            try:
+                child = _resolve_child(target, include, job_dir)
+            except OSError:
+                child = None
+            if child is not None and walk(child):
+                continue
+            if first:
+                if child is None:
+                    child = _unlocated_child(target, include, job_dir)
+                result.missing.append((target, str(real)))
+                result.unreached.append(child)
+        ancestors.discard(real)
+        return True
+
+    root = TexInclude(master, master.resolve(), (master,))
+    if not walk(root):
+        result.missing.append((str(root.file), str(master)))
+    result.include_sources = list(reached.values())
+    result.includes = _name_includes(result.include_sources)
+    result.body = "\n".join(texts[f] for f in result.files)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Reading-order flattening with a source map (issue #1634)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SourceLine:
+    """Where one line of a flattened document came from."""
+
+    path: Path
+    """The resolved file the line was read from."""
+
+    lineno: int
+    """Its 1-based line number in that file."""
+
+
+@dataclass
+class FlattenedTex:
+    r"""A master ``.tex`` file with every ``\input``/``\include`` expanded in place.
+
+    Attributes:
+        text: The document in reading order. Each expanded include command
+            is replaced by its file's lines; a command that is not expanded
+            (missing target, or a file already expanded earlier) is left as
+            written. With nothing to expand, ``text`` is the master's text
+            unchanged.
+        starts, origins: Each source-line fragment begins at a character
+            offset in ``starts`` and comes from the corresponding ``origins``
+            entry. One output line can contain fragments from several files.
+        files: The files read, master first, in first-seen order — the
+            same list as :attr:`ResolvedTex.files`.
+        missing: Dangling includes, as in :attr:`ResolvedTex.missing`.
+        sources: The raw text of each file in ``files``.
+    """
+
+    text: str = ""
+    starts: List[int] = field(default_factory=list)
+    origins: List[SourceLine] = field(default_factory=list)
+    files: List[Path] = field(default_factory=list)
+    missing: List[tuple] = field(default_factory=list)
+    sources: Dict[Path, str] = field(default_factory=dict)
+
+    def origin_at(self, offset: int) -> SourceLine:
+        """File and 1-based line containing the character at ``offset``."""
+        if not 0 <= offset < len(self.text):
+            raise IndexError(offset)
+        return self.origins[bisect_right(self.starts, offset) - 1]
+
+    def selected_lines(self, select: Callable[[str], Iterable[int]]) -> frozenset:
+        """Apply a line selector independently to each original file."""
+        return frozenset(
+            SourceLine(path, line)
+            for path, text in self.sources.items()
+            for line in select(text)
+        )
+
+
+def flatten_tex_inputs(
+    master: Path,
+    *,
+    encoding: str = "utf-8",
+) -> FlattenedTex:
+    r"""Expand a master ``.tex`` file's ``\input``/``\include`` tree in reading order.
+
+    Follows the same rules as :func:`resolve_tex_inputs` — ``.tex``
+    defaulting, job-directory then including-directory lookup, comment
+    awareness, one expansion per file — and reads the same files. Where
+    that function returns whole files end to end, this one puts each
+    child's lines at its include command and records every line's file
+    and line number.
+
+    Lines are split on ``"\n"`` only. A child's final newline ends its
+    last line and adds no blank line; blank lines inside it are kept, so
+    its paragraph breaks survive. An include command alone on its line
+    leaves no line behind.
+
+    Args:
+        master: Path to the master file (e.g. ``<thread>.{N}/main.tex``).
+        encoding: Text encoding for reads (default ``utf-8``).
+
+    Raises:
+        FileNotFoundError: only when ``master`` itself does not exist. A
+        missing CHILD is surfaced in ``missing``, never raised.
+    """
+    master, job_dir = _locate_master(master)
+    master = master.resolve()
+
+    result = FlattenedTex()
+    visited: set = {master}
+    pieces: List[str] = []
+    # Include the newline in the preceding source line. Do not split on
+    # other whitespace, which the scanners count as part of the line.
+    source_line = re.compile(r"[^\n]*\n|[^\n]+")
+    line_end = re.compile(r"[ \t]*(?:\n|\Z)")
+
+    def emit(real: Path, text: str, start: int, end: int) -> None:
+        lineno = text.count("\n", 0, start) + 1
+        for match in source_line.finditer(text, start, end):
+            piece = match.group()
+            # A comment at the start of a source fragment must stay a
+            # comment. Check the actual emitted neighbours, including
+            # adjacent or nested includes, before a trailing backslash
+            # turns the following percent delimiter into an escaped \%.
+            if piece.startswith("%") and pieces and pieces[-1].endswith("\\"):
+                pieces[-1] += "\n"
+            pieces.append(piece)
+            result.origins.append(SourceLine(real, lineno))
+            lineno += 1
+
+    def walk(real: Path, text: str) -> None:
         result.files.append(real)
-        for target in _extract_targets(text):
+        result.sources[real] = text
+        cursor = 0
+        for start, end, target in _include_spans(text):
             candidates = _candidate_paths(target, real.parent, job_dir)
             hit = next((c for c in candidates if c.is_file()), None)
-            if hit is not None:
-                walk(hit)
-            else:
+            if hit is None:
                 result.missing.append((target, str(real)))
+                continue
+            child = hit.resolve()
+            if child in visited:
+                # Expanded once already (a repeat or a cycle): the command
+                # stays as written.
+                continue
+            visited.add(child)
+            try:
+                child_text = child.read_text(encoding=encoding)
+            except OSError:
+                result.missing.append((str(child), str(hit)))
+                continue
+            line_start = text.rfind("\n", 0, start) + 1
+            tail = line_end.match(text, end)
+            standalone = (
+                tail is not None and line_start >= cursor and not text[line_start:start].strip()
+            )
+            emit(real, text, cursor, line_start if standalone else max(cursor, start))
+            first_piece = len(pieces)
+            walk(child, child_text)
+            cursor = max(cursor, end)  # brace-less and braced spans can overlap
+            if standalone:
+                cursor = tail.end()
+                # A standalone command lends its newline to an unterminated
+                # child. An empty child leaves no line, and a terminated
+                # child already supplies its own newline.
+                if (
+                    len(pieces) > first_piece
+                    and not pieces[-1].endswith("\n")
+                    and text[end:cursor].endswith("\n")
+                ):
+                    emit(real, text, cursor - 1, cursor)
+            elif len(pieces) > first_piece:
+                # At an inline boundary retain adjoining tokens and keep a
+                # child's last comment from swallowing the parent's suffix.
+                last = pieces[-1]
+                next_char = text[end:end + 1]
+                if next_char == "\n" and last.endswith("\n"):
+                    pieces[-1] = last[:-1]
+                elif _LATEX_COMMENT_RE.search(last):
+                    if next_char and next_char != "\n" and not last.endswith("\n"):
+                        pieces[-1] += "\n"
+                elif next_char.isspace() and last.strip() and last.endswith("\n"):
+                    pieces[-1] = last[:-1]
+        emit(real, text, cursor, len(text))
 
-    walk(master)
-    result.body = "\n".join(
-        f.read_text(encoding=encoding) for f in result.files
-    )
+    walk(master, master.read_text(encoding=encoding))
+    offset = 0
+    for piece in pieces:
+        result.starts.append(offset)
+        offset += len(piece)
+    result.text = "".join(pieces)
     return result
 
 
@@ -307,6 +652,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 __all__ = [
     "ResolvedTex",
     "resolve_tex_inputs",
+    "SourceLine",
+    "FlattenedTex",
+    "flatten_tex_inputs",
     "main",
 ]
 

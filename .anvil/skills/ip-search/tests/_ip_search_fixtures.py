@@ -5,7 +5,10 @@ Two kinds of fixture live here:
 - **Thread builders** — write a minimal but realistic thread on disk
   (``BRIEF.md`` with a ``§3 — Inventive features`` inventory, optional
   version dirs / critic siblings so write-scope tests have something
-  immutable to aim at).
+  immutable to aim at). Two brief shapes ship: ``BRIEF_TEXT``, the
+  provisional numbered ``3.1``/``3.2`` entries, and ``INTAKE_BRIEF_TEXT``,
+  the ``ip-uspto-intake`` bullet list under ``## 3. Key inventive
+  features``.
 - **Cassette openers** — a fake ``opener`` (``(Request, timeout) -> bytes``)
   that returns recorded corpus JSON from ``tests/cassettes/`` instead of
   touching the network. Every corpus test in this suite goes through one;
@@ -57,6 +60,24 @@ same die, adjacent to the sense bridge.
 
 4.1 **Discrete-resistor embodiment.** All compensation elements are
 discrete surface-mount thin-film resistors.
+"""
+
+
+INTAKE_BRIEF_TEXT = """---
+thread: acme-widget
+title: Passive thermal compensation network for a piezoresistive pressure sensor
+---
+
+## 1. Problem statement
+Piezoresistive pressure sensors drift with temperature.
+
+## 3. Key inventive features
+- Split-path excitation network: the bridge supply is divided into a constant-current leg and a PTAT leg. It cancels span drift without firmware.
+- Self-referencing offset node: a tap from a matched dummy half-bridge is summed into the output. It removes offset drift without a trim.
+- Single trim-once span resistor: one thin-film resistor sets span at room temperature. No temperature soak is needed.
+
+## 5. Ranges and alternatives
+- 0.4 to 1.2 PTAT-to-constant-current ratio; preferred 0.7.
 """
 
 
@@ -175,6 +196,7 @@ def fixed_clock() -> float:
 __all__ = [
     "BRIEF_TEXT",
     "CASSETTES",
+    "INTAKE_BRIEF_TEXT",
     "cassette_opener",
     "fixed_clock",
     "http_error",

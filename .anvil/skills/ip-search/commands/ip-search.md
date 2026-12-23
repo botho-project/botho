@@ -40,7 +40,8 @@ before anything is written.
   `USPTO_API_KEY` (or `ANVIL_USPTO_API_KEY`).
   **A missing key is NOT an error** — see step 3.
 - A `BRIEF.md` in the thread root with a `§3 — Inventive features`
-  section, *or* an explicit `--query`.
+  section (numbered `3.1`/`3.2` entries, or the `ip-uspto-intake` bullet
+  list under `## 3. Key inventive features`), *or* an explicit `--query`.
 
 ## Procedure
 

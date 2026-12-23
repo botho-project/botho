@@ -268,7 +268,8 @@ Suppression
 -----------
 
 Per-line suppression follows the established ``anvil-lint-disable``
-contract (marp_lint / memo_image_refs / render_gate): a directive of
+contract (``anvil.lib.lint_disable``'s next-content model, shared with
+memo_image_refs / render_gate): a directive of
 the form ``<!-- anvil-lint-disable: memo_rhetoric_lint -->`` on the
 same line as a hit, or on the line directly above it, downgrades that
 line's phrase/regex hits to info findings (surfaced, not hidden).
@@ -322,6 +323,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
+from anvil.lib.lint_disable import disabled_lines_next_content
 from anvil.lib.word_count import WORD_RE as _CANONICAL_WORD_RE, count_words
 
 
@@ -982,12 +984,6 @@ _FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
 # Inline code span: `...` (non-greedy, single line).
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 
-# Suppression directive (mirrors render_gate._MEMO_LINT_DISABLE_RE /
-# memo_image_refs): comma-separated rule list inside an HTML comment.
-_LINT_DISABLE_RE = re.compile(
-    r"<!--\s*anvil-lint-disable:\s*(?P<rules>[a-zA-Z0-9_,\-\s]+?)\s*-->",
-)
-
 # YAML front-matter fence: a ``---`` (optionally trailing whitespace) on
 # the document's very first line opens a block that runs to the next
 # such line. Used by ``_first_prose_lineno`` to skip metadata before the
@@ -1380,42 +1376,6 @@ def _sources_block_lines(raw_text: str) -> set[int]:
         if section_depth is not None:
             inside.add(i)
     return inside
-
-
-def _collect_disabled_lines(
-    text: str, suppress_rules: Sequence[str]
-) -> set[int]:
-    """1-based line numbers suppressed via ``anvil-lint-disable``.
-
-    Same contract as ``render_gate._collect_memo_disabled_lines``:
-    same-line directives suppress that line; a standalone directive
-    line suppresses the next non-blank, non-directive line.
-    Comma-separated rule lists are honored; any token in
-    ``suppress_rules`` activates the directive.
-    """
-    wanted = set(suppress_rules)
-    disabled: set[int] = set()
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        for m in _LINT_DISABLE_RE.finditer(line):
-            rules = {r.strip() for r in m.group("rules").split(",") if r.strip()}
-            if not (rules & wanted):
-                continue
-            disabled.add(i + 1)
-            tail = line[m.end():].strip()
-            head = line[: m.start()].strip()
-            if tail or head:
-                # Inline directive — same-line suppression only.
-                continue
-            for j in range(i + 1, len(lines)):
-                next_line = lines[j]
-                if not next_line.strip():
-                    continue
-                if _LINT_DISABLE_RE.search(next_line):
-                    continue
-                disabled.add(j + 1)
-                break
-    return disabled
 
 
 # Rule loading / validation -------------------------------------------------------
@@ -1864,7 +1824,8 @@ def lint_rhetoric(
     rules, findings = _resolve_rules(extra_rules, extra_rules_path)
     scan_lines = _scannable_lines(text)
     scan_lines = _collapse_markdown_links(scan_lines)
-    disabled_lines = _collect_disabled_lines(text, suppress_rules)
+    # Any token in ``suppress_rules`` activates a directive.
+    disabled_lines = disabled_lines_next_content(text, *suppress_rules)
     words = count_words("\n".join(scan_lines))
     # Computed once for all positional (``scope: "first-line"``) rules.
     first_prose_lineno = _first_prose_lineno(scan_lines, text)

@@ -32,9 +32,12 @@ originating rows" rather than "raise once per row".
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, Sequence
+from typing import Iterable, Optional, Sequence
+
+DEFAULT_FETCH_TOOL = "WebFetch"
 
 
 CRITICAL_FLAG_AUDIT_UNREACHABLE_EXTERNAL_CITATION = (
@@ -103,6 +106,7 @@ def is_external_url(cited_source: str) -> bool:
 
 def detect_unreachable_external_citations(
     rows: Iterable[FindingsRow],
+    tool_name: Optional[str] = None,
 ) -> AuditCriticalFlag | None:
     """Scan ``findings.md`` rows; return one aggregated flag or ``None``.
 
@@ -110,6 +114,9 @@ def detect_unreachable_external_citations(
     :class:`AuditCriticalFlag` whose ``originating_rows`` lists every
     matching row number (in encounter order) and whose ``tool_calls``
     records the failed URL fetches in encounter order.
+
+    ``tool_name`` overrides the recorded tool name (defaults to
+    ``ANVIL_FETCH_TOOL`` env var or ``"WebFetch"``).
     """
     offending: list[FindingsRow] = []
     for row in rows:
@@ -136,9 +143,14 @@ def detect_unreachable_external_citations(
         "fabricated source. Reviser MUST supply the cited source "
         "under refs/ or remove the claim."
     )
+    resolved_tool = (
+        tool_name
+        if tool_name is not None
+        else (os.environ.get("ANVIL_FETCH_TOOL") or DEFAULT_FETCH_TOOL)
+    )
     tool_calls = tuple(
         {
-            "tool": "WebFetch",
+            "tool": resolved_tool,
             "args": {"url": r.cited_source.strip()},
             "result_summary": "unreachable",
         }

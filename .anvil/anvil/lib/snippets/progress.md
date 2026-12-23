@@ -227,6 +227,11 @@ Specifically:
 over the target. This avoids corrupting `_progress.json` if the process
 is killed mid-write.
 
+**Harness progress checkpoints**: `_progress.json` is the durable on-disk
+source of truth across sessions. Under Antigravity CLI (`agy`),
+orchestrators should also surface live phase transitions with
+`update_steps` checkpoints alongside `_progress.json` updates.
+
 ## Crash recovery contract
 
 Two shapes apply, distinguished by whether the dir under recovery is a

@@ -3,7 +3,10 @@
 Renders the portfolio-style build report: a per-thread table (slug,
 resolved version, lifecycle state, review score/total, audit state,
 recommended next command) plus a "Build warnings" section listing every
-quality warning surfaced during collection and staging. The report is a
+quality warning surfaced during collection and staging. The Score and
+Audit cells describe the **staged version**; a review or audit of any
+other version follows in parentheses tagged with that version
+(``— (.1: 42/44)``), with a legend under the table (#1629). The report is a
 build artifact — written at the project root on every apply-mode run,
 gitignored alongside the chapters dir. It is source-of-truth for nothing;
 it exists so the operator sees, at a glance, which chapters have and have
@@ -19,25 +22,52 @@ from .collect import ThreadInfo
 from .compile import CompileResult
 
 
+# Legend printed under the chapters table when any cell carries a
+# parenthesised other-version result (#1629).
+OTHER_VERSION_LEGEND = (
+    "Results in parentheses (`.N: …`) describe a different version than the "
+    "one staged and are shown for reference only. Only a review or audit of "
+    "the staged version counts toward its state, warnings and next command."
+)
+
+
+def _short_version(slug: str, version_name: str) -> str:
+    """``00-intro.5`` → ``.5`` (the Version-column shorthand)."""
+    if version_name.startswith(slug + "."):
+        return version_name[len(slug):]
+    return version_name
+
+
 def _version_cell(info: ThreadInfo) -> str:
     if info.resolved_name is None:
         return "(none)"
-    slug = info.slug
-    name = info.resolved_name
-    if name.startswith(slug + "."):
-        return name[len(slug):]  # e.g. ".5"
-    return name
+    return _short_version(info.slug, info.resolved_name)
+
+
+def _format_score(score: Optional[int], rubric_total: Optional[int]) -> str:
+    if score is None:
+        return "—"
+    total = rubric_total if rubric_total is not None else "?"
+    return f"{score}/{total}"
 
 
 def _score_cell(info: ThreadInfo) -> str:
-    if info.score is None:
-        return "—"
-    total = info.rubric_total if info.rubric_total is not None else "?"
-    return f"{info.score}/{total}"
+    cell = _format_score(info.score, info.rubric_total)
+    other = info.other_review
+    if other is not None:
+        cell += (
+            f" ({_short_version(info.slug, other.version)}: "
+            f"{_format_score(other.score, other.rubric_total)})"
+        )
+    return cell
 
 
 def _audit_cell(info: ThreadInfo) -> str:
-    return info.audit_state if info.audit_state is not None else "—"
+    cell = info.audit_state if info.audit_state is not None else "—"
+    other = info.other_audit
+    if other is not None:
+        cell += f" ({_short_version(info.slug, other.version)}: {other.state})"
+    return cell
 
 
 def _next_cell(info: ThreadInfo) -> str:
@@ -112,6 +142,12 @@ def render_report(
             f"{_next_cell(info)} |"
         )
     lines.append("")
+    if any(
+        info.other_review is not None or info.other_audit is not None
+        for info in threads
+    ):
+        lines.append(OTHER_VERSION_LEGEND)
+        lines.append("")
 
     if excluded_slugs:
         lines.append("## Excluded")
@@ -173,4 +209,4 @@ def write_report(project_dir: Path, report_filename: str, content: str) -> Path:
     return path
 
 
-__all__ = ["render_report", "write_report"]
+__all__ = ["OTHER_VERSION_LEGEND", "render_report", "write_report"]

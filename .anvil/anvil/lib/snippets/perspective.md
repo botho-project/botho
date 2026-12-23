@@ -109,9 +109,9 @@ Anvil does **not** mandate a fetcher (i.e., anvil does NOT mandate a
 specific subprocess or library for substrate acquisition). The
 perspective shape is a
 **convention**, not a runtime. The agent invoking `<skill>-perspective`
-brings its own web access (a Claude/GPT agent with `WebFetch`, a
-human operator running searches by hand, a CI runner with `curl` +
-pre-staged sources, …). The framework specifies the on-disk shape and
+brings its own web access (an agent with `WebFetch`, `search_web`, or
+`curl`, a human operator running searches by hand, a CI runner with
+`curl` + pre-staged sources, …). The framework specifies the on-disk shape and
 the no-fabrication rule; the *acquisition* of external substrate is
 the caller's concern.
 
@@ -123,7 +123,11 @@ environment-dependent and gracefully absent.
 Operator workflows that work today, with zero framework code:
 
 - **Agent-driven**: the orchestrator invokes `<skill>-perspective` with
-  an agent that has `WebFetch`. The agent populates `notes.md` and
+  an agent that has `WebFetch`, `search_web`, or `curl` (in Antigravity
+  CLI `agy`, delegate via `invoke_subagent(TypeName="self",
+  Role="<skill>-perspective", Prompt="Follow
+  .anvil/skills/<skill>/commands/<skill>-perspective.md ...")` and end
+  the turn for reactive wakeup). The agent populates `notes.md` and
   `candidates.md` from live web sources, each entry carrying a URL.
 - **Pre-staged**: the operator drops source material into
   `<thread>/refs/` (PDFs, exported deck PNGs, a `.bib` from Zotero, a

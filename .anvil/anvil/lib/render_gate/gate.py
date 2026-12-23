@@ -15,6 +15,7 @@ from typing import Optional
 
 from anvil.lib.render_gate.constants import (
     COMPILE_FAILED,
+    COMPILE_OK,
     COMPILE_SKIPPED,
     COMPILE_UNAVAILABLE,
     DEFAULT_PLACEHOLDER_PATTERNS,
@@ -184,8 +185,9 @@ def gate(
     compile_status, compile_exit_code:
         Caller-supplied compile outcome. When the caller has already
         compiled (or this is a pre-built PDF), pass these to populate the
-        ``compile`` JSON block. When both are ``None`` the gate assumes
-        ``COMPILE_SKIPPED`` (the PDF was prepared elsewhere).
+        ``compile`` JSON block. A successful compile requires a PDF file.
+        With no status, an existing PDF is treated as prepared elsewhere
+        (``COMPILE_SKIPPED``).
 
     All four checks run independently — no short-circuit. ``passed``
     reflects the AND of the gates that did NOT skip.
@@ -234,15 +236,13 @@ def gate(
     failed: set[str] = set()
 
     # --- Compile status -----------------------------------------------------
-    if compile_status is None:
-        # Caller didn't run a compile; assume the PDF was prepared upstream.
-        # If the PDF is missing, we record a compile failure surrogate so
-        # the gate fails for the right reason.
-        if pdf_path.exists():
-            compile_status_eff = COMPILE_SKIPPED
+    if compile_status in (None, COMPILE_OK):
+        if pdf_path.is_file():
+            compile_status_eff = compile_status or COMPILE_SKIPPED
         else:
             compile_status_eff = COMPILE_FAILED
-            compile_exit_code = compile_exit_code if compile_exit_code is not None else -1
+            if compile_status is None and compile_exit_code is None:
+                compile_exit_code = -1
             failed.add(DIM_COMPILE)
             msg = f"{DIM_COMPILE}: PDF not produced ({pdf_path} missing)"
             reasons.append(msg)

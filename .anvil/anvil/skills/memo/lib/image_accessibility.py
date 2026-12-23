@@ -120,6 +120,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+from anvil.lib.lint_disable import disabled_lines_next_content
 from anvil.lib.review_schema import (
     Finding,
     Kind,
@@ -226,11 +227,6 @@ _HTML_IMG_SQ_RE = re.compile(
 _HTML_ALT_DQ_RE = re.compile(r"\balt\s*=\s*\"(?P<alt>[^\"]*)\"", re.IGNORECASE)
 _HTML_ALT_SQ_RE = re.compile(r"\balt\s*=\s*'(?P<alt>[^']*)'", re.IGNORECASE)
 
-# Anvil lint-suppression directive (mirrors memo_image_refs).
-_LINT_DISABLE_RE = re.compile(
-    r"<!--\s*anvil-lint-disable:\s*(?P<rules>[a-zA-Z0-9_,\-\s]+?)\s*-->"
-)
-
 #: Lint rule names this module honors via ``<!-- anvil-lint-disable -->``.
 #: A ``memo_image_accessibility_*`` rule on the same line as a ref OR on
 #: the line above suppresses the corresponding finding class.
@@ -324,43 +320,6 @@ def _is_skipped_path(path: str) -> bool:
     if path.startswith("/"):
         return True
     return False
-
-
-# ---------------------------------------------------------------------------
-# Suppression directives
-# ---------------------------------------------------------------------------
-
-
-def _collect_disabled_lines(source: str, rule: str) -> set[int]:
-    """Lines on which ``rule`` is suppressed by an ``anvil-lint-disable`` directive.
-
-    Mirrors the suppression logic in ``memo_image_refs._collect_disabled_lines``.
-    Two placements honored: same-line directive, and standalone-line
-    directive above the ref.
-    """
-    disabled: set[int] = set()
-    lines = source.splitlines()
-    for i, line in enumerate(lines):
-        for m in _LINT_DISABLE_RE.finditer(line):
-            rules = {r.strip() for r in m.group("rules").split(",") if r.strip()}
-            if rule not in rules:
-                continue
-            disabled.add(i + 1)
-            tail = line[m.end():].strip()
-            if tail:
-                continue
-            head = line[: m.start()].strip()
-            if head:
-                continue
-            for j in range(i + 1, len(lines)):
-                next_line = lines[j]
-                if not next_line.strip():
-                    continue
-                if _LINT_DISABLE_RE.search(next_line):
-                    continue
-                disabled.add(j + 1)
-                break
-    return disabled
 
 
 # ---------------------------------------------------------------------------
@@ -785,9 +744,9 @@ def scan(
     """
     version_dir = Path(version_dir)
     refs = _extract_refs(source)
-    disabled_missing = _collect_disabled_lines(source, RULE_MISSING_ALT)
-    disabled_inadequate = _collect_disabled_lines(source, RULE_INADEQUATE_ALT)
-    disabled_broken = _collect_disabled_lines(source, RULE_BROKEN_PATH)
+    disabled_missing = disabled_lines_next_content(source, RULE_MISSING_ALT)
+    disabled_inadequate = disabled_lines_next_content(source, RULE_INADEQUATE_ALT)
+    disabled_broken = disabled_lines_next_content(source, RULE_BROKEN_PATH)
 
     # Reuse memo_image_refs for the path-existence determination.
     # ``lint_source`` returns LintResult with errors (broken) / warnings /

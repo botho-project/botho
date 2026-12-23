@@ -129,7 +129,7 @@ Both flag types short-circuit the aggregated verdict to `BLOCK`. Other drawing d
 - **Drawings directory**: `<thread>.{N}/drawings/`.
   - **matplotlib-sourced drawings** (data-plot figures produced by a `figures` step that ran matplotlib): enumerate the already-rendered PNGs via `anvil.lib.render.render_matplotlib_figures(<thread>.{N}/drawings/)`. This is a no-op walker — it does not re-render.
   - **SVG / PNG line-art drawings** (the default illustrator / TikZ output): enumerate per-drawing image files directly (`fig-1.svg` / `fig-1.png`, `fig-2.svg` / `fig-2.png`, ...). SVGs are rasterized to PNG for the VLM (see "Rasterizing SVG drawings").
-- **VLM**: Anthropic SDK by default; consumers without an API key inject a callback per `anvil/lib/vision.py`.
+- **VLM**: Anthropic SDK by default (`vlm_mode: sdk`), Gemini (`GEMINI_API_KEY` / `GOOGLE_API_KEY`) or headless `agy` fallback per `anvil/lib/vision.py`; consumers without an API key either inject a callback (`vlm_mode: callback`) or let the invoking agent act as the VLM (`vlm_mode: agent`, step 6).
 
 This critic does **not** read `spec.tex` for rendering — it reads it only to build the cross-reference context string passed to the VLM (the master numeral → part-name list, so the VLM can score `cross_reference_accuracy`).
 
@@ -140,7 +140,8 @@ This critic does **not** read `spec.tex` for rendering — it reads it only to b
   drawings/
     fig-1.png, fig-2.png, ...      Per-drawing PNGs the VLM evaluated (rasterized from SVG when needed)
   _review.json                     Canonical schema, kind=vision, rendered_artifact=drawings/
-  _meta.json                       { critic, role, started, finished, model, scorecard_kind }
+  _meta.json                       { critic, role, started, finished, model, vlm_mode, scorecard_kind }
+                                   vlm_mode: sdk | callback | agent (when agent, model = the agent's actual model id)
   _progress.json                   { version, thread, for_version, phases.vision.{state,started,completed} }
 ```
 
@@ -184,6 +185,7 @@ This critic does **not** read `spec.tex` for rendering — it reads it only to b
      "started": "<ISO>",
      "finished": null,
      "model": "claude-opus-4-7-20251022",
+     "vlm_mode": "sdk",
      "schema_version": 1,
      "scorecard_kind": "machine-summary"
    }
@@ -213,7 +215,9 @@ This critic does **not** read `spec.tex` for rendering — it reads it only to b
        ),
    )
    ```
-   Consumers without an Anthropic API key (CI, offline development) construct the critic with a `callback=` instead.
+   Consumers without an Anthropic API key (CI, offline development) construct the critic with a `callback=` instead. When `ANTHROPIC_API_KEY` is unset, `VisionCritic` automatically falls back to Gemini (`GEMINI_API_KEY` / `GOOGLE_API_KEY`) or headless `agy -p ... --output-format json` when `agy` is on PATH.
+
+   **Agent-as-VLM (supported, no API key)**: the invoking agent can be the VLM (`vlm_mode: "agent"`). It views the drawing PNGs via `read_file`, uses `build_prompt(rubric)` output as its rubric (with the spec cross-reference context), and writes `_review.json` itself in the callback payload shape, then wraps it with the same `Review` validation (`rendered_artifact="drawings/"`). Set `vlm_mode` to `"agent"` in `_meta.json` and record the agent's actual model id in `model`. The staged-sidecar flow is unchanged.
 7. **Write `_review.json`**:
    - The `critique` call already validated the `Review` against the canonical schema.
    - Serialize with `review.model_dump_json(indent=2)` to `<thread>.{N}.vision/_review.json`.
@@ -253,7 +257,9 @@ Rasterization is a per-drawing shell-out at the command layer; it is intentional
 
 ## VLM dependencies
 
-- **Anthropic SDK** (default path): `pip install anthropic`. The default model is `claude-opus-4-7-20251022`; pass a different `model=` to override.
+- **Anthropic SDK** (default path when `ANTHROPIC_API_KEY` is set): `pip install anthropic`. The default model is `claude-opus-4-7-20251022`; pass a different `model=` to override.
+- **Gemini API** (zero-dep stdlib fallback): set `GEMINI_API_KEY` or `GOOGLE_API_KEY` (or pass `provider="gemini"` / `model="gemini-2.5-pro"`). Uses stdlib `urllib.request`.
+- **Headless `agy` CLI / Agent-as-VLM** (`vlm_mode: "agent"`): when neither API key is set, `VisionCritic` falls back to `agy -p ... --output-format json` if `agy` is on PATH, or the invoking agent can inspect the PNGs directly via `read_file` and write `_review.json` (`vlm_mode: "agent"`).
 - **No SDK required** (callback path): consumers without an API key inject a `callback=` per `anvil/lib/vision.py`. This is the path the ip-uspto-vision unit tests use.
 
 ## Aggregation behavior

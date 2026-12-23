@@ -126,7 +126,7 @@ def _format_plan_report(plan: SharePlan, dry_run: bool) -> str:
             )
             if refs_count:
                 lines.append(f"- Per-thread refs: {refs_count} files")
-            for pdf in c.pdfs:
+            for pdf in doc.pdfs:
                 lines.append(
                     f"- PDF: `{pdf.filename}` (sha256 `{pdf.sha256[:12]}…`)"
                 )
@@ -202,8 +202,10 @@ def run(
         When ``project_dir`` or its ``BRIEF.md`` does not exist.
     ValueError
         On a malformed BRIEF / ``export:`` block, an ``export.order``
-        slug that is not in ``documents:``, or an ``export.out`` name
-        colliding with a source-of-truth directory.
+        slug that is not in ``documents:``, an ``export.out`` name
+        colliding with a source-of-truth directory, or two distinct
+        source files mapped to the same export path (issue #1662) —
+        all raised at plan time, before anything is written.
     """
     project_dir = Path(project_dir).resolve()
     if not project_dir.is_dir():

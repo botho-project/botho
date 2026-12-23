@@ -140,9 +140,14 @@ class IngestedItem:
 
     origin: Optional[str]  # absolute path string, or None for pasted text
     origin_kind: str  # "markdown-file" | "html-file" | "text-file" | "pasted-text"
-    original_text: str  # raw original content (file text, or the pasted string)
-    prose: str  # extracted plain text used for lint/critique/iteration
+    original_text: str  # original input, with universal newlines for HTML
+    prose: str  # LF-normalized plain text used for lint/critique/iteration
     label: str  # short human label for reporting / diff headers
+
+
+def normalize_newlines(text: str) -> str:
+    """Translate CRLF and lone CR to LF (what universal-newline reading did)."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def ingest_path(path: Union[str, Path]) -> IngestedItem:
@@ -155,6 +160,12 @@ def ingest_path(path: Union[str, Path]) -> IngestedItem:
     files run through :func:`extract_html_text`. Raises
     :class:`UnsupportedInputError` for a JSX/TSX/JS/TS/Vue/Svelte source
     file (out of scope for v1 — see module docstring).
+
+    Markdown and plain-text files are read without newline translation.
+    Their ``original_text`` keeps the source's own line endings so the
+    emitted ``changes.diff`` is built against the bytes on disk.
+    ``prose`` is the same text with every line ending normalized to LF.
+    HTML extraction uses universal newlines.
     """
     p = Path(path)
     if not p.is_file():
@@ -170,9 +181,8 @@ def ingest_path(path: Union[str, Path]) -> IngestedItem:
             "and re-run."
         )
 
-    raw = p.read_text(encoding="utf-8")
-
     if suffix in HTML_SUFFIXES:
+        raw = p.read_text(encoding="utf-8")
         return IngestedItem(
             origin=str(p.resolve()),
             origin_kind="html-file",
@@ -181,12 +191,14 @@ def ingest_path(path: Union[str, Path]) -> IngestedItem:
             label=p.name,
         )
 
+    with p.open(encoding="utf-8", newline="") as handle:
+        raw = handle.read()
     origin_kind = "markdown-file" if suffix in MARKDOWN_SUFFIXES else "text-file"
     return IngestedItem(
         origin=str(p.resolve()),
         origin_kind=origin_kind,
         original_text=raw,
-        prose=raw,
+        prose=normalize_newlines(raw),
         label=p.name,
     )
 
@@ -229,6 +241,7 @@ __all__ = [
     "UnsupportedInputError",
     "IngestedItem",
     "extract_html_text",
+    "normalize_newlines",
     "ingest_path",
     "ingest_pasted",
     "ingest_inputs",
