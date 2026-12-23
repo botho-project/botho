@@ -249,11 +249,14 @@ libcrux adds about 23 KB gzipped to the wallet bundle.
   changes**; for example, 0.0.11 changed the `rand::` API signatures. Pin
   with `=` and expect migration work on each bump.
 - **MSRV:** the published crates declare no `rust-version`. The libcrux
-  workspace declares 1.89.0. In practice the floor is 1.85, set by `rand`
-  0.10. The probe builds with **1.85.0**, 1.89.0, 1.96.0, and the pinned
-  nightly-2026-06-09. This is the same floor as the current `ml-dsa` 0.1.1,
-  which also needs 1.85. When this probe ran, Botho declared a workspace
-  minimum of 1.83.0, below the requirement for `bth-crypto-pq`.
+  workspace declares 1.89.0. In practice the floor on `aarch64` is 1.85, set by
+  `rand` 0.10. The `aarch64` probe builds with **1.85.0**, 1.89.0, 1.96.0, and
+  the pinned nightly-2026-06-09. This is the same floor as the current `ml-dsa`
+  0.1.1, which also needs 1.85. When this probe ran, Botho declared a workspace
+  minimum of 1.83.0, below the requirement for `bth-crypto-pq`. On `x86_64`,
+  `libcrux-platform 0.0.4` calls `core::arch::x86_64::__cpuid` /
+  `__cpuid_count` without `unsafe`, which Rust stabilized as safe in **1.94.0**,
+  setting the workspace MSRV to `1.94.0`.
 
 ## 5. Performance
 
