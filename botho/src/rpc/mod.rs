@@ -118,6 +118,57 @@ use crate::{
 use bth_cluster_tax::{FeeConfig, TransactionType};
 use bth_transaction_types::constants::Network;
 
+/// Fleet-wide quorum-intersection posture (#1844, epic #1714 lead B).
+///
+/// In `Recommended` mode, a node's local symmetric gate check (`2*t > n`) only
+/// inspects its own connected-peer view and cannot by itself rule out
+/// heterogeneous fleet topologies such as bowties
+/// (`Botho.Quorum.recommended_crash_bowtie_fork`,
+/// `Botho.Quorum.recommended_bft_bowtie_fork`). Once peers advertise their
+/// `QuorumSet`s on SCP envelopes, the gate checks transitive membership closure
+/// (`M_w ⊆ M_v`) and the proven pairwise intersection condition
+/// `t_a + t_b > |M_a ∪ M_b|` (`Botho.Quorum.checker_sound`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuorumFleetIntersection {
+    /// Curated `Explicit` mode whose candidate passed `2*t > n`, solo `1-of-1`,
+    /// or `Recommended` mode where every admitted peer `w ∈ M_v \ {v}` has
+    /// advertised a flat `QuorumSet` `(t_w, M_w)` satisfying `M_w ⊆ M_v` and
+    /// pairwise `t_a + t_b > |M_a ∪ M_b|` across `{candidate_v} ∪ observed`.
+    Verified,
+    /// `Recommended` mode with at least one admitted peer in `M_v \ {v}` whose
+    /// SCP-advertised `QuorumSet` has not yet been observed, and no conflict
+    /// among the peers observed so far. Not yet proven fork-safe across the
+    /// fleet.
+    Unverified,
+    /// Observed peer `QuorumSet`s in `Recommended` mode actively violate
+    /// flatness, transitive closure (`M_w \not\subseteq M_v`), or pairwise
+    /// intersection (`t_a + t_b <= |M_a ∪ M_b|`), or an `Explicit` candidate
+    /// failed `2*t > n`. The gate refused the unsafe candidate.
+    Refused,
+}
+
+impl QuorumFleetIntersection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            QuorumFleetIntersection::Verified => "verified",
+            QuorumFleetIntersection::Unverified => "unverified",
+            QuorumFleetIntersection::Refused => "refused",
+        }
+    }
+}
+
+/// Live fleet-level quorum-intersection snapshot published alongside
+/// [`QuorumGateSnapshot`] by `commands::run` (#1844).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuorumFleetSnapshot {
+    pub status: QuorumFleetIntersection,
+    /// Admitted quorum peers (`M_v \ {v}`) whose SCP-advertised `QuorumSet` has
+    /// been observed by the gate.
+    pub observed_quorum_peers: usize,
+    /// Total admitted quorum peers (`|M_v \ {v}|`) in the candidate set.
+    pub expected_quorum_peers: usize,
+}
+
 /// Stable node identity material exposed by `node_getIdentity` (#500, epic
 /// #441 Phase P1).
 ///
@@ -302,6 +353,12 @@ pub struct RpcState {
     /// `quorumGateIntersectionRefused` fields in `node_getStatus` (JSON
     /// `null` until first publish).
     pub quorum_gate_status: Option<Arc<RwLock<Option<QuorumGateSnapshot>>>>,
+    /// Shared fleet quorum-intersection handle (#1844, epic #1714 lead B).
+    /// `commands::run` publishes a fresh [`QuorumFleetSnapshot`] here at every
+    /// gate evaluation (initial seed, peer churn, operator action, and peer
+    /// SCP `QuorumSet` observation). `None` until wired in; inner `Option` is
+    /// `None` until the first gate evaluation (anti-#541).
+    pub quorum_fleet_status: Option<Arc<RwLock<Option<QuorumFleetSnapshot>>>>,
     /// Shared snapshot of the live connected-peer set surfaced by
     /// `network_getPeers` (#544). `commands::run` publishes a cheap clone of
     /// the discovery peer table here on each peer connect/disconnect; the
@@ -396,6 +453,7 @@ impl RpcState {
             sync_status: None,
             scp_slot_status: None,
             quorum_gate_status: None,
+            quorum_fleet_status: None,
             peers: Arc::new(RwLock::new(Vec::new())),
             network_stats: None,
             tx_relay: None,
@@ -445,6 +503,7 @@ impl RpcState {
             sync_status: None,
             scp_slot_status: None,
             quorum_gate_status: None,
+            quorum_fleet_status: None,
             peers: Arc::new(RwLock::new(Vec::new())),
             network_stats: None,
             tx_relay: None,
@@ -492,6 +551,7 @@ impl RpcState {
             sync_status: None,
             scp_slot_status: None,
             quorum_gate_status: None,
+            quorum_fleet_status: None,
             peers: Arc::new(RwLock::new(Vec::new())),
             network_stats: None,
             tx_relay: None,
@@ -620,6 +680,18 @@ impl RpcState {
         self
     }
 
+    /// Wire in the shared fleet quorum-intersection handle so `node_getStatus`
+    /// and `operator_getQuorumInfo` can surface whether `Recommended`-mode
+    /// fleet intersection has been verified against peer-advertised SCP quorum
+    /// sets (#1844).
+    pub fn with_quorum_fleet_status(
+        mut self,
+        quorum_fleet_status: Arc<RwLock<Option<QuorumFleetSnapshot>>>,
+    ) -> Self {
+        self.quorum_fleet_status = Some(quorum_fleet_status);
+        self
+    }
+
     /// Read the current quorum-promotion-gate snapshot, if a handle is wired
     /// in and the gate has evaluated at least once. Returns `None` for tests
     /// / relay nodes / pre-first-rebuild state, in which case
@@ -658,6 +730,12 @@ impl RpcState {
         let handle = self.quorum_gate_status.as_ref()?;
         let guard = handle.read().ok()?;
         guard.clone()
+    }
+
+    fn quorum_fleet_snapshot(&self) -> Option<QuorumFleetSnapshot> {
+        let handle = self.quorum_fleet_status.as_ref()?;
+        let guard = handle.read().ok()?;
+        *guard
     }
 
     /// Wire in a pre-populated connected-peer snapshot handle so
@@ -1242,6 +1320,52 @@ fn status_fault_flags(
     (fault_tolerant, !fault_tolerant)
 }
 
+/// Fleet-wide fork-safety verdict `quorumForkSafe` for `node_getStatus`
+/// (#1844).
+///
+/// Unlike `quorumFaultTolerant` (which measures the local installed `t`-of-`n`
+/// set's Byzantine tolerance `f >= 1`), `quorumForkSafe` reports whether the
+/// fleet's quorum intersection is actually established:
+/// - With a live [`QuorumFleetSnapshot`], `true` iff
+///   [`QuorumFleetIntersection::Verified`] (`Explicit` roster passing `2*t >
+///   n`, solo `1-of-1`, or `Recommended` mode once every admitted peer has
+///   advertised a closed, pairwise-intersecting flat `QuorumSet` per
+///   `Botho.Quorum.checker_sound`).
+/// - Without a fleet snapshot, `Recommended` mode reports `false` for any
+///   multi-node posture (unverified dynamic peer mesh) and `true` only for a
+///   genuine solo `1-of-1` node; `Explicit` mode checks `2*t > n` on the
+///   installed or configured curated roster.
+fn status_fork_safe(
+    fleet: Option<&QuorumFleetSnapshot>,
+    gate: Option<&QuorumGateSnapshot>,
+    cfg: &crate::config::QuorumConfig,
+    scp_peers: usize,
+    local_peer_id: &str,
+) -> bool {
+    if let Some(f) = fleet {
+        return f.status == QuorumFleetIntersection::Verified;
+    }
+    if let Some(g) = gate {
+        if g.intersection_refused {
+            return false;
+        }
+        return match cfg.mode {
+            crate::config::QuorumMode::Explicit => {
+                g.quorum_size > 0 && 2 * (g.quorum_threshold as usize) > g.quorum_size
+            }
+            crate::config::QuorumMode::Recommended => g.quorum_size <= 1,
+        };
+    }
+    match cfg.mode {
+        crate::config::QuorumMode::Explicit => {
+            let n = cfg.explicit_quorum_size(local_peer_id);
+            let t = cfg.threshold as usize;
+            t >= 1 && t <= n && 2 * t > n
+        }
+        crate::config::QuorumMode::Recommended => scp_peers == 0 && cfg.min_peers == 0,
+    }
+}
+
 async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     let ledger = read_lock!(state.ledger, id.clone());
     let chain_state = ledger_read!(ledger.get_chain_state(), id);
@@ -1326,6 +1450,7 @@ async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     // first rebuild, all gate fields render as JSON null: an unwired node
     // reports "no data", not a plausible-looking constant.
     let quorum_gate = state.quorum_gate_snapshot();
+    let quorum_fleet = state.quorum_fleet_snapshot();
 
     // Installed quorum shape (#1605): `n` (including self) and `t` of the
     // quorum set the gate actually INSTALLED (post-clamp, post-fallback), and
@@ -1354,6 +1479,16 @@ async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
         scp_peers,
         state.identity.peer_id.as_str(),
     );
+    let quorum_fork_safe = status_fork_safe(
+        quorum_fleet.as_ref(),
+        quorum_gate.as_ref(),
+        &state.quorum,
+        scp_peers,
+        state.identity.peer_id.as_str(),
+    );
+    let quorum_fleet_intersection = quorum_fleet.as_ref().map(|f| f.status.as_str());
+    let quorum_fleet_peers_observed = quorum_fleet.as_ref().map(|f| f.observed_quorum_peers);
+    let quorum_fleet_peers_expected = quorum_fleet.as_ref().map(|f| f.expected_quorum_peers);
 
     // Operator-action pre-signature rejected-requests counter (#750, §6 review
     // finding 3). Pre-signature failures (not-configured / unknown-signer /
@@ -1457,6 +1592,23 @@ async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
         map.insert(
             "quorumByzantineTolerance".into(),
             json!(quorum_byzantine_tolerance),
+        );
+        // Fleet-wide quorum-intersection posture (#1844): in Recommended mode,
+        // local 2t > n does not prevent bowtie forks; fork safety holds only
+        // once every admitted peer's SCP-advertised quorum set is observed,
+        // closed within M_v, and pairwise intersecting (`checker_sound`).
+        map.insert("quorumForkSafe".into(), json!(quorum_fork_safe));
+        map.insert(
+            "quorumFleetIntersection".into(),
+            json!(quorum_fleet_intersection),
+        );
+        map.insert(
+            "quorumFleetPeersObserved".into(),
+            json!(quorum_fleet_peers_observed),
+        );
+        map.insert(
+            "quorumFleetPeersExpected".into(),
+            json!(quorum_fleet_peers_expected),
         );
         // Ledger storage (#1535): the LMDB data file's high-water mark
         // against its fixed map size. `ledgerStorageFull` is true once a
@@ -3766,6 +3918,7 @@ async fn handle_operator_quorum_info(
 
     // Per-peer classification from the last REAL gate evaluation, or null.
     let gate = state.quorum_gate_snapshot();
+    let fleet = state.quorum_fleet_snapshot();
     let per_peer = gate.as_ref().map(|g| {
         json!({
             "curated": g.curated_peer_ids,
@@ -3797,6 +3950,13 @@ async fn handle_operator_quorum_info(
                 "suppressedPeers": g.suppressed_peers,
                 "maxAutoMembers": g.max_auto_members,
                 "intersectionRefused": g.intersection_refused,
+            })),
+            // Fleet-wide quorum-intersection check (#1844), or null until the
+            // first gate evaluation (anti-#541).
+            "fleet": fleet.as_ref().map(|f| json!({
+                "intersection": f.status.as_str(),
+                "observedQuorumPeers": f.observed_quorum_peers,
+                "expectedQuorumPeers": f.expected_quorum_peers,
             })),
         }),
     )
@@ -7122,6 +7282,126 @@ mod tests {
             .result
             .unwrap();
         assert_eq!(explicit["quorumMode"], json!("explicit"));
+    }
+
+    /// #1844: `node_getStatus` must honestly distinguish unverified vs
+    /// verified vs refused `Recommended`-mode fleet intersection, never
+    /// claiming `quorumForkSafe: true` on an unverified multi-node
+    /// `Recommended` mesh or bowtie refusal.
+    #[tokio::test]
+    async fn test_node_status_reports_recommended_fleet_intersection_and_fork_safety() {
+        use crate::{
+            config::QuorumMode,
+            consensus::QuorumGateSnapshot,
+            ledger::Ledger,
+            mempool::Mempool,
+            rpc::{QuorumFleetIntersection, QuorumFleetSnapshot},
+        };
+
+        fn fresh_state() -> RpcState {
+            let dir = tempfile::tempdir().unwrap();
+            let ledger = Ledger::open(dir.path()).unwrap();
+            std::mem::forget(dir);
+            RpcState::new(
+                ledger,
+                Mempool::new(),
+                Network::Testnet,
+                None,
+                None,
+                vec![],
+                Arc::new(WsBroadcaster::new(16)),
+            )
+        }
+
+        // (1) Unwired Recommended node expecting peers: fleet fields are null
+        // (anti-#541) and `quorumForkSafe` is false (not unconditionally safe).
+        let state = fresh_state();
+        let initial = handle_node_status(json!(1), &state).await.result.unwrap();
+        assert_eq!(initial["quorumFleetIntersection"], Value::Null);
+        assert_eq!(initial["quorumFleetPeersObserved"], Value::Null);
+        assert_eq!(initial["quorumFleetPeersExpected"], Value::Null);
+        assert_eq!(initial["quorumForkSafe"], json!(false));
+
+        let gate_handle = Arc::new(RwLock::new(None));
+        let fleet_handle = Arc::new(RwLock::new(None));
+        let state = fresh_state()
+            .with_quorum_gate_status(gate_handle.clone())
+            .with_quorum_fleet_status(fleet_handle.clone());
+
+        // (2) Cold-start 4-of-5 Recommended node before all peers send SCP
+        // envelopes: locally fault-tolerant if symmetric, but fleet
+        // intersection is still `"unverified"` -> `quorumForkSafe: false`.
+        *gate_handle.write().unwrap() = Some(QuorumGateSnapshot {
+            curated_members: 0,
+            auto_members: 4,
+            suppressed_peers: 0,
+            max_auto_members: 8,
+            intersection_refused: false,
+            quorum_size: 5,
+            quorum_threshold: 4,
+            curated_peer_ids: Vec::new(),
+            auto_peer_ids: Vec::new(),
+            suppressed_peer_ids: Vec::new(),
+        });
+        *fleet_handle.write().unwrap() = Some(QuorumFleetSnapshot {
+            status: QuorumFleetIntersection::Unverified,
+            observed_quorum_peers: 2,
+            expected_quorum_peers: 4,
+        });
+        let unverified = handle_node_status(json!(1), &state).await.result.unwrap();
+        assert_eq!(unverified["quorumFleetIntersection"], json!("unverified"));
+        assert_eq!(unverified["quorumFleetPeersObserved"], json!(2));
+        assert_eq!(unverified["quorumFleetPeersExpected"], json!(4));
+        assert_eq!(unverified["quorumForkSafe"], json!(false));
+
+        // (3) Full-mesh clique once all 4 peers advertise closed intersecting
+        // quorum sets: upgrades to `"verified"` and `quorumForkSafe: true`.
+        *fleet_handle.write().unwrap() = Some(QuorumFleetSnapshot {
+            status: QuorumFleetIntersection::Verified,
+            observed_quorum_peers: 4,
+            expected_quorum_peers: 4,
+        });
+        let verified = handle_node_status(json!(1), &state).await.result.unwrap();
+        assert_eq!(verified["quorumFleetIntersection"], json!("verified"));
+        assert_eq!(verified["quorumFleetPeersObserved"], json!(4));
+        assert_eq!(verified["quorumFleetPeersExpected"], json!(4));
+        assert_eq!(verified["quorumForkSafe"], json!(true));
+
+        // (4) Bowtie / conflicting peer quorum sets: gate refuses and tightens
+        // to unanimity 5-of-5 (`f = 0`), reporting `"refused"` and
+        // `quorumForkSafe: false`.
+        *gate_handle.write().unwrap() = Some(QuorumGateSnapshot {
+            curated_members: 0,
+            auto_members: 4,
+            suppressed_peers: 0,
+            max_auto_members: 8,
+            intersection_refused: true,
+            quorum_size: 5,
+            quorum_threshold: 5,
+            curated_peer_ids: Vec::new(),
+            auto_peer_ids: Vec::new(),
+            suppressed_peer_ids: Vec::new(),
+        });
+        *fleet_handle.write().unwrap() = Some(QuorumFleetSnapshot {
+            status: QuorumFleetIntersection::Refused,
+            observed_quorum_peers: 4,
+            expected_quorum_peers: 4,
+        });
+        let refused = handle_node_status(json!(1), &state).await.result.unwrap();
+        assert_eq!(refused["quorumFleetIntersection"], json!("refused"));
+        assert_eq!(refused["quorumGateIntersectionRefused"], json!(true));
+        assert_eq!(refused["quorumForkSafe"], json!(false));
+        assert_eq!(refused["quorumFaultTolerant"], json!(false));
+
+        // (5) Explicit curated roster passing `2t > n` is fork-safe.
+        let mut explicit_state = fresh_state();
+        explicit_state.quorum.mode = QuorumMode::Explicit;
+        explicit_state.quorum.threshold = 1;
+        let explicit_solo = handle_node_status(json!(1), &explicit_state)
+            .await
+            .result
+            .unwrap();
+        assert_eq!(explicit_solo["quorumForkSafe"], json!(true));
     }
 
     /// #543: `minting_getStatus.blocksFound` reflects the live count from the

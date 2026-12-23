@@ -218,6 +218,17 @@ Get overall node status.
 | `peerCount` | integer | Number of connected peers |
 | `mempoolSize` | integer | Number of pending transactions |
 | `mintingActive` | boolean | Whether minting is enabled |
+| `quorumMode` | string | Configured quorum mode (`"recommended"` or `"explicit"`) |
+| `quorumSize` | integer\|null | Installed SCP quorum size `n` including self (`null` before first gate evaluation) |
+| `quorumThreshold` | integer\|null | Installed SCP quorum threshold `t` (`null` before first gate evaluation) |
+| `quorumByzantineTolerance` | integer\|null | Byzantine faults `f` tolerated by the installed `t`-of-`n` set (`null` before first gate evaluation) |
+| `quorumFaultTolerant` | boolean | `true` iff the installed quorum tolerates `f >= 1` Byzantine fault |
+| `quorumDegenerate` | boolean | Complement of `quorumFaultTolerant` (`f == 0`) |
+| `quorumForkSafe` | boolean | `true` iff fleet-wide quorum intersection is verified (`Explicit` roster passing `2t > n`, solo `1-of-1`, or `Recommended` full-mesh clique verified against all admitted peers' SCP quorum sets; `false` when `Recommended` peers are unobserved or refused) |
+| `quorumFleetIntersection` | string\|null | Fleet quorum-intersection verdict: `"verified"`, `"unverified"`, or `"refused"` (`null` before first gate evaluation) |
+| `quorumFleetPeersObserved` | integer\|null | Admitted quorum peers whose SCP-advertised `QuorumSet` has been observed (`null` before first gate evaluation) |
+| `quorumFleetPeersExpected` | integer\|null | Total admitted quorum peers in the candidate set (`null` before first gate evaluation) |
+| `quorumGateIntersectionRefused` | boolean\|null | `true` when the latest candidate failed local or fleet quorum-intersection checks and was refused (`null` before first gate evaluation) |
 
 **Example:**
 ```bash

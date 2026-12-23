@@ -121,11 +121,25 @@ min_peers = 1
 ##### Fault model: `crash` (default)
 
 Crash-fault tolerance via a **2f+1 simple majority**: `threshold = floor(n/2) + 1`.
-This is the recommended posture for trusted homogeneous clusters (the testnet
-default). It gives genuine high-availability / liveness — a single crashed or
-lagging node cannot stall consensus — and matches Stellar Core's homogeneous
-default. Crash-fault safety (no fork) is preserved because any two majority
-subsets always intersect, and block-apply tip checks are unchanged.
+This is the default posture for trusted homogeneous **full-mesh** clusters (the
+testnet default). On a full-mesh clique (every validator connected to every
+other validator so all nodes derive the same member set `M`), it gives high
+availability / liveness — a single crashed or lagging node cannot stall
+consensus — and any two majority subsets of `M` intersect.
+
+> **Important — `Recommended` mode fork-safety requires a full-mesh clique
+> (#1844):** Because `Recommended` mode derives each node's quorum set from that
+> node's own connected peers, a non-clique topology (for example a bowtie or
+> hub-and-spoke mesh) gives different nodes different quorum sets that can form
+> disjoint quorums (`Botho.Quorum.recommended_crash_bowtie_fork`,
+> `Botho.Quorum.recommended_bft_bowtie_fork`). At runtime, the quorum promotion
+> gate observes peers' SCP-advertised `QuorumSet`s: `node_getStatus` reports
+> `quorumForkSafe: false` (`quorumFleetIntersection: "unverified"`) until every
+> admitted peer advertises a closed, pairwise-intersecting flat quorum set
+> (`Botho.Quorum.checker_sound`), and tightens to `n`-of-`n` unanimity
+> (`quorumGateIntersectionRefused: true`, `quorumFleetIntersection: "refused"`)
+> if a bowtie or open transitive membership is detected. **Use `Explicit` mode
+> for any fleet whose topology is not guaranteed to be a full mesh.**
 
 | Nodes | Threshold | Crash faults tolerated |
 |-------|-----------|------------------------|
@@ -176,9 +190,9 @@ members = [
 ```
 
 Use explicit mode for:
-- Private networks
-- Specific trust relationships
-- High-security deployments
+- Production networks and high-security deployments
+- Any fleet whose peer topology is not guaranteed to be a full-mesh clique (#1844)
+- Private networks and specific trust relationships
 
 ### [minting]
 
