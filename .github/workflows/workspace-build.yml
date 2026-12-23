@@ -146,6 +146,9 @@ jobs:
           python3 -m unittest discover -s scripts/research/ct-economics -p 'test_workload_owner_accounts.py'
           python3 scripts/research/ct-economics/workload_summary.py
 
+      - name: Check private household funding and award ownership
+        run: cargo test --locked -p botho --test ct_household_beneficiaries private_starting_funds_change_draw_ownership -- --exact
+
       - name: Upload CT1 economics evidence
         if: always()
         uses: actions/upload-artifact@v7

@@ -25,6 +25,8 @@ const VERSION: u32 = 0x43540101;
 const MAX_BLOCK: usize = 20 * 1024 * 1024;
 const MAX_NATIVE_BLOCK: usize = 16 * 1024 * 1024; // Native ledger decoder limit.
 const MAX_TX: usize = 102400;
+#[cfg(test)]
+mod beneficiary_replay;
 mod decision;
 pub use decision::{DecisionProof, VerifiedDecisionBlock, WalletCommittee, DECISION_PAGE_BYTES};
 mod pool;
