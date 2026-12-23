@@ -5,7 +5,7 @@
 //! - Health-based node selection
 //! - Response verification across multiple nodes for critical queries
 
-use crate::discovery::NodeDiscovery;
+use crate::discovery::{public_endpoints, NodeDiscovery};
 use anyhow::{anyhow, Result};
 use bth_address_codec::Network;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -20,6 +20,9 @@ use tracing::{debug, warn};
 
 /// Timeout for RPC requests
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Time allowed to check one public node before trying the next
+const PUBLIC_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Maximum number of concurrent connections
 const MAX_CONNECTIONS: usize = 5;
@@ -170,6 +173,12 @@ pub struct RpcPool {
     /// Restrict discovered clients (including replacement connections) to this
     /// chain.
     network: Option<Network>,
+    /// Public nodes to try, in order, when no node on this computer answers.
+    public_endpoints: Vec<String>,
+    /// The public node in use. Kept apart from `pinned` because the user did
+    /// not choose it, so it must never be asked which of the wallet's key
+    /// images are spent. A submitted payment still reveals its own.
+    public: Option<RpcClient>,
     /// Node discovery for finding new nodes
     discovery: NodeDiscovery,
 
@@ -189,6 +198,8 @@ impl RpcPool {
         Self {
             pinned: None,
             network: None,
+            public_endpoints: Vec::new(),
+            public: None,
             discovery,
             clients: HashMap::new(),
             primary_addr: None,
@@ -200,7 +211,46 @@ impl RpcPool {
     pub fn for_network(discovery: NodeDiscovery, network: Network) -> Self {
         Self {
             network: Some(network),
+            public_endpoints: public_endpoints(network)
+                .iter()
+                .map(|endpoint| endpoint.to_string())
+                .collect(),
             ..Self::new(discovery)
+        }
+    }
+
+    /// Use only `endpoint`, which the user named. `discovery` is kept so that
+    /// saving the wallet does not lose its known peers.
+    pub fn for_endpoint(
+        discovery: NodeDiscovery,
+        endpoint: &str,
+        network: Network,
+    ) -> Result<Self> {
+        Ok(Self {
+            pinned: Some(PinnedEndpoint {
+                client: RpcClient::pinned(endpoint)?,
+                network,
+                verified: false,
+            }),
+            ..Self::new(discovery)
+        })
+    }
+
+    /// Use the first public node that is on the wallet's network.
+    async fn connect_public(&mut self) {
+        for endpoint in &self.public_endpoints {
+            let Ok(client) = RpcClient::pinned(endpoint) else {
+                continue;
+            };
+            let check = client.check_network(self.network);
+            match tokio::time::timeout(PUBLIC_PROBE_TIMEOUT, check).await {
+                Ok(Ok(_)) => {
+                    self.public = Some(client);
+                    return;
+                }
+                Ok(Err(e)) => debug!("Public node {endpoint} is not usable: {e}"),
+                Err(_) => debug!("Public node {endpoint} did not answer in time"),
+            }
         }
     }
 
@@ -233,12 +283,7 @@ impl RpcPool {
     pub async fn connect_endpoint(endpoint: &str, expected_network: &str) -> Result<Self> {
         let network = Network::from_chain_id(expected_network)
             .ok_or_else(|| anyhow!("Unrecognized wallet network"))?;
-        let mut pool = Self::new(NodeDiscovery::new());
-        pool.pinned = Some(PinnedEndpoint {
-            client: RpcClient::pinned(endpoint)?,
-            network,
-            verified: false,
-        });
+        let mut pool = Self::for_endpoint(NodeDiscovery::new(), endpoint, network)?;
         pool.connect().await?;
         Ok(pool)
     }
@@ -250,30 +295,28 @@ impl RpcPool {
             endpoint
                 .client
                 .check_network(Some(endpoint.network))
-                .await?;
+                .await
+                .map_err(|e| {
+                    anyhow!("Could not use the node {}: {e:#}", endpoint.client.base_url)
+                })?;
             endpoint.verified = true;
             return Ok(());
         }
         self.clients.clear();
+        self.public = None;
         self.primary_addr = None;
         let nodes = match self.network {
             Some(network) => self.discovery.discover_for_network(network).await,
             None => self.discovery.discover().await,
         };
 
-        if nodes.is_empty() {
-            return Err(anyhow!("No nodes available"));
-        }
+        self.connect_candidates(nodes).await;
 
-        // Connect to the best nodes
-        for addr in nodes.into_iter().take(MAX_CONNECTIONS) {
-            self.connect_discovered(addr).await;
-        }
-
-        if self.clients.is_empty() {
+        if self.clients.is_empty() && self.public.is_none() {
             if let Some(network) = self.network {
                 return Err(anyhow!(
-                    "No reachable nodes matched the network and genesis for {}",
+                    "No reachable nodes matched the network and genesis for {}. \
+                     Use --node <URL> to choose one.",
                     network.chain_id()
                 ));
             }
@@ -281,6 +324,30 @@ impl RpcPool {
         }
 
         Ok(())
+    }
+
+    /// Connect to `nodes` and the public nodes in order of trust.
+    async fn connect_candidates(&mut self, nodes: Vec<SocketAddr>) {
+        // A node on this computer comes first, then a public node over HTTPS.
+        // Peers learned from other nodes are used without HTTPS, so they only
+        // join a local node or stand in when no public node answers.
+        let (local, peers): (Vec<_>, Vec<_>) =
+            nodes.into_iter().partition(|addr| addr.ip().is_loopback());
+        for addr in local.into_iter().take(MAX_CONNECTIONS) {
+            self.connect_discovered(addr).await;
+        }
+        if self.clients.is_empty() {
+            self.connect_public().await;
+        }
+        if self.public.is_some() {
+            return;
+        }
+        for addr in peers.into_iter().take(MAX_CONNECTIONS) {
+            if self.clients.len() >= MAX_CONNECTIONS {
+                break;
+            }
+            self.connect_discovered(addr).await;
+        }
     }
 
     /// Execute an RPC call with automatic failover
@@ -295,6 +362,9 @@ impl RpcPool {
                 .call(method, params)
                 .await
                 .map(|(result, _)| result);
+        }
+        if let Some(client) = &self.public {
+            return client.call(method, params).await.map(|(result, _)| result);
         }
         // Try primary node first
         if let Some(primary) = self.primary_addr {
@@ -346,8 +416,8 @@ impl RpcPool {
         T: DeserializeOwned + PartialEq + Clone,
     {
         anyhow::ensure!(
-            self.pinned.is_none(),
-            "A pinned endpoint cannot provide multi-node verification"
+            self.pinned.is_none() && self.public.is_none(),
+            "A single endpoint cannot provide multi-node verification"
         );
         let mut results: Vec<(SocketAddr, T)> = Vec::new();
 
@@ -606,13 +676,24 @@ impl RpcPool {
         if let Some(endpoint) = &self.pinned {
             usize::from(endpoint.verified)
         } else {
-            self.clients.len()
+            self.clients.len() + usize::from(self.public.is_some())
         }
+    }
+
+    /// Say which node or nodes the wallet is relying on
+    pub fn describe_connection(&self) -> String {
+        let endpoint = self.pinned.as_ref().map(|endpoint| &endpoint.client);
+        if let Some(client) = endpoint.or(self.public.as_ref()) {
+            return client.base_url.clone();
+        }
+        let mut nodes: Vec<_> = self.clients.keys().map(SocketAddr::to_string).collect();
+        nodes.sort();
+        nodes.join(", ")
     }
 
     /// Ensure we have enough connections
     pub async fn maintain_connections(&mut self) -> Result<()> {
-        if self.pinned.is_some() {
+        if self.pinned.is_some() || self.public.is_some() {
             return self.connect().await;
         }
         // Remove dead clients
@@ -1143,6 +1224,119 @@ pub(crate) mod tests {
             .call_verified::<Value>("node_getStatus", json!({}))
             .await
             .is_err());
+    }
+
+    /// A testnet node that answers any number of status and genesis requests.
+    async fn testnet_node() -> String {
+        rpc_fixture(|request| match request["method"].as_str().unwrap() {
+            "node_getStatus" => json!({
+                "version":"fixture", "network":"botho-testnet", "uptimeSeconds":0,
+                "syncStatus":"synced", "chainHeight":0, "tipHash":"00",
+                "peerCount":0,"mempoolSize":0,"mintingActive":false
+            }),
+            "getBlockByHeight" => json!({"height":0,"hash":Network::Testnet.genesis_hash()}),
+            other => panic!("unexpected method {other}"),
+        })
+        .await
+    }
+
+    /// Try only `endpoints`, so a real node on this computer cannot interfere.
+    async fn connect_public_only(endpoints: &[&str]) -> RpcPool {
+        let mut pool = RpcPool::for_network(NodeDiscovery::new(), Network::Testnet);
+        pool.public_endpoints = endpoints.iter().map(|url| url.to_string()).collect();
+        pool.connect_public().await;
+        pool
+    }
+
+    #[tokio::test]
+    async fn public_node_must_match_the_network_and_bad_ones_are_skipped() {
+        let (wrong, _server) = fixture_endpoint(vec![status_response("botho-mainnet")]).await;
+        let right = testnet_node().await;
+        let mut pool = connect_public_only(&["http://127.0.0.1:1/rpc", &wrong, &right]).await;
+        assert_eq!(pool.describe_connection(), right);
+        assert_eq!(pool.connected_count(), 1);
+        assert_eq!(
+            pool.get_node_status().await.unwrap().network,
+            "botho-testnet"
+        );
+        assert!(pool
+            .call_verified::<Value>("node_getStatus", json!({}))
+            .await
+            .is_err());
+
+        let pool = connect_public_only(&["http://127.0.0.1:1/rpc"]).await;
+        assert_eq!(pool.connected_count(), 0);
+    }
+
+    /// The user did not choose the public node, so it must not be asked about
+    /// the wallet's own key images.
+    #[tokio::test]
+    async fn public_node_never_receives_wallet_key_images() {
+        let right = testnet_node().await;
+        let pool = connect_public_only(&[&right]).await;
+        assert_eq!(pool.connected_count(), 1);
+        let tip = ChainInfo {
+            height: 1,
+            tip_hash: "test-tip".into(),
+            difficulty: 1,
+            total_mined: "0".into(),
+            mempool_size: 0,
+            mempool_fees: 0,
+        };
+        let err = pool
+            .wallet_spend_status(&["00".repeat(32)], &tip)
+            .await
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Use an upgraded node or a local node"));
+    }
+
+    #[tokio::test]
+    async fn local_node_then_public_node_then_saved_peers() {
+        let addr = |url: &str| -> SocketAddr {
+            url.trim_start_matches("http://")
+                .trim_end_matches("/rpc")
+                .parse()
+                .unwrap()
+        };
+        let local = addr(&testnet_node().await);
+        let public = testnet_node().await;
+        let saved: SocketAddr = "192.0.2.1:17101".parse().unwrap();
+        let mut pool = RpcPool::for_network(NodeDiscovery::new(), Network::Testnet);
+
+        // Both nodes work, so only the order decides.
+        pool.public_endpoints = vec![public.clone()];
+        pool.connect_candidates(vec![local]).await;
+        assert!(pool.public.is_none());
+        assert_eq!(pool.describe_connection(), local.to_string());
+
+        // Without a local node, the saved peer is not even tried.
+        pool.clients.clear();
+        pool.connect_candidates(vec![saved]).await;
+        assert_eq!(pool.describe_connection(), public);
+        assert!(pool.discovery().get_health(&saved).is_none());
+    }
+
+    #[tokio::test]
+    async fn named_node_is_the_only_one_used_and_keeps_known_peers() {
+        let peer: SocketAddr = "192.0.2.1:17101".parse().unwrap();
+        let known = || {
+            let mut discovery = NodeDiscovery::new();
+            discovery.add_peers(&[peer]);
+            discovery
+        };
+        let node = testnet_node().await;
+        let mut pool = RpcPool::for_endpoint(known(), &node, Network::Testnet).unwrap();
+        pool.connect().await.unwrap();
+        assert_eq!(pool.describe_connection(), node);
+        assert!(pool.discovery().known_peers().contains(&peer));
+
+        let dead = "http://127.0.0.1:1/rpc";
+        let mut pool = RpcPool::for_endpoint(known(), dead, Network::Testnet).unwrap();
+        let err = pool.connect().await.unwrap_err();
+        assert!(err.to_string().contains(dead));
+        assert!(pool.clients.is_empty() && pool.public.is_none());
     }
 
     pub(crate) async fn rpc_fixture(reply: impl Fn(&Value) -> Value + Send + 'static) -> String {

@@ -4,18 +4,16 @@ use anyhow::Result;
 use std::path::Path;
 
 use crate::{
-    discovery::NodeDiscovery,
     fee_estimation::PendingChangeTags,
     keys::WalletKeys,
-    rpc_pool::RpcPool,
     storage::EncryptedWallet,
     transaction::{apply_pending_change_tags, format_balance, wallet_balance_snapshot_in_range},
 };
 
-use super::{decrypt_wallet_with_rate_limiting, print_error, print_success};
+use super::{decrypt_wallet_with_rate_limiting, print_error, print_success, NodeChoice};
 
 /// Run the sync command
-pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
+pub async fn run(wallet_path: &Path, full: bool, node: NodeChoice) -> Result<()> {
     // Check wallet exists
     if !EncryptedWallet::exists(wallet_path) {
         print_error("No wallet found. Run 'botho-wallet init' first.");
@@ -31,14 +29,9 @@ pub async fn run(wallet_path: &Path, full: bool) -> Result<()> {
     println!();
     println!("Connecting to network...");
 
-    let discovery = wallet
-        .get_discovery_state(&password)?
-        .unwrap_or_else(NodeDiscovery::new);
+    let mut rpc = node.connect(&wallet, &password).await?;
 
-    let mut rpc = RpcPool::for_network(discovery, wallet.address_network()?);
-    rpc.connect().await?;
-
-    println!("Connected to {} nodes", rpc.connected_count());
+    println!("Connected to {}", rpc.describe_connection());
 
     if full {
         println!("Performing full rescan from genesis...");
