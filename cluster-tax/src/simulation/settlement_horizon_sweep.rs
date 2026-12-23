@@ -76,9 +76,11 @@
 //! [`crate::consensus_fee_model`] (#1695). In epoch 0 in-class accrual is
 //! rate-0 while exit charges (settlement, downgrade) are priced at 200 bps
 //! from block 1 (#1685, protocol 10.0.0). The fee is split
-//! 80% pool / 20% burned, and the ring-centroid floor is computed over a
-//! 20-member ring, with an optional min-centroid dilution adversary
-//! ([`DilutionAdversary`]). Spend velocities are per wealth decile. The
+//! 80% pool / 20% burned, and the consensus ring floor is computed over a
+//! 20-member ring with [`crate::amount_matched_ring_floor_factor`] (#1686,
+//! protocol 10.0.0), with an optional min-centroid dilution adversary
+//! ([`DilutionAdversary`], now mooted by the amount-matched floor). Spend
+//! velocities are per wealth decile. The
 //! pre-#1698 yearly, 100%-to-pool model is kept as
 //! [`ChargeModel::LegacyYearly`] for before/after comparison. Results: §8 of
 //! `docs/research/settlement-horizon-calibration.md`.
@@ -89,15 +91,15 @@ use rand_chacha::ChaCha8Rng;
 #[cfg(test)]
 use crate::SETTLEMENT_HORIZON_BLOCKS;
 use crate::{
-    capitalized_reset_charge,
+    amount_matched_ring_floor_factor, amount_matched_ring_floor_wealth, capitalized_reset_charge,
     consensus_fee::{
         split_fee_pool_burn, CONSENSUS_RING_SIZE, MAINNET_BLOCKS_PER_YEAR,
         WALLET_FACTOR_SIMILARITY_SPREAD_BPS,
     },
     consensus_fee_breakdown, consensus_fee_model, consensus_tx_size_bytes, demurrage_charge,
     fee_curve::{FeeConfig, PICO_PER_BTH},
-    ring_centroid_implied_factor, ClaimedClass, ClusterFactorCurve, ConsensusFeeInputs,
-    ConsensusFeeParams, FeeModelMode, FACTOR_SCALE,
+    ClaimedClass, ClusterFactorCurve, ConsensusFeeInputs, ConsensusFeeParams, FeeModelMode,
+    RingFloorInput, FACTOR_SCALE,
 };
 
 use super::metrics::calculate_gini;
@@ -279,9 +281,10 @@ pub enum ChargeModel {
     /// [`crate::consensus_fee_model`] (the pure half of
     /// `Ledger::consensus_fee_floor`). Epoch-0 rate is 0, the fee is split
     /// 80% to the lottery pool / 20% burned exactly as
-    /// `LotteryFeeConfig::split_fees`, and the ring-centroid floor is computed
-    /// with [`crate::ring_centroid_implied_factor`] over a
-    /// [`CONSENSUS_RING_SIZE`] ring. A coin that is never spent pays nothing.
+    /// `LotteryFeeConfig::split_fees`, and the consensus ring floor is computed
+    /// with [`crate::amount_matched_ring_floor_factor`] (#1686, protocol
+    /// 10.0.0) over a [`CONSENSUS_RING_SIZE`] ring. A coin that is never spent
+    /// pays nothing.
     SpendTime,
     /// The pre-#1698 model, kept for before/after comparison: every wealthy
     /// holder pays one year of demurrage every simulated year whether or not
@@ -310,18 +313,20 @@ pub enum DilutionAdversary {
     /// real input's factor (`botho/src/decoy_selection.rs`), topping up
     /// uniformly from the rest only if the band holds fewer than
     /// `CONSENSUS_RING_SIZE − 1` coins. The spender declares its true class;
-    /// the node's demurrage factor is `max(claimed, centroid)`. The band keeps
-    /// whale decoys out of background rings (the §4.5 over-charge channel of
-    /// `demurrage-downgrade-overcharge.md`), so honest rings neither dilute a
-    /// whale nor inflate a background spender.
+    /// the node's demurrage factor is `max(claimed, ring_floor)`. The band
+    /// keeps whale decoys out of background rings (the §4.5 over-charge
+    /// channel of `demurrage-downgrade-overcharge.md`), so honest rings
+    /// neither dilute a whale nor inflate a background spender.
     Honest,
-    /// Worst-case dilution: the spender picks the `CONSENSUS_RING_SIZE − 1`
-    /// resident coins that minimise the value-weighted centroid (lowest cluster
-    /// wealth, then highest value) and declares exactly the centroid class.
-    /// `claimed == floor`, so the #925 capitalized term is 0 and the coin pays
-    /// accrued demurrage at the diluted factor. The declared class becomes the
-    /// new coin's tag, so the dilution ratchets down on every spend — the node
-    /// cannot see which ring member is real.
+    /// Worst-case pre-10.0.0 dilution attempt: the spender picks the
+    /// `CONSENSUS_RING_SIZE − 1` resident coins that would minimise the
+    /// pre-10.0.0 value-weighted centroid (lowest cluster wealth, then highest
+    /// value) and declares the ring-floored class (`claimed == floor`, so the
+    /// #925 capitalized term is 0 and the coin pays accrued demurrage at the
+    /// floor). Under protocol 10.0.0's [`amount_matched_ring_floor_factor`]
+    /// (#1686), the real input is always an amount-matched candidate, so the
+    /// floor wealth is at least `holder.eff_wealth` and decoy dilution is
+    /// completely mooted.
     MinCentroid,
 }
 
@@ -625,18 +630,6 @@ struct Holder {
     wrapped: u64,
 }
 
-/// Value-weighted ring centroid wealth, with the same saturating arithmetic
-/// as [`ring_centroid_implied_factor`] (which maps it through the curve).
-fn centroid_wealth(members: &[(u64, u128)]) -> u128 {
-    let mut weighted: u128 = 0;
-    let mut total: u128 = 0;
-    for &(v, w) in members {
-        weighted = weighted.saturating_add((v as u128).saturating_mul(w));
-        total = total.saturating_add(v as u128);
-    }
-    weighted.checked_div(total).unwrap_or(0)
-}
-
 /// Build the spender's ring: its own coin plus `CONSENSUS_RING_SIZE − 1`
 /// decoys from the other resident coins, per the adversary policy.
 fn build_ring(
@@ -697,24 +690,29 @@ fn build_ring(
 }
 
 /// The spender's `(claimed_factor, floor_factor, new_eff_wealth)` for a ring,
-/// exactly as the node composes them: `floor = max(claimed, centroid)`.
+/// composed as the protocol 10.0.0 node does (`floor = max(claimed,
+/// amount_matched_ring_floor_factor)`, #1686).
 fn ring_classes(
     holder: &Holder,
     ring: &[(u64, u128)],
     policy: DilutionAdversary,
     curve: &ClusterFactorCurve,
 ) -> (u64, u64, u128) {
-    let implied = ring_centroid_implied_factor(ring, curve);
+    let input = [RingFloorInput {
+        pseudo_amount: holder.value,
+        members: ring,
+    }];
+    let floor_w = amount_matched_ring_floor_wealth(&input);
+    let implied = amount_matched_ring_floor_factor(&input, curve);
     match policy {
         DilutionAdversary::Honest => {
             let claimed = curve.factor(holder.eff_wealth);
             (claimed, claimed.max(implied), holder.eff_wealth)
         }
         DilutionAdversary::MinCentroid => {
-            let c = centroid_wealth(ring);
-            let claimed = curve.factor(c);
+            let claimed = curve.factor(floor_w);
             debug_assert_eq!(claimed, implied);
-            (claimed, claimed.max(implied), c)
+            (claimed, claimed.max(implied), floor_w)
         }
     }
 }
@@ -1424,7 +1422,7 @@ mod tests {
     }
 
     #[test]
-    fn honest_ring_does_not_dilute_but_min_centroid_does() {
+    fn honest_ring_and_min_centroid_both_hold_amount_matched_floor() {
         let curve = FeeConfig::default().cluster_curve;
         let p = GiniSweepParams::default_for(whale());
         let wealthy = Holder {
@@ -1448,19 +1446,19 @@ mod tests {
             let ring = build_ring(&holders, spender, policy, &mut rng);
             assert_eq!(ring.len(), CONSENSUS_RING_SIZE);
             let (claimed, floor, new_w) = ring_classes(&holders[spender], &ring, policy, &curve);
-            assert_eq!(
-                floor,
-                claimed.max(ring_centroid_implied_factor(&ring, &curve))
+            let implied = amount_matched_ring_floor_factor(
+                &[RingFloorInput {
+                    pseudo_amount: holders[spender].value,
+                    members: &ring,
+                }],
+                &curve,
             );
-            match policy {
-                DilutionAdversary::Honest => {
-                    assert_eq!(floor, whale().factor_scaled);
-                    assert_eq!(new_w, wealthy.eff_wealth);
-                }
-                DilutionAdversary::MinCentroid => {
-                    assert!(floor < whale().factor_scaled, "diluted: {floor}");
-                    assert!(new_w < wealthy.eff_wealth, "ratchets down");
-                }
+            assert_eq!(floor, claimed.max(implied));
+            assert_eq!(floor, whale().factor_scaled);
+            assert_eq!(new_w, wealthy.eff_wealth);
+            if policy == DilutionAdversary::MinCentroid {
+                // The same greedy ring did dilute the pre-10.0.0 pooled centroid.
+                assert!(crate::ring_centroid_implied_factor(&ring, &curve) < whale().factor_scaled);
             }
         }
     }

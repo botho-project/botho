@@ -1,23 +1,24 @@
 # M2 at Production Parameters (#1696)
 
 **Status:** re-run record. The sims change; consensus code does not.
-**Date:** 2026-10-31; re-run 2026-11-01 after spent outputs were removed from the lottery window (Judge review of PR #1790); that removal corrected 2026-11-02 (#1808): the node keeps ring-spent outputs in the window.
+**Date:** 2026-10-31; re-run 2026-11-01 after spent outputs were removed from the lottery window (Judge review of PR #1790); that removal corrected 2026-11-02 (#1808): the node keeps ring-spent outputs in the window; re-run under protocol 10.0.0 (#1685 exit pricing from block 1 + #1686 `amount_matched_ring_floor_factor`, #2016).
 **Parent:** epic #1683, the design-confidence parity review. Follows #1695 / `consensus-fee-model-sim-verdicts.md`.
 **Decision owner:** #1727. This document supplies the numbers. Whether to add a redistribution source or restate the criterion is decided there, not here.
 
 ## Verdict
 
-**The M2 (#605) premise is broken at production parameters.** The mechanism does not reduce Gini by anything close to the 0.05 bar. Under egalitarian mining it raises Gini on average under #1790's candidate rule, and is about neutral under the node's rule (see the correction below). None of the top decile's value is priced above 1.5x after year 10.
+**The M2 (#605) premise remains broken at production parameters under protocol 10.0.0 (#1685 / #1686).** Every 3-seed mean mechanism `ΔGini` at the M2 transaction rate (`1x`) falls well short of the `> 0.05` bar under both the node's candidate rule (`--candidate-rule node`, spent outputs remain eligible) and #1790's removal rule (`--candidate-rule 1790`). Protocol 10.0.0's amount-matched ring floor (`amount_matched_ring_floor_factor`, ADR 0015) **completely moots decoy dilution**: `optimal-decoy` can no longer lower its ring floor with background decoys, so shedding to background always costs the full 5-year capitalized reset charge (~9.5% of the position, priced from block 1 under #1685). The `optimal-decoy` cost-minimiser therefore never drops tags to background and instead degenerates into a **0%-tag-decay wallet** — keeping the strategic whale priced at `5.4×–5.9×` through year 10 (before mined-coinbase pruning drops it to `1.000×` by year 20) while shifting capitalized downgrade charges onto honest 5%-decay counterparties who receive its tainted payments.
 
-| Metric (10 yr / 20 yr) | Wealth-proportional mining | Egalitarian mining | Bar |
+| Metric (10 yr / 20 yr, protocol 10.0.0) | Wealth-proportional mining | Egalitarian mining | Bar |
 |---|---|---|---|
-| ΔGini caused by the mechanism (off − on counterfactual), mean of 3 seeds | +0.0001 to +0.0012 / −0.0006 to +0.0003 | −0.0203 to −0.0027 / −0.0282 to −0.0091 | > 0.05 |
-| Margin vs the bar | short by ≈ 0.049 | short by ≥ 0.053 (best seed-mean −0.0027); single seeds range −0.047 to +0.010 | |
-| Same, at 100x / 1000x the transaction rate (#1790 rule, seed 1696, honest whale) | +0.0001 / +0.0006 and +0.0100 / +0.0185 | −0.085 / −0.137 and −0.093 / −0.147 | > 0.05 |
-| Same, under the node's candidate rule (spent outputs stay eligible; honest whale; #1808, table below) | +0.0005 / −0.0000 | +0.0030 / −0.0002 | > 0.05 |
-| Same, node rule, at 100x / 1000x the transaction rate (seed 1696, honest whale; table below) | +0.0155 / +0.0268 and +0.0425 / +0.0725 | +0.0068 / +0.0123 and +0.0003 / +0.0060 | > 0.05 |
-| Legacy ΔGini (gini0 − giniF), seed 1696 | −0.007 to −0.010 (FAIL) | +0.49 to +0.62 (PASS, but the counterfactual with the mechanism off gives +0.54 to +0.61) | > 0.05 |
-| Share of top-decile value priced below 1.5x | **100% / 100%** | **100% / 100%** | should be small |
+| ΔGini caused by the mechanism (off − on), 3-seed mean, **node rule** (`#1808`) | −0.0018 to +0.0012 / −0.0009 to −0.0003 | +0.0126 to +0.0157 / +0.0268 to +0.0317 | > 0.05 |
+| Margin vs the bar (node rule, 3-seed mean) | short by ≥ 0.0488 | short by ≥ 0.0183 (best 3-seed mean +0.0317 at 20 yr; single seeds −0.0021 to +0.0618) | |
+| ΔGini caused by the mechanism (off − on), 3-seed mean, **#1790 rule** | −0.0017 to +0.0007 / −0.0007 to −0.0000 | −0.0184 to +0.0162 / −0.0177 to +0.0142 | > 0.05 |
+| Same, node rule, at 100x / 1000x tx rate (seed 1696, honest whale) | +0.0161 / +0.0277 and +0.0435 / +0.0734 | +0.0099 / +0.0138 and +0.0023 / +0.0077 | > 0.05 |
+| Same, node rule, at 100x / 1000x tx rate (seed 1696, `optimal-decoy` = 0%-decay whale) | −0.0199 / +0.0227 and −0.0723 / −0.0749 | −0.6613 / −0.2751 and −0.9377 / −0.9029 | > 0.05 |
+| Same, #1790 rule, at 100x / 1000x tx rate (seed 1696, honest whale) | +0.0006 / +0.0015 and +0.0102 / +0.0186 | −0.0852 / −0.1374 and −0.0925 / −0.1467 | > 0.05 |
+| Legacy ΔGini (gini0 − giniF), seed 1696 (node / #1790 rules) | −0.006 to −0.009 (FAIL) | +0.49 to +0.64 (PASS, but mechanism-off gives +0.54 to +0.61) | > 0.05 |
+| Share of top-decile value priced below 1.5x (honest whale / `optimal-decoy` whale) | **100% / 100%** (honest); **70%–81% / 100%** (`optimal-decoy`) | **100% / 100%** (honest); **92%–100% / 94%–100%** (`optimal-decoy`) | should be small |
 
 Ranges span the honest and optimal-decoy whale. The legacy definition passes under egalitarian mining only because equal block rewards across 140 agents flatten a 23M-BTH genesis ladder under 690M BTH of emission (10 yr). The mechanism-off run shows a similar drop, so it is not the mechanism's doing.
 
@@ -28,18 +29,20 @@ Ranges span the honest and optimal-decoy whale. The legacy definition passes und
 
 So on the node a spent output stays a lottery candidate until it ages out of the 10,000-block window, and a win still pays its owner. On this point the first version modelled the node correctly. The "corrected" rule (a spend removes its coins from the window and the pending buckets) is one the node could only enforce with a spend reveal or a zero-knowledge non-membership proof (`redistribution-redesign-study.md` §2, §5.1).
 
-The other tables in this record keep #1790's published numbers, which use the removal rule. They are reproducible with `--candidate-rule 1790`. Since #1808, `m2-production` defaults to the node's rule (`--candidate-rule node`). The redesign study re-ran the harness under the node's rule (`redistribution-redesign-study.md` §3.2, R0 rows; honest whale, consensus fees, 3-seed means of seeds 1696, 2 and 3). ΔGini mechanism (off − on) at 10 / 20 years:
+Since #1808, `m2-production` defaults to the node's rule (`--candidate-rule node`); #1790's removal rule remains available via `--candidate-rule 1790`. Re-running both candidate rules under protocol 10.0.0 (#1685 exit pricing from block 1 + #1686 `amount_matched_ring_floor_factor`, #2016) gives the following `ΔGini` mechanism (`off − on`) at 10 / 20 years (3-seed means of seeds `1696, 2, 3`, plus seed `1696` single-seed rows; pre-10.0.0 honest-whale 3-seed means from `redistribution-redesign-study.md` §3.2 are shown in parentheses where they differed):
 
-| Mining | tx scale | #1790 rule (published) | Node rule | Seed 1696, #1790 rule | Seed 1696, node rule |
+| Mining | Whale / tx scale | #1790 rule, 3-seed mean | Node rule, 3-seed mean | Seed 1696, #1790 rule | Seed 1696, node rule |
 |---|---|---|---|---|---|
-| wealth | 1x | +0.0001 / −0.0006 | +0.0005 / −0.0000 | −0.0002 / −0.0010 | +0.0003 / +0.0010 |
-| wealth | 100x | +0.0006 / +0.0010 | +0.0156 / +0.0273 | +0.0001 / +0.0006 | +0.0155 / +0.0268 |
-| wealth | 1000x | +0.0100 / +0.0176 | +0.0427 / +0.0726 | +0.0100 / +0.0185 | +0.0425 / +0.0725 |
-| egalitarian | 1x | −0.0203 / −0.0283 | +0.0030 / −0.0002 | −0.0099 / −0.0469 | +0.0273 / +0.0311 |
-| egalitarian | 100x | −0.0855 / −0.1385 | +0.0070 / +0.0112 | −0.0848 / −0.1372 | +0.0068 / +0.0123 |
-| egalitarian | 1000x | −0.0921 / −0.1474 | −0.0000 / +0.0050 | −0.0931 / −0.1470 | +0.0003 / +0.0060 |
+| wealth | honest, 1x | +0.0007 / −0.0007 *(pre-10: +0.0001 / −0.0006)* | +0.0012 / −0.0009 *(pre-10: +0.0005 / −0.0000)* | −0.0002 / −0.0003 | +0.0003 / +0.0010 |
+| wealth | `optimal-decoy`, 1x | −0.0017 / −0.0000 *(pre-10: +0.0012 / +0.0003)* | −0.0018 / −0.0003 | −0.0021 / +0.0020 | −0.0015 / +0.0007 |
+| wealth | honest, 100x | — *(pre-10: +0.0006 / +0.0010)* | — *(pre-10: +0.0156 / +0.0273)* | +0.0006 / +0.0015 | +0.0161 / +0.0277 |
+| wealth | honest, 1000x | — *(pre-10: +0.0100 / +0.0176)* | — *(pre-10: +0.0427 / +0.0726)* | +0.0102 / +0.0186 | +0.0435 / +0.0734 |
+| egalitarian | honest, 1x | −0.0184 / −0.0177 *(pre-10: −0.0203 / −0.0283)* | +0.0126 / +0.0268 *(pre-10: +0.0030 / −0.0002)* | −0.0210 / −0.0483 | +0.0365 / +0.0618 |
+| egalitarian | `optimal-decoy`, 1x | +0.0162 / +0.0142 *(pre-10: −0.0027 / −0.0091)* | +0.0157 / +0.0317 | +0.0300 / +0.0174 | +0.0181 / +0.0203 |
+| egalitarian | honest, 100x | — *(pre-10: −0.0855 / −0.1385)* | — *(pre-10: +0.0070 / +0.0112)* | −0.0852 / −0.1374 | +0.0099 / +0.0138 |
+| egalitarian | honest, 1000x | — *(pre-10: −0.0921 / −0.1474)* | — *(pre-10: −0.0000 / +0.0050)* | −0.0925 / −0.1467 | +0.0023 / +0.0077 |
 
-The node-rule seed 1696 egalitarian figure (+0.0273 at 10 years) is the first version's pre-"correction" figure. **The verdict stands under both rules.** At the M2 transaction rates (1x) the node rule's 3-seed means are −0.0002 to +0.0030, against the 0.05 bar. No cell passes at both 10 and 20 years. The largest node-rule value is +0.0726, at 20 years only, under wealth mining at 1000x the transaction rate. The same cell is +0.0427 at 10 years. The node rule has no optimal-decoy runs. Under #1790's rule the whale strategy moved the 1x 3-seed means by at most 0.02.
+**The verdict stands under both candidate rules and under protocol 10.0.0.** At the M2 transaction rates (`1x`), every 3-seed mean is between `−0.0018` and `+0.0317`, below the `0.05` bar. (On the node rule under egalitarian mining, pricing year-0 decay downgrades from block 1 via #1685 lifts the 3-seed honest mean from `+0.0030 / −0.0002` to `+0.0126 / +0.0268`, and single seed `1696` reaches `+0.0618` at 20 years while seeds `2` and `3` are `+0.0179` and `+0.0006`.) No 3-seed mean passes at 10 years, and the only cell passing at 20 years remains wealth mining at `1000x` transaction density (`+0.0734` at 20 yr, `+0.0435` at 10 yr, honest whale).
 
 The node rule removes the regressive drift described below: frequent spenders no longer lose their tickets, because a spend's inputs keep counting until they age out and its outputs add new tickets. The lottery still follows output creation, and so mostly hashpower, and it opens a new hole. A holder can re-spend the same capital and each spend adds outputs to the draw. Under a value-linear ticket weight this "churn" mints fresh weight every block (`redistribution-redesign-study.md` §4). Unless stated otherwise, everything below this paragraph describes #1790's removal rule.
 
@@ -61,7 +64,7 @@ The legacy `m2-cumulative` / `m2-decay` harness (`cluster-tax/src/simulation/m2.
 | Block rate | `mainnet_policy`: 5 s, 6,307,200 blocks/yr | 6,307,200 blocks/yr; demurrage on the same clock | 4,320 blocks/day (1,576,800/yr) |
 | Emission | 50 BTH, 1-yr halvings × 5, then a 2% tail recomputed from `total_mined` (`calculate_block_reward`) | same, via `cluster_tax::mainnet_monetary_policy` (drift-guarded against `botho::monetary::mainnet_policy`) | none |
 | Lottery emission share | `lottery_emission_bps`: 0 in epoch 0, +10%/epoch, cap 50% | same | fixed 1.6 units/block |
-| Epoch-0 demurrage holiday | `demurrage_rate_bps` = 0 below `halving_interval` | same (shared `ConsensusFeeParams`) | demurrage always on |
+| Epoch-0 demurrage holiday | `demurrage_rate_bps` = 0 below `halving_interval`; `exit_pricing_rate_bps` = 200 from block 1 (#1685) | same (shared `ConsensusFeeParams`) | demurrage always on |
 | Lottery candidates | outputs in `utxo_db` aged 720..=10,000 blocks, value ≥ 1e6 pico, capped at 10k (`validation.rs::lottery_candidates`). A ring spend only records a key image, so spent outputs stay candidates until they age out (#1808) | default (`--candidate-rule node`, since #1808): same, spent coins stay in the window. `--candidate-rule 1790` (#1790's published numbers): a spend removes the spent coins from the window and from the pending buckets. A uniform 10k subset when over the cap | all UTXOs |
 | Draw | uniform, 4 winners (`LotteryDrawConfig::default`) | same | `ClusterWeighted` |
 | Payout | `min(carry + share + 80% fees, min(ρ·0.25 BTH, reward))`, remainder carried (`reward_cap`, `compute_pool_accounting`) | same, block by block | in-place balance add |
@@ -70,65 +73,92 @@ The legacy `m2-cumulative` / `m2-decay` harness (`cluster-tax/src/simulation/m2.
 | Tags on spend | value-weighted merge, prune < 0.1%, truncate to 16 (`ClusterTagVector`); stock wallet decays 5%/hop | same | one cluster per agent |
 | W | `update_cluster_wealth_for_output`: += amount × weight for every output; never decreases | same | per-agent cumulative counter |
 | Fees | `consensus_fee_floor` | shared `consensus_fee_model` (#1695) | flat 0.25 BTH (legacy) or consensus |
-| Adversary | — | a mining whale that picks floor-minimising decoys (#1686) and the cheaper of an in-class claim or a background claim (#1687) | split + churn |
+| Adversary | — | a mining whale that picks floor-minimising decoys against `amount_matched_ring_floor_factor` (#1686; mooted — `optimal_floor == honest_floor`) and the cheaper of an undecayed in-class claim or a background claim (#1687) | split + churn |
 | Counterfactual | — | the same seed with the mechanism off: no lottery share, fees burned, demurrage 0 | none |
 
 Population: the legacy M2 ladder (80 × 50 BTH, 30 × 10k, 20 × 5k merchants at 2×/yr velocity, 9 × 2M whales) plus the strategic 5M-BTH whale, as a genesis endowment, each agent in its own cluster with W = holdings. Two hashpower scenarios: proportional to the endowment (`wealth`; the 9 whales hold 77% and the strategic whale 21%), or equal per agent (`egalitarian`).
 
 ## Results
 
-All tables in this section are #1790's published runs, under its removal rule (`--candidate-rule 1790`). The node-rule numbers are in the correction above.
+Tables below report the protocol 10.0.0 runs (`#1685` exit pricing from block 1 + `#1686` `amount_matched_ring_floor_factor`, #2016). For continuity with the original #1790 breakdown, the detailed tables show `--candidate-rule 1790` alongside the default `--candidate-rule node` main and seed-spread tables.
 
-### Main runs (seed 1696, consensus fee model)
+### Main runs — node candidate rule (`--candidate-rule node`, seed 1696, consensus fee model)
 
 | Mining | Whale | Yr | gini0 | giniF on | giniF off | ΔGini legacy (gini0 − on) | ΔGini mechanism (off − on) | Top decile < 1.5x |
 |---|---|---|---|---|---|---|---|---|
-| wealth | honest | 10 | 0.9302 | 0.9371 | 0.9369 | −0.0069 | −0.0002 | 100% |
-| wealth | honest | 20 | 0.9302 | 0.9396 | 0.9386 | −0.0095 | −0.0010 | 100% |
-| wealth | optimal-decoy | 10 | 0.9302 | 0.9367 | 0.9369 | −0.0065 | +0.0002 | 100% |
-| wealth | optimal-decoy | 20 | 0.9302 | 0.9397 | 0.9386 | −0.0096 | −0.0012 | 100% |
-| egalitarian | honest | 10 | 0.9302 | 0.3334 | 0.3234 | +0.5968 | −0.0099 | 100% |
-| egalitarian | honest | 20 | 0.9302 | 0.4359 | 0.3890 | +0.4943 | −0.0469 | 100% |
-| egalitarian | optimal-decoy | 10 | 0.9302 | 0.3134 | 0.3234 | +0.6168 | +0.0100 | 100% |
-| egalitarian | optimal-decoy | 20 | 0.9302 | 0.4038 | 0.3890 | +0.5263 | −0.0148 | 100% |
+| wealth | honest | 10 | 0.9302 | 0.9366 | 0.9369 | −0.0064 | +0.0003 | 100.0% |
+| wealth | honest | 20 | 0.9302 | 0.9375 | 0.9386 | −0.0074 | +0.0010 | 100.0% |
+| wealth | optimal-decoy | 10 | 0.9302 | 0.9384 | 0.9369 | −0.0082 | −0.0015 | 81.3% |
+| wealth | optimal-decoy | 20 | 0.9302 | 0.9378 | 0.9386 | −0.0077 | +0.0007 | 100.0% |
+| egalitarian | honest | 10 | 0.9302 | 0.2869 | 0.3234 | +0.6432 | +0.0365 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.3271 | 0.3890 | +0.6030 | +0.0618 | 100.0% |
+| egalitarian | optimal-decoy | 10 | 0.9302 | 0.3053 | 0.3234 | +0.6249 | +0.0181 | 100.0% |
+| egalitarian | optimal-decoy | 20 | 0.9302 | 0.3686 | 0.3890 | +0.5615 | +0.0203 | 100.0% |
 
-`--fee-model consensus-relay` gives identical numbers for seed 1696 under wealth mining. Elsewhere it differs only within the seed noise below. Seed 1696 egalitarian gives mechanism ΔGini +0.0024 / −0.0377 (honest) and +0.0184 / −0.0214 (optimal-decoy). The 3-seed means are −0.0008 to +0.0007 (wealth) and −0.0350 to +0.0022 (egalitarian). Size fees (fees other than demurrage) total about 0.003 to 0.01 BTH over 20 years, so the relay minimum never matters.
+### Main runs — #1790 removal rule (`--candidate-rule 1790`, seed 1696, consensus fee model)
+
+| Mining | Whale | Yr | gini0 | giniF on | giniF off | ΔGini legacy (gini0 − on) | ΔGini mechanism (off − on) | Top decile < 1.5x |
+|---|---|---|---|---|---|---|---|---|
+| wealth | honest | 10 | 0.9302 | 0.9371 | 0.9369 | −0.0069 | −0.0002 | 100.0% |
+| wealth | honest | 20 | 0.9302 | 0.9389 | 0.9386 | −0.0087 | −0.0003 | 100.0% |
+| wealth | optimal-decoy | 10 | 0.9302 | 0.9389 | 0.9369 | −0.0088 | −0.0021 | 81.0% |
+| wealth | optimal-decoy | 20 | 0.9302 | 0.9366 | 0.9386 | −0.0065 | +0.0020 | 100.0% |
+| egalitarian | honest | 10 | 0.9302 | 0.3444 | 0.3234 | +0.5858 | −0.0210 | 100.0% |
+| egalitarian | honest | 20 | 0.9302 | 0.4373 | 0.3890 | +0.4929 | −0.0483 | 100.0% |
+| egalitarian | optimal-decoy | 10 | 0.9302 | 0.2934 | 0.3234 | +0.6367 | +0.0300 | 100.0% |
+| egalitarian | optimal-decoy | 20 | 0.9302 | 0.3716 | 0.3890 | +0.5586 | +0.0174 | 100.0% |
+
+`--fee-model consensus-relay` (tested on `--candidate-rule 1790`) gives nearly identical numbers under wealth mining and differs elsewhere only within seed noise: seed 1696 egalitarian gives mechanism `ΔGini` `+0.0006 / −0.0347` (`honest`) and `+0.0267 / +0.0150` (`optimal-decoy`), with 3-seed means of `−0.0015` to `+0.0006` (wealth) and `−0.0129` to `+0.0168` (egalitarian). Size fees (fees other than demurrage) total about 0.003 to 0.01 BTH over 20 years, so the relay minimum never matters.
 
 ### Seed spread (ΔGini mechanism, off − on)
 
+Node candidate rule (`--candidate-rule node`, default):
+
 | Mining | Whale | Yr | seed 1696 | seed 2 | seed 3 | mean |
 |---|---|---|---|---|---|---|
-| wealth | honest | 10 | −0.0002 | +0.0004 | +0.0001 | +0.0001 |
-| wealth | honest | 20 | −0.0010 | −0.0013 | +0.0004 | −0.0006 |
-| wealth | optimal-decoy | 10 | +0.0002 | +0.0018 | +0.0017 | +0.0012 |
-| wealth | optimal-decoy | 20 | −0.0012 | −0.0002 | +0.0024 | +0.0003 |
-| egalitarian | honest | 10 | −0.0099 | −0.0382 | −0.0128 | −0.0203 |
-| egalitarian | honest | 20 | −0.0469 | −0.0219 | −0.0159 | −0.0282 |
-| egalitarian | optimal-decoy | 10 | +0.0100 | −0.0271 | +0.0091 | −0.0027 |
-| egalitarian | optimal-decoy | 20 | −0.0148 | −0.0033 | −0.0091 | −0.0091 |
+| wealth | honest | 10 | +0.0003 | +0.0012 | +0.0021 | +0.0012 |
+| wealth | honest | 20 | +0.0010 | −0.0023 | −0.0015 | −0.0009 |
+| wealth | optimal-decoy | 10 | −0.0015 | −0.0022 | −0.0016 | −0.0018 |
+| wealth | optimal-decoy | 20 | +0.0007 | +0.0008 | −0.0024 | −0.0003 |
+| egalitarian | honest | 10 | +0.0365 | −0.0021 | +0.0034 | +0.0126 |
+| egalitarian | honest | 20 | +0.0618 | +0.0179 | +0.0006 | +0.0268 |
+| egalitarian | optimal-decoy | 10 | +0.0181 | +0.0124 | +0.0165 | +0.0157 |
+| egalitarian | optimal-decoy | 20 | +0.0203 | +0.0390 | +0.0358 | +0.0317 |
 
-Most of the egalitarian spread is payment noise. Payments are lumpy (a whale pays 1/60 of its position at a time), and the on and off runs drift apart once their balances differ, so their Gini paths diverge by a few hundredths in either direction. Under it there is a regressive drift: all four 3-seed means are negative, because the lottery pays frequent spenders less than their hashpower (cause 1 below). The wealth-mining spread is small because whales dominate both runs.
+#1790 removal rule (`--candidate-rule 1790`):
+
+| Mining | Whale | Yr | seed 1696 | seed 2 | seed 3 | mean |
+|---|---|---|---|---|---|---|
+| wealth | honest | 10 | −0.0002 | +0.0005 | +0.0018 | +0.0007 |
+| wealth | honest | 20 | −0.0003 | −0.0023 | +0.0005 | −0.0007 |
+| wealth | optimal-decoy | 10 | −0.0021 | −0.0020 | −0.0011 | −0.0017 |
+| wealth | optimal-decoy | 20 | +0.0020 | +0.0010 | −0.0031 | −0.0000 |
+| egalitarian | honest | 10 | −0.0210 | −0.0100 | −0.0242 | −0.0184 |
+| egalitarian | honest | 20 | −0.0483 | +0.0190 | −0.0239 | −0.0177 |
+| egalitarian | optimal-decoy | 10 | +0.0300 | +0.0087 | +0.0100 | +0.0162 |
+| egalitarian | optimal-decoy | 20 | +0.0174 | +0.0234 | +0.0017 | +0.0142 |
+
+Most of the egalitarian spread is payment noise: payments are lumpy (a whale pays 1/60 of its position at a time), and the on and off runs drift apart once their balances differ. Under `#1790`'s removal rule, `honest` egalitarian means remain negative because the lottery pays frequent spenders less than their hashpower (cause 1 below), while `optimal-decoy` nudges `ΔGini` slightly positive (`+0.014` to `+0.032` mean) because its 0%-decay payments trigger extra 5%-decay downgrade fees that feed the 80% lottery pool (cause 4 below) — still well below the `0.05` bar.
 
 ### Transaction-density sensitivity (`--tx-scale`)
 
-At the M2 rates the 140 agents make about 13,000 transactions a year against 6,307,200 blocks, about 0.002 per block. About 99.6% of the window's non-payout outputs are coinbases, and payouts copy their winner, so they inherit that mix. `--tx-scale N` multiplies every cohort's transaction rate by N at a fixed velocity: each transaction moves 1/N as much of the position. Honest whale, consensus fees, ΔGini mechanism (off − on) at 10 / 20 years:
+At the M2 rates the 140 agents make about 13,000 transactions a year against 6,307,200 blocks, about 0.002 per block. About 99.6% of the window's non-payout outputs are coinbases, and payouts copy their winner, so they inherit that mix. `--tx-scale N` multiplies every cohort's transaction rate by N at a fixed velocity: each transaction moves 1/N as much of the position. Seed `1696`, consensus fees, `ΔGini` mechanism (`off − on`) at 10 / 20 years:
 
-| tx scale | tx / block | Coinbase share of non-payout outputs | Mining | seed 1696 | seed 2 | seed 3 | Legacy ΔGini (seed 1696) | Demurrage, 20 yr (BTH) | Lottery share, 20 yr (seed 1696) |
-|---|---|---|---|---|---|---|---|---|---|
-| 1x | 0.002 | 99.6% | wealth | −0.0002 / −0.0010 | +0.0004 / −0.0013 | +0.0001 / +0.0004 | −0.0069 / −0.0095 | 5.9e7 | whales 98.5%, middle 1.3% |
-| 1x | 0.002 | 99.6% | egalitarian | −0.0099 / −0.0469 | −0.0382 / −0.0219 | −0.0128 / −0.0159 | +0.5968 / +0.4943 | 1.17e8 | small 59.7%, middle 25.4%, merchant 6.1%, whales 8.9% |
-| 100x | 0.21 | 70.8% | wealth | +0.0001 / +0.0006 | +0.0003 / +0.0002 | +0.0013 / +0.0024 | +0.0091 / +0.0228 | 2.2e3 | whales 97.5%, middle 2.1% |
-| 100x | 0.21 | 70.8% | egalitarian | −0.0848 / −0.1372 | −0.0869 / −0.1365 | −0.0847 / −0.1419 | +0.7865 / +0.7300 | 5.1e4 | small 9.1%, middle 30.4%, merchant 0.0%, whales 60.5% |
-| 1000x | 2.1 | 19.5% | wealth | +0.0100 / +0.0185 | +0.0099 / +0.0168 | +0.0102 / +0.0175 | +0.0221 / +0.0426 | 0.2 | whales 73.2%, middle 26.4% |
-| 1000x | 2.1 | 19.5% | egalitarian | −0.0931 / −0.1470 | −0.0917 / −0.1476 | −0.0916 / −0.1477 | +0.7914 / +0.7333 | 0 | small 4.2%, middle 44.6%, merchant 0.0%, whales 51.3% |
+| tx scale | tx / block | Coinbase share of non-payout outputs | Mining | Honest, `#1790` rule | Honest, `node` rule | `optimal-decoy` (0% decay), `node` rule | Demurrage, 20 yr, honest (`#1790` / `node`, BTH) |
+|---|---|---|---|---|---|---|---|
+| 1x | 0.002 | 99.6% | wealth | −0.0002 / −0.0003 | +0.0003 / +0.0010 | −0.0015 / +0.0007 | 6.06e7 / 6.15e7 |
+| 1x | 0.002 | 99.6% | egalitarian | −0.0210 / −0.0483 | +0.0365 / +0.0618 | +0.0181 / +0.0203 | 1.32e8 / 1.30e8 |
+| 100x | 0.21 | 70.8% | wealth | +0.0006 / +0.0015 | +0.0161 / +0.0277 | −0.0199 / +0.0227 | 4.46e6 / 4.47e6 |
+| 100x | 0.21 | 70.8% | egalitarian | −0.0852 / −0.1374 | +0.0099 / +0.0138 | −0.6613 / −0.2751 | 3.70e6 / 3.71e6 |
+| 1000x | 2.1 | 19.5% | wealth | +0.0102 / +0.0186 | +0.0435 / +0.0734 | −0.0723 / −0.0749 | 2.56e6 / 2.56e6 |
+| 1000x | 2.1 | 19.5% | egalitarian | −0.0925 / −0.1467 | +0.0023 / +0.0077 | −0.9377 / −0.9029 | 2.40e6 / 2.40e6 |
 
-"Whales" is the 9 whales plus the strategic whale. Hashpower shares are the same in every row (wealth: whales 98.3%; egalitarian: small 57.1%, middle 21.4%, merchant 14.3%, whales 7.1%). The optimal-decoy whale gives the same numbers as the honest one at 100x and 1000x, digit for digit (cause 4 below explains why).
+"Whales" is the 9 whales plus the strategic whale (hashpower shares: wealth = whales 98.3%; egalitarian = small 57.1%, middle 21.4%, merchant 14.3%, whales 7.1%). Under `#1790`'s rule, `optimal-decoy` at `100x` / `1000x` shows the same severe regression (`−0.7118 / −0.6283` and `−0.9080 / −0.8180` egalitarian; `+0.0034 / +0.0072` and `−0.0557 / −0.0618` wealth).
 
-Every row fails. Density changes the result in three ways:
+Before protocol 10.0.0 (#1685 / #1686), `optimal-decoy` and `honest` gave identical numbers at `100x` and `1000x` because all genesis tags decayed or dropped for free during year 0's holiday. Under protocol 10.0.0:
 
-- **Frequent spenders lose their tickets** (an artifact of #1790's rule; on the node a spend keeps its coins in the window and adds new outputs). A consolidating wallet that spends more often than every 720 blocks rarely holds a mature output. At 100x a merchant spends about every 170 blocks and wins almost nothing. Tickets move to the agents that spend least often, whatever their wealth. Under egalitarian mining those are the whales and middle holders, so the lottery becomes strongly regressive. Under wealth mining the whales lose some of their own tickets to middle holders, which gives the only positive drift in the table, +0.0185 at 1000x and 20 years.
-- **Demurrage disappears.** The stock wallet decays tags by 5% per hop. At 100x even the whales spend 1,200 times a year, so their endowment tags are gone before the epoch-0 holiday ends, and demurrage drops from 5.9e7 to 2.2e3 BTH (wealth). At 1000x nobody pays any.
-- **The off run gets flatter too.** Smaller, more frequent payments add less noise, so egalitarian giniF off falls from 0.39 to 0.05–0.06 at 20 years. The legacy ΔGini still passes under egalitarian mining, but the mechanism-off run passes by more.
+- **Honest year-0 decay is now priced (#1685), then demurrage stops.** At `100x` and `1000x`, the stock wallet's 5% per-hop decay still strips all endowment tags within weeks, so no demurrage is collected after year 0 — but those year-0 decay hops now pay `2.4M–4.5M BTH` of exit-priced downgrade fees (instead of `2.2e3` / `0` BTH pre-#1685).
+- **`optimal-decoy` at high density exposes tag-tainting asymmetry, not decoy dilution (#1686).** Because `amount_matched_ring_floor_factor` blocks decoy dilution, `optimal-decoy` never drops to background and instead keeps 100% of its tags (`0%` decay) on all 1,200 (`100x`) or 12,000 (`1000x`) spends/yr. Each spend re-credits its cluster `W` to `6.000×` and sends `6.000×`-tagged payments to honest recipients whose consolidating 5%-decay wallets then pay massive capitalized downgrade charges (`>10^9 BTH` over 20 yr at `100x` egalitarian, `20%` burned and `80%` pooled), concentrating wealth in the 0%-decay whale.
 
 ### Why it fails
 
@@ -153,7 +183,7 @@ A lottery whose payout tracks the block-reward distribution cannot undo it. Over
 
 **3. Demurrage lands on the wrong people under egalitarian mining.** Small holders spend weekly. Each spend re-credits their coinbase clusters' W (W += amount × weight), and payments from whales carry whale tags, so small and middle holders' positions price at about 1.6–2.5x during epoch 1. That is the same velocity-vs-holdings mispricing the legacy merchant flag reported. Over 10 years the 80 small holders pay 6.0e7 BTH of the 1.17e8 BTH collected. The 9 whales pay 8.8e6 BTH.
 
-**4. The optimal-decoy whale does no better than the stock wallet,** because nothing is left to evade. With background claims available (#1687), the whale pays the #925 downgrade charge from the decoy-diluted floor once per spend. In this sim's thin decoy universe (#1686), that costs more than the stock wallet's gradual decay: 1.9e7 vs 1.1e7 BTH in the wealth scenario. Both end at 1.000x. At 100x and 1000x the transaction rate, the whale's tags have decayed away before demurrage starts, so both strategies pay nothing and the runs are identical.
+**4. Protocol 10.0.0 (#1686) moots decoy dilution in `optimal-decoy`, turning it into a 0%-tag-decay strategy.** Under the pre-10.0.0 pooled centroid (`ring_centroid_implied_factor`), `optimal-decoy` picked high-value low-wealth decoys to dilute its ring floor and took the cheaper of undecayed in-class tags or a diluted background drop (`1.9e7` vs `1.1e7 BTH` in the pre-10.0.0 wealth run, ending at `1.000×` by year 10). Under protocol 10.0.0's `amount_matched_ring_floor_factor` (plus `#1685` exit pricing from block 1), no decoy selection can lower the ring floor below the whale's real input wealth (`optimal_floor == honest_floor`, unit test `optimal_decoy_cannot_dilute_floor`). Dropping to background therefore always costs the full ~9.5% 5-year capitalized reset charge, which is never cheaper than paying ~1 month of accrued demurrage at 0% tag decay. As a result, `optimal-decoy` never drops tags: it stays at `5.408×` (wealth) or `5.882×` (egalitarian) at year 10 (falling to `1.000×` by year 20 under wealth mining only as mined coinbases dilute its genesis tag below the `0.1%` storage threshold), pays `3.73e7 BTH` vs `1.12e7 BTH` (`honest` strategic whale, wealth mining, `node` rule, seed 1696), and exports high-factor tags onto payment recipients whose 5%-decay stock wallets then pay `3.29e8 BTH` (9 honest whales, wealth mining) or `3.75e8 BTH` (honest cohorts, egalitarian mining) in capitalized downgrade charges.
 
 **5. Size fees are irrelevant.** Under the consensus floor the whole population pays about 0.003–0.01 BTH in size fees over 20 years (about 1–2 BTH at 1000x). The relay minimum changes nothing. The only fee that moves value is demurrage, covered in 2 and 3.
 
@@ -200,8 +230,8 @@ The module doc in `m2_production.rs` lists them in full. Most lean in the mechan
 
 - **Genesis endowment in single clusters** (no pre-mine exists on the real chain). This gives whales the highest possible starting factor. *Favours the mechanism.*
 - **Wallets consolidate everything on every spend.** Merged tags fall below the inputs' centroid, and the node charges that gap as a #925 downgrade. A coin-selecting wallet that never moves tainted coins pays less (the parker escape). *Favours the mechanism* (more demurrage collected).
-- **Thin decoy universe.** The whale's decoys are the other agents' positions; a real chain has millions of background outputs. *Favours the mechanism.*
-- **Honest decoys are negligible in value**, and decoys are assumed no older than the real input, so the age clock is the real input's.
+- **Thin decoy universe (mooted by #1686).** The whale's decoys are the other agents' positions; a real chain has millions of background outputs. Under pre-10.0.0 `ring_centroid_implied_factor` that thin pool was a lower bound on dilution; under protocol 10.0.0's `amount_matched_ring_floor_factor`, even an unbounded supply of background decoys (including same-amount decoys) cannot lower the floor below the real input's wealth.
+- **Honest decoys of different amounts are ignored at consensus (#1686)**, and decoys are assumed no older than the real input, so the age clock is the real input's.
 - **Step aggregation** (validated above). Payouts are spread over the owner's eligible outputs by count.
 - **Tag-mass union.** Mass below 1e-6 of a position is dropped once the union passes 4,096 clusters. *Lowers the floor slightly.*
 - **No lottery farming.** No agent splits to farm tickets. #1682's historical #1761 stationary expected-value/candidate-window study found profitable splitting under its modeled fee/cap rules, suggesting farming would concentrate the lottery further. It did not execute stateful production economics; current quantitative profit rates need production-mode re-run ([evidence ledger](ct-compatible-lottery-selection.md#evidence-and-claim-reconciliation)). *Favours the mechanism.*
@@ -212,5 +242,5 @@ The module doc in `m2_production.rs` lists them in full. Most lean in the mechan
 ## What this does not decide
 
 - Whether to add a redistribution source (for example, weighting the draw against hashpower, a lottery share not proportional to output count, or a real per-output floor), or to restate the M2 criterion: **#1727**.
-- Splitting to farm the lottery: #1682. Decoy dilution of the floor: #1686. Dropping tags in one transaction: #1687. The epoch-0 holiday: #1685 (decided 2026-11-09: exit charges priced from block 1 in protocol 10.0.0; these runs predate it and charged no downgrade in year 0).
+- Splitting to farm the lottery: #1682. Decoy dilution of the floor: #1686 (closed in protocol 10.0.0 by `amount_matched_ring_floor_factor`; re-run here for #2016). Dropping tags in one transaction: #1687 (retained-weight floor + input import floor in protocol 10.0.0; settlements and same-amount-decoy drops remain priced at the undiluted ring floor). The epoch-0 holiday: #1685 (exit charges priced at 200 bps from block 1 in protocol 10.0.0, active in the re-run tables above).
 - No node or consensus code changed. The only non-sim change is a drift test in `botho/src/monetary.rs` that pins the new `cluster_tax::mainnet_monetary_policy` mirror to the node's policy.

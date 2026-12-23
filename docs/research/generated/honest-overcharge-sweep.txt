@@ -15,16 +15,16 @@ Spend sizes are read off the real agent structs by driving their `decide_action`
 
 ### Downgrade classification per archetype (clean rings)
 
-Input floor = `ring_centroid_implied_factor` over the real input + honest (background) decoys. A downgrade is charged only when the declared output factor is strictly below the floor. Honest rows never downgrade; the exploit does.
+Input floor = `amount_matched_ring_floor_factor` over the real input + honest (background) decoys (#1686, protocol 10.0.0). A downgrade is charged only when the declared output factor is strictly below the floor. Honest undecayed rows never downgrade; the exploit does.
 
 | archetype | input floor | output factor | downgrade? | charge @1yr | charge @5yr |
 |-----------|-----------:|-------------:|:---------:|-----------:|-----------:|
 | retail-purchase | 1.000x | 1.000x | no | 0.0000% | 0.0000% |
 | merchant-supplier | 1.000x | 1.000x | no | 0.0000% | 0.0000% |
 | mixer-withdrawal | 1.000x | 1.000x | no | 0.0000% | 0.0000% |
-| whale-consolidation | 5.672x | 5.745x | no | 0.0000% | 0.0000% |
-| whale-change-making | 5.536x | 5.745x | no | 0.0000% | 0.0000% |
-| whale-inclass-transfer | 5.521x | 5.745x | no | 0.0000% | 0.0000% |
+| whale-consolidation | 5.745x | 5.745x | no | 0.0000% | 0.0000% |
+| whale-change-making | 5.745x | 5.745x | no | 0.0000% | 0.0000% |
+| whale-inclass-transfer | 5.745x | 5.745x | no | 0.0000% | 0.0000% |
 | **exploit (young-wealthy→bg)** | 5.745x | 1.000x | **YES** | **1.8980%** | **9.4900%** |
 
 ### Honest false-positive rate & over-charge (clean rings, realistic case)
@@ -55,18 +55,18 @@ Young-wealthy→background spend: 10000000-BTH cluster (5.745× floor), 1000-BTH
 
 ### Sensitivity: honest FP rate & over-charge vs decoy contamination
 
-The **only** channel to an honest over-charge: a wealthy decoy contaminating a background spender's value-weighted ring floor. FP rate is horizon-independent (classification is `output < floor`); the over-charge magnitude below is at the 5yr horizon (worst case). Contamination = fraction of decoys that are wealthy coins.
+Under protocol 10.0.0 (`amount_matched_ring_floor_factor`, #1686), cross-amount wealthy decoys are ignored at consensus: only a wealthy decoy whose amount equals the real input's `pseudo_output_amount` can lift a background spender's floor above 1×. FP rate is horizon-independent (classification is `output < floor`); the over-charge magnitude below is at the 5yr horizon (worst case). Contamination = fraction of decoys that are wealthy coins.
 
 | contamination | honest FP rate | mean over-charge @5yr | max over-charge @5yr |
 |--------------:|--------------:|----------------------:|---------------------:|
 | 0.0% | 0.0000% | 0.0000% | 0.0000% |
-| 1.0% | 14.3250% | 9.3257% | 9.4720% |
-| 5.0% | 52.4900% | 9.3603% | 9.4800% |
-| 10.0% | 72.9050% | 9.3955% | 9.4860% |
+| 1.0% | 0.0000% | 0.0000% | 0.0000% |
+| 5.0% | 0.0000% | 0.0000% | 0.0000% |
+| 10.0% | 0.0000% | 0.0000% | 0.0000% |
 
 ### Factor-similarity decoy band (picks `FACTOR_SIMILARITY_SPREAD`)
 
-The §4.5 contamination channel is closed at the wallet layer by a factor band mirroring the `AGE_SIMILARITY_SPREAD_BPS` age band (±10% when chosen; ±5% since #1692): a background (1×) spender draws only decoys whose cluster factor sits within the band around its real input's factor. This sweep applies that filter at the pathological 5.0% raw contamination (the §4.5 level that gave a 52.5% FP rate UNFILTERED) and finds the widest band that keeps the honest FP rate at 0%. Band edge = `1000 × (1 + spread)` clamped to 6×; same-class (background) pool retention is 1.00 at every band because factor is class-quantized.
+Historically (#925 Part 1, pre-10.0.0 `ring_centroid_implied_factor`), a wallet-layer factor band mirroring `AGE_SIMILARITY_SPREAD_BPS` (±10% when chosen; ±5% since #1692) closed the cross-amount contamination channel. Under protocol 10.0.0 (`amount_matched_ring_floor_factor`, #1686), disjoint-amount wealthy decoys (5,000–100,000 BTH vs 10–2,000 BTH background inputs) never match `pseudo_output_amount`, so at 5.0% raw contamination (0.0000% FP unfiltered) every band width keeps the honest FP rate at 0%. Band edge = `1000 × (1 + spread)` clamped to 6×; same-class (background) pool retention is 1.00 at every band because factor is class-quantized.
 
 | factor band | band edge (×) | wealthy classes admitted | eligible pool | same-class pool | honest FP rate | mean over-charge @5yr | FP-safe |
 |------------:|--------------:|-------------------------:|--------------:|----------------:|---------------:|----------------------:|:-------:|
@@ -76,10 +76,10 @@ The §4.5 contamination channel is closed at the wallet layer by a factor band m
 | ±35% | 1.350× | 0 / 6 | 95.00% | 100.00% | 0.0000% | 0.0000% | yes |
 | ±50% | 1.500× | 0 / 6 | 95.00% | 100.00% | 0.0000% | 0.0000% | yes |
 | ±90% | 1.900× | 0 / 6 | 95.00% | 100.00% | 0.0000% | 0.0000% | yes |
-| ±100% | 2.000× | 1 / 6 | 95.83% | 100.00% | 14.4600% | 1.3859% | NO |
-| ±250% | 3.500× | 3 / 6 | 97.50% | 100.00% | 37.7500% | 3.2374% | NO |
-| ±500% | 6.000× | 6 / 6 | 100.00% | 100.00% | 62.3750% | 6.2239% | NO |
+| ±100% | 2.000× | 1 / 6 | 95.83% | 100.00% | 0.0000% | 0.0000% | yes |
+| ±250% | 3.500× | 3 / 6 | 97.50% | 100.00% | 0.0000% | 0.0000% | yes |
+| ±500% | 6.000× | 6 / 6 | 100.00% | 100.00% | 0.0000% | 0.0000% | yes |
 
-**Recommended `FACTOR_SIMILARITY_SPREAD` = ±10% (1000 bps)** — the age-band convention, comfortably inside the widest FP-safe band (±90%). Every band that excludes the nearest wealthy class drives the honest FP rate to exactly 0% while retaining the full same-class background pool.
+**Recommended `FACTOR_SIMILARITY_SPREAD` = ±10% (1000 bps)** — the age-band convention, retained as wallet-layer defense-in-depth (widest FP-safe band in this disjoint-range sweep: ±500%). Under amount-matched flooring (#1686), cross-amount wealthy decoys no longer over-charge background spends even unfiltered; the band guards against same-amount collisions and prepares for value-free CT-era floors (ADR 0015).
 
 
