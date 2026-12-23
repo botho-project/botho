@@ -1,9 +1,10 @@
 ---
 name: "browser"
-description: "Check the environment's browser-automation stack (Browser Use CLI, official agent skill, auth, cloud credits) and offer confirm-gated installs; report-first, like remote/sudo"
+description: "Report on the Browser Use CLI, official skills, authentication, and cloud account health. Ask before each local install or upgrade."
 domain: repo
 type: command
 user-invocable: true
+disable-model-invocation: true
 ---
 
 # /repo:browser — Browser-Automation Environment Health
@@ -19,7 +20,7 @@ execution, URL policy, and what may enter a browser session belong to the
 adopting org's browser-automation policy (wherever that org keeps it),
 not to this command.
 
-Shaped like [[remote]] and [[sudo]]: the report is read-only and safe to run
+Shaped like [[sudo]]: the report is read-only and safe to run
 anywhere; every install is an environment change and is confirmed before it
 runs.
 
@@ -32,7 +33,7 @@ runs.
 
 ## Scope — and the neighboring commands it is not
 
-This is environment provisioning, the `remote`/`sudo`/`host-optimize` family.
+This is environment provisioning, the `sudo`/`host-optimize` family.
 It is deliberately **not** [[update-tools]] business: that command scopes
 itself to *installer-managed tool packages with a local source clone to diff
 against* and routes pip/uv tools to [[deps]] — a globally installed uv CLI
@@ -62,8 +63,19 @@ Browser Use ships first-party SKILL.md bundles and maintains them upstream;
 **vendor nothing**. Check where agents look:
 
 ```bash
-ls .claude/skills/browser-use/SKILL.md 2>/dev/null
-command -v browser-use >/dev/null && browser-use skill list 2>/dev/null
+found=false
+for skill in .claude/skills/browser-use/SKILL.md .agents/skills/browser-use/SKILL.md; do
+  if [ -f "$skill" ]; then
+    printf '%s\n' "$skill"
+    found=true
+  fi
+done
+if [ "$found" = false ]; then
+  printf '%s\n' 'Browser Use skill missing'
+fi
+if command -v browser-use >/dev/null; then
+  browser-use skill list 2>/dev/null
+fi
 ```
 
 Missing is a normal state, not an error — the official install is
@@ -123,7 +135,8 @@ the next.
 2. **Install the official skill** —
    `npx skills add browser-use/browser-use --skill browser-use` (offer the
    other bundle names if the user's task suggests them). Writes into
-   `.claude/skills/`; report where it landed.
+   `.claude/skills/` and/or `.agents/skills/` (depending on detected agents);
+   report where it landed.
 3. **Auth handoff** — point the user at `browser-use auth login` and let the
    official flow run interactively. This command never handles the key
    itself: it does not read it from a prompt, store it, write it to a file,

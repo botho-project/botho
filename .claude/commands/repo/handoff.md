@@ -46,7 +46,9 @@ below produces a note; this step proves the note has a reader first. That
 reader is a `session-start-handoff.sh` **SessionStart hook** in two halves — a
 script, and its wiring in `.claude/settings.json` — which `install.sh` writes
 to paths with different git dispositions, so neither check substitutes for the
-other.
+other. A **linked** consumer reaches that same script through its channel's
+fail-closed `hooks/dispatch.sh`, wired per event; check 1b tells the two
+wirings apart, because they share no repair.
 
 Why each rule is shaped the way it is lives in the header of
 `commands/repo/tests/test-handoff-preflight.sh` — **read it before changing
@@ -55,27 +57,74 @@ regex, and a rewrite that drops a pin silently reopens the branch it guards.
 
 ```bash
 HOOK='${CLAUDE_PROJECT_DIR}/.claude/skills/repo/hooks/session-start-handoff.sh'
+# The same script spelled with the repo root already expanded (single-quoted
+# $HOOK above is a literal; a harness or agent may have expanded it).
+ABS="$(git rev-parse --show-toplevel)/.claude/skills/repo/hooks/session-start-handoff.sh"
 
 # 1. Which of three states is settings.json in? They do NOT share a repair.
 test -f .claude/settings.json              # absent, or present?
 jq -e . .claude/settings.json >/dev/null   # malformed, or genuinely unwired?
 
-# 2a. Our exact command, under every matcher we manage.
-jq -e --arg c "$HOOK" '
+# 1b. Copy mode or linked? A linked consumer records its link root and channel
+#     in .repo/install-metadata.json and runs the channel's fail-closed
+#     dispatcher, not the script 2a and 3 look for.
+LINKED=false D=''   # LINKED true with D empty: a receipt naming no usable root or channel
+if jq -e '.mode == "linked"' .repo/install-metadata.json >/dev/null 2>&1; then
+  LINKED=true
+  LR="$(jq -r 'if (.link_root | type) == "string" then .link_root else empty end' .repo/install-metadata.json)"
+  LC="$(jq -r 'if (.channel | type) == "string" and (.channel | test("^[A-Za-z0-9][A-Za-z0-9._-]*$")) then .channel else empty end' .repo/install-metadata.json)"
+  if test -n "$LR" && test "${LR#/}" != "$LR" && test -n "$LC"; then D="$LR/repo/$LC/hooks/dispatch.sh"; fi
+fi
+
+# 2a. Copy mode only (LINKED is false). Our command in its variable spelling
+#     (bare or double-quoted), under every matcher we manage, with no owned
+#     absolute commands left under those matchers.
+jq -e --arg c "$HOOK" --arg abs "$ABS" '
+      def is_ours($c): ((.command // "") | (. == $c or . == ("\"" + $c + "\"")));
       (.hooks.SessionStart // []) as $ss |
-      (["startup","resume"] | all(. as $m | $ss | any(.[]?;
-        (.matcher == $m) and ((.hooks // []) | any(.[]?; .command == $c)))))
+      (["startup","resume"] | all(. as $m |
+        [$ss[]? | select(.matcher == $m) | .hooks[]?] |
+        any(.[]; is_ours($c)) and all(.[]; is_ours($abs) | not)))
     ' .claude/settings.json
 
 # 2b. Only if 2a fails: is a DIFFERENT session-start-handoff.sh already wired?
-jq -e --arg c "$HOOK" '
+jq -e --arg c "$HOOK" --arg abs "$ABS" '
+      def is_ours($c): ((.command // "") | (. == $c or . == ("\"" + $c + "\"")));
       (.hooks.SessionStart // []) | any(.[]?;
         (.hooks // []) | any(.[]?;
-          ((.command // "") | test("session-start-handoff\\.sh")) and (.command != $c)))
+          ((.command // "") | test("session-start-handoff\\.sh")) and ((is_ours($c) or is_ours($abs)) | not)))
+    ' .claude/settings.json
+
+# 2L. Linked consumer only (LINKED is true) — replaces 2a and 2b. Under every
+#     matcher we manage, our SessionStart dispatcher for the recorded channel
+#     is wired, or a DIFFERENT session-start-handoff.sh is (the installer's
+#     per-event coexistence rule). One line per reader that will run —
+#     <matcher> TAB managed|foreign TAB <command> — then the verdict, which -e
+#     turns into the exit status.
+jq -e -r --arg d "$D" --arg re 'session-start-handoff\.sh' '
+      def covers($m): (.matcher // "") as $pattern |
+        ($pattern == "" or $pattern == "*" or ($m | try test("^(" + $pattern + ")$") catch false));
+      def managed($d): (.command // "") as $cmd | "; if [ -x \"$d\" ]; then exec \"$d\" SessionStart; else " as $invoke |
+        ($d != "" and ($cmd | (startswith("d=" + ($d | @sh) + $invoke) or startswith("d=\"" + $d + "\"" + $invoke))));
+      def foreign($re): (.hooks // []) | any(.[]?; ((.command // "") | test($re)));
+      (.hooks.SessionStart // []) as $ss |
+      ["startup","resume"] as $ms |
+      ($ms[] | . as $m | [$ss[]? | select(covers($m))] as $g |
+         if any($g[]; (.hooks // []) | any(.[]?; managed($d))) then [$m, "managed", $d]
+         else $g[] | (.hooks // [])[]? | select((.command // "") | test($re)) | [$m, "foreign", .command] end | @tsv),
+      ($ms | all(. as $m | [$ss[]? | select(covers($m))] as $g |
+         any($g[]; (.hooks // []) | any(.[]?; managed($d))) or any($g[]; foreign($re))))
     ' .claude/settings.json
 
 # 3. Is the script that will actually run present and executable?
+#    Take the matched command (the foreign one when 2b matched), expand
+#    ${CLAUDE_PROJECT_DIR} to the repo root, THEN test it.
 test -x .claude/skills/repo/hooks/session-start-handoff.sh
+
+# 3L. Linked consumer only — replaces the line above. The dispatcher and the
+#     handoff script it delegates to, then each foreign reader 2L listed as in
+#     3: expand ${CLAUDE_PROJECT_DIR} to the repo root, THEN test it.
+test -x "$D" && test -x "$(dirname "$(dirname "$D")")/skills/repo/hooks/session-start-handoff.sh"
 
 # 4. Is the note safe from being committed?
 git check-ignore -q .claude/handoff.md
@@ -84,7 +133,7 @@ git check-ignore -q .claude/handoff.md
 The rules that make those checks correct — each guards a branch, so keep its
 sentence here even when compressing:
 
-- **Run check 1 first.** 2a and 2b are both `jq -e`, so an absent
+- **Run check 1 first.** 2a, 2b and 2L are all `jq -e`, so an absent
   `.claude/settings.json` and a malformed `.claude/settings.json` both fail
   them exactly the way a valid-but-unwired one does. Three states, three
   repairs.
@@ -95,6 +144,13 @@ sentence here even when compressing:
   theoretical — the test header has the worked example.
 - **Malformed is not repairable by `install.sh`.** That same guard refuses to
   touch invalid JSON and returns having wired nothing.
+- **Both spellings are ours, but only the variable spelling is wired.**
+  `${CLAUDE_PROJECT_DIR}/<rel>` and `<abs repo root>/<rel>` name the same
+  installed script, so 2b excludes both and an expanded entry is never reported
+  as foreign. 2a accepts only the variable spelling: an absolute command is
+  shell text, and a checkout name with `$` or a space breaks it, so
+  `install.sh` rewrites an expanded entry to `"${CLAUDE_PROJECT_DIR}/<rel>"`
+  instead of counting it as already wired.
 - **Mirror both predicates.** `install.sh`'s `merge_settings_sessionstart_hook`
   has **two** predicates, not one: 2a is its idempotency test and 2b its
   coexistence branch. `test-handoff-preflight.sh` extracts both jq programs
@@ -105,16 +161,45 @@ sentence here even when compressing:
   preflight produces a false block and an operator loop. A 2b match is a
   satisfied reader — report the foreign path as information and continue.
 - **Check 3 follows the hook that will actually run**, which is the foreign
-  path when 2b matched, not the installed path. When *that* script is missing,
+  path when 2b matched, not the installed path. **Expand `${CLAUDE_PROJECT_DIR}`
+  to the repo root in that command before `test -x`** — a variable-form entry
+  (the installer's own spelling, or a hand-written one) is not a file path
+  until expanded, and testing the raw string reports a false "not executable". When *that* script is missing,
   `./install.sh` is the wrong repair: it only ever copies to
   `.claude/skills/repo/hooks/`, and 2b makes it defer on the wiring, so the
   dangling entry survives. Fix or delete the foreign entry by hand first.
 - **Check 4 auto-fixes** rather than blocks — adding the entry is the
   archetypal safe fix and step 4 would have done it anyway. Say that it was
   added. Under `--dry-run`, report it and add nothing.
+- **Check 1b picks the checks by mode.** `"mode": "linked"` in
+  `.repo/install-metadata.json` is a linked consumer: run 2L and 3L and skip
+  2a, 2b and the first line of 3. A linked consumer has no
+  `.claude/skills/repo/hooks/session-start-handoff.sh` of its own, so on a
+  healthy linked install 2a and that `test -x` fail, and send the operator to
+  a reinstall that cannot help. `LINKED` true with `D` empty is a receipt that
+  names no usable link root or channel: the receipt is the failure — re-link.
+- **In a linked consumer `install.sh <repo>` is not a repair.** A plain copy
+  install over a linked consumer switches it to copy mode — it removes the
+  links and the linked wiring — instead of fixing them. Linked repairs are the
+  second table below: the host payload for a missing dispatcher or handoff
+  script, a re-link with the recorded root and channel for missing wiring.
+- **2L accepts only our dispatcher, for the recorded channel and event.** `D`
+  is built from the receipt, so a dispatcher wired for another channel, the
+  `PreToolUse` dispatcher, or a command that merely mentions `dispatch.sh` is
+  not a reader: only the `SessionStart` invocation of `$D` is. Where it is
+  absent under a matcher, a different `session-start-handoff.sh` wired there is
+  a satisfied reader, exactly as the installer defers to one per event, judged
+  by the installer's matcher rule (`""`, `*`, or a pattern covering the
+  matcher) rather than copy mode's exact match.
+- **3L never runs a reader.** A healthy reader is the handoff hook, and the
+  handoff hook consumes the note: test executability only. Report the link
+  root and channel by name with either repair — they are what the operator
+  cannot otherwise learn.
 
 A **partial** wiring — one matcher but not the other, with no foreign hook — is
 a failure, exactly as the installer treats it as incomplete and finishes it.
+An **absolute** wiring — our command with the repo root already expanded — is a
+failure too, exactly as the installer treats it as not wired and rewrites it.
 
 **On a blocking failure, stop and report which check failed.** They have
 different repairs, and one merged "the hook is broken" sends the operator to
@@ -127,6 +212,7 @@ the wrong one:
 | No `.claude/settings.json` at all | `install.sh` creates and wires one |
 | No wiring at all (2a and 2b both fail) | `install.sh` merges it |
 | Partial wiring, no foreign hook | `install.sh` completes it |
+| Absolute spelling of our command, no foreign hook | `install.sh` rewrites it to the variable spelling |
 | `.claude/settings.json` is not valid JSON | By hand — `install.sh` wires nothing |
 
 `install.sh` in that table means re-running the Repo Skills installer against
@@ -139,6 +225,25 @@ update .claude/settings.json — left unchanged` and wires nothing. So an
 in the installer's output, is not the wrong row — it is that state. It is
 self-diagnosing but not self-repairing: clear the cause and re-run, or wire
 the two matchers by hand.
+
+That table is the copy-mode repair. In a linked consumer a plain
+`./install.sh <repo>` switches the consumer to copy mode instead of repairing
+it, so its failures map to two other commands — the host payload and the
+consumer wiring are repaired separately:
+
+| Failing check (linked consumer) | Repair |
+|---|---|
+| `LINKED` true but `D` empty — the receipt names no usable root or channel | Re-link with the correct ones: `install.sh --link --root <link_root> --channel <channel> <repo>` |
+| 2L fails — a matcher has neither the recorded channel's dispatcher nor a foreign hook | Re-link with the recorded root and channel: `install.sh --link --root <link_root> --channel <channel> <repo>` |
+| 3L: the dispatcher, or the handoff script it delegates to, is missing or not executable | Host payload: `install.sh --host --root <link_root> --channel <channel>` — the same command the dispatcher prints when it fails closed |
+| 3L: the *foreign* script is missing or not executable | By hand (as above) |
+| No `.claude/settings.json` at all | Re-link — the linked installer creates one |
+| `.claude/settings.json` is not valid JSON | By hand — the linked installer refuses it |
+
+Both commands run from a Repo Skills checkout, with the two values read from
+the receipt. A re-link writes `.claude/settings.json` through a temp file as
+the copy installer does, and when that write fails it warns `Failed to update
+… — left unchanged` and leaves the consumer as it was.
 
 Offer to run the repair, then re-run the preflight. `--force` proceeds anyway
 and must say plainly, in the step-5 restart block, that the note will **not**

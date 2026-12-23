@@ -44,9 +44,9 @@ fine and links that resolve fine, but describes behavior that has since
 changed. Read the docs against the actual repo state and flag drift:
 
 - **Feature / command tables** that list capabilities the repo no longer has,
-  or omit ones it gained. For a repo with `.claude/commands/`, cross-check
-  every documented command against the files that actually exist, in both
-  directions.
+  or omit ones it gained. For a repo with `.claude/commands/` or
+  `.agents/skills/`, cross-check every documented command or skill against the
+  files that actually exist, in both directions.
 - **CHANGELOG currency** — recent commits (features, breaking changes, renames)
   that landed with no corresponding CHANGELOG entry. Compare the top entry's
   date/version against `git log` since then.
@@ -71,10 +71,12 @@ report rather than emitting a separate one.
 
 ### 3. Cross-References (see [[links]])
 
-Run the full [[links]] check: markdown links, CLAUDE.md path references,
-skill/command wikilinks, and nested CLAUDE.md paths. Fold its findings in the
-same way. Broken CLAUDE.md paths remain **critical** — they're the primary
-navigation paths for agents.
+Run the full [[links]] check: markdown links, `CLAUDE.md` / `AGENTS.md` /
+`GEMINI.md` / `.agents/rules/*.md` path references, skill/command wikilinks
+(`.claude/` and `.agents/skills/`), `.agents/hooks.json` command paths, and
+nested instruction files. Fold its findings in the same way. Broken
+`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, and `.agents/rules/*.md` paths remain
+**critical** — they're the primary navigation paths for agents.
 
 That includes [[links]]' resolution rules, not just its finding list: where the
 repo declares an install-template mapping in `.repo/link-roots.json`, fold in
@@ -217,8 +219,11 @@ exactly as before, and print none of the text below.
 
 2. **Commit them on a `chore/repo-hygiene-<date>` branch in a worktree off
    `origin/<default>`, then offer to push and open a PR** — when the run has no
-   issue number **and** either the default branch is PR-protected or the operator
-   explicitly asked for a branch + PR this run.
+   issue number **and** either the default branch is PR-protected, or the repo is
+   Loom-managed (its merge contract is PR-only: `loom:pr` + `merge-pr.sh`, so a
+   local commit on the default branch cannot be landed even when the forge
+   reports no protection), or the operator explicitly asked for a branch + PR
+   this run.
 
    This arm sits *above* arms 3 and 4 on purpose. A routine hygiene pass on a
    PR-protected repo has no issue number, usually sits on the default branch, and
@@ -277,7 +282,11 @@ exactly as before, and print none of the text below.
        PROTECTION_SOURCE="legacy branch protection (PR reviews / status checks required)"
        return 0
      fi
-     return 1   # the forge definitively answered "no rules"
+     # The forge definitively answered "no rules". This function is only consulted
+     # once the repo is known Loom-managed, and Loom's merge contract is PR-only by
+     # convention, so a commit on $DEFAULT would be unlandable: take arm 2 anyway.
+     PROTECTION_SOURCE="Loom-managed: merges only via merge-pr.sh (no forge protection reported)"
+     return 0
    }
    ```
 
@@ -327,11 +336,11 @@ exactly as before, and print none of the text below.
    holds your fixes and none of the operator's. Report the branch and the short
    sha. Add one clause when the current branch is the default branch: the primary
    clone is now a commit ahead of its upstream until someone pushes it. (On a
-   PR-protected default branch arm 2 has already taken this case, precisely so
-   that unpushable commit is never created.)
+   PR-protected or Loom-managed default branch arm 2 has already taken this
+   case, precisely so that unpushable commit is never created.)
 
-4. **Leave them uncommitted and warn.** A dirty tree with no issue number and an
-   unprotected default branch lands here. Do not stash the operator's unrelated
+4. **Leave them uncommitted and warn.** A dirty tree with no issue number and a default
+   branch arm 2 did not claim (detection could not run: Gitea or no `gh`) lands here. Do not stash the operator's unrelated
    edits to manufacture a clean commit — that is the same working-tree rewrite
    this section exists to avoid. Print the warning once, on its own line:
 
