@@ -85,21 +85,26 @@ class TargetTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await c.observer(HOSTS[0]), sample)
         self.assertEqual(ssh.await_count, 2)
         row, = c.j.db.execute("SELECT detail FROM events WHERE state='observer_export_failed'")
-        self.assertEqual(json.loads(row[0]), {
-            'attempt': 1, 'host': HOSTS[0], 'returncode': os.EX_TEMPFAIL,
+        detail = json.loads(row[0])
+        self.assertIsInstance(detail.pop('at'), float)
+        self.assertEqual(detail, {
+            'attempt': 1, 'consecutive_failures': 1, 'host': HOSTS[0],
+            'phase': 'setup', 'returncode': os.EX_TEMPFAIL,
             'retry': True, 'stderr_tail': 'observer latest.json missing',
         })
+        self.assertEqual(c.j.get('observer_failures:' + HOSTS[0]), {'attempts': 0, 'ticks': 0})
 
     async def test_observer_persistent_and_midrun_failures_retain_bounded_diagnostics(self):
         c = self.controller()
         host = HOSTS[0]
         err = b'discard-this-prefix' + b'x' * 500 + b' final error'
         for status, baseline, rc, expected_attempts in [
-                ('setup', None, os.EX_TEMPFAIL, 3), ('setup', {'pid': 123}, os.EX_TEMPFAIL, 1),
-                ('running', None, os.EX_TEMPFAIL, 1), ('setup', None, 255, 1)]:
+                ('setup', None, os.EX_TEMPFAIL, 3), ('setup', {'pid': 123}, os.EX_TEMPFAIL, 2),
+                ('running', None, os.EX_TEMPFAIL, 2), ('setup', None, 255, 2)]:
             with self.subTest(status=status, baseline=baseline, rc=rc):
                 c.j.set('status', status)
                 c.j.set('baseline:'+host, baseline)
+                c.j.set('observer_failures:'+host, {'attempts': 0, 'ticks': 0})
                 c.j.db.execute('DELETE FROM events')
                 proc = Mock(returncode=rc, communicate=AsyncMock(return_value=(b'', err)))
                 with patch('controller.asyncio.create_subprocess_exec', return_value=proc) as ssh, \
@@ -114,6 +119,9 @@ class TargetTests(unittest.IsolatedAsyncioTestCase):
                 events = [json.loads(row[0]) for row in c.j.db.execute(
                     "SELECT detail FROM events WHERE state='observer_export_failed' ORDER BY rowid")]
                 self.assertEqual([e['retry'] for e in events], [True]*(expected_attempts - 1) + [False])
+                self.assertEqual([e['consecutive_failures'] for e in events],
+                                 list(range(1, expected_attempts + 1)))
+                self.assertEqual([e['phase'] for e in events], [status] * expected_attempts)
                 self.assertEqual(events[-1]['stderr_tail'], err[-512:].decode())
 
     async def test_invalid_observer_output_fails_without_retry(self):

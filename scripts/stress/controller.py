@@ -21,10 +21,47 @@ from lottery import (check_lottery_rules, decoy_row, lottery_context, lottery_ro
 from signer_history import (SCAN_OPERATIONS, age_band, history_duplicate, merge_scans,
                             prepare_blocks, prepare_spent, scan_payloads, thinnest_window_count)
 from runtime import (BlockLog, Expired, Gate, HOSTS, Journal, PENDING, Quota, Rpc, atomic, atomic_stream, inventory_chunks,
-                     RESTART_ACTIONS, QUORUM_GATE_KEYS, check_identity, check_quorum, loop_delta, check_resources, digest, campaign_targets, campaign_tls_context, pinned_file)
+                     RESTART_ACTIONS, QUORUM_GATE_KEYS, QUORUM_THRESHOLD, check_identity, check_quorum, loop_delta, check_resources, digest, campaign_targets, campaign_tls_context, pinned_file)
 
 
 _NO_VIEW = object()
+
+# Observer SSH export diagnostics and fail-closed transient tolerance (#1946).
+OBSERVER_STDERR_MAX_BYTES = 512
+OBSERVER_TIMEOUT_SECONDS = 10
+OBSERVER_SETUP_RETRY_SECONDS = 10
+OBSERVER_RETRY_BACKOFF_SECONDS = 1.0
+MAX_CONSECUTIVE_OBSERVER_FAILURES = 2
+_STDERR_CONTROL_CHARS = re.compile(r'[\x00-\x1f\x7f-\x9f]+')
+
+
+def bounded_stderr_tail(raw, limit=OBSERVER_STDERR_MAX_BYTES):
+    """Sanitized UTF-8 tail of ``raw`` stderr bytes, bounded to ``limit`` UTF-8 bytes (#1946)."""
+    if not raw:
+        return ''
+    trimmed = bytes(raw).rstrip(b' \t\r\n\v\f\x00')[-limit * 4:]
+    text = _STDERR_CONTROL_CHARS.sub(' ', trimmed.decode('utf-8', errors='replace')).strip()
+    encoded = text.encode('utf-8')
+    if len(encoded) <= limit:
+        return text
+    return encoded[-limit:].decode('utf-8', errors='ignore').strip()
+
+
+class ObserverExportError(Gate):
+    """Non-zero exit or timeout from the restricted observer SSH export (#1946).
+
+    Subclasses ``Gate`` so direct ``observer(host)`` callers still fail closed
+    once in-call retries are exhausted, while ``monitor()`` can apply its
+    cross-tick quorum tolerance specifically to SSH/export failures (never to
+    malformed JSON or oversized zero-exit payloads).
+    """
+    def __init__(self, message, *, host, returncode, stderr_tail, attempts, timed_out=False):
+        super().__init__(message)
+        self.host = host
+        self.returncode = returncode
+        self.stderr_tail = stderr_tail
+        self.attempts = attempts
+        self.timed_out = timed_out
 
 # Owned-output fields the controller never reads (#1633). The signer returns
 # each owned output's KEM ciphertext as a JSON list of 1,089 integers, about
@@ -929,46 +966,228 @@ class Controller:
             return value['result']
         return await asyncio.to_thread(run)
 
+    def observer_phase(self, now=None):
+        """Lifecycle phase label for structured observer export diagnostics (#1946)."""
+        status = self.j.get('status')
+        active = self.j.get('active_phase')
+        if status == 'running' and active:
+            return active
+        return status or 'uninitialized'
+
+    async def _observer_sleep(self, delay):
+        sleep = getattr(self, 'observer_sleep', None)
+        if sleep is not None:
+            await sleep(delay)
+        else:
+            await asyncio.sleep(delay)
+
+    def _observer_failure_counts(self, host):
+        state = self.j.get('observer_failures:' + host)
+        if not isinstance(state, dict):
+            return 0, 0
+        return int(state.get('attempts', 0)), int(state.get('ticks', 0))
+
+    def _reset_observer_failures(self, host):
+        attempts, ticks = self._observer_failure_counts(host)
+        if attempts or ticks:
+            self.j.set('observer_failures:' + host, {'attempts': 0, 'ticks': 0})
+
     async def observer(self, host):
         command = ('ssh', '-F', '/dev/null', '-i', self.config['observer_key'],
                    '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
                    '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
                    '-o', 'UserKnownHostsFile='+self.config['known_hosts'],
                    self.targets[host]['observer_ssh_target'])
-        for attempt in range(1, 4):
+        now = time.time()
+        view = self.fault_view(now)
+        expected_down = bool(view and host in view['expected_down'])
+        if expected_down:
+            self._reset_observer_failures(host)
+        timeout = getattr(self, 'observer_timeout', OBSERVER_TIMEOUT_SECONDS)
+        attempt = 0
+        while True:
+            attempt += 1
             proc = await asyncio.create_subprocess_exec(
                 *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            timed_out = False
             try:
-                out, err = await asyncio.wait_for(proc.communicate(), 10)
+                out, err = await asyncio.wait_for(proc.communicate(), timeout)
+            except asyncio.TimeoutError:
+                timed_out = True
+                if proc.returncode is None:
+                    proc.kill()
+                await proc.wait()
+                out = b''
+                err = b''
+                stderr_pipe = getattr(proc, 'stderr', None)
+                if stderr_pipe is not None and hasattr(stderr_pipe, 'read'):
+                    drained = stderr_pipe.read()
+                    if asyncio.iscoroutine(drained):
+                        drained = await drained
+                    if isinstance(drained, (bytes, bytearray)):
+                        err = bytes(drained)
             except BaseException:
                 if proc.returncode is None:
                     proc.kill()
                 await proc.wait()
                 raise
-            if proc.returncode == 0:
+            at = time.time()
+            rc = proc.returncode
+            if not timed_out and rc == 0:
                 break
-            # Only a fresh setup can race the first atomic latest.json write.
-            retry = (proc.returncode == os.EX_TEMPFAIL and attempt < 3
-                     and self.j.get('status') == 'setup'
-                     and self.j.get('baseline:'+host) is None)
-            tail = err[-512:].decode('utf-8', errors='replace').strip()
-            self.j.event(None, 'observer_export_failed', {
-                'host': host, 'attempt': attempt, 'returncode': proc.returncode,
+            tail = bounded_stderr_tail(err)
+            # A fresh setup can race the observer's first binary hash + latest.json write.
+            # Any other unexpected non-zero exit or SSH timeout gets one immediate retry (#1946).
+            setup_missing = (not expected_down and not timed_out and rc == os.EX_TEMPFAIL
+                             and self.j.get('status') == 'setup'
+                             and self.j.get('baseline:'+host) is None)
+            max_attempts = 1 if expected_down else (3 if setup_missing else 2)
+            retry = attempt < max_attempts
+            if expected_down:
+                consecutive_attempts = 0
+            else:
+                prev_attempts, prev_ticks = self._observer_failure_counts(host)
+                consecutive_attempts = prev_attempts + 1
+                self.j.set('observer_failures:' + host,
+                           {'attempts': consecutive_attempts, 'ticks': prev_ticks})
+            detail = {
+                'host': host, 'attempt': attempt, 'returncode': rc,
                 'stderr_tail': tail, 'retry': retry,
-            })
+                'consecutive_failures': consecutive_attempts,
+                'phase': self.observer_phase(at), 'at': at,
+            }
+            if timed_out:
+                detail['error'] = 'timeout'
+            if expected_down:
+                detail['expected_down'] = True
+                detail['step'] = view['step']
+            self.j.event(None, 'observer_export_failed', detail)
             if not retry:
-                raise Gate(f'restricted observer export failed: {host}, attempt {attempt}, '
-                           f'rc={proc.returncode}, stderr={ascii(tail)}')
-            await asyncio.sleep(10)
+                reason = 'timed out' if timed_out else 'failed'
+                raise ObserverExportError(
+                    f'restricted observer export {reason}: {host}, attempt {attempt}, '
+                    f'rc={rc}, stderr={ascii(tail)}',
+                    host=host, returncode=rc, stderr_tail=tail,
+                    attempts=attempt, timed_out=timed_out)
+            delay = (getattr(self, 'observer_setup_retry_seconds', OBSERVER_SETUP_RETRY_SECONDS)
+                     if setup_missing else
+                     getattr(self, 'observer_retry_backoff', OBSERVER_RETRY_BACKOFF_SECONDS))
+            await self._observer_sleep(delay)
+
+        tail = bounded_stderr_tail(err)
+
+        def fail_invalid_output(error_kind, message, cause=None):
+            if expected_down:
+                consecutive_attempts = 0
+            else:
+                prev_attempts, prev_ticks = self._observer_failure_counts(host)
+                consecutive_attempts = prev_attempts + 1
+                self.j.set('observer_failures:' + host,
+                           {'attempts': consecutive_attempts, 'ticks': prev_ticks})
+            detail = {
+                'host': host, 'attempt': attempt, 'returncode': rc,
+                'stderr_tail': tail, 'retry': False, 'error': error_kind,
+                'consecutive_failures': consecutive_attempts,
+                'phase': self.observer_phase(at), 'at': at,
+            }
+            if expected_down:
+                detail['expected_down'] = True
+                detail['step'] = view['step']
+            self.j.event(None, 'observer_export_failed', detail)
+            gate = Gate(f'{message}: {host}, rc={rc}, stderr={ascii(tail)}')
+            if cause is not None:
+                raise gate from cause
+            raise gate
+
         if len(out) > 128*1024:
-            raise Gate('oversized observer export: '+host)
+            fail_invalid_output('oversized_export', 'oversized observer export')
         try:
             records = json.loads(out)
         except ValueError as error:
-            raise Gate('invalid observer JSON: '+host) from error
+            fail_invalid_output('invalid_json', 'invalid observer JSON', error)
         if not isinstance(records, list) or not records or not all(isinstance(row, dict) for row in records):
-            raise Gate('invalid observer sample list: '+host)
+            fail_invalid_output('invalid_sample_list', 'invalid observer sample list')
+        if not expected_down:
+            self._reset_observer_failures(host)
         return records
+
+    async def poll_observers(self, now, down, step):
+        """Poll all five observers with fail-closed single-tick tolerance (#1946).
+
+        Hosts named by an active degrade step keep ``tolerate()``'s expected-down
+        handling. Once a live host has an established baseline and a fresh (<60 s)
+        ``latest:<host>`` sample, at most one non-faulted host may miss one monitor
+        tick while at least ``QUORUM_THRESHOLD`` (4 of 5) hosts return fresh
+        observer samples. ``>= MAX_CONSECUTIVE_OBSERVER_FAILURES`` consecutive
+        failed ticks on a host, or simultaneous failures below quorum, raise ``Gate``.
+        """
+        async def one(host):
+            if host in down:
+                return await self.tolerate(host, down, self.observer(host), step), None
+            try:
+                return await self.observer(host), None
+            except ObserverExportError as error:
+                return None, error
+
+        outcomes = await asyncio.gather(*(one(h) for h in HOSTS))
+        failures = [(h, err) for h, (_, err) in zip(HOSTS, outcomes) if err is not None]
+        for host, (_, err) in zip(HOSTS, outcomes):
+            if err is None and host not in down:
+                self._reset_observer_failures(host)
+        if not failures:
+            return [records for records, _ in outcomes]
+
+        tick_counts = {}
+        for host, err in failures:
+            attempts, prev_ticks = self._observer_failure_counts(host)
+            ticks = prev_ticks + 1
+            tick_counts[host] = ticks
+            self.j.set('observer_failures:' + host,
+                       {'attempts': max(attempts, err.attempts), 'ticks': ticks})
+
+        if len(down) + len(failures) > len(HOSTS) - QUORUM_THRESHOLD:
+            if len(failures) == 1:
+                host, err = failures[0]
+                raise Gate(
+                    f'{err} (quorum requires {QUORUM_THRESHOLD}/{len(HOSTS)} observed hosts '
+                    f'while {list(down)} expected down)') from err
+            details = '; '.join(
+                f'{h} (consecutive_ticks={tick_counts[h]}, attempt {err.attempts}, '
+                f'rc={err.returncode}, stderr={ascii(err.stderr_tail)})'
+                for h, err in failures)
+            raise Gate(
+                f'restricted observer export failed on {len(failures)} hosts '
+                f'(quorum requires {QUORUM_THRESHOLD}/{len(HOSTS)}): {details}'
+            ) from failures[0][1]
+
+        host, err = failures[0]
+        ticks = tick_counts[host]
+        baseline = self.j.get('baseline:' + host)
+        last = self.j.get('latest:' + host)
+        last_at = last.get('at') if isinstance(last, dict) else None
+        last_fresh = (type(last_at) in (int, float)
+                      and now - last_at <= 60 and last_at <= now + 10)
+        if baseline is None or not last_fresh:
+            raise err
+        if ticks >= MAX_CONSECUTIVE_OBSERVER_FAILURES:
+            reason = 'timed out' if err.timed_out else 'failed'
+            raise Gate(
+                f'restricted observer export {reason}: {host}, '
+                f'consecutive_ticks={ticks}, attempt {err.attempts}, '
+                f'rc={err.returncode}, stderr={ascii(err.stderr_tail)}') from err
+
+        self.j.event(None, 'observer_export_tolerated', {
+            'host': host,
+            'consecutive_failed_ticks': ticks,
+            'max_consecutive_failed_ticks': MAX_CONSECUTIVE_OBSERVER_FAILURES,
+            'attempts': err.attempts,
+            'returncode': err.returncode,
+            'stderr_tail': err.stderr_tail,
+            'last_sample_at': last_at,
+            'phase': self.observer_phase(now),
+            'at': now,
+        })
+        return [records for records, _ in outcomes]
 
     def check_validator_sample(self, host, status, observed, view, down, quorum_gated):
         if not isinstance(status, dict) and not (status is None and host in down):
@@ -1028,7 +1247,7 @@ class Controller:
                 # plans require the installed 4-of-5 quorum (#1605).
                 quorum_gated = degrade_opt_in(self.plan)
                 statuses = await asyncio.gather(*(self.tolerate(h,{*down,*rejoining},self.rpc.call(h,'node_getStatus'),step) for h in HOSTS))
-                records = await asyncio.gather(*(self.tolerate(h,down,self.observer(h),step) for h in HOSTS))
+                records = await self.poll_observers(now,down,step)
                 self.check_rejoin(now,dict(zip(HOSTS,statuses)),down,quorum_gated)
                 latest = {}
                 try:
