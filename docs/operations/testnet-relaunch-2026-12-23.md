@@ -2,7 +2,7 @@
 
 The public testnet was stopped and relaunched from genesis on protocol `10.0.0`, with the owner's approval. The old protocol 8 chain, last at height 202, was archived. Balances on it do not carry over. Anyone running a protocol 8 node must update and start with an empty ledger.
 
-## Deployed build
+## Build at relaunch
 
 | Item | Value |
 |---|---|
@@ -37,13 +37,20 @@ Old-protocol nodes were not firewalled, and none of them prevented the new chain
 - At height 34 the faucet paid 1 BTH to a new command-line wallet. Transaction `292b69a4c6b15f1d989b6853ca612d23d0c01365fcd3ef02a281aab2a8612866` was confirmed, and the wallet showed the 1 BTH balance at height 38.
 - At height 38 all five nodes had the same tip.
 
-**Not tested:** a payment from the web wallet, the Snap or the mobile app, or a spend from the command-line wallet. The website's code already asks the node for protocol 10 fees.
+**Not tested:** a payment from the web wallet, the Snap or the mobile app. The website's code already asks the node for protocol 10 fees.
 
 **Problem found:** the command-line wallet cannot find the public nodes by itself, because its built-in addresses are wrong. This check used an SSH tunnel to the EU node. The bug predates the relaunch and was fixed later that day in [#2144](https://github.com/botho-project/botho/pull/2144).
 
-## Temporary faucet setting
+## Update the same day: faucet mining
 
-The faucet is the only miner, and it stops when it holds more than 10,000 BTH and nothing is pending. That would have stopped the chain at about block 200, before most received coins could be spent ([#2145](https://github.com/botho-project/botho/issues/2145)). At height 90 the faucet was restarted with `--testnet-mint-until 1798300196`, which keeps it mining until 2026-12-26 15:49:56 UTC. The setting is in `/etc/systemd/system/botho.service.d/50-mint-window-20261223.conf` on `faucet.botho.io`. The node refuses to start with an expired deadline, so to restart the service after that time, first remove that file and run `systemctl daemon-reload`.
+The faucet is the only miner, and it stopped when it held more than 10,000 BTH and nothing was pending. That would have stopped the chain at about block 200, before most received coins could be spent ([#2145](https://github.com/botho-project/botho/issues/2145)). From height 90 the faucet ran with the temporary `--testnet-mint-until` option.
+
+All five nodes were then updated to `10f6ae38600e435a3e7408cdec00d328a8f8ff0e`, still protocol `10.0.0`. It adds [#2146](https://github.com/botho-project/botho/pull/2146): a setting that turns the pause off, and a fix for a counter that would have stopped every node at block 368,935.
+
+- **Build:** [release workflow 51286917295](https://github.com/botho-project/botho/actions/runs/51286917295), `dry_run=true`. Node binary SHA-256 `ee3bd988ab8a7a28cc4e17bcf16e8631318f0a3b8fa2ef7063fd181f75b09ca9`.
+- **Order:** EU, AP, `seed2`, `seed`, then the faucet, between heights 665 and 670. Each node was healthy at its first check, 5 seconds after starting.
+- **Faucet:** `pause_on_high_balance = false` was added under `[minting]`, and the temporary option was removed. It kept mining with 33,699 BTH and an empty mempool.
+- **Spending:** at height 229 the test wallet sent 0.1 BTH to itself. Transaction `a36ac0e89b688f18d52b139f4c1b0ccc5cc2eb0c6a07a09951508ca480fd9c5f` was confirmed, and three nodes reported it.
 
 ## Backups and rollback
 
@@ -51,6 +58,7 @@ Each host keeps root-only backups. They contain node keys, and the faucet's also
 
 | Directory | Contents |
 |---|---|
+| `/var/backups/botho-update-20261223` | Relaunch binary (`fefae12f`), its config and `testnet.tar.gz`; on the faucet, also the temporary mining option |
 | `/var/backups/botho-relaunch-20261223` | Final protocol 8 binary (`504da425`), its ledger and a full `testnet.tar.gz` |
 | `/var/backups/botho-hotfix-20261223` | November binary (`bc742555`), its unit file and `testnet.tar.gz` |
 
