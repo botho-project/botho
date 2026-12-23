@@ -40,6 +40,16 @@ pub const MAX_REQUEST_SIZE: u64 = 1024;
 /// Responses on sync/1 must be strictly smaller than this many bytes.
 pub const MAX_RESPONSE_SIZE: u64 = 10 * 1024 * 1024;
 
+/// Fixed `bincode` envelope of `SyncResponse::Blocks { blocks, has_more }`:
+/// 4 B enum variant tag (`u32`) + 8 B `Vec<Block>` length (`u64`) + 1 B
+/// `has_more` (`bool`).
+pub const SYNC1_BLOCKS_ENVELOPE_BYTES: u64 = 4 + 8 + 1;
+
+const _: () = assert!(
+    bth_transaction_types::constants::MAX_SYNC1_SINGLE_BLOCK_BYTES
+        == MAX_RESPONSE_SIZE - 1 - SYNC1_BLOCKS_ENVELOPE_BYTES
+);
+
 #[derive(Debug, thiserror::Error)]
 #[error("Response too large")]
 pub(super) struct ResponseTooLarge;
@@ -193,6 +203,15 @@ pub enum SyncResponse {
     Error(String),
 }
 
+impl SyncResponse {
+    /// Build a size-bounded `SyncResponse::Blocks` batch (`<
+    /// MAX_RESPONSE_SIZE`) starting at `start` for up to `count` blocks
+    /// from `ledger`.
+    pub fn from_ledger_blocks(ledger: &crate::ledger::Ledger, start: u64, count: u32) -> Self {
+        Self::blocks_from_ledger(ledger, start, count)
+    }
+}
+
 // ============================================================================
 // Rate Limiter
 // ============================================================================
@@ -322,27 +341,20 @@ impl Codec for SyncCodec {
     where
         T: AsyncRead + Unpin + Send,
     {
-        // Bounded read to prevent memory exhaustion
-        let mut buf = vec![0u8; MAX_REQUEST_SIZE as usize];
-        let mut total_read = 0;
-
-        loop {
-            match io.read(&mut buf[total_read..]).await {
-                Ok(0) => break, // EOF
-                Ok(n) => {
-                    total_read += n;
-                    if total_read >= MAX_REQUEST_SIZE as usize {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "Request too large",
-                        ));
-                    }
-                }
-                Err(e) => return Err(e),
-            }
+        // Bounded incremental read: avoids upfront buffer allocation while
+        // reading at most `MAX_REQUEST_SIZE` bytes from `io` (#2065).
+        let mut buf = Vec::new();
+        let total_read = (&mut *io)
+            .take(MAX_REQUEST_SIZE)
+            .read_to_end(&mut buf)
+            .await?;
+        if total_read >= MAX_REQUEST_SIZE as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Request too large",
+            ));
         }
 
-        buf.truncate(total_read);
         // Account for the received request payload (#549). The bytes have
         // already crossed the wire, so they count regardless of whether
         // deserialization below succeeds.
@@ -358,24 +370,18 @@ impl Codec for SyncCodec {
     where
         T: AsyncRead + Unpin + Send,
     {
-        // Bounded read to prevent memory exhaustion
-        let mut buf = vec![0u8; MAX_RESPONSE_SIZE as usize];
-        let mut total_read = 0;
-
-        loop {
-            match io.read(&mut buf[total_read..]).await {
-                Ok(0) => break, // EOF
-                Ok(n) => {
-                    total_read += n;
-                    if total_read >= MAX_RESPONSE_SIZE as usize {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, ResponseTooLarge));
-                    }
-                }
-                Err(e) => return Err(e),
-            }
+        // Bounded incremental read: grows `buf` only to the actual reply size
+        // (avoiding an eager 10 MiB allocation on ~40-byte `Status` replies)
+        // while reading at most `MAX_RESPONSE_SIZE` bytes from `io` (#2065).
+        let mut buf = Vec::new();
+        let total_read = (&mut *io)
+            .take(MAX_RESPONSE_SIZE)
+            .read_to_end(&mut buf)
+            .await?;
+        if total_read >= MAX_RESPONSE_SIZE as usize {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, ResponseTooLarge));
         }
 
-        buf.truncate(total_read);
         // Account for the received response payload (#549); see the note in
         // `read_request`.
         self.record_received(total_read as u64);
@@ -7054,5 +7060,94 @@ mod tests {
             matches!(action, Some(SyncAction::RequestStatus(p)) if p == fresh),
             "got {action:?}"
         );
+    }
+
+    /// #2065: `SyncCodec` incremental `take()` reads decode small and
+    /// `MAX_RESPONSE_SIZE - 1` payloads cleanly, reject streams at or above
+    /// `MAX_RESPONSE_SIZE` / `MAX_REQUEST_SIZE` with the typed
+    /// `ResponseTooLarge` cause preserved, and never read past
+    /// `MAX_RESPONSE_SIZE` / `MAX_REQUEST_SIZE` bytes from the underlying
+    /// stream.
+    #[tokio::test]
+    async fn test_codec_bounded_take_reads_stop_at_exact_limit() {
+        use futures::io::Cursor;
+
+        let protocol = StreamProtocol::new(SYNC_PROTOCOL);
+        let stats = Arc::new(NetworkStats::new());
+        let mut codec = SyncCodec::with_stats(Arc::clone(&stats));
+
+        // 1. Small Status reply (~44 B) succeeds and records exact wire size.
+        let small = SyncResponse::Status {
+            height: 777,
+            tip_hash: [0x42; 32],
+        };
+        let small_wire = bincode::serialize(&small).unwrap();
+        assert!(small_wire.len() < 128);
+        let mut small_cursor = Cursor::new(small_wire.clone());
+        let decoded_small = codec
+            .read_response(&protocol, &mut small_cursor)
+            .await
+            .expect("small status response must decode");
+        assert!(
+            matches!(decoded_small, SyncResponse::Status { height: 777, tip_hash } if tip_hash == [0x42; 32])
+        );
+        assert_eq!(stats.bytes_received(), small_wire.len() as u64);
+
+        // 2. Exact `MAX_RESPONSE_SIZE - 1` response (`SyncResponse::Error` has a
+        //    12-byte bincode header: 4 B variant + 8 B String length) decodes.
+        let max_valid_msg_len = (MAX_RESPONSE_SIZE as usize) - 1 - 12;
+        let max_valid_resp = SyncResponse::Error("x".repeat(max_valid_msg_len));
+        let max_valid_wire = bincode::serialize(&max_valid_resp).unwrap();
+        assert_eq!(max_valid_wire.len() as u64, MAX_RESPONSE_SIZE - 1);
+        let mut fit_cursor = Cursor::new(max_valid_wire);
+        let decoded_fit = codec
+            .read_response(&protocol, &mut fit_cursor)
+            .await
+            .expect("MAX_RESPONSE_SIZE - 1 response must decode");
+        assert!(matches!(decoded_fit, SyncResponse::Error(ref s) if s.len() == max_valid_msg_len));
+        assert_eq!(fit_cursor.position(), MAX_RESPONSE_SIZE - 1);
+
+        // 3. Stream of `MAX_RESPONSE_SIZE` and `MAX_RESPONSE_SIZE + 8192` bytes is
+        //    rejected after reading at most `MAX_RESPONSE_SIZE` bytes, and preserves
+        //    `ResponseTooLarge` for `NetworkDiscovery` batch-halving.
+        let received_before = stats.bytes_received();
+        for extra in [0usize, 8192] {
+            let oversized = vec![0u8; (MAX_RESPONSE_SIZE as usize) + extra];
+            let mut over_cursor = Cursor::new(oversized);
+            let err = codec
+                .read_response(&protocol, &mut over_cursor)
+                .await
+                .expect_err("response >= MAX_RESPONSE_SIZE must fail");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(err.to_string(), "Response too large");
+            assert!(
+                err.get_ref()
+                    .is_some_and(|cause| cause.is::<ResponseTooLarge>()),
+                "ResponseTooLarge cause type must be preserved for batch halving"
+            );
+            assert_eq!(
+                over_cursor.position(),
+                MAX_RESPONSE_SIZE,
+                "SyncCodec::read_response must stop reading at MAX_RESPONSE_SIZE bytes"
+            );
+        }
+        assert_eq!(stats.bytes_received(), received_before);
+
+        // 4. `read_request` similarly stops at `MAX_REQUEST_SIZE` bytes.
+        for extra in [0usize, 512] {
+            let oversized_req = vec![0u8; (MAX_REQUEST_SIZE as usize) + extra];
+            let mut req_cursor = Cursor::new(oversized_req);
+            let err = codec
+                .read_request(&protocol, &mut req_cursor)
+                .await
+                .expect_err("request >= MAX_REQUEST_SIZE must fail");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert!(err.to_string().contains("Request too large"), "{err}");
+            assert_eq!(
+                req_cursor.position(),
+                MAX_REQUEST_SIZE,
+                "SyncCodec::read_request must stop reading at MAX_REQUEST_SIZE bytes"
+            );
+        }
     }
 }

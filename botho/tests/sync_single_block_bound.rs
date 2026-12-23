@@ -2,52 +2,56 @@
 
 #![deny(warnings, clippy::all)]
 
-//! Executable qualification and constructive counterexamples for single-block
-//! historical sync on `/botho/sync/1.0.0` (issue #2065).
+//! Executable qualification and enforcement proofs for the `/botho/sync/1.0.0`
+//! single-block fit invariant under Option A (issue #2065).
 //!
-//! Before freezing the mainnet protocol, we must establish whether `sync/1`
-//! (`MAX_RESPONSE_SIZE = 10 * 1024 * 1024` bytes) can serve **every**
-//! consensus-valid single block a mainnet validator can commit.
+//! Protocol `10.0.0` requires every consensus-valid single `Block` to fit
+//! strictly inside one `/botho/sync/1.0.0` `SyncResponse::Blocks` frame
+//! (`< MAX_RESPONSE_SIZE = 10 * 1024 * 1024` bytes) with zero sync wire-format
+//! change:
 //!
-//! These tests tie the exact byte-level wire formulas to the live production
-//! constants and `bincode` serializer, and demonstrate constructively that the
-//! single-block `sync/1` fit invariant **does not hold** under Protocol 10.0.0:
+//! - `Ledger::add_block` (`ValidationReads::validate_ordinary_header`) enforces
+//!   `bincode::serialized_size(block) <= MAX_SYNC1_SINGLE_BLOCK_BYTES`
+//!   (`10,485,746` bytes == `MAX_RESPONSE_SIZE - 1 - 13`).
+//! - `TransactionValidator::validate_transfer_tx` and ledger transaction
+//!   validation (`validate_ordinary_body` + `verify_transfer_for_block`)
+//!   enforce `bincode::serialized_size(tx) <= MAX_TRANSACTION_SIZE` (`102,400`
+//!   bytes == `100 KiB`) and `e_memo.ciphertext.len() == ENCRYPTED_MEMO_SIZE`
+//!   (`66` bytes).
+//! - `ConsensusService::combine_values` (SCP `combine_fn`) and single-validator
+//!   proposal selection deterministically cap regular transfers per block at
+//!   `MAX_CONSENSUS_TRANSFERS_PER_BLOCK` (`99`), bounding every SCP-decided
+//!   block to `<= 6,353 + 99 * 102,400 = 10,143,953` bytes (`SyncResponse` `<=
+//!   10,143,966 < 10,485,760` bytes, `341,794` bytes of safety margin).
 //!
-//! 1. [`wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap`]
-//!    verifies the exact closed-form `bincode` sizes of `SyncResponse::Blocks`,
-//!    `Block`, `BlockHeader`, `MintingTx`, `LotteryOutput`,
-//!    `BlockLotterySummary`, `ClsagRingInput`, `TxOutput`, and `Transaction`,
-//!    documents the 4.47x-4.66x gap between `Transaction::estimate_size()` and
-//!    `bincode::serialized_size(&tx)`, pins the 2-validator 16-in/16-out
-//!    threshold (`158` txs = `10,490,127` B block), and verifies the
-//!    conditional single-proposer (`<= 99` x `<= 100 KiB`) sub-regime that kept
-//!    earlier trials below `MAX_RESPONSE_SIZE`.
-//! 2. [`exact_sync1_codec_boundary_on_committed_blocks`] constructs two
-//!    cryptographically signed, V2-lottery-sealed blocks differing by 1 byte
-//!    right at the `sync/1` cliff (`MAX_RESPONSE_SIZE - 1` vs
-//!    `MAX_RESPONSE_SIZE`), commits both to real LMDB archive ledgers via
-//!    `Ledger::add_block`, and runs both through the real `SyncCodec` and
-//!    `ChainSyncManager`: `10,485,746` block bytes (`10,485,759` response
-//!    bytes) round-trips and commits on a replica, whereas `10,485,747` block
-//!    bytes (`10,485,760` response bytes) commits on the archive, stays well
-//!    below the 20 MiB gossip cap (`MAX_BLOCK_SIZE`), is rejected by
-//!    `SyncCodec::read_response`, and drives `ChainSyncManager` into a
-//!    permanent single-block failure after batch halving reaches `count = 1`.
-//! 3. [`unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding_sync1`]
-//!    proves the gap is reachable by **honest, unmodified validators** in a
-//!    5-validator SCP committee running `ConsensusConfig::default()`
-//!    (`max_txs_per_slot = 100`) on **100% standard wallet-shaped
-//!    transactions** (`1` ring-20 input, `16` outputs == `MAX_OUTPUTS`,
-//!    `66`-byte memos, `16` valid cluster tags + `DecayState`, `26,153` B each
-//!    `<= MAX_TRANSACTION_SIZE`), verified against `Mempool::add_tx` and
-//!    `Ledger::check_transfer_for_block`, externalized through a real 5-node
-//!    `ConsensusService` SCP round (`81 + 80 + 80 + 80 + 80 = 401` transfers),
-//!    sealed with `CANDIDATE_MAX_AWARDS` (4) V2 `LotteryOutput`s (`10,493,706`
-//!    block bytes `<= MAX_BLOCK_SIZE`), committed by `Ledger::add_block`, and
-//!    rejected by `SyncCodec` (`10,493,719 >= MAX_RESPONSE_SIZE`).
-//! 4. [`ct1_candidate_block_and_archive_bounds`] (under `--features ct1`)
-//!    verifies the CT1 confidential candidate bounds (`CandidateBlock::encode`
-//!    and `CandidateBlock::MAX_WIRE_BYTES = 20 MiB`, inner `native <= 16 MiB`).
+//! This suite proves constructively:
+//! 1. [`wire_size_formulas_and_option_a_single_block_invariant`] ties
+//!    closed-form `bincode` byte equations to live production structs and
+//!    constants and proves the `<= 10,143,966 < 10,485,760` SCP bound and `<=
+//!    10,485,759 < 10,485,760` ledger bound.
+//! 2. [`consensus_and_ledger_reject_oversized_tx_and_invalid_encrypted_memo`]
+//!    commits an exact `102,400`-byte (`MAX_TRANSACTION_SIZE`) signed transfer
+//!    and proves deterministic rejection of a `102,401`-byte (`+1` B) signed
+//!    transfer and `0`/`65`/`67`-byte `EncryptedMemo`s across both SCP
+//!    intrinsic validation and `Ledger::add_block`.
+//! 3. [`exact_sync1_single_block_ceiling_accepted_and_plus_one_byte_rejected`]
+//!    constructs two 100%-transaction-valid, V2-lottery-sealed (`4` awards)
+//!    blocks differing by `1` byte right at `MAX_SYNC1_SINGLE_BLOCK_BYTES`
+//!    (`10,485,746` B vs `10,485,747` B): the `10,485,746`-B block commits on
+//!    an archive ledger, is served as a 1-block batch by
+//!    `SyncResponse::from_ledger_blocks` (`bounded_blocks`), round-trips
+//!    `SyncCodec` (`10,485,759 == MAX_RESPONSE_SIZE - 1`), and syncs cleanly to
+//!    a follower replica via `ChainSyncManager`, whereas the `10,485,747`-B
+//!    block is deterministically rejected by `Ledger::add_block`.
+//! 4. [`multi_validator_scp_quorum_truncates_5x100_max_transfers_to_99_and_syncs_cleanly`]
+//!    merges `5 x 100 = 500` distinct valid `102,400`-byte max-sized transfers
+//!    across a 5-validator SCP quorum, proves deterministic truncation to the
+//!    `99` highest-fee-priority transfers in canonical order, commits the
+//!    resulting `10,143,953`-byte block (`4` V2 lottery awards), serves it via
+//!    `bounded_blocks` + `SyncCodec` (`10,143,966 < MAX_RESPONSE_SIZE`), and
+//!    syncs a follower replica ledger to `SyncState::Synced`.
+//! 5. [`ct1_candidate_block_and_archive_bounds`] (under `--features ct1`)
+//!    verifies `CT1` `CandidateBlock::encode`/`decode` bounds.
 
 use std::{io, sync::Arc, time::Duration};
 
@@ -55,18 +59,18 @@ use botho::{
     block::{calculate_block_reward, Block, BlockLotterySummary, LotteryOutput, MintingTx},
     consensus::{
         BlockBuilder, ConsensusConfig, ConsensusEvent, ConsensusService, ConsensusValue,
-        TransactionValidator,
+        TransactionValidator, ValidationError,
     },
-    ledger::{ChainState, Ledger, TransferBlockCheck, UtxoSnapshot},
+    ledger::{ChainState, Ledger, LedgerError, TransferBlockCheck, UtxoSnapshot},
     mempool::Mempool,
     network::{
-        ChainSyncManager, SyncAction, SyncCodec, SyncRequestKind, SyncResponse, SyncState,
-        BLOCKS_PER_REQUEST, MAX_RESPONSE_SIZE, PROTOCOL_VERSION,
+        BatchApplyOutcome, ChainSyncManager, SyncAction, SyncCodec, SyncRequestKind, SyncResponse,
+        SyncState, MAX_RESPONSE_SIZE, PROTOCOL_VERSION,
     },
     transaction::{
         lottery_v2::{CANDIDATE_MAX_AWARDS, KEM_BYTES},
         ClsagRingInput, EncryptedMemo, RingMember, SettlementInfo, Transaction, TxOutput, Utxo,
-        UtxoId, DUST_THRESHOLD, ENCRYPTED_MEMO_SIZE, MIN_RING_SIZE, MIN_TX_FEE,
+        UtxoId, DUST_THRESHOLD, ENCRYPTED_MEMO_SIZE, MIN_RING_SIZE,
     },
     wallet::Wallet,
 };
@@ -74,9 +78,12 @@ use bth_consensus_scp::{QuorumSet, QuorumSetMember};
 use bth_consensus_scp_types::test_utils::test_node_id;
 use bth_crypto_keys::{RistrettoPrivate, RistrettoPublic};
 use bth_transaction_types::{
-    constants::BTH_TO_PICOCREDITS, ClusterId, ClusterTagVector, MAX_BLOCK_SIZE, MAX_CLUSTER_TAGS,
-    MAX_INPUTS, MAX_OUTPUTS, MAX_SCP_MESSAGE_SIZE, MAX_TRANSACTIONS_PER_BLOCK,
-    MAX_TRANSACTION_SIZE, MIN_STORED_WEIGHT, RING_SIZE, TAG_WEIGHT_SCALE,
+    constants::{
+        BTH_TO_PICOCREDITS, MAX_CONSENSUS_TRANSFERS_PER_BLOCK, MAX_SYNC1_SINGLE_BLOCK_BYTES,
+    },
+    ClusterId, ClusterTagVector, MAX_BLOCK_SIZE, MAX_CLUSTER_TAGS, MAX_INPUTS, MAX_OUTPUTS,
+    MAX_SCP_MESSAGE_SIZE, MAX_TRANSACTIONS_PER_BLOCK, MAX_TRANSACTION_SIZE, MIN_STORED_WEIGHT,
+    RING_SIZE, TAG_WEIGHT_SCALE,
 };
 use bth_util_from_random::FromRandom;
 use futures::io::Cursor;
@@ -85,19 +92,13 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 
 // ============================================================================
-// Closed-form bincode wire-size constants derived from production struct types
+// Closed-form bincode wire-size formulas derived from production struct types
 // ============================================================================
 
 /// `SyncResponse::Blocks { blocks, has_more }` fixed bincode envelope:
 /// 4 B enum variant tag (`1u32`) + 8 B `Vec<Block>` length (`u64`) + 1 B
 /// `has_more` (`bool`).
 const SYNC1_BLOCKS_ENVELOPE_BYTES: u64 = 4 + 8 + 1;
-
-/// `SyncCodec::read_response` and `SyncResponse::blocks_from_ledger` both
-/// reject responses with `bytes >= MAX_RESPONSE_SIZE` (strict `<`), so a
-/// single-block response can carry at most `MAX_RESPONSE_SIZE - 1 - 13` bytes
-/// of serialized `Block`.
-const MAX_SYNC1_SINGLE_BLOCK_BYTES: u64 = MAX_RESPONSE_SIZE - 1 - SYNC1_BLOCKS_ENVELOPE_BYTES;
 
 /// `BlockHeader`: `u32` (4) + 2 x `[u8; 32]` (64) + 4 x `u64` (32) +
 /// 2 x `[u8; 32]` (64) = 164 bytes.
@@ -173,8 +174,25 @@ const fn tx_bytes(
 
 const SEEDED_HEIGHT: u64 = 1_000;
 const SEEDED_UTXO_CREATED_AT: u64 = 100; // age 901 at height 1,001: mature (>= 720) & within 10,000 window
-const UTXO_AMOUNT: u64 = 10 * BTH_TO_PICOCREDITS;
+const UTXO_AMOUNT: u64 = 25 * BTH_TO_PICOCREDITS;
 const TX_FEE: u64 = BTH_TO_PICOCREDITS;
+
+/// Exact parameters for a consensus-valid `102,400`-byte
+/// (`MAX_TRANSACTION_SIZE`) 1-input transfer:
+/// `33 + (120 + 128 * 629) + 15 * 1,371 + 15 * 74 + 3 * 20 = 102,400` bytes.
+const MAX_VALID_TX_RING_SIZE: usize = 629;
+const MAX_VALID_TX_OUTPUTS: usize = 15;
+const MAX_VALID_TX_MEMOS: usize = 15;
+const MAX_VALID_TX_DECAYS: usize = 3;
+
+/// Exact parameters for a `102,401`-byte (`MAX_TRANSACTION_SIZE + 1`) 1-input
+/// transfer (every structural, 66-B memo, cluster-tag, and CLSAG rule valid,
+/// rejected solely by the `MAX_TRANSACTION_SIZE` consensus cap):
+/// `33 + (120 + 128 * 616) + 16 * 1,371 + 16 * 74 + 14 * 20 = 102,401` bytes.
+const OVER_TX_RING_SIZE: usize = 616;
+const OVER_TX_OUTPUTS: usize = 16;
+const OVER_TX_MEMOS: usize = 16;
+const OVER_TX_DECAYS: usize = 14;
 
 fn deterministic_keypair(seed_tag: u64, index: usize) -> (RistrettoPrivate, RistrettoPublic) {
     let mut seed = [0u8; 32];
@@ -274,8 +292,7 @@ impl SeededPool {
 }
 
 /// Mine `count` deterministic, distinct valid hybrid `MintingTx` solutions
-/// extending `ledger`'s current tip (representing `count` independent PoW
-/// validators mining on the same parent, with zero RNG nondeterminism).
+/// extending `ledger`'s current tip.
 fn mine_distinct_minting_txs_for_tip(
     ledger: &Ledger,
     wallet: &Wallet,
@@ -317,7 +334,6 @@ fn mine_distinct_minting_txs_for_tip(
     out
 }
 
-/// Mine a valid hybrid `MintingTx` extending `ledger`'s current tip.
 fn mine_minting_tx_for_tip(ledger: &Ledger, wallet: &Wallet) -> MintingTx {
     mine_distinct_minting_txs_for_tip(ledger, wallet, 1)
         .into_iter()
@@ -325,19 +341,25 @@ fn mine_minting_tx_for_tip(ledger: &Ledger, wallet: &Wallet) -> MintingTx {
         .unwrap()
 }
 
-/// Sign a multi-input, multi-output CLSAG transaction spending the slice of
-/// real indices `[first_input .. first_input + input_count]` from `pool`.
-fn sign_transfer(
-    pool: &SeededPool,
+/// Build `output_count` deterministic hybrid outputs for `tx_ordinal`, giving
+/// the first `memo_count` outputs a `memo_len`-byte `EncryptedMemo` and the
+/// first `decay_count` outputs `tags_with_decay` (remaining outputs get
+/// `tags_without_decay`).
+#[allow(clippy::too_many_arguments)]
+fn build_outputs(
     tx_ordinal: usize,
-    first_input: usize,
-    input_count: usize,
+    total_in: u64,
+    fee: u64,
     output_count: usize,
-    memo_len: Option<usize>,
-    output_tags: &ClusterTagVector,
-) -> Transaction {
-    let total_in = (input_count as u64) * UTXO_AMOUNT;
-    let distributable = total_in - TX_FEE;
+    memo_count: usize,
+    memo_len: usize,
+    decay_count: usize,
+    tags_without_decay: &ClusterTagVector,
+    tags_with_decay: &ClusterTagVector,
+) -> Vec<TxOutput> {
+    assert!(memo_count <= output_count);
+    assert!(decay_count <= output_count);
+    let distributable = total_in - fee;
     let per_out = distributable / (output_count as u64);
     assert!(per_out >= DUST_THRESHOLD);
     let remainder = distributable - per_out * (output_count as u64 - 1);
@@ -347,6 +369,14 @@ fn sign_transfer(
         let key_idx = tx_ordinal * 32 + out_idx;
         let (_, target_pub) = deterministic_keypair(0xB0B0, key_idx);
         let (_, eph_pub) = deterministic_keypair(0xC0C0, key_idx);
+        let e_memo = (out_idx < memo_count).then(|| EncryptedMemo {
+            ciphertext: vec![0x5A; memo_len],
+        });
+        let cluster_tags = if out_idx < decay_count {
+            tags_with_decay.clone()
+        } else {
+            tags_without_decay.clone()
+        };
         outputs.push(TxOutput {
             amount: if out_idx + 1 == output_count {
                 remainder
@@ -355,27 +385,57 @@ fn sign_transfer(
             },
             target_key: target_pub.to_bytes(),
             public_key: eph_pub.to_bytes(),
-            e_memo: memo_len.map(|len| EncryptedMemo {
-                ciphertext: vec![0x5A; len],
-            }),
-            cluster_tags: output_tags.clone(),
+            e_memo,
+            cluster_tags,
             kem_ciphertext: Some(vec![0x7E; KEM_BYTES]),
         });
     }
+    outputs
+}
+
+/// Sign a multi-input, multi-output CLSAG transaction with configurable ring
+/// size `ring_size`, `fee`, memo count/length, and decay count.
+#[allow(clippy::too_many_arguments)]
+fn sign_transfer_custom(
+    pool: &SeededPool,
+    tx_ordinal: usize,
+    first_input: usize,
+    input_count: usize,
+    ring_size: usize,
+    fee: u64,
+    output_count: usize,
+    memo_count: usize,
+    memo_len: usize,
+    decay_count: usize,
+    tags_without_decay: &ClusterTagVector,
+    tags_with_decay: &ClusterTagVector,
+) -> Transaction {
+    assert!(ring_size >= MIN_RING_SIZE);
+    assert!(pool.ring_members.len() >= ring_size + input_count);
+    let total_in = (input_count as u64) * UTXO_AMOUNT;
+    let outputs = build_outputs(
+        tx_ordinal,
+        total_in,
+        fee,
+        output_count,
+        memo_count,
+        memo_len,
+        decay_count,
+        tags_without_decay,
+        tags_with_decay,
+    );
 
     let signing_hash =
-        Transaction::new_clsag(Vec::new(), outputs.clone(), TX_FEE, SEEDED_HEIGHT).signing_hash();
+        Transaction::new_clsag(Vec::new(), outputs.clone(), fee, SEEDED_HEIGHT).signing_hash();
 
     let total_pool = pool.ring_members.len();
     let mut inputs = Vec::with_capacity(input_count);
     for local_idx in 0..input_count {
         let real_global = first_input + local_idx;
-        // Build a 20-member ring containing `real_global` at position
-        // `local_idx % MIN_RING_SIZE` and 19 distinct decoys from `pool`.
-        let real_pos = local_idx % MIN_RING_SIZE;
-        let mut ring = Vec::with_capacity(MIN_RING_SIZE);
+        let real_pos = local_idx % ring_size;
+        let mut ring = Vec::with_capacity(ring_size);
         let mut cursor = (real_global + 1) % total_pool;
-        for pos in 0..MIN_RING_SIZE {
+        for pos in 0..ring_size {
             if pos == real_pos {
                 ring.push(pool.ring_members[real_global].clone());
             } else {
@@ -400,11 +460,81 @@ fn sign_transfer(
             &signing_hash,
             &mut rng,
         )
-        .expect("CLSAG ring-20 signing must succeed");
+        .expect("CLSAG signing must succeed");
         inputs.push(input);
     }
 
-    Transaction::new_clsag(inputs, outputs, TX_FEE, SEEDED_HEIGHT)
+    Transaction::new_clsag(inputs, outputs, fee, SEEDED_HEIGHT)
+}
+
+/// Sign a standard ring-20 transfer where all outputs share the same memo and
+/// cluster-tag shape.
+fn sign_transfer(
+    pool: &SeededPool,
+    tx_ordinal: usize,
+    first_input: usize,
+    input_count: usize,
+    output_count: usize,
+    memo_len: Option<usize>,
+    output_tags: &ClusterTagVector,
+) -> Transaction {
+    let (memo_count, raw_memo_len) = match memo_len {
+        Some(len) => (output_count, len),
+        None => (0, ENCRYPTED_MEMO_SIZE),
+    };
+    sign_transfer_custom(
+        pool,
+        tx_ordinal,
+        first_input,
+        input_count,
+        MIN_RING_SIZE,
+        TX_FEE,
+        output_count,
+        memo_count,
+        raw_memo_len,
+        output_count,
+        output_tags,
+        output_tags,
+    )
+}
+
+/// Construct a structurally consensus-valid `102,400`-byte
+/// (`MAX_TRANSACTION_SIZE`) transfer without paying for `R=629` EC scalar
+/// multiplications on losing SCP nominations that are truncated out before
+/// block commit. Passes `TransactionValidator::validate_transfer_tx` and has
+/// exact wire length `102,400` B.
+fn build_intrinsic_valid_max_tx(
+    pool: &SeededPool,
+    tx_ordinal: usize,
+    fee: u64,
+    tags_no_decay: &ClusterTagVector,
+    tags_decay: &ClusterTagVector,
+) -> Transaction {
+    let outputs = build_outputs(
+        tx_ordinal,
+        UTXO_AMOUNT,
+        fee,
+        MAX_VALID_TX_OUTPUTS,
+        MAX_VALID_TX_MEMOS,
+        ENCRYPTED_MEMO_SIZE,
+        MAX_VALID_TX_DECAYS,
+        tags_no_decay,
+        tags_decay,
+    );
+    let ring = pool.ring_members[..MAX_VALID_TX_RING_SIZE].to_vec();
+    let mut key_image = [0u8; 32];
+    key_image[..8].copy_from_slice(&(tx_ordinal as u64).to_le_bytes());
+    key_image[31] = 0xA5;
+    let mut commitment_key_image = key_image;
+    commitment_key_image[31] = 0x5A;
+    let input = ClsagRingInput {
+        ring,
+        key_image,
+        commitment_key_image,
+        clsag_signature: vec![0x11; 32 + 32 * MAX_VALID_TX_RING_SIZE],
+        pseudo_output_amount: UTXO_AMOUNT,
+    };
+    Transaction::new_clsag(vec![input], outputs, fee, SEEDED_HEIGHT)
 }
 
 /// Round-trip a `SyncResponse` through the production `SyncCodec`
@@ -427,16 +557,91 @@ fn sync1_codec_roundtrip(response: SyncResponse) -> (usize, io::Result<SyncRespo
     })
 }
 
+/// Sync one committed block at `SEEDED_HEIGHT + 1` from `archive` onto
+/// `replica` through `SyncResponse::from_ledger_blocks` (`bounded_blocks`),
+/// `SyncCodec` (`write_response` -> `read_response`), and `ChainSyncManager`,
+/// asserting the exact response wire size and final `SyncState::Synced` state.
+fn assert_archive_to_follower_sync_succeeds(
+    archive: &Ledger,
+    replica: &Ledger,
+    expected_response_bytes: u64,
+) {
+    let peer = PeerId::random();
+    let archive_state = archive.get_chain_state().unwrap();
+    let replica_start = replica.get_chain_state().unwrap().height;
+    assert_eq!(archive_state.height, replica_start + 1);
+
+    let mut manager = ChainSyncManager::new(replica_start);
+    manager.on_status(peer, archive_state.height, archive_state.tip_hash);
+
+    let Some(SyncAction::RequestBlocks {
+        peer: req_peer,
+        start_height,
+        count,
+    }) = manager.tick(&[peer])
+    else {
+        panic!("expected ChainSyncManager to request catch-up blocks");
+    };
+    assert_eq!(req_peer, peer);
+    assert_eq!(start_height, replica_start + 1);
+    let token = manager.on_request_dispatched(peer, SyncRequestKind::Blocks { start_height });
+
+    // Archive builds batch via production `bounded_blocks`.
+    let archive_reply = SyncResponse::from_ledger_blocks(archive, start_height, count);
+    assert_eq!(
+        bincode::serialized_size(&archive_reply).unwrap(),
+        expected_response_bytes
+    );
+    assert!(expected_response_bytes < MAX_RESPONSE_SIZE);
+
+    // Wire round-trip through production `SyncCodec` (bounded `io.take` reader).
+    let (wire_len, decoded) = sync1_codec_roundtrip(archive_reply);
+    assert_eq!(wire_len as u64, expected_response_bytes);
+    let decoded_resp =
+        decoded.expect("SyncCodec::read_response must accept valid single-block response");
+    assert!(manager.accept_reply(Some(token), &decoded_resp));
+    let SyncResponse::Blocks { blocks, has_more } = decoded_resp else {
+        panic!("expected SyncResponse::Blocks from archive");
+    };
+    assert_eq!(blocks.len(), 1);
+    assert!(!has_more);
+
+    // Follower state machine accepts & commits the synced block.
+    let Some(SyncAction::AddBlocks(to_apply)) = manager.on_blocks(&peer, blocks, has_more) else {
+        panic!("expected SyncAction::AddBlocks");
+    };
+    assert_eq!(to_apply.len(), 1);
+    for blk in &to_apply {
+        replica
+            .add_block(blk)
+            .expect("syncing follower replica commits block");
+    }
+    let new_replica_state = replica.get_chain_state().unwrap();
+    manager.on_blocks_applied(&peer, BatchApplyOutcome::Applied);
+    manager.on_blocks_added(new_replica_state.height);
+
+    assert!(manager.is_synced(), "follower must reach SyncState::Synced");
+    assert_eq!(manager.state(), &SyncState::Synced);
+    assert_eq!(new_replica_state.height, archive_state.height);
+    assert_eq!(new_replica_state.tip_hash, archive_state.tip_hash);
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
 
 #[test]
-fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
+fn wire_size_formulas_and_option_a_single_block_invariant() {
     assert_eq!(PROTOCOL_VERSION, "10.0.0");
     assert_eq!(MAX_RESPONSE_SIZE, 10 * 1024 * 1024);
     assert_eq!(MAX_BLOCK_SIZE, 20 * 1024 * 1024);
+    assert_eq!(MAX_SYNC1_SINGLE_BLOCK_BYTES, 10_485_746);
     assert_eq!(MAX_TRANSACTION_SIZE, 100 * 1024);
+    assert_eq!(MAX_CONSENSUS_TRANSFERS_PER_BLOCK, 99);
+    assert_eq!(
+        ConsensusConfig::default().max_txs_per_slot,
+        1 + MAX_CONSENSUS_TRANSFERS_PER_BLOCK
+    );
     assert_eq!(MAX_TRANSACTIONS_PER_BLOCK, 5_000);
     assert_eq!(MIN_RING_SIZE, 20);
     assert_eq!(RING_SIZE, 20);
@@ -458,7 +663,10 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
     .unwrap();
     assert_eq!(empty_envelope, SYNC1_BLOCKS_ENVELOPE_BYTES);
     assert_eq!(SYNC1_BLOCKS_ENVELOPE_BYTES, 13);
-    assert_eq!(MAX_SYNC1_SINGLE_BLOCK_BYTES, 10_485_746);
+    assert_eq!(
+        MAX_SYNC1_SINGLE_BLOCK_BYTES + SYNC1_BLOCKS_ENVELOPE_BYTES,
+        MAX_RESPONSE_SIZE - 1
+    );
 
     // 2. Fixed & non-transaction Block components.
     let genesis = Block::genesis();
@@ -467,7 +675,6 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
         BLOCK_HEADER_BYTES
     );
     assert_eq!(BLOCK_HEADER_BYTES, 164);
-    // Genesis MintingTx has kem_ciphertext = None (1 B instead of 1,097 B).
     assert_eq!(bincode::serialized_size(&genesis.minting_tx).unwrap(), 201);
 
     let wallet = test_wallet();
@@ -506,7 +713,7 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
 
     let empty_block_0_awards = Block {
         header: genesis.header.clone(),
-        minting_tx: hybrid_mint.clone(),
+        minting_tx: hybrid_mint,
         transactions: Vec::new(),
         lottery_outputs: Vec::new(),
         lottery_summary: BlockLotterySummary::default(),
@@ -528,9 +735,11 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
     assert_eq!(block_non_tx_bytes(CANDIDATE_MAX_AWARDS), 6_353);
 
     // 3. Minimal valid Protocol-10 Transaction, 1-in/16-out standard payout
-    //    Transaction, and maximal 16-in/16-out standard-wallet Transaction, plus
-    //    their divergence from Transaction::estimate_size().
-    let pool = SeededPool::new(MIN_RING_SIZE + 16, max_valid_cluster_tags(false));
+    //    Transaction, maximal 16-in/16-out standard-wallet Transaction, and exact
+    //    102,400-B wire-ceiling Transaction.
+    let tags_no_decay = max_valid_cluster_tags(false);
+    let tags_decay = max_valid_cluster_tags(true);
+    let pool = SeededPool::new(MAX_VALID_TX_RING_SIZE + 16, tags_no_decay.clone());
 
     let min_tx = sign_transfer(&pool, 0, 0, 1, 1, None, &ClusterTagVector::empty());
     let min_out_bytes = hybrid_output_bytes(None, 0, false);
@@ -539,10 +748,8 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
     let expected_min_tx = tx_bytes(1, MIN_RING_SIZE, 1, min_out_bytes, false);
     assert_eq!(expected_min_tx, 3_892);
     assert_eq!(bincode::serialized_size(&min_tx).unwrap(), expected_min_tx);
-    // estimate_size() budgets 50 + 700 + 120 = 870 B (4.47x below wire bytes).
     assert_eq!(min_tx.estimate_size(), 870);
 
-    let max_std_tags = max_valid_cluster_tags(true);
     let max_std_out_bytes = hybrid_output_bytes(Some(ENCRYPTED_MEMO_SIZE), MAX_CLUSTER_TAGS, true);
     assert_eq!(max_std_out_bytes, 1_465);
 
@@ -553,7 +760,7 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
         1,
         MAX_OUTPUTS as usize,
         Some(ENCRYPTED_MEMO_SIZE),
-        &max_std_tags,
+        &tags_decay,
     );
     let expected_1_to_16_tx =
         tx_bytes(1, RING_SIZE, MAX_OUTPUTS as usize, max_std_out_bytes, false);
@@ -570,7 +777,7 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
         MAX_INPUTS as usize,
         MAX_OUTPUTS as usize,
         Some(ENCRYPTED_MEMO_SIZE),
-        &max_std_tags,
+        &tags_decay,
     );
     let expected_max_std_tx = tx_bytes(
         MAX_INPUTS as usize,
@@ -584,32 +791,16 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
         bincode::serialized_size(&max_std_tx).unwrap(),
         expected_max_std_tx
     );
-    assert!(
-        (expected_max_std_tx as usize) <= MAX_TRANSACTION_SIZE,
-        "maximal standard 16-in/16-out wallet tx fits comfortably inside the 100 KiB gossip cap"
-    );
-    // estimate_size() budgets 50 + 16*700 + 16*186 = 14,226 B (4.66x below wire).
+    assert!((expected_max_std_tx as usize) <= MAX_TRANSACTION_SIZE);
     assert_eq!(max_std_tx.estimate_size(), 14_226);
 
-    // 158 maximal standard 16-in/16-out wallet txs (79 + 79 across just 2
-    // default validators) already exceed sync/1:
-    //   6,353 + 158 * 66,353 = 10,490,127 B (+ 13 B = 10,490,140 B >= 10 MiB).
-    assert!(
-        block_non_tx_bytes(CANDIDATE_MAX_AWARDS) + 157 * expected_max_std_tx
-            <= MAX_SYNC1_SINGLE_BLOCK_BYTES
-    );
+    let wire_cap_tx = build_intrinsic_valid_max_tx(&pool, 3, TX_FEE, &tags_no_decay, &tags_decay);
     assert_eq!(
-        block_non_tx_bytes(CANDIDATE_MAX_AWARDS) + 158 * expected_max_std_tx,
-        10_490_127
-    );
-    assert!(
-        block_non_tx_bytes(CANDIDATE_MAX_AWARDS) + 158 * expected_max_std_tx
-            > MAX_SYNC1_SINGLE_BLOCK_BYTES
+        bincode::serialized_size(&wire_cap_tx).unwrap(),
+        MAX_TRANSACTION_SIZE as u64
     );
 
-    // Settlement variant adds 8 B (`Some(SettlementInfo { settled_value })`)
-    // but C8 requires background outputs (0 cluster tags, saving 192 B/output).
-    let mut settlement_tx = sign_transfer(&pool, 3, 0, 1, 1, None, &ClusterTagVector::empty());
+    let mut settlement_tx = sign_transfer(&pool, 4, 0, 1, 1, None, &ClusterTagVector::empty());
     settlement_tx.settlement = Some(SettlementInfo {
         settled_value: settlement_tx.total_output(),
     });
@@ -618,250 +809,257 @@ fn wire_size_formulas_match_production_bincode_and_expose_estimate_size_gap() {
         tx_bytes(1, MIN_RING_SIZE, 1, min_out_bytes, true)
     );
 
-    // 4. Even 5,000 MINIMUM-size (3,892 B) Protocol-10 transactions encode to
-    //    19,461,533 B (0 awards) / 19,466,353 B (4 awards), exceeding sync/1's
-    //    10,485,746-B single-block capacity starting at 2,694 minimal txs (0
-    //    awards) or 2,693 minimal txs (4 awards), while remaining under
-    //    MAX_BLOCK_SIZE (20 MiB).
-    let five_k_min_tx_block =
-        block_non_tx_bytes(CANDIDATE_MAX_AWARDS) + (MAX_TRANSACTIONS_PER_BLOCK as u64) * 3_892;
-    assert_eq!(five_k_min_tx_block, 19_466_353);
-    assert!(five_k_min_tx_block > MAX_SYNC1_SINGLE_BLOCK_BYTES);
-    assert!(five_k_min_tx_block <= MAX_BLOCK_SIZE as u64);
+    // 4. Positive Option A mainnet invariant:
+    //    - Worst-case SCP-externalized block (`99` x `102,400` B + `4` awards) =
+    //      `10,143,953` B <= `MAX_SYNC1_SINGLE_BLOCK_BYTES` (`10,485,746` B),
+    //      response = `10,143,966` B < `MAX_RESPONSE_SIZE` (`10,485,760` B).
+    //    - Worst-case standard-wallet SCP block (`99` x `66,353` B + `4` awards) =
+    //      `6,575,300` B (`SyncResponse::Blocks = 6,575,313` B).
+    //    - Worst-case ledger-valid block (`MAX_SYNC1_SINGLE_BLOCK_BYTES`) =
+    //      `10,485,746` B (`SyncResponse::Blocks = 10,485,759 = MAX_RESPONSE_SIZE -
+    //      1`).
+    let max_scp_block_bytes = block_non_tx_bytes(CANDIDATE_MAX_AWARDS)
+        + (MAX_CONSENSUS_TRANSFERS_PER_BLOCK as u64) * (MAX_TRANSACTION_SIZE as u64);
+    assert_eq!(max_scp_block_bytes, 10_143_953);
+    assert!(max_scp_block_bytes <= MAX_SYNC1_SINGLE_BLOCK_BYTES);
 
-    assert!(
-        block_non_tx_bytes(CANDIDATE_MAX_AWARDS) + 2_692 * 3_892 <= MAX_SYNC1_SINGLE_BLOCK_BYTES
-    );
-    assert!(
-        block_non_tx_bytes(CANDIDATE_MAX_AWARDS) + 2_693 * 3_892 > MAX_SYNC1_SINGLE_BLOCK_BYTES
-    );
+    let max_scp_response_bytes = max_scp_block_bytes + SYNC1_BLOCKS_ENVELOPE_BYTES;
+    assert_eq!(max_scp_response_bytes, 10_143_966);
+    assert!(max_scp_response_bytes < MAX_RESPONSE_SIZE);
+    assert_eq!(MAX_RESPONSE_SIZE - max_scp_response_bytes, 341_794);
 
-    // 5. Conditional single-proposer sub-regime: 1 default validator proposes at
-    //    most `ConsensusConfig::default().max_txs_per_slot - 1 == 99` transfers; if
-    //    every transfer also passed the 100 KiB gossip cap, the encoded
-    //    SyncResponse::Blocks is at most 10,143,966 B (< 10,485,760 B).
-    let single_proposer_transfers = ConsensusConfig::default().max_txs_per_slot - 1;
-    assert_eq!(single_proposer_transfers, 99);
-    let single_proposer_worst_response = block_non_tx_bytes(CANDIDATE_MAX_AWARDS)
-        + (single_proposer_transfers as u64) * (MAX_TRANSACTION_SIZE as u64)
-        + SYNC1_BLOCKS_ENVELOPE_BYTES;
-    assert_eq!(single_proposer_worst_response, 10_143_966);
-    assert!(single_proposer_worst_response < MAX_RESPONSE_SIZE);
+    let max_std_scp_block_bytes = block_non_tx_bytes(CANDIDATE_MAX_AWARDS)
+        + (MAX_CONSENSUS_TRANSFERS_PER_BLOCK as u64) * expected_max_std_tx;
+    assert_eq!(max_std_scp_block_bytes, 6_575_300);
+    assert!(max_std_scp_block_bytes <= MAX_SYNC1_SINGLE_BLOCK_BYTES);
+
+    let max_valid_single_block_response =
+        MAX_SYNC1_SINGLE_BLOCK_BYTES + SYNC1_BLOCKS_ENVELOPE_BYTES;
+    assert_eq!(max_valid_single_block_response, MAX_RESPONSE_SIZE - 1);
+    assert!(max_valid_single_block_response < MAX_RESPONSE_SIZE);
 }
 
 #[test]
-fn exact_sync1_codec_boundary_on_committed_blocks() {
-    // Seed 24 mature UTXOs so V2 lottery draws all 4 (`CANDIDATE_MAX_AWARDS`)
-    // payout records when fees > 0.
-    let tags = ClusterTagVector::empty();
-    let pool = SeededPool::new(MIN_RING_SIZE + 4, tags.clone());
+fn consensus_and_ledger_reject_oversized_tx_and_invalid_encrypted_memo() {
+    let tags_no_decay = max_valid_cluster_tags(false);
+    let tags_decay = max_valid_cluster_tags(true);
+    let pool = SeededPool::new(MAX_VALID_TX_RING_SIZE + 8, tags_no_decay.clone());
+    let (_dir, ledger) = pool.open_ledger();
+    let init_state = ledger.get_chain_state().unwrap();
+    let validator = TransactionValidator::new(Arc::new(std::sync::RwLock::new(init_state.clone())));
+    let wallet = test_wallet();
 
-    // Build two independent archive ledgers from the identical snapshot so we
-    // can commit the exact last-fitting block (10,485,746 B) on Archive A and
-    // the exact first-failing block (10,485,747 B) on Archive B.
-    //
-    // Using a 1-input, 1-output signed transfer with 4 V2 lottery awards:
-    //   non-tx Block bytes (4 awards) = 6,353
-    //   tx bytes with `Some(vec![..; M])` = 33 + 2,680 + (1,179 - 1 + 9 + M) =
-    // 3,900 + M   total Block bytes = 6,353 + 3,900 + M = 10,253 + M.
-    // So:
-    //   M_fit  = 10,485,746 - 10,253 = 10,475,493 -> Block = 10,485,746 B,
-    //            SyncResponse::Blocks = 10,485,759 B == MAX_RESPONSE_SIZE - 1.
-    //   M_over = 10,485,747 - 10,253 = 10,475,494 -> Block = 10,485,747 B,
-    //            SyncResponse::Blocks = 10,485,760 B == MAX_RESPONSE_SIZE.
-    let memo_fit = (MAX_SYNC1_SINGLE_BLOCK_BYTES
-        - (block_non_tx_bytes(CANDIDATE_MAX_AWARDS) + 3_900)) as usize;
-    let memo_over = memo_fit + 1;
-
-    // --- Case A: 10,485,746-byte block (SyncResponse = MAX_RESPONSE_SIZE - 1) ---
+    // 1. Exact `102,400`-B (`MAX_TRANSACTION_SIZE`) signed transfer passes SCP
+    //    intrinsic validation, `Mempool::add_tx`,
+    //    `Ledger::check_transfer_for_block`, and commits via `Ledger::add_block`.
+    let tx_max_fit = sign_transfer_custom(
+        &pool,
+        100,
+        0,
+        1,
+        MAX_VALID_TX_RING_SIZE,
+        TX_FEE,
+        MAX_VALID_TX_OUTPUTS,
+        MAX_VALID_TX_MEMOS,
+        ENCRYPTED_MEMO_SIZE,
+        MAX_VALID_TX_DECAYS,
+        &tags_no_decay,
+        &tags_decay,
+    );
+    assert_eq!(
+        bincode::serialized_size(&tx_max_fit).unwrap(),
+        MAX_TRANSACTION_SIZE as u64
+    );
+    validator
+        .validate_transfer_tx(&tx_max_fit)
+        .expect("exact 102,400-B valid tx must pass SCP intrinsic validation");
+    assert!(matches!(
+        ledger
+            .check_transfer_for_block(&tx_max_fit, init_state.height, init_state.tip_hash)
+            .unwrap(),
+        TransferBlockCheck::Valid
+    ));
     {
-        let (_archive_dir, archive) = pool.open_ledger();
-        let (_replica_dir, replica) = pool.open_ledger();
-        let wallet = test_wallet();
-
-        let tx_fit = sign_transfer(&pool, 10, 0, 1, 1, Some(memo_fit), &tags);
-        let mint_fit = mine_minting_tx_for_tip(&archive, &wallet);
-        let unsealed = BlockBuilder::build_direct(mint_fit, vec![tx_fit]);
-        let sealed_fit =
-            BlockBuilder::apply_lottery(unsealed, &archive).expect("seal boundary-fitting block");
-        assert_eq!(sealed_fit.lottery_outputs.len(), CANDIDATE_MAX_AWARDS);
-        assert_eq!(
-            bincode::serialized_size(&sealed_fit).unwrap(),
-            MAX_SYNC1_SINGLE_BLOCK_BYTES
-        );
-
-        archive
-            .add_block(&sealed_fit)
-            .expect("archive commits 10,485,746-byte valid block");
-        let stored = archive.get_block(SEEDED_HEIGHT + 1).unwrap();
-
-        let response = SyncResponse::Blocks {
-            blocks: vec![stored],
-            has_more: false,
-        };
-        assert_eq!(
-            bincode::serialized_size(&response).unwrap(),
-            MAX_RESPONSE_SIZE - 1
-        );
-
-        let (wire_len, decoded) = sync1_codec_roundtrip(response);
-        assert_eq!(wire_len as u64, MAX_RESPONSE_SIZE - 1);
-        let SyncResponse::Blocks { mut blocks, .. } =
-            decoded.expect("MAX_RESPONSE_SIZE - 1 response must pass SyncCodec::read_response")
-        else {
-            panic!("expected SyncResponse::Blocks");
-        };
-        assert_eq!(blocks.len(), 1);
-        replica
-            .add_block(&blocks.pop().unwrap())
-            .expect("replica commits synced boundary-fitting block");
-        assert_eq!(
-            replica.get_chain_state().unwrap().tip_hash,
-            archive.get_chain_state().unwrap().tip_hash
-        );
+        let mut mempool = Mempool::new();
+        mempool
+            .add_tx(tx_max_fit.clone(), &ledger)
+            .expect("exact 102,400-B valid tx must pass Mempool::add_tx");
     }
 
-    // --- Case B: 10,485,747-byte block (SyncResponse = MAX_RESPONSE_SIZE) ---
+    // 2. `102,401`-B (`MAX_TRANSACTION_SIZE + 1`) signed transfer (with valid 66-B
+    //    memos, valid 16 cluster tags, and valid CLSAG signature) is
+    //    deterministically rejected by both SCP and Ledger validation.
+    let tx_over = sign_transfer_custom(
+        &pool,
+        101,
+        1,
+        1,
+        OVER_TX_RING_SIZE,
+        TX_FEE,
+        OVER_TX_OUTPUTS,
+        OVER_TX_MEMOS,
+        ENCRYPTED_MEMO_SIZE,
+        OVER_TX_DECAYS,
+        &tags_no_decay,
+        &tags_decay,
+    );
+    assert_eq!(
+        bincode::serialized_size(&tx_over).unwrap(),
+        MAX_TRANSACTION_SIZE as u64 + 1
+    );
+    assert_eq!(
+        validator.validate_transfer_tx(&tx_over),
+        Err(ValidationError::TransactionTooLarge {
+            size: MAX_TRANSACTION_SIZE as u64 + 1,
+            max: MAX_TRANSACTION_SIZE,
+        })
+    );
+    assert!(matches!(
+        ledger
+            .check_transfer_for_block(&tx_over, init_state.height, init_state.tip_hash)
+            .unwrap(),
+        TransferBlockCheck::Invalid(ref msg) if msg.contains("Transaction serialized size")
+    ));
+    let mint = mine_minting_tx_for_tip(&ledger, &wallet);
+    let sealed_over_tx = BlockBuilder::apply_lottery(
+        BlockBuilder::build_direct(mint.clone(), vec![tx_over]),
+        &ledger,
+    )
+    .expect("seal block with 102,401-B tx");
+    let err = ledger
+        .add_block(&sealed_over_tx)
+        .expect_err("Ledger::add_block must reject block containing >100 KiB transfer");
+    assert!(
+        matches!(&err, LedgerError::InvalidBlock(msg) if msg.contains("Transaction 0: Transaction serialized size")),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(
+        ledger.get_chain_state().unwrap().tip_hash,
+        init_state.tip_hash
+    );
+
+    // 3. Signed transfers carrying non-66-byte `EncryptedMemo`s (`0`, `65`, `67` B)
+    //    are deterministically rejected by both SCP and Ledger validation.
+    for (idx, bad_len) in [0usize, ENCRYPTED_MEMO_SIZE - 1, ENCRYPTED_MEMO_SIZE + 1]
+        .into_iter()
+        .enumerate()
     {
-        let (_archive_dir, archive) = pool.open_ledger();
-        let wallet = test_wallet();
-
-        let tx_over = sign_transfer(&pool, 11, 0, 1, 1, Some(memo_over), &tags);
-        let mint_over = mine_minting_tx_for_tip(&archive, &wallet);
-        let unsealed = BlockBuilder::build_direct(mint_over, vec![tx_over]);
-        let sealed_over = BlockBuilder::apply_lottery(unsealed, &archive)
-            .expect("seal 10,485,747-byte valid block");
-        assert_eq!(sealed_over.lottery_outputs.len(), CANDIDATE_MAX_AWARDS);
-
-        let block_bytes = bincode::serialized_size(&sealed_over).unwrap();
-        assert_eq!(block_bytes, MAX_SYNC1_SINGLE_BLOCK_BYTES + 1);
-        assert!(
-            (block_bytes as usize) <= MAX_BLOCK_SIZE,
-            "block ({block_bytes} B) is well under the 20 MiB BLOCKS_TOPIC gossip cap ({MAX_BLOCK_SIZE} B)"
-        );
-
-        // Production validator commits the block cleanly.
-        archive
-            .add_block(&sealed_over)
-            .expect("archive commits 10,485,747-byte consensus-valid block");
-        let committed_height = SEEDED_HEIGHT + 1;
-        let stored = archive.get_block(committed_height).unwrap();
-
-        let response = SyncResponse::Blocks {
-            blocks: vec![stored],
-            has_more: false,
-        };
-        assert_eq!(
-            bincode::serialized_size(&response).unwrap(),
-            MAX_RESPONSE_SIZE
-        );
-
-        // SyncCodec::read_response rejects at `total_read >= MAX_RESPONSE_SIZE`.
-        let (wire_len, decoded) = sync1_codec_roundtrip(response);
-        assert_eq!(wire_len as u64, MAX_RESPONSE_SIZE);
-        let err =
-            decoded.expect_err("MAX_RESPONSE_SIZE response must fail SyncCodec::read_response");
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        assert!(
-            err.to_string().contains("Response too large"),
-            "unexpected codec error: {err}"
-        );
-
-        // Drive ChainSyncManager against a peer at `committed_height`: once
-        // batch halving reaches count == 1, `on_response_too_large` cannot
-        // split the single block further and fails with the explicit height
-        // diagnostic (#2075).
-        let peer = PeerId::random();
-        let archive_state = archive.get_chain_state().unwrap();
-        let mut manager = ChainSyncManager::new(SEEDED_HEIGHT - 99);
-        manager.on_status(peer, archive_state.height, archive_state.tip_hash);
-
-        let mut observed_counts = Vec::new();
-        while let Some(SyncAction::RequestBlocks {
-            peer: req_peer,
-            start_height,
-            count,
-        }) = manager.tick(&[peer])
-        {
-            assert_eq!(req_peer, peer);
-            observed_counts.push(count);
-            let token =
-                manager.on_request_dispatched(peer, SyncRequestKind::Blocks { start_height });
-            manager.on_response_too_large(Some(token));
-            if matches!(manager.state(), SyncState::Failed { .. }) {
-                break;
-            }
-        }
-
-        assert_eq!(observed_counts[0], BLOCKS_PER_REQUEST);
-        assert_eq!(
-            *observed_counts.last().unwrap(),
+        let bad_memo_tx = sign_transfer_custom(
+            &pool,
+            110 + idx,
+            2 + idx,
             1,
-            "sync manager halves batch counts down to 1 before failing: {observed_counts:?}"
+            MIN_RING_SIZE,
+            TX_FEE,
+            2,
+            1,
+            bad_len,
+            0,
+            &tags_no_decay,
+            &tags_decay,
         );
-        match manager.state() {
-            SyncState::Failed { reason, .. } => assert!(
-                reason.contains("does not fit in a single sync/1 response"),
-                "unexpected failure reason: {reason}"
-            ),
-            other => panic!("expected SyncState::Failed on oversized single block, got {other:?}"),
-        }
+        assert!(bincode::serialized_size(&bad_memo_tx).unwrap() <= MAX_TRANSACTION_SIZE as u64);
+        assert_eq!(
+            validator.validate_transfer_tx(&bad_memo_tx),
+            Err(ValidationError::InvalidEncryptedMemoLength {
+                output: 0,
+                len: bad_len,
+            })
+        );
+        assert!(matches!(
+            ledger
+                .check_transfer_for_block(&bad_memo_tx, init_state.height, init_state.tip_hash)
+                .unwrap(),
+            TransferBlockCheck::Invalid(ref msg) if msg.contains("encrypted memo")
+        ));
+        let sealed_bad_memo = BlockBuilder::apply_lottery(
+            BlockBuilder::build_direct(mint.clone(), vec![bad_memo_tx]),
+            &ledger,
+        )
+        .expect("seal block with malformed memo length");
+        let err = ledger
+            .add_block(&sealed_bad_memo)
+            .expect_err("Ledger::add_block must reject block containing != 66 B EncryptedMemo");
+        assert!(
+            matches!(&err, LedgerError::InvalidBlock(msg) if msg.contains("encrypted memo")),
+            "bad_len={bad_len}: got {err:?}"
+        );
+        assert_eq!(
+            ledger.get_chain_state().unwrap().tip_hash,
+            init_state.tip_hash
+        );
     }
+
+    // Finally commit the exact 102,400-B transaction cleanly on the ledger.
+    let sealed_max_fit =
+        BlockBuilder::apply_lottery(BlockBuilder::build_direct(mint, vec![tx_max_fit]), &ledger)
+            .expect("seal block with exact 102,400-B tx");
+    ledger
+        .add_block(&sealed_max_fit)
+        .expect("Ledger::add_block accepts exact 102,400-B transfer");
+    assert_eq!(
+        ledger.get_chain_state().unwrap().height,
+        init_state.height + 1
+    );
 }
 
 #[test]
-fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding_sync1() {
-    // 5-validator SCP committee (matching Botho's 5-validator qualification
-    // fleet), each running unmodified `ConsensusConfig::default()`
-    // (`max_txs_per_slot = 100`, i.e. 1 minting tx + up to 99 transfers per
-    // validator).
+fn exact_sync1_single_block_ceiling_accepted_and_plus_one_byte_rejected() {
+    // Construct two 100%-transaction-valid, V2-lottery-sealed (`4` awards)
+    // synthetic blocks right at the consensus serialized-block ceiling:
     //
-    // Using 100% standard 1-input, 16-output wallet batch-payout transactions
-    // (`26,153` B each: 1 ring-20 input, 16 outputs == MAX_OUTPUTS, 66-B
-    // memos == ENCRYPTED_MEMO_SIZE, 16 valid cluster tags == MAX_CLUSTER_TAGS +
-    // DecayState):
-    //   ceil((10,485,747 - 6,353) / 26,153) = 401 transfers
-    //   (81 + 80 + 80 + 80 + 80 across the 5 validators, each <= 99!).
-    //   Block = 6,353 + 401 * 26,153 = 10,493,706 B (<= 20 MiB MAX_BLOCK_SIZE)
-    //   SyncResponse::Blocks = 10,493,706 + 13 = 10,493,719 B (>= 10 MiB
-    // MAX_RESPONSE_SIZE) Only 401 CLSAG inputs total, so full debug-mode
-    // cryptographic signing + `Ledger::add_block` verification completes in a
-    // few seconds.
-    const COMMITTEE_SIZE: usize = 5;
-    const TX_COUNT: usize = 401;
-    const INPUTS_PER_TX: usize = 1;
-    const OUTPUTS_PER_TX: usize = MAX_OUTPUTS as usize; // 16
+    //   Shared prefix: 398 standard 1-in/16-out ring-20 transfers (`26,153` B each)
+    //     398 * 26,153 = 10,408,894 B
+    //     + 6,353 B (header + coinbase + 4 V2 lottery awards + summary)
+    //     = 10,415,247 B.
+    //
+    //   Case A (FIT = 10,485,746 B == MAX_SYNC1_SINGLE_BLOCK_BYTES):
+    //     3 ring-20 tail transfers with (12, 16, 16) outputs = 44 outputs,
+    //     24 x 66-B memos, 13 DecayStates, all 16 cluster tags:
+    //     3 * 2,713 + 44 * 1,371 + 24 * 74 + 13 * 20 = 70,499 B
+    //     Total Block = 10,415,247 + 70,499 = 10,485,746 B
+    //     SyncResponse::Blocks = 10,485,759 B == MAX_RESPONSE_SIZE - 1.
+    //
+    //   Case B (OVER = 10,485,747 B == MAX_SYNC1_SINGLE_BLOCK_BYTES + 1):
+    //     3 ring-20 tail transfers with (11, 16, 16) outputs = 43 outputs,
+    //     42 x 66-B memos, 15 DecayStates, all 16 cluster tags:
+    //     3 * 2,713 + 43 * 1,371 + 42 * 74 + 15 * 20 = 70,500 B
+    //     Total Block = 10,415,247 + 70,500 = 10,485,747 B
+    //     SyncResponse::Blocks = 10,485,760 B == MAX_RESPONSE_SIZE.
+    //
+    // Every individual transaction in BOTH blocks is <= 26,153 B (<= 102,400 B),
+    // uses only 66-B memos (or None), and passes all per-tx consensus rules.
+    const SHARED_STD_TXS: usize = 398;
 
-    let default_cfg = ConsensusConfig::default();
-    assert_eq!(default_cfg.max_txs_per_slot, 100);
-    let per_validator_cap = default_cfg.max_txs_per_slot - 1; // 99 transfers
+    let tags_no_decay = max_valid_cluster_tags(false);
+    let tags_decay = max_valid_cluster_tags(true);
+    let pool = Arc::new(SeededPool::new(
+        SHARED_STD_TXS + 6 + MIN_RING_SIZE,
+        tags_no_decay.clone(),
+    ));
 
-    let initial_tags = max_valid_cluster_tags(false);
-    let output_tags = max_valid_cluster_tags(true);
-    let pool = Arc::new(SeededPool::new(TX_COUNT + MIN_RING_SIZE, initial_tags));
-
-    // Sign all 401 standard 1-in/16-out transactions in parallel.
+    // Sign the 398 shared standard ring-20 transfers in parallel.
     let parallelism = std::thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(4)
         .clamp(1, 16);
-    let chunk_size = TX_COUNT.div_ceil(parallelism);
-    let mut txs = Vec::with_capacity(TX_COUNT);
+    let chunk_size = SHARED_STD_TXS.div_ceil(parallelism);
+    let mut shared_txs = Vec::with_capacity(SHARED_STD_TXS);
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
-        for chunk_start in (0..TX_COUNT).step_by(chunk_size) {
-            let chunk_end = (chunk_start + chunk_size).min(TX_COUNT);
+        for chunk_start in (0..SHARED_STD_TXS).step_by(chunk_size) {
+            let chunk_end = (chunk_start + chunk_size).min(SHARED_STD_TXS);
             let pool_ref = Arc::clone(&pool);
-            let out_tags = output_tags.clone();
+            let out_tags = tags_decay.clone();
             handles.push(scope.spawn(move || {
                 (chunk_start..chunk_end)
                     .map(|tx_idx| {
                         sign_transfer(
                             &pool_ref,
                             tx_idx,
-                            tx_idx * INPUTS_PER_TX,
-                            INPUTS_PER_TX,
-                            OUTPUTS_PER_TX,
+                            tx_idx,
+                            1,
+                            MAX_OUTPUTS as usize,
                             Some(ENCRYPTED_MEMO_SIZE),
                             &out_tags,
                         )
@@ -870,51 +1068,289 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
             }));
         }
         for handle in handles {
-            txs.extend(handle.join().expect("parallel CLSAG signer thread"));
+            shared_txs.extend(handle.join().expect("parallel CLSAG signer thread"));
         }
     });
-    assert_eq!(txs.len(), TX_COUNT);
+    assert_eq!(shared_txs.len(), SHARED_STD_TXS);
 
-    let (_dir, ledger) = pool.open_ledger();
-    let init_state = ledger.get_chain_state().unwrap();
+    // Helper to sign 3 tail transactions distributing `total_memos` and
+    // `total_decays` across `output_counts`.
+    let sign_tail = |base_ordinal: usize,
+                     base_input: usize,
+                     output_counts: [usize; 3],
+                     mut rem_memos: usize,
+                     mut rem_decays: usize|
+     -> Vec<Transaction> {
+        output_counts
+            .into_iter()
+            .enumerate()
+            .map(|(i, outs)| {
+                let m = rem_memos.min(outs);
+                rem_memos -= m;
+                let d = rem_decays.min(outs);
+                rem_decays -= d;
+                sign_transfer_custom(
+                    &pool,
+                    base_ordinal + i,
+                    base_input + i,
+                    1,
+                    MIN_RING_SIZE,
+                    TX_FEE,
+                    outs,
+                    m,
+                    ENCRYPTED_MEMO_SIZE,
+                    d,
+                    &tags_no_decay,
+                    &tags_decay,
+                )
+            })
+            .collect()
+    };
 
-    // Verify the standard wallet transaction shape passes relay/mempool
-    // admission (`Mempool::add_tx`) and the `#1920` SCP slot check
-    // (`Ledger::check_transfer_for_block`).
-    {
-        let mut mempool = Mempool::new();
-        mempool
-            .add_tx(txs[0].clone(), &ledger)
-            .expect("standard 1-in/16-out wallet tx must pass Mempool::add_tx");
+    let tail_fit = sign_tail(500, SHARED_STD_TXS, [12, 16, 16], 24, 13);
+    let tail_over = sign_tail(510, SHARED_STD_TXS + 3, [11, 16, 16], 42, 15);
+
+    let (_archive_dir, archive) = pool.open_ledger();
+    let (_replica_dir, replica) = pool.open_ledger();
+    let init_state = archive.get_chain_state().unwrap();
+    let validator = TransactionValidator::new(Arc::new(std::sync::RwLock::new(init_state.clone())));
+    let wallet = test_wallet();
+    let mint = mine_minting_tx_for_tip(&archive, &wallet);
+
+    // Verify every tail transaction in the +1 B oversized block is individually
+    // 100% valid under both SCP intrinsic and Ledger per-tx block rules.
+    for tx in &tail_over {
+        assert!(bincode::serialized_size(tx).unwrap() <= MAX_TRANSACTION_SIZE as u64);
+        validator.validate_transfer_tx(tx).unwrap();
         assert!(matches!(
-            ledger
-                .check_transfer_for_block(&txs[0], init_state.height, init_state.tip_hash)
+            archive
+                .check_transfer_for_block(tx, init_state.height, init_state.tip_hash)
                 .unwrap(),
             TransferBlockCheck::Valid
         ));
     }
 
+    // --- Case B first on `archive`: 10,485,747-B block MUST be rejected ---
+    let mut txs_over = shared_txs.clone();
+    txs_over.extend(tail_over);
+    let sealed_over =
+        BlockBuilder::apply_lottery(BlockBuilder::build_direct(mint.clone(), txs_over), &archive)
+            .expect("seal 10,485,747-B block");
+    assert_eq!(sealed_over.lottery_outputs.len(), CANDIDATE_MAX_AWARDS);
+    assert_eq!(
+        bincode::serialized_size(&sealed_over).unwrap(),
+        MAX_SYNC1_SINGLE_BLOCK_BYTES + 1
+    );
+
+    let err = archive.add_block(&sealed_over).expect_err(
+        "Ledger::add_block must reject 10,485,747-B block (> MAX_SYNC1_SINGLE_BLOCK_BYTES)",
+    );
+    assert!(
+        matches!(&err, LedgerError::InvalidBlock(msg) if msg.contains("exceeds sync/1 single-block limit")),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(
+        archive.get_chain_state().unwrap().tip_hash,
+        init_state.tip_hash,
+        "rejected oversized block must leave archive ledger untouched"
+    );
+
+    // --- Case A: exact 10,485,746-B block commits & syncs to follower ---
+    let mut txs_fit = shared_txs;
+    txs_fit.extend(tail_fit);
+    let sealed_fit =
+        BlockBuilder::apply_lottery(BlockBuilder::build_direct(mint, txs_fit), &archive)
+            .expect("seal exact 10,485,746-B block");
+    assert_eq!(sealed_fit.lottery_outputs.len(), CANDIDATE_MAX_AWARDS);
+    assert_eq!(
+        bincode::serialized_size(&sealed_fit).unwrap(),
+        MAX_SYNC1_SINGLE_BLOCK_BYTES
+    );
+
+    archive
+        .add_block(&sealed_fit)
+        .expect("archive commits exact 10,485,746-B max-valid block");
+    assert_archive_to_follower_sync_succeeds(&archive, &replica, MAX_RESPONSE_SIZE - 1);
+}
+
+#[test]
+fn multi_validator_scp_quorum_truncates_5x100_max_transfers_to_99_and_syncs_cleanly() {
+    // 5-validator SCP committee (5-of-5 unanimous threshold), each validator
+    // receiving `100` distinct `102,400`-byte (`MAX_TRANSACTION_SIZE`) valid
+    // transfers (`5 x 100 = 500` distinct max-sized transfers total) plus its
+    // own RandomX PoW `MintingTx`.
+    //
+    // Proves:
+    // 1. Direct `ConsensusService::combine_values` over all `500` transfers + `5`
+    //    coinbases deterministically selects the single best PoW coinbase + the
+    //    `99` highest-fee-priority transfers in canonical `Ord` order.
+    // 2. Live 5-node `ConsensusService` SCP round externalizes those exact `99`
+    //    highest-fee-priority `102,400`-B transfers + `1` winning coinbase on all 5
+    //    validators.
+    // 3. The sealed block (`4` V2 lottery outputs) has exact serialized size `6,353
+    //    + 99 * 102,400 = 10,143,953` B (`<= 10,485,746` B), commits via
+    //    `Ledger::add_block`, passes `SyncResponse::from_ledger_blocks`
+    //    (`bounded_blocks`) as a 1-block batch of `10,143,966` B (`<
+    //    MAX_RESPONSE_SIZE = 10,485,760` B), round-trips `SyncCodec`, and commits
+    //    on a syncing follower ledger via `ChainSyncManager`.
+    const COMMITTEE_SIZE: usize = 5;
+    const PER_VALIDATOR_SUBMITTED: usize = 100;
+    const TOTAL_TRANSFERS: usize = COMMITTEE_SIZE * PER_VALIDATOR_SUBMITTED; // 500
+
+    let default_cfg = ConsensusConfig::default();
+    assert_eq!(default_cfg.max_txs_per_slot, 100);
+    assert_eq!(MAX_CONSENSUS_TRANSFERS_PER_BLOCK, 99);
+
+    let tags_no_decay = max_valid_cluster_tags(false);
+    let tags_decay = max_valid_cluster_tags(true);
+    let pool = Arc::new(SeededPool::new(
+        MAX_VALID_TX_RING_SIZE + MAX_CONSENSUS_TRANSFERS_PER_BLOCK + 8,
+        tags_no_decay.clone(),
+    ));
+
+    // Sign the top `99` highest-fee winning `102,400`-B transfers (indices
+    // `0..99`) plus `1` lower-fee sample transfer (index `99`, for `Mempool`
+    // and `check_transfer_for_block` verification) with full `R=629` CLSAG
+    // signatures in parallel; construct indices `100..500` as distinct
+    // intrinsic-valid `102,400`-B transfers so all `500` pass SCP's
+    // `TransactionValidator::validate_from_bytes_intrinsic` gate.
+    let signed_count = MAX_CONSENSUS_TRANSFERS_PER_BLOCK + 1; // 100 fully signed 102,400-B txs
+    let parallelism = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(4)
+        .clamp(1, 16);
+    let chunk_size = signed_count.div_ceil(parallelism);
+    let mut txs = Vec::with_capacity(TOTAL_TRANSFERS);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk_start in (0..signed_count).step_by(chunk_size) {
+            let chunk_end = (chunk_start + chunk_size).min(signed_count);
+            let pool_ref = Arc::clone(&pool);
+            let no_decay = tags_no_decay.clone();
+            let with_decay = tags_decay.clone();
+            handles.push(scope.spawn(move || {
+                (chunk_start..chunk_end)
+                    .map(|tx_idx| {
+                        // Strictly descending fees across `0..500` so indices
+                        // `0..99` (distributed round-robin across all 5
+                        // validators: 20, 20, 20, 20, 19) are the unique top-99
+                        // highest-fee transfers.
+                        let fee = TX_FEE + ((TOTAL_TRANSFERS - tx_idx) as u64) * 10_000;
+                        sign_transfer_custom(
+                            &pool_ref,
+                            1_000 + tx_idx,
+                            tx_idx,
+                            1,
+                            MAX_VALID_TX_RING_SIZE,
+                            fee,
+                            MAX_VALID_TX_OUTPUTS,
+                            MAX_VALID_TX_MEMOS,
+                            ENCRYPTED_MEMO_SIZE,
+                            MAX_VALID_TX_DECAYS,
+                            &no_decay,
+                            &with_decay,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }));
+        }
+        for handle in handles {
+            txs.extend(handle.join().expect("parallel 102,400-B CLSAG signer"));
+        }
+    });
+    for tx_idx in signed_count..TOTAL_TRANSFERS {
+        let fee = TX_FEE + ((TOTAL_TRANSFERS - tx_idx) as u64) * 10_000;
+        txs.push(build_intrinsic_valid_max_tx(
+            &pool,
+            1_000 + tx_idx,
+            fee,
+            &tags_no_decay,
+            &tags_decay,
+        ));
+    }
+    assert_eq!(txs.len(), TOTAL_TRANSFERS);
+
+    let (_archive_dir, archive) = pool.open_ledger();
+    let (_replica_dir, replica) = pool.open_ledger();
+    let init_state = archive.get_chain_state().unwrap();
+    let validator = TransactionValidator::new(Arc::new(std::sync::RwLock::new(init_state.clone())));
+
+    // Verify both a winning (`txs[0]`) and a truncated-out (`txs[99]`) signed
+    // `102,400`-B transfer pass `Mempool::add_tx` and `check_transfer_for_block`.
+    {
+        let mut mempool = Mempool::new();
+        for sample_idx in [0usize, MAX_CONSENSUS_TRANSFERS_PER_BLOCK] {
+            mempool
+                .add_tx(txs[sample_idx].clone(), &archive)
+                .expect("102,400-B max-sized transfer must pass Mempool::add_tx");
+            assert!(matches!(
+                archive
+                    .check_transfer_for_block(
+                        &txs[sample_idx],
+                        init_state.height,
+                        init_state.tip_hash,
+                    )
+                    .unwrap(),
+                TransferBlockCheck::Valid
+            ));
+        }
+    }
+
     let serialized_txs: Vec<([u8; 32], u64, Vec<u8>)> = txs
         .iter()
         .map(|tx| {
-            assert_eq!(tx.inputs.len(), INPUTS_PER_TX);
-            assert!(tx.inputs.clsag().iter().all(|i| i.ring.len() == RING_SIZE));
-            assert_eq!(tx.outputs.len(), OUTPUTS_PER_TX);
-            assert!(tx.outputs.iter().all(
-                |o| o.e_memo.as_ref().map(|m| m.ciphertext.len()) == Some(ENCRYPTED_MEMO_SIZE)
-            ));
-            assert!(tx.fee >= MIN_TX_FEE);
-
+            validator
+                .validate_transfer_tx(tx)
+                .expect("every 102,400-B transfer passes SCP intrinsic validation");
             let bytes = bincode::serialize(tx).unwrap();
-            assert_eq!(bytes.len(), 26_153);
-            assert!(bytes.len() <= MAX_TRANSACTION_SIZE);
+            assert_eq!(bytes.len(), MAX_TRANSACTION_SIZE);
             (tx.hash(), tx.fee, bytes)
         })
         .collect();
 
-    // Configure a real 5-validator SCP quorum (5-of-5 unanimous threshold,
-    // Botho's default quorum for <= 5 peers, with unmodified
-    // `ConsensusConfig::default().max_txs_per_slot == 100`).
+    let wallet = test_wallet();
+    let mints = mine_distinct_minting_txs_for_tip(&archive, &wallet, COMMITTEE_SIZE);
+    let serialized_mints: Vec<([u8; 32], u64, Vec<u8>)> = mints
+        .iter()
+        .map(|m| (m.hash(), m.pow_priority(), bincode::serialize(m).unwrap()))
+        .collect();
+
+    // 1. Direct combiner check across all `5 x 100 = 500` transfers + `5` mints.
+    let mut all_505_values: Vec<ConsensusValue> = serialized_mints
+        .iter()
+        .map(|(h, prio, _)| ConsensusValue::from_minting_tx(*h, *prio))
+        .collect();
+    all_505_values.extend(
+        serialized_txs
+            .iter()
+            .map(|(h, fee, _)| ConsensusValue::from_transaction(*h, *fee)),
+    );
+    assert_eq!(all_505_values.len(), COMMITTEE_SIZE + TOTAL_TRANSFERS);
+
+    let direct_combined =
+        ConsensusService::combine_values(&all_505_values).expect("combine 5x100 + 5 values");
+    assert_eq!(direct_combined.len(), 1 + MAX_CONSENSUS_TRANSFERS_PER_BLOCK);
+    assert!(
+        direct_combined.windows(2).all(|w| w[0] < w[1]),
+        "combine_values output must be strictly sorted per ConsensusValue::Ord"
+    );
+
+    let mut expected_top_99: Vec<ConsensusValue> = serialized_txs
+        [..MAX_CONSENSUS_TRANSFERS_PER_BLOCK]
+        .iter()
+        .map(|(h, fee, _)| ConsensusValue::from_transaction(*h, *fee))
+        .collect();
+    expected_top_99.sort();
+    let direct_transfers: Vec<ConsensusValue> = direct_combined
+        .iter()
+        .copied()
+        .filter(|v| !v.is_minting_tx)
+        .collect();
+    assert_eq!(direct_transfers, expected_top_99);
+
+    // 2. Full 5-validator live `ConsensusService` SCP round: each validator
+    //    receives its own 100 transfers (`5 x 100 = 500` distinct max-sized
+    //    transfers total) and its own mined PoW coinbase.
     let node_ids: Vec<_> = (1..=COMMITTEE_SIZE)
         .map(|i| test_node_id(i as u32))
         .collect();
@@ -931,10 +1367,6 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
         dynamic_timing: false,
         ..ConsensusConfig::default()
     };
-    assert_eq!(
-        scp_cfg.max_txs_per_slot,
-        ConsensusConfig::default().max_txs_per_slot
-    );
 
     let mut services: Vec<ConsensusService> = node_ids
         .iter()
@@ -946,17 +1378,6 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
                 init_state.clone(),
             )
         })
-        .collect();
-
-    // Each validator mines its own distinct RandomX PoW coinbase `mints[i]`
-    // and nominates its own disjoint slice of transfers (81, 80, 80, 80, 80 <=
-    // 99); gossip populates all 5 validators' tx caches with all 5 coinbases
-    // and all 401 transfers.
-    let wallet = test_wallet();
-    let mints = mine_distinct_minting_txs_for_tip(&ledger, &wallet, COMMITTEE_SIZE);
-    let serialized_mints: Vec<([u8; 32], u64, Vec<u8>)> = mints
-        .iter()
-        .map(|m| (m.hash(), m.pow_priority(), bincode::serialize(m).unwrap()))
         .collect();
 
     for (mint_hash, _, mint_bytes) in &serialized_mints {
@@ -973,17 +1394,14 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
         assigned[owner] += 1;
         services[owner].submit_transaction(*tx_hash, *fee, bytes.clone());
     }
-    assert!(assigned.iter().all(|&n| n <= per_validator_cap));
+    assert_eq!(assigned, [PER_VALIDATOR_SUBMITTED; COMMITTEE_SIZE]);
     for (owner, (mint_hash, mint_prio, mint_bytes)) in serialized_mints.iter().enumerate() {
         services[owner].submit_minting_tx(*mint_hash, *mint_prio, mint_bytes.clone());
     }
 
-    // Simulate a ~10 s transient WAN delay (half of `ConsensusConfig::default()
-    // .slot_duration = 20 s`) before peer packets arrive: SCP nomination rounds
-    // advance `1 -> 2 -> 3 -> 4 -> 5` (`1s + 2s + 3s + 4s`), adding all 5
-    // committee members to `max_priority_peers` so each validator places its
-    // full `{mint_i} U T_i` proposal into `X_i`. Keep each validator's latest
-    // outbound statement for delivery when connectivity heals.
+    // Advance nomination rounds `1 -> 2 -> 3 -> 4 -> 5` so all 5 validators are
+    // in `max_priority_peers` and confirm the full `5 x 99 = 495`-transfer union
+    // into `Z` before `combine_fn` truncates the ballot to `99` transfers.
     let mut latest_during_delay: [Option<botho::consensus::ScpMessage>; COMMITTEE_SIZE] =
         std::array::from_fn(|_| None);
     let drain_latest =
@@ -1002,11 +1420,6 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
                 }
             }
         };
-    // Wait cleanly until every validator's SCP slot has advanced through
-    // nomination rounds `1 -> 2 -> 3 -> 4 -> 5` (`~10 s` total, immune to OS
-    // scheduler jitter on loaded CI runners) so all 5 committee members are in
-    // `max_priority_peers` and have emitted their own nomination statement
-    // before connectivity heals.
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     drain_latest(&mut services, &mut latest_during_delay);
     while services
@@ -1022,8 +1435,6 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
         drain_latest(&mut services, &mut latest_during_delay);
     }
 
-    // Connectivity heals: deliver each validator's latest round-5 nomination
-    // and pump SCP messages until all 5 validators externalize the slot.
     for (sender_idx, maybe_msg) in latest_during_delay.into_iter().enumerate() {
         let msg = maybe_msg.expect("validator emitted round-5 nomination statement");
         for (recv_idx, svc) in services.iter_mut().enumerate() {
@@ -1080,9 +1491,6 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
                     .map(ConsensusService::slot_status)
                     .collect::<Vec<_>>()
             );
-            // Allow SCP's 1 s ballot timer (`next_ballot_at`) to fire and
-            // re-combine the full confirmed `Z` set when incremental message
-            // delivery split `Ballot(1)`.
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -1096,17 +1504,18 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
             ext.as_ref()
                 .unwrap_or_else(|| panic!("validator {idx} did not externalize")),
             &decided_values,
-            "all 5 validators must externalize the identical value set"
+            "all 5 validators must externalize the identical truncated value set"
         );
     }
+    assert_eq!(decided_values, direct_combined);
     assert_eq!(
         decided_values.len(),
-        1 + TX_COUNT,
-        "SCP combine_fn keeps 1 MintingTx plus the union of all {TX_COUNT} confirmed transfers"
+        1 + MAX_CONSENSUS_TRANSFERS_PER_BLOCK,
+        "SCP combine_fn deterministically caps externalized ballot at 1 MintingTx + 99 transfers"
     );
 
-    // Build, V2-lottery-seal (4 awards), and commit the externalized block via
-    // production `Ledger::add_block`.
+    // 3. Build, V2-lottery-seal (4 awards), commit on `archive`, and sync to
+    //    `replica` via `bounded_blocks` + `SyncCodec` + `ChainSyncManager`.
     let built = BlockBuilder::build_from_externalized(
         &decided_values,
         |h| {
@@ -1121,44 +1530,30 @@ fn unmodified_multi_validator_scp_quorum_commits_standard_wallet_block_exceeding
         },
     )
     .expect("BlockBuilder::build_from_externalized");
-    assert_eq!(built.block.transactions.len(), TX_COUNT);
+    assert_eq!(
+        built.block.transactions.len(),
+        MAX_CONSENSUS_TRANSFERS_PER_BLOCK
+    );
 
     let sealed =
-        BlockBuilder::apply_lottery(built.block, &ledger).expect("BlockBuilder::apply_lottery");
+        BlockBuilder::apply_lottery(built.block, &archive).expect("BlockBuilder::apply_lottery");
     assert_eq!(sealed.lottery_outputs.len(), CANDIDATE_MAX_AWARDS);
 
-    ledger
-        .add_block(&sealed)
-        .expect("validator Ledger::add_block commits externalized 10.49 MiB block");
-
-    // Exact wire verification:
-    //   Block = 6,353 + 401 * 26,153 = 10,493,706 B (<= 20 MiB MAX_BLOCK_SIZE)
-    //   SyncResponse::Blocks = 10,493,706 + 13 = 10,493,719 B (>= 10 MiB
-    // MAX_RESPONSE_SIZE)
-    let expected_block_bytes =
-        block_non_tx_bytes(CANDIDATE_MAX_AWARDS) + (TX_COUNT as u64) * 26_153;
-    assert_eq!(expected_block_bytes, 10_493_706);
+    let expected_block_bytes = block_non_tx_bytes(CANDIDATE_MAX_AWARDS)
+        + (MAX_CONSENSUS_TRANSFERS_PER_BLOCK as u64) * (MAX_TRANSACTION_SIZE as u64);
+    assert_eq!(expected_block_bytes, 10_143_953);
     let actual_block_bytes = bincode::serialized_size(&sealed).unwrap();
     assert_eq!(actual_block_bytes, expected_block_bytes);
-    assert!((actual_block_bytes as usize) <= MAX_BLOCK_SIZE);
-    assert!(actual_block_bytes > MAX_SYNC1_SINGLE_BLOCK_BYTES);
+    assert!(actual_block_bytes <= MAX_SYNC1_SINGLE_BLOCK_BYTES);
 
-    let archived = ledger
-        .get_block(SEEDED_HEIGHT + 1)
-        .expect("read committed block from archive ledger");
-    let sync_response = SyncResponse::Blocks {
-        blocks: vec![archived],
-        has_more: false,
-    };
-    let response_bytes = bincode::serialized_size(&sync_response).unwrap();
-    assert_eq!(response_bytes, 10_493_719);
-    assert!(response_bytes >= MAX_RESPONSE_SIZE);
+    archive
+        .add_block(&sealed)
+        .expect("archive commits 99-max-tx (10,143,953 B) SCP block");
 
-    // Real SyncCodec rejects the committed block when served over sync/1.
-    let (_wire_len, codec_result) = sync1_codec_roundtrip(sync_response);
-    let err = codec_result.expect_err("sync/1 SyncCodec must fail on 10,493,719-byte response");
-    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    assert!(err.to_string().contains("Response too large"), "{err}");
+    let expected_response_bytes = expected_block_bytes + SYNC1_BLOCKS_ENVELOPE_BYTES;
+    assert_eq!(expected_response_bytes, 10_143_966);
+    assert!(expected_response_bytes < MAX_RESPONSE_SIZE);
+    assert_archive_to_follower_sync_succeeds(&archive, &replica, expected_response_bytes);
 }
 
 #[cfg(feature = "ct1")]
@@ -1170,62 +1565,42 @@ fn ct1_candidate_block_and_archive_bounds() {
     assert_eq!(CandidateBlock::MAX_WIRE_BYTES, MAX_BLOCK_SIZE);
     assert_eq!(CandidateBlock::MAX_WIRE_BYTES, 20 * 1024 * 1024);
 
-    let pool = SeededPool::new(MIN_RING_SIZE + 2, ClusterTagVector::empty());
+    let tags_no_decay = max_valid_cluster_tags(false);
+    let tags_decay = max_valid_cluster_tags(true);
+    let pool = SeededPool::new(MAX_VALID_TX_RING_SIZE + 4, tags_no_decay.clone());
     let wallet = test_wallet();
     let (_dir, ledger) = pool.open_ledger();
     let mint = mine_minting_tx_for_tip(&ledger, &wallet);
 
-    // 1. A native block of 10,485,747 B (exceeding sync/1's 10,485,746-B single
-    //    block ceiling, while <= CT1's 16 MiB MAX_NATIVE_BLOCK) IS accepted by
-    //    CandidateBlock::encode/decode and fits inside
-    //    CandidateBlock::MAX_WIRE_BYTES (20 MiB), which ct_sync::wire::BlockCodec
-    //    reads inclusively.
-    let memo_over_sync1 =
-        (MAX_SYNC1_SINGLE_BLOCK_BYTES + 1 - (block_non_tx_bytes(0) + 3_900)) as usize;
-    let tx_over_sync1 = sign_transfer(
-        &pool,
-        20,
-        0,
-        1,
-        1,
-        Some(memo_over_sync1),
-        &ClusterTagVector::empty(),
-    );
-    let native_over_sync1 = BlockBuilder::build_direct(mint.clone(), vec![tx_over_sync1]);
+    // 1. A native block at `MAX_SYNC1_SINGLE_BLOCK_BYTES` (`10,485,746` B <= CT1's
+    //    16 MiB `MAX_NATIVE_BLOCK`) round-trips `CandidateBlock::encode` and
+    //    `CandidateBlock::decode` within `CandidateBlock::MAX_WIRE_BYTES`.
+    let max_tx = build_intrinsic_valid_max_tx(&pool, 20, TX_FEE, &tags_no_decay, &tags_decay);
     assert_eq!(
-        bincode::serialized_size(&native_over_sync1).unwrap(),
-        MAX_SYNC1_SINGLE_BLOCK_BYTES + 1
+        bincode::serialized_size(&max_tx).unwrap(),
+        MAX_TRANSACTION_SIZE as u64
     );
+    let native_99 = BlockBuilder::build_direct(
+        mint.clone(),
+        vec![max_tx.clone(); MAX_CONSENSUS_TRANSFERS_PER_BLOCK],
+    );
+    assert!(bincode::serialized_size(&native_99).unwrap() <= MAX_SYNC1_SINGLE_BLOCK_BYTES);
 
     let candidate_ok = CandidateBlock {
-        native: native_over_sync1,
+        native: native_99,
         transfers: Vec::new(),
     };
     let encoded = candidate_ok
         .encode()
-        .expect("CT1 CandidateBlock accepts native body in (10 MiB, 16 MiB]");
+        .expect("CT1 CandidateBlock encodes <= 10.48 MiB native body");
     assert!(encoded.len() <= CandidateBlock::MAX_WIRE_BYTES);
     let decoded = CandidateBlock::decode(&encoded).expect("CT1 CandidateBlock round-trip decode");
     assert_eq!(decoded.native.hash(), candidate_ok.native.hash());
 
-    // 2. A native block of `MAX_NATIVE_BLOCK + 1` (16 MiB + 1 B) is rejected by
-    //    CandidateBlock::encode() (which `ConfidentialLedger::stage` runs first).
-    let memo_over_ct1_native =
-        (MAX_NATIVE_BLOCK_BYTES as u64 + 1 - (block_non_tx_bytes(0) + 3_900)) as usize;
-    let tx_over_ct1_native = sign_transfer(
-        &pool,
-        21,
-        0,
-        1,
-        1,
-        Some(memo_over_ct1_native),
-        &ClusterTagVector::empty(),
-    );
-    let native_over_ct1 = BlockBuilder::build_direct(mint, vec![tx_over_ct1_native]);
-    assert_eq!(
-        bincode::serialized_size(&native_over_ct1).unwrap() as usize,
-        MAX_NATIVE_BLOCK_BYTES + 1
-    );
+    // 2. A native block exceeding `MAX_NATIVE_BLOCK` (`> 16 MiB`: 164 x 102,400 B)
+    //    is rejected by `CandidateBlock::encode()`.
+    let native_over_ct1 = BlockBuilder::build_direct(mint, vec![max_tx; 164]);
+    assert!(bincode::serialized_size(&native_over_ct1).unwrap() as usize > MAX_NATIVE_BLOCK_BYTES);
     let candidate_too_large = CandidateBlock {
         native: native_over_ct1,
         transfers: Vec::new(),

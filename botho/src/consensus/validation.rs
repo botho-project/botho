@@ -150,6 +150,21 @@ pub enum ValidationError {
     /// `DUST_THRESHOLD`.
     InvalidStructure(crate::transaction::TransactionStructureError),
 
+    // Wire-size consensus rules (protocol 10.0.0, #2065)
+    /// A transfer transaction's canonical `bincode` serialized size exceeds
+    /// [`bth_transaction_types::MAX_TRANSACTION_SIZE`] (`100 KiB`).
+    TransactionTooLarge {
+        size: u64,
+        max: usize,
+    },
+    /// An output carries an [`crate::transaction::EncryptedMemo`] whose
+    /// ciphertext length is not [`crate::transaction::ENCRYPTED_MEMO_SIZE`]
+    /// (`66` bytes).
+    InvalidEncryptedMemoLength {
+        output: usize,
+        len: usize,
+    },
+
     // General errors
     DeserializationFailed(String),
     ChainStateUnavailable,
@@ -198,6 +213,18 @@ impl std::fmt::Display for ValidationError {
             Self::InvalidStructure(e) => {
                 write!(f, "Structural consensus rule violated: {}", e)
             }
+            Self::TransactionTooLarge { size, max } => write!(
+                f,
+                "Transaction serialized size {} exceeds maximum {} bytes",
+                size, max
+            ),
+            Self::InvalidEncryptedMemoLength { output, len } => write!(
+                f,
+                "Output {} encrypted memo ciphertext has wrong length: {} (expected {})",
+                output,
+                len,
+                crate::transaction::ENCRYPTED_MEMO_SIZE
+            ),
             Self::DeserializationFailed(e) => write!(f, "Deserialization failed: {}", e),
             Self::ChainStateUnavailable => write!(f, "Chain state unavailable"),
         }
@@ -222,6 +249,49 @@ impl TransactionValidator {
     /// Create a new transaction validator
     pub fn new(chain_state: Arc<RwLock<ChainState>>) -> Self {
         Self { chain_state }
+    }
+
+    /// Enforce that an optional output
+    /// [`EncryptedMemo`](crate::transaction::EncryptedMemo), when present,
+    /// carries a ciphertext of exact length
+    /// [`ENCRYPTED_MEMO_SIZE`](crate::transaction::ENCRYPTED_MEMO_SIZE) (`66`
+    /// B, #2065).
+    ///
+    /// Shared by SCP intrinsic validation (`validate_transfer_tx`) and ledger
+    /// block validation (`validate_ordinary_body` /
+    /// `verify_transfer_for_block`).
+    pub(crate) fn check_encrypted_memo(
+        output: usize,
+        e_memo: &Option<crate::transaction::EncryptedMemo>,
+    ) -> Result<(), ValidationError> {
+        if let Some(memo) = e_memo {
+            if memo.ciphertext.len() != crate::transaction::ENCRYPTED_MEMO_SIZE {
+                return Err(ValidationError::InvalidEncryptedMemoLength {
+                    output,
+                    len: memo.ciphertext.len(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Enforce that a transfer transaction's canonical `bincode` serialized
+    /// size does not exceed [`bth_transaction_types::MAX_TRANSACTION_SIZE`]
+    /// (`100 KiB`, #2065).
+    ///
+    /// Shared by SCP intrinsic validation (`validate_transfer_tx`) and ledger
+    /// block validation (`validate_ordinary_body` /
+    /// `verify_transfer_for_block`).
+    pub(crate) fn check_transaction_size(tx: &Transaction) -> Result<(), ValidationError> {
+        let size = bincode::serialized_size(tx)
+            .map_err(|e| ValidationError::DeserializationFailed(e.to_string()))?;
+        if size > bth_transaction_types::MAX_TRANSACTION_SIZE as u64 {
+            return Err(ValidationError::TransactionTooLarge {
+                size,
+                max: bth_transaction_types::MAX_TRANSACTION_SIZE,
+            });
+        }
+        Ok(())
     }
 
     /// Validate the *intrinsic* properties of a minting transaction — those
@@ -491,8 +561,12 @@ impl TransactionValidator {
         // property of the value (present + correct length), so it holds the SCP
         // no-fork invariant. Gated by the compile-time [`KEM_CIPHERTEXT_ENFORCED`]
         // cutover constant; a no-op on pre-reset / no-PQ binaries.
-        for output in &tx.outputs {
+        for (out_idx, output) in tx.outputs.iter().enumerate() {
             check_kem_ciphertext(&output.kem_ciphertext)?;
+            // Fixed-width encrypted memo rule (protocol 10.0.0, #2065): when
+            // present, `e_memo.ciphertext` must be exactly `ENCRYPTED_MEMO_SIZE`
+            // (66 bytes). Pure structural property of the value.
+            Self::check_encrypted_memo(out_idx, &output.e_memo)?;
         }
 
         // Rule 1 (protocol 8.0.0, #1857): every output's cluster tags satisfy
@@ -505,6 +579,12 @@ impl TransactionValidator {
         if let Some(output) = crate::ledger::first_malformed_output_tags(&tx.outputs) {
             return Err(ValidationError::MalformedOutputClusterTags { output });
         }
+
+        // Per-transaction serialized size cap (protocol 10.0.0, #2065): every
+        // transfer is bounded to `<= MAX_TRANSACTION_SIZE` (100 KiB), so SCP's
+        // 99-transfer `combine_fn` cap deterministically keeps externalized
+        // blocks inside `/botho/sync/1.0.0`'s single-block limit.
+        Self::check_transaction_size(tx)?;
 
         // UTXO existence, double-spend, and signature verification are NOT done
         // here. They happen in mempool.add_tx() and at block-apply, which have
@@ -1570,5 +1650,64 @@ mod tests {
         // Both should fail deserialization
         assert_eq!(result.invalid.len(), 2);
         assert!(result.valid.is_empty());
+    }
+
+    #[test]
+    fn test_transfer_tx_enforces_encrypted_memo_size_and_max_transaction_size() {
+        use crate::transaction::{EncryptedMemo, ENCRYPTED_MEMO_SIZE};
+        use bth_transaction_types::MAX_TRANSACTION_SIZE;
+
+        let validator = TransactionValidator::new(mock_chain_state());
+
+        // Valid 66-byte memo passes.
+        let mut valid_out = test_output(10_000_000, 1);
+        valid_out.e_memo = Some(EncryptedMemo {
+            ciphertext: vec![0xAB; ENCRYPTED_MEMO_SIZE],
+        });
+        let ok_tx =
+            Transaction::new_clsag(vec![test_clsag_input(1)], vec![valid_out], MIN_TX_FEE, 10);
+        assert!(validator.validate_transfer_tx(&ok_tx).is_ok());
+
+        // Non-66-byte memos (empty, 65 B, 67 B) are rejected.
+        for bad_len in [0usize, ENCRYPTED_MEMO_SIZE - 1, ENCRYPTED_MEMO_SIZE + 1] {
+            let mut bad_out = test_output(10_000_000, 2);
+            bad_out.e_memo = Some(EncryptedMemo {
+                ciphertext: vec![0xCD; bad_len],
+            });
+            let bad_tx = Transaction::new_clsag(
+                vec![test_clsag_input(1)],
+                vec![test_output(10_000_000, 1), bad_out],
+                MIN_TX_FEE,
+                10,
+            );
+            assert_eq!(
+                validator.validate_transfer_tx(&bad_tx),
+                Err(ValidationError::InvalidEncryptedMemoLength {
+                    output: 1,
+                    len: bad_len,
+                })
+            );
+        }
+
+        // Oversized transaction (> 102,400 B) with valid 66-B memo is rejected.
+        // 39 ring-20 inputs: 33 + 39 * 2,680 + 1,179 = 105,732 B > 102,400 B.
+        let many_inputs: Vec<ClsagRingInput> = (0..39u8)
+            .map(|i| test_clsag_input(i.wrapping_add(1)))
+            .collect();
+        let oversized_tx = Transaction::new_clsag(
+            many_inputs,
+            vec![test_output(10_000_000, 1)],
+            MIN_TX_FEE,
+            10,
+        );
+        let serialized_len = bincode::serialized_size(&oversized_tx).unwrap();
+        assert!(serialized_len > MAX_TRANSACTION_SIZE as u64);
+        assert_eq!(
+            validator.validate_transfer_tx(&oversized_tx),
+            Err(ValidationError::TransactionTooLarge {
+                size: serialized_len,
+                max: MAX_TRANSACTION_SIZE,
+            })
+        );
     }
 }

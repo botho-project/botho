@@ -314,8 +314,14 @@ pub(in crate::ledger) trait ValidationReads {
             crate::consensus::check_kem_ciphertext(&output.kem_ciphertext).map_err(|e| {
                 LedgerError::InvalidBlock(format!("output {} ML-KEM ciphertext: {}", out_idx, e))
             })?;
+            crate::consensus::TransactionValidator::check_encrypted_memo(out_idx, &output.e_memo)
+                .map_err(|e| {
+                LedgerError::InvalidBlock(format!("output {} encrypted memo: {}", out_idx, e))
+            })?;
         }
         check_transfer_structure(tx)?;
+        crate::consensus::TransactionValidator::check_transaction_size(tx)
+            .map_err(|e| LedgerError::InvalidBlock(e.to_string()))?;
         if is_stale_transfer_at(tx, block_height) {
             return Err(LedgerError::InvalidBlock(format!(
                 "stale: created_at_height {} + MAX_TX_AGE {} < block height {}",
@@ -741,6 +747,23 @@ pub(in crate::ledger) trait ValidationReads {
             )));
         }
 
+        // Single-block sync/1 fit invariant (protocol 10.0.0, #2065): every
+        // consensus-valid block must serialize to at most
+        // `MAX_SYNC1_SINGLE_BLOCK_BYTES` (10,485,746 B) so a 1-block
+        // `SyncResponse::Blocks` (13-byte bincode envelope) is strictly
+        // `< MAX_RESPONSE_SIZE` (10 MiB) on `/botho/sync/1.0.0`. Checked here in
+        // the header prefix so an oversized block is rejected before RandomX
+        // PoW or the V2 lottery candidate scan.
+        let block_bytes = bincode::serialized_size(block)
+            .map_err(|e| LedgerError::Serialization(e.to_string()))?;
+        if block_bytes > bth_transaction_types::constants::MAX_SYNC1_SINGLE_BLOCK_BYTES {
+            return Err(LedgerError::InvalidBlock(format!(
+                "Block serialized size {} exceeds sync/1 single-block limit {}",
+                block_bytes,
+                bth_transaction_types::constants::MAX_SYNC1_SINGLE_BLOCK_BYTES
+            )));
+        }
+
         // Validate PoW (against the now-verified expected difficulty).
         if !block.header.is_valid_pow() {
             return Err(LedgerError::InvalidBlock(
@@ -864,6 +887,29 @@ pub(in crate::ledger) trait ValidationReads {
                 }
                 other => other,
             })?;
+        }
+
+        // Wire-size consensus rules (protocol 10.0.0, #2065): every output's
+        // optional `EncryptedMemo` is fixed-width `ENCRYPTED_MEMO_SIZE` (66 B)
+        // and every ordinary transfer serializes to at most
+        // `MAX_TRANSACTION_SIZE` (100 KiB), matching SCP intrinsic validation
+        // (`TransactionValidator::validate_transfer_tx`) and
+        // `verify_transfer_for_block`.
+        for (tx_idx, tx) in block.transactions.iter().enumerate() {
+            for (out_idx, output) in tx.outputs.iter().enumerate() {
+                crate::consensus::TransactionValidator::check_encrypted_memo(
+                    out_idx,
+                    &output.e_memo,
+                )
+                .map_err(|e| {
+                    LedgerError::InvalidBlock(format!(
+                        "Transaction {} output {} encrypted memo: {}",
+                        tx_idx, out_idx, e
+                    ))
+                })?;
+            }
+            crate::consensus::TransactionValidator::check_transaction_size(tx)
+                .map_err(|e| LedgerError::InvalidBlock(format!("Transaction {}: {}", tx_idx, e)))?;
         }
 
         // Fee-sum overflow guard (#599, #663). Per-tx fees are
@@ -1230,4 +1276,221 @@ pub(in crate::ledger) fn lottery_candidates(
     );
 
     Ok(candidates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{v2::STRICT_SCANS, *};
+    use crate::{
+        consensus::ML_KEM_768_CIPHERTEXT_BYTES,
+        transaction::{
+            ClsagRingInput, EncryptedMemo, RingMember, Transaction, TxOutput, Utxo, UtxoId,
+            ENCRYPTED_MEMO_SIZE, MIN_RING_SIZE, PICOCREDITS_PER_CREDIT,
+        },
+        wallet::Wallet,
+    };
+    use bth_transaction_types::{constants::MAX_SYNC1_SINGLE_BLOCK_BYTES, MAX_TRANSACTION_SIZE};
+    use tempfile::TempDir;
+
+    const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+
+    fn open_test_ledger(dir: &Path) -> Ledger {
+        let ledger = Ledger::open(dir).unwrap();
+        ledger.set_difficulty(u64::MAX).unwrap();
+        ledger
+    }
+
+    fn template_block(ledger: &Ledger, wallet: &Wallet, txs: Vec<Transaction>) -> Block {
+        let state = ledger.get_chain_state().unwrap();
+        let tip = ledger.get_tip().unwrap();
+        let mut block = Block::new_template_with_txs(
+            &tip,
+            &wallet.default_address(),
+            state.difficulty,
+            calculate_block_reward(state.height + 1, state.total_mined),
+            txs,
+        );
+        block.header.timestamp = state.fast_chain_timestamp();
+        block.minting_tx.timestamp = block.header.timestamp;
+        block
+    }
+
+    fn mine_empty(ledger: &Ledger, wallet: &Wallet) -> Block {
+        let block = ledger
+            .seal_block(template_block(ledger, wallet, vec![]))
+            .unwrap();
+        ledger.add_block(&block).unwrap();
+        block
+    }
+
+    #[test]
+    fn add_block_and_transfer_check_enforce_sync1_block_tx_and_memo_bounds() {
+        let dir = TempDir::new().unwrap();
+        let ledger = open_test_ledger(dir.path());
+        let wallet = Wallet::from_mnemonic(WORDS).unwrap();
+        let mut mined = Vec::new();
+        for _ in 0..30 {
+            mined.push(mine_empty(&ledger, &wallet));
+        }
+
+        let input: Utxo = ledger
+            .get_utxo(&UtxoId::new(mined[2].hash(), 0))
+            .unwrap()
+            .unwrap();
+        let fee = PICOCREDITS_PER_CREDIT;
+        let state = ledger.get_chain_state().unwrap();
+        let mut honest_out = TxOutput::new_hybrid_to_address(
+            input.output.amount - fee,
+            &wallet.default_address(),
+            0,
+            None,
+            ClusterTagVector::empty(),
+        )
+        .unwrap();
+        honest_out.e_memo = Some(EncryptedMemo {
+            ciphertext: vec![0x5A; ENCRYPTED_MEMO_SIZE],
+        });
+        let honest_tx = wallet
+            .create_private_transaction(
+                std::slice::from_ref(&input),
+                vec![honest_out],
+                fee,
+                state.height,
+                &ledger,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            ledger
+                .check_transfer_for_block(&honest_tx, state.height, state.tip_hash)
+                .unwrap(),
+            crate::ledger::TransferBlockCheck::Valid
+        ));
+
+        // 1. Wrong-length EncryptedMemo (!= 66 B) is rejected by both
+        //    `check_transfer_for_block` and `add_block`.
+        for bad_len in [0usize, ENCRYPTED_MEMO_SIZE - 1, ENCRYPTED_MEMO_SIZE + 1] {
+            let mut bad_memo_tx = honest_tx.clone();
+            bad_memo_tx.outputs[0].e_memo = Some(EncryptedMemo {
+                ciphertext: vec![0x33; bad_len],
+            });
+            match ledger
+                .check_transfer_for_block(&bad_memo_tx, state.height, state.tip_hash)
+                .unwrap()
+            {
+                crate::ledger::TransferBlockCheck::Invalid(msg) => {
+                    assert!(msg.contains("encrypted memo"), "unexpected reason: {msg}");
+                }
+                other => panic!("expected Invalid for {bad_len}-B memo, got {other:?}"),
+            }
+            let sealed_bad_memo = ledger
+                .seal_block(template_block(&ledger, &wallet, vec![bad_memo_tx]))
+                .unwrap();
+            let err = ledger.add_block(&sealed_bad_memo).unwrap_err();
+            assert!(
+                matches!(&err, LedgerError::InvalidBlock(msg) if msg.contains("encrypted memo")),
+                "bad_len={bad_len}: got {err:?}"
+            );
+        }
+
+        // 2. Oversized transfer (> 102,400 B) with valid 66-B memo is rejected by both
+        //    `check_transfer_for_block` and `add_block`.
+        let synth_ring: Vec<RingMember> = (0..MIN_RING_SIZE)
+            .map(|i| RingMember {
+                target_key: [i as u8 + 1; 32],
+                public_key: [i as u8 + 51; 32],
+                commitment: [i as u8 + 101; 32],
+            })
+            .collect();
+        let oversized_inputs: Vec<ClsagRingInput> = (0..39u8)
+            .map(|i| ClsagRingInput {
+                ring: synth_ring.clone(),
+                key_image: [i.wrapping_add(1); 32],
+                commitment_key_image: [i.wrapping_add(129); 32],
+                clsag_signature: vec![0u8; 32 + 32 * MIN_RING_SIZE],
+                pseudo_output_amount: input.output.amount,
+            })
+            .collect();
+        let oversized_tx = Transaction::new_clsag(
+            oversized_inputs,
+            vec![TxOutput {
+                amount: input.output.amount - fee,
+                target_key: [9u8; 32],
+                public_key: [10u8; 32],
+                e_memo: Some(EncryptedMemo {
+                    ciphertext: vec![0x44; ENCRYPTED_MEMO_SIZE],
+                }),
+                cluster_tags: ClusterTagVector::empty(),
+                kem_ciphertext: Some(vec![0x55; ML_KEM_768_CIPHERTEXT_BYTES]),
+            }],
+            fee,
+            state.height,
+        );
+        assert!(bincode::serialized_size(&oversized_tx).unwrap() > MAX_TRANSACTION_SIZE as u64);
+        match ledger
+            .check_transfer_for_block(&oversized_tx, state.height, state.tip_hash)
+            .unwrap()
+        {
+            crate::ledger::TransferBlockCheck::Invalid(msg) => {
+                assert!(
+                    msg.contains("Transaction serialized size"),
+                    "unexpected reason: {msg}"
+                );
+            }
+            other => panic!("expected Invalid for oversized tx, got {other:?}"),
+        }
+        let sealed_oversized_tx = ledger
+            .seal_block(template_block(&ledger, &wallet, vec![oversized_tx]))
+            .unwrap();
+        let err = ledger.add_block(&sealed_oversized_tx).unwrap_err();
+        assert!(
+            matches!(&err, LedgerError::InvalidBlock(msg) if msg.contains("Transaction 0: Transaction serialized size")),
+            "got {err:?}"
+        );
+
+        // 3. Oversized block (> 10,485,746 B) composed of <= 100 KiB transactions is
+        //    rejected in `validate_ordinary_header` BEFORE any candidate scan.
+        let mut near_cap_tx = honest_tx.clone();
+        // 36 ring-20 inputs: 33 + 36 * 2,680 + 1,253 = 97,766 B <= 102,400 B.
+        let mut inputs_36 = near_cap_tx.inputs.clsag().to_vec();
+        while inputs_36.len() < 36 {
+            let idx = inputs_36.len() as u8;
+            inputs_36.push(ClsagRingInput {
+                ring: synth_ring.clone(),
+                key_image: [idx.wrapping_add(11); 32],
+                commitment_key_image: [idx.wrapping_add(141); 32],
+                clsag_signature: vec![0u8; 32 + 32 * MIN_RING_SIZE],
+                pseudo_output_amount: input.output.amount,
+            });
+        }
+        near_cap_tx = Transaction::new_clsag(
+            inputs_36,
+            near_cap_tx.outputs.clone(),
+            near_cap_tx.fee,
+            near_cap_tx.created_at_height,
+        );
+        assert!(bincode::serialized_size(&near_cap_tx).unwrap() <= MAX_TRANSACTION_SIZE as u64);
+        // 108 x 97,766 B > 10,485,746 B.
+        let oversized_block = template_block(&ledger, &wallet, vec![near_cap_tx; 108]);
+        assert!(bincode::serialized_size(&oversized_block).unwrap() > MAX_SYNC1_SINGLE_BLOCK_BYTES);
+        let scans_before = STRICT_SCANS.with(|n| n.get());
+        let err = ledger.add_block(&oversized_block).unwrap_err();
+        assert!(
+            matches!(&err, LedgerError::InvalidBlock(msg) if msg.contains("exceeds sync/1 single-block limit")),
+            "got {err:?}"
+        );
+        assert_eq!(
+            STRICT_SCANS.with(|n| n.get()),
+            scans_before,
+            "oversized block must be rejected before starting a V2 lottery candidate scan"
+        );
+        assert_eq!(ledger.get_chain_state().unwrap().tip_hash, state.tip_hash);
+
+        // 4. Honest valid spend block still seals and commits cleanly.
+        let honest_block = ledger
+            .seal_block(template_block(&ledger, &wallet, vec![honest_tx]))
+            .unwrap();
+        ledger.add_block(&honest_block).unwrap();
+        assert_eq!(ledger.get_chain_state().unwrap().height, state.height + 1);
+    }
 }

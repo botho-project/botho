@@ -106,6 +106,18 @@ impl fmt::Display for Network {
 /// Maximum number of transactions that may be included in a Block.
 pub const MAX_TRANSACTIONS_PER_BLOCK: usize = 5000;
 
+/// Maximum regular (non-coinbase) transfer transactions that SCP consensus
+/// (`ConsensusService::combine_values`) and a single proposer include in one
+/// block under Protocol 10 (`99` transfers + `1` coinbase = `100` slot values,
+/// issue #2065).
+///
+/// With each transfer bounded by [`MAX_TRANSACTION_SIZE`] (`102,400` B) and
+/// non-transaction `Block` overhead at most `6,353` B (`4` hybrid V2 lottery
+/// outputs), an SCP-externalized block serializes to at most `10,143,953` B
+/// (`SyncResponse::Blocks` = `10,143,966` B), leaving `341,794` B of safety
+/// margin below `/botho/sync/1.0.0`'s strict `10 MiB` (`10,485,760` B) limit.
+pub const MAX_CONSENSUS_TRANSFERS_PER_BLOCK: usize = 99;
+
 // =============================================================================
 // Message Size Limits (DoS Protection)
 // =============================================================================
@@ -126,9 +138,25 @@ pub const MAX_TRANSACTION_SIZE: usize = 100 * 1024; // 100 KB
 
 /// Maximum serialized size of a single block in bytes (20 MB).
 ///
-/// Rationale: With MAX_TRANSACTIONS_PER_BLOCK (5000) and average tx size of
-/// ~2KB, typical full blocks are ~10MB. 20MB limit provides headroom.
+/// Rationale: Transport/gossip (`BLOCKS_TOPIC`) and candidate `CT1`
+/// (`CandidateBlock::MAX_WIRE_BYTES`) ceiling. Native Protocol 10 consensus
+/// blocks enforce the tighter [`MAX_SYNC1_SINGLE_BLOCK_BYTES`] (`10,485,746` B)
+/// ceiling so every committed block fits inside one `/botho/sync/1.0.0`
+/// response.
 pub const MAX_BLOCK_SIZE: usize = 20 * 1024 * 1024; // 20 MB
+
+/// Maximum `bincode::serialized_size(&block)` of a consensus-valid single
+/// `Block` (`10,485,746` bytes, issue #2065).
+///
+/// `/botho/sync/1.0.0` (`SyncCodec` and `bounded_blocks`) rejects responses
+/// with `encoded_len >= 10 * 1024 * 1024` (`10,485,760` B), and
+/// `SyncResponse::Blocks { blocks: vec![block], has_more }` adds a fixed
+/// 13-byte `bincode` envelope (`4` B enum discriminant + `8` B `Vec` length +
+/// `1` B `bool`). Enforcing `bincode::serialized_size(&block) <= 10,485,746` in
+/// ledger block validation guarantees every committed block fits inside a
+/// 1-block `sync/1` response without changing the Protocol `10.0.0` wire
+/// format.
+pub const MAX_SYNC1_SINGLE_BLOCK_BYTES: u64 = 10 * 1024 * 1024 - 1 - (4 + 8 + 1);
 
 /// Maximum serialized size of an SCP consensus message in bytes (1 MB).
 ///
@@ -247,6 +275,7 @@ pub const MICROBTH_TO_PICOCREDITS: u64 = 1_000_000;
 pub const FEE_BLINDING: Scalar = Scalar::ZERO;
 
 #[cfg(test)]
+#[allow(clippy::assertions_on_constants)]
 mod tests {
     use super::*;
 
@@ -483,9 +512,16 @@ mod tests {
 
     #[test]
     fn test_size_limits_ordering() {
-        // Transaction < SCP < Block
+        // Transaction < SCP < Sync1 single block < Block gossip envelope
         assert!(MAX_TRANSACTION_SIZE < MAX_SCP_MESSAGE_SIZE);
-        assert!(MAX_SCP_MESSAGE_SIZE < MAX_BLOCK_SIZE);
+        assert!((MAX_SCP_MESSAGE_SIZE as u64) < MAX_SYNC1_SINGLE_BLOCK_BYTES);
+        assert!(MAX_SYNC1_SINGLE_BLOCK_BYTES < MAX_BLOCK_SIZE as u64);
+        assert_eq!(MAX_SYNC1_SINGLE_BLOCK_BYTES, 10_485_746);
+        assert_eq!(MAX_CONSENSUS_TRANSFERS_PER_BLOCK, 99);
+        assert!(
+            6_353 + (MAX_CONSENSUS_TRANSFERS_PER_BLOCK as u64) * (MAX_TRANSACTION_SIZE as u64)
+                <= MAX_SYNC1_SINGLE_BLOCK_BYTES
+        );
     }
 
     // =========================================================================

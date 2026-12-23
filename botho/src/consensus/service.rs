@@ -45,7 +45,8 @@ impl Default for ConsensusConfig {
     fn default() -> Self {
         Self {
             slot_duration: Duration::from_secs(20),
-            max_txs_per_slot: 100,
+            max_txs_per_slot: 1
+                + bth_transaction_types::constants::MAX_CONSENSUS_TRANSFERS_PER_BLOCK,
             rebroadcast_interval: Duration::from_secs(5),
             dynamic_timing: true, // Enabled by default
         }
@@ -853,65 +854,12 @@ impl ConsensusService {
 
         // Combine callback - how to combine multiple values
         // Minting transactions are prioritized by PoW difficulty (higher priority =
-        // harder PoW) This ensures the "best" minting tx wins if there are
-        // multiple
+        // harder PoW) and regular transfers are capped at
+        // `MAX_CONSENSUS_TRANSFERS_PER_BLOCK` (99) so multi-validator SCP rounds
+        // stay strictly below `/botho/sync/1.0.0`'s 10 MiB response limit (#2065).
         let combine_fn: Arc<
             dyn Fn(&[ConsensusValue]) -> Result<Vec<ConsensusValue>, String> + Send + Sync,
-        > = Arc::new(|values: &[ConsensusValue]| {
-            // Separate minting txs from regular txs
-            let mut minting_txs: Vec<_> =
-                values.iter().filter(|v| v.is_minting_tx).cloned().collect();
-            let mut regular_txs: Vec<_> = values
-                .iter()
-                .filter(|v| !v.is_minting_tx)
-                .cloned()
-                .collect();
-
-            // Nomination confirms individual values, not complete blocks.
-            // Transfers can reach Z before any mint, even when proposed with
-            // one. Leave the ballot unstarted until a mint is confirmed too;
-            // never externalize a set that the block builder cannot construct.
-            if minting_txs.is_empty() {
-                return Err(
-                    "Confirmed nominations do not yet include a minting transaction".into(),
-                );
-            }
-
-            // Sort minting txs by priority (highest first) - best PoW wins
-            minting_txs.sort_by_key(ConsensusValue::mint_order);
-
-            // Only keep the best minting tx (one coinbase per block)
-            minting_txs.truncate(1);
-
-            // Sort regular txs by priority (fee), then hash for determinism.
-            // This is the SELECTION ordering (higher-fee txs are preferred); the
-            // resulting block tx order is decided later by the block builder.
-            regular_txs.sort_by(|a, b| {
-                b.priority
-                    .cmp(&a.priority)
-                    .then_with(|| a.tx_hash.cmp(&b.tx_hash))
-            });
-
-            // Combine the selected coinbase with the regular txs.
-            let mut combined = minting_txs;
-            combined.extend(regular_txs);
-
-            // BALLOT INVARIANT (issue #449): SCP wraps this output directly into
-            // a `Ballot` and `Msg::validate()` REQUIRES the ballot's values to be
-            // STRICTLY ascending per `ConsensusValue::Ord` (see
-            // `Ballot::is_values_sorted`). The fee/priority selection ordering
-            // above is NOT the `Ord` ordering (a coinbase's random PoW-derived
-            // tx_hash can sort before or after a transfer), so a block containing
-            // BOTH a coinbase and a transfer would violate the invariant and
-            // panic SCP's outgoing-message validation — exactly what halted any
-            // multi-value block. Re-sort by the canonical `Ord` and dedup so the
-            // ballot is always valid. (Minting-only blocks have a single value
-            // and were never affected, which is why this latent bug only
-            // surfaced once transfer txs reached the slot.)
-            combined.sort();
-            combined.dedup();
-            Ok(combined)
-        });
+        > = Arc::new(|values: &[ConsensusValue]| Self::combine_values(values));
 
         // Create the SCP node, starting at the next block height
         // Slot index corresponds to the block height we're trying to build
@@ -965,6 +913,65 @@ impl ConsensusService {
             initial_sync_complete: true,
             peer_advertised_slots: HashMap::new(),
         }
+    }
+
+    /// Deterministically combine confirmed SCP nominations into a valid block
+    /// ballot (#449, #2065).
+    ///
+    /// - Requires at least one confirmed [`MintingTx`](crate::block::MintingTx)
+    ///   and retains only the single highest-PoW-priority coinbase
+    ///   ([`ConsensusValue::mint_order`]).
+    /// - Ranks regular transfers by `(Reverse(priority), tx_hash)`, deduplicates
+    ///   by `tx_hash`, and truncates to at most
+    ///   [`MAX_CONSENSUS_TRANSFERS_PER_BLOCK`](bth_transaction_types::constants::MAX_CONSENSUS_TRANSFERS_PER_BLOCK)
+    ///   (`99`) transfers before sorting into canonical ascending
+    ///   [`ConsensusValue`] `Ord` order for SCP balloting (#2065).
+    pub fn combine_values(values: &[ConsensusValue]) -> Result<Vec<ConsensusValue>, String> {
+        let mut minting_txs: Vec<_> = values.iter().filter(|v| v.is_minting_tx).cloned().collect();
+        let mut regular_txs: Vec<_> = values
+            .iter()
+            .filter(|v| !v.is_minting_tx)
+            .cloned()
+            .collect();
+
+        // Nomination confirms individual values, not complete blocks.
+        // Transfers can reach Z before any mint, even when proposed with
+        // one. Leave the ballot unstarted until a mint is confirmed too;
+        // never externalize a set that the block builder cannot construct.
+        if minting_txs.is_empty() {
+            return Err("Confirmed nominations do not yet include a minting transaction".into());
+        }
+
+        // Sort minting txs by priority (highest first) - best PoW wins.
+        minting_txs.sort_by_key(ConsensusValue::mint_order);
+        minting_txs.truncate(1);
+
+        // Sort regular txs by priority (fee), then hash ascending for
+        // deterministic tie-breaking.
+        regular_txs.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.tx_hash.cmp(&b.tx_hash))
+        });
+
+        // Deduplicate by `tx_hash` and truncate to `<= 99` regular transfers
+        // BEFORE canonical `Ord` sorting (#2065). Together with the consensus
+        // `MAX_TRANSACTION_SIZE` (102,400 B) ceiling, this bounds every
+        // SCP-externalized block to `<= 6,353 + 99 * 102,400 = 10,143,953` B
+        // (`SyncResponse::Blocks <= 10,143,966 < 10,485,760` B).
+        let mut seen_transfers = BTreeSet::new();
+        regular_txs.retain(|v| seen_transfers.insert(v.tx_hash));
+        regular_txs.truncate(bth_transaction_types::constants::MAX_CONSENSUS_TRANSFERS_PER_BLOCK);
+
+        let mut combined = minting_txs;
+        combined.extend(regular_txs);
+
+        // BALLOT INVARIANT (issue #449): SCP wraps this output directly into
+        // a `Ballot` and `Msg::validate()` REQUIRES the ballot's values to be
+        // STRICTLY ascending per `ConsensusValue::Ord` (`Ballot::is_values_sorted`).
+        combined.sort();
+        combined.dedup();
+        Ok(combined)
     }
 
     /// Install the ledger check for transfer values (#1920).
@@ -1951,11 +1958,15 @@ impl ConsensusService {
         };
         to_propose.insert(minting_tx);
 
-        // Fill remaining slots with transfer txs
+        // Fill remaining slots with transfer txs, capped at the protocol-wide
+        // `MAX_CONSENSUS_TRANSFERS_PER_BLOCK` (99) ceiling so solo proposers
+        // (even if configured with `max_txs_per_slot > 100`) and multi-validator
+        // SCP quorums share identical 99-transfer block capacity (#2065).
         let remaining_slots = self
             .config
             .max_txs_per_slot
-            .saturating_sub(to_propose.len());
+            .saturating_sub(to_propose.len())
+            .min(bth_transaction_types::constants::MAX_CONSENSUS_TRANSFERS_PER_BLOCK);
         // Fee preference at capacity (issue #1498): rank transfers by
         // priority (raw fee) before applying the slot cap, rather than taking
         // the first `remaining_slots` in `pending_values` (hash) order.
@@ -7372,5 +7383,93 @@ mod tests {
         assert!(!svc.slot_status().slot_stalled);
         assert!(schedule.set_slot_stalled(svc.slot_status().slot_stalled));
         assert!(schedule.should_send(pending, now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn combine_values_truncates_multi_validator_union_to_99_highest_fee_transfers() {
+        use bth_transaction_types::constants::MAX_CONSENSUS_TRANSFERS_PER_BLOCK;
+
+        assert_eq!(MAX_CONSENSUS_TRANSFERS_PER_BLOCK, 99);
+
+        let mut inputs = Vec::new();
+        for idx in 0..5u8 {
+            let mut mh = [0xEE; 32];
+            mh[0] = idx;
+            inputs.push(ConsensusValue::from_minting_tx(mh, 1_000 + idx as u64));
+        }
+
+        // 5 x 100 = 500 distinct transfers with varying fees, plus duplicate
+        // nominations of the highest-fee transfer to ensure deduplication runs
+        // BEFORE the 99-transfer truncation (#2065).
+        let mut distinct_transfers = Vec::with_capacity(500);
+        for i in 0..500u16 {
+            let mut th = [0u8; 32];
+            th[..2].copy_from_slice(&i.to_be_bytes());
+            let fee = MIN_TX_FEE + ((i as u64 * 173) % 250) * 1_000;
+            let val = ConsensusValue::from_transaction(th, fee);
+            distinct_transfers.push(val);
+            inputs.push(val);
+        }
+        // Push 10 duplicate copies of the highest-fee entry.
+        let top = *distinct_transfers
+            .iter()
+            .max_by(|a, b| {
+                a.priority
+                    .cmp(&b.priority)
+                    .then_with(|| b.tx_hash.cmp(&a.tx_hash))
+            })
+            .unwrap();
+        for _ in 0..10 {
+            inputs.push(top);
+        }
+
+        let combined = ConsensusService::combine_values(&inputs).expect("combine 500 transfers");
+        assert_eq!(combined.len(), 1 + MAX_CONSENSUS_TRANSFERS_PER_BLOCK);
+        assert!(
+            combined.windows(2).all(|w| w[0] < w[1]),
+            "combined ballot must be strictly ascending per ConsensusValue::Ord"
+        );
+        assert_eq!(combined.iter().filter(|v| v.is_minting_tx).count(), 1);
+        let chosen_mint = combined.iter().find(|v| v.is_minting_tx).unwrap();
+        assert_eq!(chosen_mint.priority, 1_004);
+
+        let mut expected_transfers = distinct_transfers;
+        expected_transfers.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.tx_hash.cmp(&b.tx_hash))
+        });
+        expected_transfers.truncate(MAX_CONSENSUS_TRANSFERS_PER_BLOCK);
+        expected_transfers.sort();
+
+        let actual_transfers: Vec<_> = combined.into_iter().filter(|v| !v.is_minting_tx).collect();
+        assert_eq!(actual_transfers, expected_transfers);
+    }
+
+    #[test]
+    fn solo_proposer_with_oversized_max_txs_per_slot_still_caps_transfers_at_99() {
+        use bth_transaction_types::constants::MAX_CONSENSUS_TRANSFERS_PER_BLOCK;
+
+        let mut cfg = ConsensusConfig::fixed_timing(1);
+        cfg.max_txs_per_slot = 250; // Configured above 100
+        let mut svc = ConsensusService::new(
+            node(1),
+            QuorumSet::new(1, vec![QuorumSetMember::Node(node(1))]),
+            cfg,
+            ChainState::default(),
+        );
+        for i in 0..140u32 {
+            let tx = transfer_with(i, MIN_TX_FEE + (i as u64) * 100, 1);
+            submit_tx(&mut svc, &tx);
+        }
+        submit_mint(&mut svc);
+        svc.propose_pending_values();
+
+        let ext = svc.externalized.as_ref().expect("solo slot externalized");
+        assert_eq!(ext.iter().filter(|v| v.is_minting_tx).count(), 1);
+        assert_eq!(
+            ext.iter().filter(|v| !v.is_minting_tx).count(),
+            MAX_CONSENSUS_TRANSFERS_PER_BLOCK
+        );
     }
 }
