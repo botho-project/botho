@@ -42,8 +42,18 @@ updates:
       - dependency-name: "curve25519-dalek"
         update-types: ["version-update:semver-major"]
     groups:
+      # Cryspen libcrux crates (libcrux-ml-kem and its transitive libcrux-sha3,
+      # libcrux-intrinsics, libcrux-platform, libcrux-secrets, libcrux-traits,
+      # libcrux-macros dependencies; ADR 0013 / #1825) are pre-0.1 (`0.0.x`),
+      # release in lockstep, and make breaking API changes on `0.0.x` bumps.
+      # Group them together (and exclude them from cargo-minor-patch) so
+      # coordinated releases never split across PRs.
+      libcrux:
+        patterns: ["libcrux*"]
+        update-types: ["major", "minor", "patch"]
       cargo-minor-patch:
         patterns: ["*"]
+        exclude-patterns: ["libcrux*"]
         update-types: ["minor", "patch"]
 
   - package-ecosystem: "npm"

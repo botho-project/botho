@@ -12,11 +12,15 @@ default = ["std"]
 std = []
 
 [dependencies]
-# Post-quantum cryptography (RustCrypto implementations of NIST standards)
-ml-kem = "0.2"
+# Post-quantum cryptography:
+# - ML-KEM-768 via Cryspen libcrux (hax/F*-verified portable/AVX2 backends; ADR 0013).
+#   Pinned with `=` because pre-0.1 releases make breaking API changes in lockstep.
+# - ML-DSA-65 via RustCrypto ml-dsa (derivation-only today; ADR 0006, ADR 0013).
+libcrux-ml-kem = { version = "=0.0.11", default-features = false, features = ["mlkem768"] }
 ml-dsa = "0.1.1"
 
-# For deterministic keygen - rand 0.9 for ml-dsa, rand_core 0.6 for ml-kem
+# Deterministic ChaCha20 keygen stream (rand_chacha 0.3 + rand_core 0.6) kept
+# byte-identical to pre-migration MlKem768KeyPair::from_seed (#1825).
 rand = "0.10.2"
 rand_core = { version = "0.6", features = ["getrandom"] }
 rand_chacha = "0.3"

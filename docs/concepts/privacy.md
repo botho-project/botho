@@ -473,12 +473,14 @@ Botho provides post-quantum protection for recipient identity and amount privacy
 
 ### PQ Primitives Used
 
-| Component | Algorithm | Standard | Quantum Safety |
-|-----------|-----------|----------|----------------|
-| Stealth addresses | ML-KEM-768 | FIPS 203 | ✓ Full |
-| Minting attribution | PoW-preimage binding (RandomX) | hash-based | ✓ Full (Grover-only) |
-| Ring signatures | CLSAG | curve25519 | Classical |
-| Amount hiding | Pedersen | info-theoretic | ✓ Full (CT in development, #904) |
+| Component | Algorithm | Standard | Implementation | Quantum Safety |
+|-----------|-----------|----------|----------------|----------------|
+| Stealth addresses | ML-KEM-768 | FIPS 203 | Cryspen `libcrux-ml-kem` (verified `portable` / `x86_64` AVX2 backends; [ADR 0013](../decisions/0013-libcrux-pq-evaluation.md)) | ✓ Full |
+| Minting attribution | PoW-preimage binding (RandomX) | hash-based | `randomx-rs` | ✓ Full (Grover-only) |
+| Ring signatures | CLSAG | curve25519 | `bth-crypto-ring-signature` | Classical |
+| Amount hiding | Pedersen | info-theoretic | `curve25519-dalek` / `bulletproofs-og` | ✓ Full (CT in development, #904) |
+
+`bth-crypto-pq` restricts `libcrux-ml-kem` to its hax/F\*-verified backend envelope (`mlkem768::portable` on `aarch64`, `wasm32`, and mobile; multiplexed AVX2/`portable` on `x86_64`) and enforces FIPS 203 §7.2/§7.3 key validation on decode. Reserved ML-DSA-65 address key derivation remains on RustCrypto `ml-dsa` ([ADR 0013](../decisions/0013-libcrux-pq-evaluation.md)).
 
 ### Ring Size
 

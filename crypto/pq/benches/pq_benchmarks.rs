@@ -5,6 +5,7 @@
 //! These benchmarks measure the performance impact of quantum-safe signatures
 //! and key encapsulation compared to what would be expected from classical
 //! crypto.
+#![allow(deprecated)]
 
 use bth_crypto_pq::{derive_onetime_sig_keypair, derive_pq_keys, MlDsa65KeyPair, MlKem768KeyPair};
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
@@ -84,7 +85,12 @@ fn bench_mldsa_verify(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("message_bytes", msg_size),
             msg_size,
-            |b, _| b.iter(|| black_box(public_key.verify(&message, &signature).unwrap())),
+            |b, _| {
+                b.iter(|| {
+                    public_key.verify(&message, &signature).unwrap();
+                    black_box(())
+                })
+            },
         );
     }
     group.finish();
@@ -131,7 +137,7 @@ fn bench_pq_input_signing(c: &mut Criterion) {
 
     // Recipient decapsulates and derives keypair
     let shared_secret = recipient_keys.kem_keypair.decapsulate(&ciphertext).unwrap();
-    let onetime_keypair = derive_onetime_sig_keypair(shared_secret.as_bytes(), 0);
+    let _onetime_keypair = derive_onetime_sig_keypair(shared_secret.as_bytes(), 0);
 
     let tx_message = [0u8; 32]; // Transaction signing hash
 
@@ -154,7 +160,10 @@ fn bench_pq_input_verification(c: &mut Criterion) {
     let public_key = keypair.public_key();
 
     c.bench_function("PQ input verification", |b| {
-        b.iter(|| black_box(public_key.verify(&tx_message, &signature).unwrap()))
+        b.iter(|| {
+            public_key.verify(&tx_message, &signature).unwrap();
+            black_box(())
+        })
     });
 }
 

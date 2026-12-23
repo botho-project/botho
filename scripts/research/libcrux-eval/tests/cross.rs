@@ -28,9 +28,13 @@ fn kem_botho_from_seed_keys_reproduced_by_libcrux() {
     let n = iters();
     for _ in 0..n {
         let seed: [u8; 32] = r.array();
+        let dz = botho::kem_seed_to_dz(&seed);
         let bth = MlKem768KeyPair::from_seed(&seed);
+        let (rpk, rsk) = rc_kem::keygen(dz);
+        assert_eq!(&rpk, bth.public_key().as_bytes(), "rustcrypto pk");
+        assert_eq!(&rsk, bth.secret_key().as_bytes(), "rustcrypto sk");
         for b in Backend::all() {
-            let (pk, sk) = lc_kem::keygen(b, botho::kem_seed_to_dz(&seed));
+            let (pk, sk) = lc_kem::keygen(b, dz);
             assert_eq!(&pk, bth.public_key().as_bytes(), "{b:?}");
             assert_eq!(&sk, bth.secret_key().as_bytes(), "{b:?}");
             assert!(lc_kem::validate_pk(b, &pk) && lc_kem::validate_sk(b, &sk));
@@ -169,9 +173,11 @@ fn kem_implicit_rejection_agrees() {
     eprintln!("implicit rejection: {n}/{n} identical rejection keys ({garbage} random ciphertexts, {flips} single-bit flips)");
 }
 
-/// FIPS 203 §7.2 modulus check. A Botho v2 address carries a 1184-byte
-/// ML-KEM key that today is accepted unchecked. Record how each library
-/// behaves on a non-canonical key (coefficient >= q).
+/// FIPS 203 §7.2 modulus check. Both `bth-crypto-pq`
+/// (`MlKem768PublicKey::from_bytes`, migrated in #1825) and
+/// `libcrux::validate_public_key` must reject a non-canonical key (coefficient
+/// >= q), while recording how unchecked encapsulation behaves vs. RustCrypto
+/// 0.2.3.
 #[test]
 fn kem_noncanonical_public_key_behaviour() {
     let mut r = TestRng::new(7);
@@ -180,6 +186,10 @@ fn kem_noncanonical_public_key_behaviour() {
     pk[0] = 0xFF;
     pk[1] |= 0x0F;
     let bth_accepts = MlKem768PublicKey::from_bytes(&pk).is_ok();
+    assert!(
+        !bth_accepts,
+        "bth-crypto-pq MlKem768PublicKey::from_bytes must reject non-canonical ek"
+    );
     let m = [9u8; 32];
     let (rct, rss) = rc_kem::encaps(&pk, m);
     for b in Backend::all() {

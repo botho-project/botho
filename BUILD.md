@@ -15,12 +15,12 @@ cargo build --release
 
 ## Minimum Rust version
 
-The locked workspace supports Rust 1.93.1. To check every workspace crate,
+The locked workspace supports Rust 1.94.0. To check every workspace crate,
 including its test, example and benchmark targets on your platform, use the following commands.
 
 ```bash
-rustup toolchain install 1.93.1 --profile minimal
-cargo +1.93.1 check --locked --workspace --all-targets
+rustup toolchain install 1.94.0 --profile minimal
+cargo +1.94.0 check --locked --workspace --all-targets
 ```
 
 Use the nightly pinned in the release checkout when rebuilding release artifacts.
