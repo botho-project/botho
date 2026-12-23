@@ -11,6 +11,7 @@ pub(super) struct Service<'a> {
     pending: HashMap<request_response::OutboundRequestId, Pending>,
     sending: HashSet<request_response::InboundRequestId>,
     rejected_transfers: HashMap<PeerId, BTreeSet<Hash>>,
+    rejected_blocks: HashMap<PeerId, BTreeSet<Hash>>,
 }
 impl<'a> Service<'a> {
     pub fn new(
@@ -37,6 +38,7 @@ impl<'a> Service<'a> {
             pending: HashMap::new(),
             sending: HashSet::new(),
             rejected_transfers: HashMap::new(),
+            rejected_blocks: HashMap::new(),
         }
     }
     pub fn tick(&mut self, swarm: &mut Swarm<Behaviour>, proposals: Option<&Path>) -> Result<()> {
@@ -49,6 +51,7 @@ impl<'a> Service<'a> {
             .drive(&self.committee, &self.key, &mut self.journal)?;
         if self.round.commit(&self.committee, self.ledger)? {
             self.rejected_transfers.clear();
+            self.rejected_blocks.clear();
             self.round = Round::new(&self.committee, self.id, &self.journal, self.ledger)?;
         }
         for (key, m) in &self.committee.members {
@@ -220,7 +223,17 @@ impl<'a> Service<'a> {
                 }
             }
             Request::Block { height, hash } if height == self.round.height => {
-                if let Err(error) = self.round.admit(self.ledger, bytes, Some(hash)) {
+                let could_admit = self.round.can_admit_peer(&self.committee, key, hash);
+                if let Err(error) =
+                    self.round
+                        .admit_peer(self.ledger, &self.committee, key, bytes, Some(hash))
+                {
+                    if could_admit && !self.round.is_certified(hash) {
+                        let ids = self.rejected_blocks.entry(peer).or_default();
+                        if ids.len() < MAX_MEMBERS * 2 {
+                            ids.insert(hash);
+                        }
+                    }
                     tracing::debug!(%peer,%error,"discarded candidate block");
                 }
             }
@@ -253,13 +266,7 @@ impl<'a> Service<'a> {
                     self.round
                         .learn(s, &self.committee, &self.key, &mut self.journal)?;
                 }
-                let ready = self.round.ids();
-                let chosen = self.round.cert.as_ref().map(VerifiedCertificate::block);
-                let missing = chosen
-                    .into_iter()
-                    .chain(b.available)
-                    .find(|h| !ready.contains(h));
-                if let Some(hash) = missing {
+                if let Some(hash) = self.next_missing_block(peer, key, &b.available) {
                     send(
                         swarm,
                         &mut self.pending,
@@ -271,5 +278,32 @@ impl<'a> Service<'a> {
             _ => {}
         }
         Ok(())
+    }
+    fn next_missing_block(&self, peer: PeerId, key: Hash, available: &[Hash]) -> Option<Hash> {
+        let ready = self.round.ids();
+        if let Some(chosen) = self.round.cert.as_ref().map(VerifiedCertificate::block) {
+            return (!ready.contains(&chosen)).then_some(chosen);
+        }
+        let available_set: BTreeSet<Hash> = available.iter().copied().collect();
+        let rejected = self.rejected_blocks.get(&peer);
+        let in_flight = |target: Hash| {
+            self.pending.values().any(|p| {
+                matches!(p.request, Request::Block { height, hash }
+                    if height == self.round.height && hash == target)
+            })
+        };
+        let sender_voted = self.round.statement_values_for(&key);
+        let all_voted = self.round.all_statement_values();
+        sender_voted
+            .into_iter()
+            .filter(|h| available_set.contains(h))
+            .chain(available.iter().copied().filter(|h| all_voted.contains(h)))
+            .chain(available.iter().copied())
+            .find(|h| {
+                !ready.contains(h)
+                    && !rejected.is_some_and(|ids| ids.contains(h))
+                    && !in_flight(*h)
+                    && self.round.can_admit_peer(&self.committee, key, *h)
+            })
     }
 }

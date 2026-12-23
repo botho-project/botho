@@ -47,7 +47,7 @@ fn reply(l: &ConfidentialLedger, r: &Round, request: Request) -> Result<Vec<u8>>
                     parent: r.parent,
                     available: r.ids().into_iter().collect(),
                     latest: r.latest.clone(),
-                    certificate: None,
+                    certificate: r.cert.as_ref().map(|c| c.bytes().to_vec()),
                 }
             } else {
                 let certificate = l
