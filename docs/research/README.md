@@ -32,7 +32,11 @@ CI regenerates the quick, deterministic `cluster-tax-sim` reports and fails on a
 [`generated/`](generated/). Reports that paste the tables verbatim are also checked
 against the doc. After an intentional sim change, run the script with `--update` and
 update the affected report in the same PR. The script lists the generators it skips
-because they take minutes.
+because they take minutes. Confidential-economics figures in [`generated/`](generated/)
+are rendered from their checked-in CSVs with Matplotlib via
+`scripts/research/ct-economics/plot_epoch_inventories.py`,
+`scripts/research/ct-economics/plot_invoice_access.py`, and
+`scripts/research/ct-economics/plot_wallet_circulation.py`.
 
 ## Purpose
 

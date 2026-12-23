@@ -116,6 +116,9 @@ cmp "$BOTHO_CT_INVOICE_CSV" docs/research/generated/ct-mixed-invoice-prices.csv
 python3 scripts/research/ct-economics/invoice_access.py \
   docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json \
   "$BOTHO_CT_INVOICE_CSV" --check-report docs/research/ct-mixed-invoice-access.md
+python3 scripts/research/ct-economics/plot_invoice_access.py \
+  docs/operations/testnet-stress-evidence/2026-12-06-ct-invoice-rings.json \
+  "$BOTHO_CT_INVOICE_CSV" docs/research/generated/ct-mixed-invoice-access.png
 ```
 
 The Python reader independently checks fee-bucket clearing, quote coverage and disclosure. ARM64 macOS and network-isolated ARM64 Linux produced identical price and payment replay records on one physical host. The signed packet contains the offline archive drivers, proof readers, certified closing snapshot and both individual receipts. The candidate still needs a rule for carrying origin forward, authenticated mixed inputs, a proof and independent review before a one-approval mixed invoice could be offered to customers.

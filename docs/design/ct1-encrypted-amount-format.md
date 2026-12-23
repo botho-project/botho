@@ -78,7 +78,7 @@ CT1 maintains strict type and context separation between private ordinary transf
 2. **Lottery V2 payout outputs (`discriminator = 0x02`, 37-byte context `0x02 || base_index:u32LE || cumulative_tweak:[u8; 32]`):**
    Public redistribution records in the block's bounded payout section ([#1286](https://github.com/botho-project/botho/issues/1286) / [#1293](https://github.com/botho-project/botho/issues/1293), `bth_transaction_clsag::lottery_v2::Context`). Because block producers do not know the winning output's DH/KEM secrets, a lottery payout **has no `amount_box` and no `memo_ciphertext`**. Its awarded amount `v` is public, its ledger commitment is deterministically `C = v * H` (zero blinding `b = 0`), it copies the winning UTXO's `(R, ct_kem)` byte-for-byte, and it tweaks `target_key` by a canonical non-zero scalar `cumulative_tweak < l`. The ordinary `Ct1OrdinaryOutput` parser **must reject** `discriminator = 0x02` (and any `context_length != 5`).
 3. **Coinbase and public bridge issuance boundary records:**
-   Separately typed consensus records with publicly verified amounts and openings ([ADR 0004](../decisions/0004-privacy-boundary-architecture.md)). Never decoded as `Ct1OrdinaryOutput`.
+   Separately typed consensus records with publicly verified amounts and openings ([ADR 0004](../decisions/0004-bridge-privacy-semantics.md)). Never decoded as `Ct1OrdinaryOutput`.
 
 ---
 
