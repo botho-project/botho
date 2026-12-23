@@ -156,20 +156,21 @@ struct QuorumSet {
 
 | Mode | Description | Use Case |
 |------|-------------|----------|
-| **Recommended** | Auto-trust discovered peers, threshold = ceil(2n/3) | Default for new networks |
-| **Explicit** | User specifies trusted peer IDs and threshold | Production networks |
+| **Recommended** | Auto-trust discovered peers (capped by `max_auto_members`), threshold from `fault_model` (`floor(n/2)+1` crash or `n - floor((n-1)/3)` BFT) | Small full-mesh dev/testnet clusters |
+| **Explicit** | Operator specifies curated peer IDs and fixed threshold (independent of live connectivity) | Production networks and any non-clique topology |
 
 ### Quorum Intersection
 
-For safety, all quorum slices must have non-empty intersection:
+For safety, every pair of quorums in the fleet must share at least one node:
 
 ```
-∀ Q1, Q2 ∈ quorum_slices: Q1 ∩ Q2 ≠ ∅
+∀ Q1, Q2 ∈ quorums(F): Q1 ∩ Q2 ≠ ∅
 ```
 
-This is verified at runtime when quorum configuration changes.
+- In **Explicit** mode, the promotion gate verifies `2t > n` on the fixed curated roster (`Botho.Quorum.sym_intersects_iff_pos`) and pairwise transitional safety `t_A + t_B > |S_A ∪ S_B| + f` on live operator rotations (`Botho.Quorum.rotation_sound`).
+- In **Recommended** mode, local `2t > n` alone is insufficient on heterogeneous peer views such as bowtie topologies (`Botho.Quorum.recommended_crash_bowtie_fork`, `Botho.Quorum.recommended_bft_bowtie_fork`). The runtime gate therefore observes connected peers' SCP-advertised `QuorumSet`s, verifies transitive member closure (`M_w ⊆ M_v`) and pairwise `t_a + t_b > |M_a ∪ M_b|` (`Botho.Quorum.checker_sound`), tightens conflicting / non-clique candidates to `n`-of-`n` unanimity, and surfaces `quorumForkSafe` and `quorumFleetIntersection` (`"unverified"` / `"verified"` / `"refused"`) in `node_getStatus`.
 
-**Code Reference:** `consensus/scp/src/quorum_set_ext.rs`
+**Code Reference:** `botho/src/commands/run.rs` (`gated_scp_quorum_set_with_peers`), `formal/Botho/Quorum/Fbas.lean`, `consensus/scp/src/quorum_set_ext.rs`
 
 ---
 

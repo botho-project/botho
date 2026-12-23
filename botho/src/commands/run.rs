@@ -56,7 +56,8 @@ use crate::{
         calculate_dir_size, init_metrics,
         metrics::{record_gossip_publish_error, NodeLoopTimer},
         start_metrics_server, start_rpc_server, FaucetState, KeyTier, MetricsUpdater, NodeIdentity,
-        PeerInfoSnapshot, RateLimiter, RpcState, WsBroadcaster, DATA_DIR_USAGE_BYTES,
+        PeerInfoSnapshot, QuorumFleetIntersection, QuorumFleetSnapshot, RateLimiter, RpcState,
+        WsBroadcaster, DATA_DIR_USAGE_BYTES,
     },
     transaction::Transaction,
     wallet::Wallet,
@@ -908,6 +909,11 @@ async fn run_async_with_shutdown(
     // layer surfaces it in `node_getStatus` so an operator can see the gate
     // working. `None` until the first evaluation (never fabricated).
     let quorum_gate_status: Arc<RwLock<Option<QuorumGateSnapshot>>> = Arc::new(RwLock::new(None));
+    // Shared fleet quorum-intersection handle (#1844, epic #1714 lead B).
+    // Tracks whether `Recommended` mode's fleet-wide quorum intersection is
+    // still unverified, verified against every admitted peer's SCP-advertised
+    // quorum set, or refused due to a bowtie / non-intersecting peer set.
+    let quorum_fleet_status: Arc<RwLock<Option<QuorumFleetSnapshot>>> = Arc::new(RwLock::new(None));
 
     // Relay channel from the RPC layer into this event loop (#674): every
     // mempool-accepted `tx_submit` is gossiped to peers and registered in the
@@ -986,6 +992,7 @@ async fn run_async_with_shutdown(
     // Quorum promotion gate observability for `node_getStatus` (#651). Shares
     // the handle the quorum rebuild path publishes into.
     .with_quorum_gate_status(quorum_gate_status.clone())
+    .with_quorum_fleet_status(quorum_fleet_status.clone())
     .with_peers(peers_snapshot.clone())
     // Live traffic / connection-direction counters for `network_getInfo`
     // (#542). Shares the same handle the network event loop increments.
@@ -1136,15 +1143,26 @@ async fn run_async_with_shutdown(
     // node that has already peered starts in federated SCP (e.g. 2-of-2), never
     // solo. A genuine lone node (no peers connected) still yields a 1-of-1 solo
     // quorum and mints solo — no regression for `min_peers == 0`.
+    // Bounded map of the latest SCP-advertised QuorumSet per currently
+    // connected peer (#1844). Strict subset of `discovery.peer_table()` (never
+    // records unconnected senders; pruned on `PeerDisconnected`), so it cannot
+    // grow beyond the live connection count.
+    let mut peer_quorum_sets: std::collections::BTreeMap<libp2p::PeerId, QuorumSet> =
+        std::collections::BTreeMap::new();
+
     let scp_quorum_set = if discovery.peer_count() > 0 {
         // Initial seed goes through the promotion gate (#651) like every
         // later churn rebuild; there is no previous quorum set yet, so an
         // intersection refusal falls back to a majority threshold inside the
         // gate. Publish the gate snapshot so `node_getStatus` reflects the
         // seed evaluation.
-        let (qs, gate_snapshot) = rebuild_scp_quorum_set(&config, &discovery, &local_peer_id, None);
+        let (qs, gate_snapshot, fleet_snapshot) =
+            rebuild_scp_quorum_set(&config, &discovery, &local_peer_id, None, &peer_quorum_sets);
         if let Ok(mut guard) = quorum_gate_status.write() {
             *guard = Some(gate_snapshot);
+        }
+        if let Ok(mut guard) = quorum_fleet_status.write() {
+            *guard = Some(fleet_snapshot);
         }
         qs
     } else {
@@ -1527,6 +1545,42 @@ async fn run_async_with_shutdown(
                             }
                         }
                         NetworkEvent::ScpMessage(msg) => {
+                            // #1844: record the sender's SCP-advertised
+                            // QuorumSet (bounded to currently connected peers)
+                            // and re-evaluate the quorum gate whenever a peer's
+                            // advertised set is first observed or changes.
+                            let connected_peer_ids: Vec<libp2p::PeerId> =
+                                discovery.peer_table().iter().map(|p| p.peer_id).collect();
+                            if observe_scp_peer_quorum_set(
+                                &msg,
+                                &local_peer_id,
+                                &connected_peer_ids,
+                                &mut peer_quorum_sets,
+                            ) {
+                                let (new_qs, gate_snapshot, fleet_snapshot) =
+                                    rebuild_scp_quorum_set(
+                                        &config,
+                                        &discovery,
+                                        &local_peer_id,
+                                        Some(consensus.quorum_set()),
+                                        &peer_quorum_sets,
+                                    );
+                                if let Ok(mut guard) = quorum_gate_status.write() {
+                                    *guard = Some(gate_snapshot);
+                                }
+                                if let Ok(mut guard) = quorum_fleet_status.write() {
+                                    *guard = Some(fleet_snapshot);
+                                }
+                                if consensus.reconfigure_quorum(new_qs) {
+                                    info!(
+                                        threshold = consensus.quorum_set().threshold,
+                                        members = consensus.quorum_set().members.len(),
+                                        fleet_intersection = fleet_snapshot.status.as_str(),
+                                        "Consensus quorum reconfigured after peer quorum-set observation"
+                                    );
+                                }
+                            }
+
                             // Handle SCP consensus message
                             debug!(slot = msg.slot_index, "Received SCP message from network");
                             if let Err(e) = consensus.handle_message(msg) {
@@ -1616,14 +1670,18 @@ async fn run_async_with_shutdown(
                             // the previous set, which reconfigure_quorum
                             // debounces as a no-op). This is what lifts a node
                             // out of latched solo mode without a restart.
-                            let (new_qs, gate_snapshot) = rebuild_scp_quorum_set(
+                            let (new_qs, gate_snapshot, fleet_snapshot) = rebuild_scp_quorum_set(
                                 &config,
                                 &discovery,
                                 &local_peer_id,
                                 Some(consensus.quorum_set()),
+                                &peer_quorum_sets,
                             );
                             if let Ok(mut guard) = quorum_gate_status.write() {
                                 *guard = Some(gate_snapshot);
+                            }
+                            if let Ok(mut guard) = quorum_fleet_status.write() {
+                                *guard = Some(fleet_snapshot);
                             }
                             if consensus.reconfigure_quorum(new_qs) {
                                 info!(
@@ -1697,14 +1755,25 @@ async fn run_async_with_shutdown(
                             // rebuild goes through the promotion gate (#651);
                             // a suppressed auto peer may be promoted here to
                             // backfill the departed member's slot.
-                            let (new_qs, gate_snapshot) = rebuild_scp_quorum_set(
+                            let remaining_peers: Vec<libp2p::PeerId> =
+                                discovery.peer_table().iter().map(|p| p.peer_id).collect();
+                            prune_peer_quorum_sets_on_disconnect(
+                                &peer_id,
+                                &remaining_peers,
+                                &mut peer_quorum_sets,
+                            );
+                            let (new_qs, gate_snapshot, fleet_snapshot) = rebuild_scp_quorum_set(
                                 &config,
                                 &discovery,
                                 &local_peer_id,
                                 Some(consensus.quorum_set()),
+                                &peer_quorum_sets,
                             );
                             if let Ok(mut guard) = quorum_gate_status.write() {
                                 *guard = Some(gate_snapshot);
+                            }
+                            if let Ok(mut guard) = quorum_fleet_status.write() {
+                                *guard = Some(fleet_snapshot);
                             }
                             if consensus.reconfigure_quorum(new_qs) {
                                 info!(
@@ -2633,7 +2702,9 @@ async fn run_async_with_shutdown(
                     &local_peer_id,
                     &mut consensus,
                     &mut operator_nonce_store,
+                    &peer_quorum_sets,
                     &quorum_gate_status,
+                    &quorum_fleet_status,
                 );
                 // Ignore a dropped responder (caller gave up); the state change,
                 // if any, already happened and is persisted.
@@ -3493,6 +3564,7 @@ enum ActionEvaluation {
     Apply {
         new_qs: QuorumSet,
         gate_snapshot: QuorumGateSnapshot,
+        fleet_snapshot: QuorumFleetSnapshot,
         candidate_config: Box<Config>,
         verdict: crate::operator_action::GateVerdict,
     },
@@ -3505,12 +3577,31 @@ enum ActionEvaluation {
 /// describing what the side-effecting wrapper should do. No mutation, no I/O,
 /// no nonce — those are the wrapper's job. There is NO second `QuorumSet`
 /// constructor here: the candidate comes straight from the gate.
+#[cfg(test)]
 fn evaluate_operator_action(
     parsed: &crate::operator_action::ParsedEnvelope,
     current_config: &Config,
     connected_peers: &[libp2p::PeerId],
     local_peer_id: &libp2p::PeerId,
     previous_qs: &QuorumSet,
+) -> ActionEvaluation {
+    evaluate_operator_action_with_peers(
+        parsed,
+        current_config,
+        connected_peers,
+        local_peer_id,
+        previous_qs,
+        &std::collections::BTreeMap::new(),
+    )
+}
+
+fn evaluate_operator_action_with_peers(
+    parsed: &crate::operator_action::ParsedEnvelope,
+    current_config: &Config,
+    connected_peers: &[libp2p::PeerId],
+    local_peer_id: &libp2p::PeerId,
+    previous_qs: &QuorumSet,
+    peer_quorum_sets: &std::collections::BTreeMap<libp2p::PeerId, QuorumSet>,
 ) -> ActionEvaluation {
     use crate::operator_action::{GateVerdict, QuorumPosture, VerifiedAction};
 
@@ -3527,11 +3618,12 @@ fn evaluate_operator_action(
 
     // Run the EXISTING gate against the mutated clone, with the current quorum
     // set as `previous` so a refusal keeps that set (no second constructor).
-    let (new_qs, gate_snapshot) = gated_scp_quorum_set(
+    let (new_qs, gate_snapshot, fleet_snapshot) = gated_scp_quorum_set_with_peers(
         &candidate_config.network.quorum,
         local_peer_id,
         connected_peers,
         Some(previous_qs),
+        peer_quorum_sets,
     );
     let mut verdict = GateVerdict::from_snapshot(&gate_snapshot);
 
@@ -3586,6 +3678,7 @@ fn evaluate_operator_action(
     ActionEvaluation::Apply {
         new_qs,
         gate_snapshot,
+        fleet_snapshot,
         candidate_config: Box::new(candidate_config),
         verdict,
     }
@@ -3613,7 +3706,9 @@ fn process_operator_action(
     local_peer_id: &libp2p::PeerId,
     consensus: &mut ConsensusService,
     nonce_store: &mut crate::operator_nonce::NonceStore,
+    peer_quorum_sets: &std::collections::BTreeMap<libp2p::PeerId, QuorumSet>,
     quorum_gate_status: &Arc<RwLock<Option<QuorumGateSnapshot>>>,
+    quorum_fleet_status: &Arc<RwLock<Option<QuorumFleetSnapshot>>>,
 ) -> crate::operator_action::OperatorActionOutcome {
     use crate::operator_action::{OperatorActionError, OperatorActionOutcome, QuorumPosture};
 
@@ -3623,85 +3718,95 @@ fn process_operator_action(
     // attached to every outcome below so #750 does not re-derive it.
     let prev_posture = QuorumPosture::from_config(&config.network.quorum);
 
-    let outcome =
-        match evaluate_operator_action(&parsed, config, &connected, local_peer_id, &previous) {
-            ActionEvaluation::Rejected(reason) => {
-                OperatorActionOutcome::rejected(&reason, Some(&parsed))
-            }
-            // Gate refusal ⇒ REJECT: previous set stays live, nothing persists, no
-            // nonce consumed (a refused edit should be re-signable after correction).
-            ActionEvaluation::GateRefused(verdict) => {
-                OperatorActionOutcome::gate_refused(&parsed, verdict)
-            }
-            // Dry run: gate accepted the hypothetical, but we never mutate, persist,
-            // or consume the nonce (§4/§5).
-            ActionEvaluation::DryRunAccepted { resulting, verdict } => {
-                OperatorActionOutcome::applied(&parsed, resulting, verdict)
-            }
-            ActionEvaluation::Apply {
-                new_qs,
-                gate_snapshot,
-                candidate_config,
-                verdict,
-            } => {
-                // Step 6 (nonce reserve-then-apply, #749) happens AFTER the gate
-                // accepted but BEFORE we mutate/install/persist, so a crash after
-                // reserve fails safe (the envelope can never apply twice). A replay
-                // or non-durable reservation aborts with the previous set intact.
-                //
-                // NOTE: this deliberately deviates from the literal step-6-before-
-                // gate ordering in `docs/security/quorum-write-path.md` §4. The
-                // load-bearing §9 invariant (reserve durably before install) is
-                // preserved; the only effect is that a gate-refused envelope does
-                // not burn its nonce, which is cheaper and state-neutral (a refused
-                // action changes nothing). Replay protection within the 300s window
-                // is unaffected. Reviewed and accepted on #748 (PR #755).
-                match crate::operator_action::reserve_nonce(nonce_store, &parsed, now) {
-                    Ok(()) => {}
-                    Err(OperatorActionError::Rejected(reason)) => {
-                        return OperatorActionOutcome::rejected(&reason, Some(&parsed))
-                            .with_prev_quorum(prev_posture);
-                    }
-                    Err(OperatorActionError::NonceStore(msg)) => {
-                        let reason = crate::operator_action::RejectReason::InvalidPayload(format!(
-                            "nonce could not be durably reserved: {msg}"
-                        ));
-                        return OperatorActionOutcome::rejected(&reason, Some(&parsed))
-                            .with_prev_quorum(prev_posture);
-                    }
+    let outcome = match evaluate_operator_action_with_peers(
+        &parsed,
+        config,
+        &connected,
+        local_peer_id,
+        &previous,
+        peer_quorum_sets,
+    ) {
+        ActionEvaluation::Rejected(reason) => {
+            OperatorActionOutcome::rejected(&reason, Some(&parsed))
+        }
+        // Gate refusal ⇒ REJECT: previous set stays live, nothing persists, no
+        // nonce consumed (a refused edit should be re-signable after correction).
+        ActionEvaluation::GateRefused(verdict) => {
+            OperatorActionOutcome::gate_refused(&parsed, verdict)
+        }
+        // Dry run: gate accepted the hypothetical, but we never mutate, persist,
+        // or consume the nonce (§4/§5).
+        ActionEvaluation::DryRunAccepted { resulting, verdict } => {
+            OperatorActionOutcome::applied(&parsed, resulting, verdict)
+        }
+        ActionEvaluation::Apply {
+            new_qs,
+            gate_snapshot,
+            fleet_snapshot,
+            candidate_config,
+            verdict,
+        } => {
+            // Step 6 (nonce reserve-then-apply, #749) happens AFTER the gate
+            // accepted but BEFORE we mutate/install/persist, so a crash after
+            // reserve fails safe (the envelope can never apply twice). A replay
+            // or non-durable reservation aborts with the previous set intact.
+            //
+            // NOTE: this deliberately deviates from the literal step-6-before-
+            // gate ordering in `docs/security/quorum-write-path.md` §4. The
+            // load-bearing §9 invariant (reserve durably before install) is
+            // preserved; the only effect is that a gate-refused envelope does
+            // not burn its nonce, which is cheaper and state-neutral (a refused
+            // action changes nothing). Replay protection within the 300s window
+            // is unaffected. Reviewed and accepted on #748 (PR #755).
+            match crate::operator_action::reserve_nonce(nonce_store, &parsed, now) {
+                Ok(()) => {}
+                Err(OperatorActionError::Rejected(reason)) => {
+                    return OperatorActionOutcome::rejected(&reason, Some(&parsed))
+                        .with_prev_quorum(prev_posture);
                 }
-
-                // Install the new quorum set in consensus at the same seam as
-                // peer-churn rebuilds (run.rs :624/:947/:1030), publish the gate
-                // snapshot for node_getStatus, replace the in-memory config, and
-                // persist via Config::save so a restart converges to the same state.
-                consensus.reconfigure_quorum(new_qs);
-                if let Ok(mut guard) = quorum_gate_status.write() {
-                    *guard = Some(gate_snapshot);
-                }
-                *config = *candidate_config;
-                if let Err(e) = config.save(config_path) {
-                    // In-memory + consensus state is already updated and the nonce
-                    // is consumed; a failed persist means a restart would revert the
-                    // edit. Surface it truthfully rather than claiming a clean apply.
-                    error!("Operator action applied in-memory but Config::save failed: {e}");
+                Err(OperatorActionError::NonceStore(msg)) => {
                     let reason = crate::operator_action::RejectReason::InvalidPayload(format!(
-                        "edit applied to the running node but persisting to config failed: {e} \
-                     (a restart would revert it — investigate and re-apply)"
+                        "nonce could not be durably reserved: {msg}"
                     ));
                     return OperatorActionOutcome::rejected(&reason, Some(&parsed))
                         .with_prev_quorum(prev_posture);
                 }
-
-                info!(
-                    action = parsed.action.name(),
-                    signer = %parsed.signer_key_id,
-                    "Operator action applied: quorum edit installed and persisted"
-                );
-                let resulting = QuorumPosture::from_config(&config.network.quorum);
-                OperatorActionOutcome::applied(&parsed, resulting, verdict)
             }
-        };
+
+            // Install the new quorum set in consensus at the same seam as
+            // peer-churn rebuilds (run.rs :624/:947/:1030), publish the gate
+            // snapshot for node_getStatus, replace the in-memory config, and
+            // persist via Config::save so a restart converges to the same state.
+            consensus.reconfigure_quorum(new_qs);
+            if let Ok(mut guard) = quorum_gate_status.write() {
+                *guard = Some(gate_snapshot);
+            }
+            if let Ok(mut guard) = quorum_fleet_status.write() {
+                *guard = Some(fleet_snapshot);
+            }
+            *config = *candidate_config;
+            if let Err(e) = config.save(config_path) {
+                // In-memory + consensus state is already updated and the nonce
+                // is consumed; a failed persist means a restart would revert the
+                // edit. Surface it truthfully rather than claiming a clean apply.
+                error!("Operator action applied in-memory but Config::save failed: {e}");
+                let reason = crate::operator_action::RejectReason::InvalidPayload(format!(
+                    "edit applied to the running node but persisting to config failed: {e} \
+                     (a restart would revert it — investigate and re-apply)"
+                ));
+                return OperatorActionOutcome::rejected(&reason, Some(&parsed))
+                    .with_prev_quorum(prev_posture);
+            }
+
+            info!(
+                action = parsed.action.name(),
+                signer = %parsed.signer_key_id,
+                "Operator action applied: quorum edit installed and persisted"
+            );
+            let resulting = QuorumPosture::from_config(&config.network.quorum);
+            OperatorActionOutcome::applied(&parsed, resulting, verdict)
+        }
+    };
 
     // Attach the pre-edit posture (§6 prevQuorum) to the finalized outcome. This
     // is the single value #750's audit hook reads (in the RPC handler) — no
@@ -3710,84 +3815,249 @@ fn process_operator_action(
     outcome.with_prev_quorum(prev_posture)
 }
 
-/// Rebuild the SCP quorum set from the *current* set of connected peers,
-/// applying the quorum promotion gate (#651, epic #441 §3/P5).
+/// Record a connected peer's SCP-advertised [`QuorumSet`] from an incoming wire
+/// [`crate::consensus::ScpMessage`] (#1844).
 ///
-/// Called at the initial quorum seed and whenever peers connect or disconnect
-/// so the consensus quorum tracks live membership instead of being frozen at
-/// startup. This is a thin wrapper that extracts the connected PeerIds from
-/// the discovery peer table and delegates to [`gated_scp_quorum_set`] (the
-/// pure, unit-testable gate core).
+/// Returns `true` iff `peer_quorum_sets` changed (first observation from this
+/// connected peer, or the peer reconfigured its quorum set), so the event loop
+/// only re-evaluates the quorum gate when the fleet picture changes.
 ///
-/// `previous` is the quorum set currently applied to the consensus service
-/// (if any): when the gated candidate fails the quorum-intersection check it
-/// is refused and `previous` is returned unchanged, so the caller's
-/// `reconfigure_quorum` debounces it as a no-op and the node keeps its last
-/// safe quorum set.
+/// Boundedness & spoofing hygiene:
+/// - Deserializes the inner [`bth_consensus_scp::msg::Msg`] and requires
+///   `Msg::validate()` (which checks `QuorumSet::is_valid()`).
+/// - When outer `msg.sender` is non-empty, requires it to match the inner
+///   `scp_msg.sender_id`.
+/// - Only records senders matching a *currently connected* non-local peer in
+///   `connected_peers` (via [`peer_id_to_node_id`]), so `peer_quorum_sets` can
+///   hold at most `connected_peers.len()` entries.
+fn observe_scp_peer_quorum_set(
+    msg: &crate::consensus::ScpMessage,
+    local_peer_id: &libp2p::PeerId,
+    connected_peers: &[libp2p::PeerId],
+    peer_quorum_sets: &mut std::collections::BTreeMap<libp2p::PeerId, QuorumSet>,
+) -> bool {
+    let Ok(scp_msg) = bincode::deserialize::<
+        bth_consensus_scp::msg::Msg<crate::consensus::ConsensusValue>,
+    >(&msg.payload) else {
+        return false;
+    };
+    if scp_msg.validate().is_err() {
+        return false;
+    }
+    if !msg.sender.is_empty() {
+        let Ok(outer_sender) = bincode::deserialize::<NodeID>(&msg.sender) else {
+            return false;
+        };
+        if outer_sender != scp_msg.sender_id {
+            return false;
+        }
+    }
+    let Some(&sender_peer_id) = connected_peers.iter().find(|&&peer_id| {
+        peer_id != *local_peer_id && peer_id_to_node_id(&peer_id) == scp_msg.sender_id
+    }) else {
+        return false;
+    };
+    if peer_quorum_sets.get(&sender_peer_id) == Some(&scp_msg.quorum_set) {
+        return false;
+    }
+    peer_quorum_sets.insert(sender_peer_id, scp_msg.quorum_set);
+    true
+}
+
+/// Prune `peer_quorum_sets` when `disconnected_peer` leaves (#1844).
+///
+/// Drops any entry not in `remaining_connected_peers` plus any cached peer
+/// advertisement that still lists the departed peer's `NodeID` (those
+/// snapshots pre-date the disconnect; surviving peers will re-advertise their
+/// post-disconnect sets on the next SCP message, while a peer still genuinely
+/// connected to `disconnected_peer` in a bowtie / partial mesh will
+/// re-advertise it and trigger refusal).
+fn prune_peer_quorum_sets_on_disconnect(
+    disconnected_peer: &libp2p::PeerId,
+    remaining_connected_peers: &[libp2p::PeerId],
+    peer_quorum_sets: &mut std::collections::BTreeMap<libp2p::PeerId, QuorumSet>,
+) {
+    let departed_node_id = peer_id_to_node_id(disconnected_peer);
+    let still_connected: std::collections::BTreeSet<libp2p::PeerId> =
+        remaining_connected_peers.iter().copied().collect();
+    peer_quorum_sets.retain(|peer_id, qs| {
+        still_connected.contains(peer_id) && !qs.nodes().contains(&departed_node_id)
+    });
+}
+
+/// Rebuild the SCP quorum set from the *current* set of connected peers and
+/// observed peer-advertised SCP quorum sets, applying the quorum promotion
+/// gate (#651, #1844, epic #441 §3/P5).
 fn rebuild_scp_quorum_set(
     config: &Config,
     discovery: &NetworkDiscovery,
     local_peer_id: &libp2p::PeerId,
     previous: Option<&QuorumSet>,
-) -> (QuorumSet, QuorumGateSnapshot) {
+    peer_quorum_sets: &std::collections::BTreeMap<libp2p::PeerId, QuorumSet>,
+) -> (QuorumSet, QuorumGateSnapshot, QuorumFleetSnapshot) {
     let connected: Vec<libp2p::PeerId> = discovery.peer_table().iter().map(|p| p.peer_id).collect();
-    gated_scp_quorum_set(&config.network.quorum, local_peer_id, &connected, previous)
+    gated_scp_quorum_set_with_peers(
+        &config.network.quorum,
+        local_peer_id,
+        &connected,
+        previous,
+        peer_quorum_sets,
+    )
 }
 
-/// The quorum promotion gate (#651, epic #441 §3/P5): build the SCP quorum
-/// set from the connected peer set WITHOUT letting auto-trusted peers
-/// silently enter the safety-critical quorum.
-///
-/// Epic #441 §3 separates "trusted to talk to" (peering/gossip — optimistic
-/// auto-trust is fine) from "trusted to validate" (SCP quorum membership —
-/// safety-bearing, must be gated). Membership is therefore built as an
-/// operator-curated core plus a bounded auto set:
-///
-/// - **Curated core** (`[network.quorum] members`, base58 PeerId strings,
-///   mapped through the same deterministic [`peer_id_to_node_id`] derivation as
-///   everything else): always admitted, never counted against the cap.
-///   - `Explicit` mode: the quorum set is the curated core + self, whether or
-///     not each member is currently connected (membership must not follow
-///     connectivity, otherwise a partition lets a minority side clamp its
-///     threshold down and externalize a divergent chain). Auto-discovered peers
-///     get **zero** quorum membership — they remain gossip/peering only.
-///   - `Recommended` mode: connected curated members are always admitted.
-/// - **Auto set** (`Recommended` mode only): connected non-curated peers are
-///   admitted up to `max_auto_members`. Beyond the cap, candidates are ordered
-///   by their derived `NodeID` and the first `max_auto_members` are taken, so
-///   the selection is deterministic for a given peer set (arrival-order
-///   independent). Suppressed peers stay connected for gossip/sync but hold no
-///   quorum membership.
-///
-/// The threshold follows the configured quorum policy over the **gated**
-/// member count `n` (not the raw flood size):
-///
-/// - `Recommended`: the fault-model-aware threshold (matches
-///   [`QuorumConfig::effective_threshold`]) — crash 2f+1 simple majority
-///   `floor(n/2)+1` by default, or BFT 3f+1 `n - floor((n-1)/3)`.
-/// - `Explicit`: the configured threshold, clamped to the member count so we
-///   never demand more confirmations than there are members.
-///
-/// Before the candidate is returned it must pass the exact `bth-quorum-sim`
-/// quorum-intersection check ([`symmetric_quorum_has_intersection`]). A
-/// candidate admitting disjoint quorums (e.g. an explicit 2-of-4, the
-/// #510/PR-#512 canonical fork counterexample) is **refused**: the node keeps
-/// `previous` (its last safe quorum set), or — at the initial seed, when no
-/// previous set exists — falls back to a majority threshold `floor(n/2)+1`
-/// over the same members, which always intersects.
-///
-/// A lone node (no peers, no curated members) yields a 1-of-1 solo quorum,
-/// exactly as before the gate.
-///
-/// Returns the quorum set to apply plus a [`QuorumGateSnapshot`] describing
-/// this evaluation (curated/auto/suppressed counts, refusal flag) for
-/// `node_getStatus` observability.
+/// Convenience wrapper for cold-start gate evaluations with no observed peer
+/// SCP quorum sets yet (unit tests for node-local admission / Explicit mode).
+#[cfg(test)]
 fn gated_scp_quorum_set(
     quorum_cfg: &QuorumConfig,
     local_peer_id: &libp2p::PeerId,
     connected_peers: &[libp2p::PeerId],
     previous: Option<&QuorumSet>,
 ) -> (QuorumSet, QuorumGateSnapshot) {
+    let (qs, snap, _fleet) = gated_scp_quorum_set_with_peers(
+        quorum_cfg,
+        local_peer_id,
+        connected_peers,
+        previous,
+        &std::collections::BTreeMap::new(),
+    );
+    (qs, snap)
+}
+
+/// Fleet-wide quorum-intersection check for `Recommended` mode (#1844, epic
+/// #1714 lead B; Lean `Botho.Quorum.checker_sound`).
+///
+/// In `Recommended` mode each node derives its candidate `(t_v, M_v)` from its
+/// own connected-peer view. Checking `2*t_v > |M_v|` on that single set never
+/// refuses (`recommended_gate_never_refuses`), yet a non-clique fleet (such as
+/// the 5-node Crash bowtie or the 7-node BFT 4-clique bowtie) forms disjoint
+/// quorums across peers with different views.
+///
+/// Given `admitted_peers = M_v \ {v}` and the latest SCP-advertised
+/// `peer_quorum_sets`:
+/// 1. Every observed peer `w ∈ M_v \ {v}` must advertise a valid, non-zero,
+///    flat quorum set `(t_w, M_w)` (fail closed on non-flat sets) whose
+///    membership is closed within `M_v` (`M_w ⊆ M_v`, ruling out unobserved
+///    transitive peers outside `v`'s view, such as `{4,5,6}` seen via hub `3`
+///    by leaf `0` in `recommended_bft_bowtie_fork`).
+/// 2. Every pair `(a, b)` in `{(t_v, M_v)} ∪ observed` (including `a == b`)
+///    must satisfy `t_a + t_b > |M_a ∪ M_b|` (`Botho.Quorum.checker_sound`).
+///
+/// Returns `(fleet_conflict, fleet_snapshot)`:
+/// - `fleet_conflict == true` ⇒ `QuorumFleetIntersection::Refused`.
+/// - `fleet_conflict == false` and `observed < expected` ⇒
+///   `QuorumFleetIntersection::Unverified` (cold start: allowed to bootstrap,
+///   but reported as not yet fork-safe in `node_getStatus`).
+/// - `fleet_conflict == false` and `observed == expected` ⇒
+///   `QuorumFleetIntersection::Verified` (by `checker_sound` over the closed
+///   member universe `M_v`, every two quorums of the fleet intersect).
+fn check_recommended_fleet_intersection(
+    candidate: &QuorumSet,
+    admitted_peers: &[libp2p::PeerId],
+    peer_quorum_sets: &std::collections::BTreeMap<libp2p::PeerId, QuorumSet>,
+) -> (bool, QuorumFleetSnapshot) {
+    let expected_quorum_peers = admitted_peers.len();
+    let Some(candidate_members) = flat_member_ids(candidate) else {
+        return (
+            true,
+            QuorumFleetSnapshot {
+                status: QuorumFleetIntersection::Refused,
+                observed_quorum_peers: 0,
+                expected_quorum_peers,
+            },
+        );
+    };
+
+    let mut observed_sets: Vec<(usize, std::collections::BTreeSet<NodeID>)> =
+        Vec::with_capacity(1 + expected_quorum_peers);
+    observed_sets.push((candidate.threshold as usize, candidate_members.clone()));
+
+    let mut observed_quorum_peers = 0usize;
+    let mut fleet_conflict = false;
+
+    for peer in admitted_peers {
+        let Some(peer_qs) = peer_quorum_sets.get(peer) else {
+            continue;
+        };
+        observed_quorum_peers += 1;
+
+        if !peer_qs.is_valid() || peer_qs.threshold == 0 {
+            fleet_conflict = true;
+            continue;
+        }
+        let Some(peer_members) = flat_member_ids(peer_qs) else {
+            fleet_conflict = true;
+            continue;
+        };
+        if !peer_members.is_subset(&candidate_members) {
+            fleet_conflict = true;
+        }
+        observed_sets.push((peer_qs.threshold as usize, peer_members));
+    }
+
+    if !fleet_conflict {
+        'pairs: for i in 0..observed_sets.len() {
+            for j in i..observed_sets.len() {
+                let (t_i, ref m_i) = observed_sets[i];
+                let (t_j, ref m_j) = observed_sets[j];
+                let union_len = m_i.union(m_j).count();
+                if t_i + t_j <= union_len {
+                    fleet_conflict = true;
+                    break 'pairs;
+                }
+            }
+        }
+    }
+
+    let status = if fleet_conflict {
+        QuorumFleetIntersection::Refused
+    } else if observed_quorum_peers == expected_quorum_peers {
+        QuorumFleetIntersection::Verified
+    } else {
+        QuorumFleetIntersection::Unverified
+    };
+
+    (
+        fleet_conflict,
+        QuorumFleetSnapshot {
+            status,
+            observed_quorum_peers,
+            expected_quorum_peers,
+        },
+    )
+}
+
+/// The quorum promotion gate (#651, #1844, epic #441 §3/P5): build the SCP
+/// quorum set from the connected peer set WITHOUT letting auto-trusted peers
+/// or non-clique `Recommended` topologies silently form disjoint quorums.
+///
+/// In `Explicit` mode, membership is the operator-curated core + self
+/// (independent of connectivity), checked with
+/// [`symmetric_quorum_has_intersection`].
+///
+/// In `Recommended` mode, membership is connected curated peers + up to
+/// `max_auto_members` auto-discovered peers + self. Because a single node's
+/// local `2*t > n` check never refuses in `Recommended` mode and cannot detect
+/// bowtie / split-view forks (#1844), the candidate is additionally checked
+/// against `peer_quorum_sets` via [`check_recommended_fleet_intersection`]:
+/// - When no peer conflict is observed yet, the candidate is installed (so
+///   cold-starting clusters bootstrap cleanly) while [`QuorumFleetSnapshot`]
+///   reports [`QuorumFleetIntersection::Unverified`] until every admitted peer
+///   has advertised a closed, pairwise-intersecting flat `QuorumSet`
+///   ([`QuorumFleetIntersection::Verified`]).
+/// - When observed peer `QuorumSet`s violate closure or pairwise intersection,
+///   the candidate is **refused** and tightened to `n`-of-`n` unanimity over
+///   the local admitted members `M_v` (never keeping an unverified cold-start
+///   bowtie `previous` set, and never copying untrusted remote member IDs),
+///   preventing disjoint wings from externalizing without the hub while
+///   automatically healing back to normal threshold once a full clique forms.
+fn gated_scp_quorum_set_with_peers(
+    quorum_cfg: &QuorumConfig,
+    local_peer_id: &libp2p::PeerId,
+    connected_peers: &[libp2p::PeerId],
+    previous: Option<&QuorumSet>,
+    peer_quorum_sets: &std::collections::BTreeMap<libp2p::PeerId, QuorumSet>,
+) -> (QuorumSet, QuorumGateSnapshot, QuorumFleetSnapshot) {
     use bth_consensus_scp_types::QuorumSetMember;
 
     let local_node_id = peer_id_to_node_id(local_peer_id);
@@ -3813,6 +4083,9 @@ fn gated_scp_quorum_set(
 
     // Local node is always a member.
     let mut member_ids: Vec<NodeID> = vec![local_node_id.clone()];
+    // Distinct non-self PeerIds admitted into `member_ids`, in 1-to-1
+    // correspondence with `member_ids[1..]` (#1844).
+    let mut admitted_peers: Vec<libp2p::PeerId> = Vec::new();
     let curated_members;
     let auto_members;
     let suppressed_peers;
@@ -3838,6 +4111,7 @@ fn gated_scp_quorum_set(
                         let node_id = peer_id_to_node_id(&peer_id);
                         if !member_ids.contains(&node_id) {
                             member_ids.push(node_id);
+                            admitted_peers.push(peer_id);
                         }
                     }
                     Err(e) => {
@@ -3900,6 +4174,7 @@ fn gated_scp_quorum_set(
                 let node_id = peer_id_to_node_id(peer);
                 if !member_ids.contains(&node_id) {
                     member_ids.push(node_id);
+                    admitted_peers.push(*peer);
                 }
             }
             curated_members = connected_curated.len();
@@ -3938,48 +4213,99 @@ fn gated_scp_quorum_set(
         member_ids.into_iter().map(QuorumSetMember::Node).collect();
     let candidate = QuorumSet::new(threshold, members);
 
-    // Intersection-preserving admission check (#651 acceptance criterion 3):
+    // Intersection-preserving admission check (#651 acceptance criterion 3,
+    // extended by #1844 for Recommended-mode fleet-wide bowtie safety):
     // refuse any candidate whose FBAS model admits disjoint quorums, since
     // two disjoint quorums can externalize conflicting values — a fork that
     // no amount of after-the-fact shunning can undo.
-    let intersection_refused = !symmetric_quorum_has_intersection(n, threshold as usize);
-    let quorum_set = if intersection_refused {
-        match previous {
-            Some(prev) => {
-                error!(
-                    candidate_threshold = threshold,
-                    candidate_members = n,
-                    "Quorum promotion gate REFUSED candidate quorum set: \
-                     {threshold}-of-{n} admits disjoint quorums (fork risk, \
-                     bth-quorum-sim intersection check failed); keeping the \
-                     previous quorum set"
-                );
-                prev.clone()
+    let local_refused = !symmetric_quorum_has_intersection(n, threshold as usize);
+    let (intersection_refused, quorum_set, fleet_snapshot) = match quorum_cfg.mode {
+        QuorumMode::Explicit => {
+            let observed_quorum_peers = admitted_peers
+                .iter()
+                .filter(|peer| peer_quorum_sets.contains_key(peer))
+                .count();
+            let expected_quorum_peers = admitted_peers.len();
+            let qs = if local_refused {
+                match previous {
+                    Some(prev) => {
+                        error!(
+                            candidate_threshold = threshold,
+                            candidate_members = n,
+                            "Quorum promotion gate REFUSED candidate quorum set: \
+                             {threshold}-of-{n} admits disjoint quorums (fork risk, \
+                             bth-quorum-sim intersection check failed); keeping the \
+                             previous quorum set"
+                        );
+                        prev.clone()
+                    }
+                    None => {
+                        // Initial seed: no previous safe set to keep. Fall back to a
+                        // simple-majority threshold over the same members — majority
+                        // quorums always pairwise intersect — rather than starting
+                        // consensus on a forkable configuration.
+                        let safe_threshold = (n / 2 + 1) as u32;
+                        error!(
+                            candidate_threshold = threshold,
+                            candidate_members = n,
+                            safe_threshold,
+                            "Quorum promotion gate REFUSED initial quorum set: \
+                             {threshold}-of-{n} admits disjoint quorums (fork risk, \
+                             bth-quorum-sim intersection check failed); seeding with a \
+                             majority {safe_threshold}-of-{n} threshold instead — fix \
+                             [network.quorum] threshold/members"
+                        );
+                        QuorumSet {
+                            threshold: safe_threshold,
+                            members: candidate.members.clone(),
+                        }
+                    }
+                }
+            } else {
+                candidate
+            };
+            let fleet = QuorumFleetSnapshot {
+                status: if local_refused {
+                    QuorumFleetIntersection::Refused
+                } else {
+                    QuorumFleetIntersection::Verified
+                },
+                observed_quorum_peers,
+                expected_quorum_peers,
+            };
+            (local_refused, qs, fleet)
+        }
+        QuorumMode::Recommended => {
+            let (fleet_conflict, mut fleet) =
+                check_recommended_fleet_intersection(&candidate, &admitted_peers, peer_quorum_sets);
+            let refused = local_refused || fleet_conflict;
+            if refused {
+                fleet.status = QuorumFleetIntersection::Refused;
             }
-            None => {
-                // Initial seed: no previous safe set to keep. Fall back to a
-                // simple-majority threshold over the same members — majority
-                // quorums always pairwise intersect — rather than starting
-                // consensus on a forkable configuration.
-                let safe_threshold = (n / 2 + 1) as u32;
-                error!(
+            let qs = if refused {
+                let unanimous_threshold = n as u32;
+                warn!(
                     candidate_threshold = threshold,
                     candidate_members = n,
-                    safe_threshold,
-                    "Quorum promotion gate REFUSED initial quorum set: \
-                     {threshold}-of-{n} admits disjoint quorums (fork risk, \
-                     bth-quorum-sim intersection check failed); seeding with a \
-                     majority {safe_threshold}-of-{n} threshold instead — fix \
-                     [network.quorum] threshold/members"
+                    unanimous_threshold,
+                    observed_quorum_peers = fleet.observed_quorum_peers,
+                    expected_quorum_peers = fleet.expected_quorum_peers,
+                    "Quorum promotion gate REFUSED Recommended-mode candidate \
+                     {threshold}-of-{n}: observed peer SCP quorum sets violate \
+                     transitive closure or pairwise intersection (#1844 bowtie \
+                     fork risk); tightening to unanimity \
+                     {unanimous_threshold}-of-{n} — configure Explicit curated \
+                     quorums for non-clique topologies"
                 );
                 QuorumSet {
-                    threshold: safe_threshold,
+                    threshold: unanimous_threshold,
                     members: candidate.members.clone(),
                 }
-            }
+            } else {
+                candidate
+            };
+            (refused, qs, fleet)
         }
-    } else {
-        candidate
     };
 
     let snapshot = QuorumGateSnapshot {
@@ -3996,7 +4322,7 @@ fn gated_scp_quorum_set(
         auto_peer_ids,
         suppressed_peer_ids,
     };
-    (quorum_set, snapshot)
+    (quorum_set, snapshot, fleet_snapshot)
 }
 
 /// Exact check that a symmetric `threshold`-of-`n` quorum enjoys quorum
@@ -6217,12 +6543,13 @@ mod tests {
     // -- The #1714 bugs through the node's own code ---------------------------
     //
     // The tests above check the Lean instance arithmetic on hand-built quorum
-    // sets. These build the quorum sets with `gated_scp_quorum_set`, the
-    // function the node runs, and read the fault-tolerance flag from
-    // `QuorumConfig`. Tests marked BUG assert the CURRENT behaviour, bug
-    // included, so CI stays green while the fix is consensus-gated. Fixing the
-    // linked issue must flip the marked assertions. #1843 is already fixed
-    // (#1864), so its test asserts the fixed flag.
+    // sets. These build the quorum sets with `gated_scp_quorum_set` /
+    // `gated_scp_quorum_set_with_peers`, the functions the node runs, and read
+    // the fault-tolerance flag from `QuorumConfig`. Tests marked BUG assert
+    // the CURRENT behaviour, bug included, so CI stays green while the fix is
+    // consensus-gated. Fixing the linked issue must flip the marked
+    // assertions. #1843 (#1864) and #1844 are fixed, so their tests assert the
+    // fixed behaviour.
 
     /// The fleet a set of per-node quorum sets forms, as `(threshold,
     /// members)` over indices into `peers`, members sorted.
@@ -6300,12 +6627,17 @@ mod tests {
         }
     }
 
-    /// BUG #1844 (Lean `recommended_crash_bowtie_fork`,
-    /// `recommended_bft_bowtie_fork`): each node's gate checks only its own
-    /// symmetric quorum set, so on a bowtie topology every node passes the
-    /// gate while the fleet has no quorum intersection.
+    /// #1844 (Lean `recommended_crash_bowtie_fork`,
+    /// `recommended_bft_bowtie_fork`, `checker_sound`): at cold start (before
+    /// peer SCP envelopes arrive) each node's fleet intersection status is
+    /// honestly reported as `Unverified` (not fork-safe); once connected peers
+    /// advertise their SCP quorum sets, every node in both the 5-node Crash
+    /// bowtie and the 7-node BFT 4-clique bowtie refuses the unsafe candidate
+    /// (tightening to unanimity over `M_v`, even when `previous` held the
+    /// cold-start bowtie set) so the resulting fleet has quorum intersection
+    /// and cannot fork.
     #[test]
-    fn bug_1844_bowtie_forks_through_gate() {
+    fn bowtie_1844_refused_through_gate() {
         use crate::config::{FaultModel, QuorumConfig, QuorumMode};
         let cases: [(FaultModel, usize, Vec<Vec<usize>>, Vec<(usize, Vec<usize>)>); 2] = [
             // Triangles {0,1,2} and {2,3,4} on hub 2, Crash majority.
@@ -6351,34 +6683,384 @@ mod tests {
                 ],
             ),
         ];
-        for (fault_model, n, views, want) in cases {
+        for (fault_model, n, views, cold_want) in cases {
             let cfg = QuorumConfig {
                 mode: QuorumMode::Recommended,
                 fault_model,
                 ..QuorumConfig::default()
             };
             let peers = synthetic_peers(n);
-            let qsets: Vec<QuorumSet> = (0..n)
+
+            // Pass 1 (cold start, no peer SCP envelopes observed yet): nodes
+            // build their local candidates so bootstrapping does not deadlock,
+            // AND report `Unverified` fleet intersection (`quorumForkSafe:
+            // false`).
+            let empty_peer_sets = std::collections::BTreeMap::new();
+            let cold_qsets: Vec<QuorumSet> = (0..n)
                 .map(|v| {
                     let connected: Vec<libp2p::PeerId> = views[v]
                         .iter()
                         .filter(|&&x| x != v)
                         .map(|&x| peers[x])
                         .collect();
-                    let (qs, snap) = gated_scp_quorum_set(&cfg, &peers[v], &connected, None);
-                    // BUG #1844: every node's gate passes its own set.
-                    assert!(!snap.intersection_refused, "{fault_model:?} node {v}");
+                    let (qs, snap, fleet_snap) = gated_scp_quorum_set_with_peers(
+                        &cfg,
+                        &peers[v],
+                        &connected,
+                        None,
+                        &empty_peer_sets,
+                    );
+                    assert!(!snap.intersection_refused, "{fault_model:?} cold node {v}");
+                    assert_eq!(
+                        fleet_snap.status,
+                        QuorumFleetIntersection::Unverified,
+                        "{fault_model:?} cold node {v} must not claim verified fleet intersection"
+                    );
                     qs
                 })
                 .collect();
-            let fleet = gate_fleet(&qsets, &peers);
-            assert_eq!(fleet, want, "{fault_model:?} fleet the gate builds");
-            // BUG #1844: ... and the fleet forks.
+            assert_eq!(
+                gate_fleet(&cold_qsets, &peers),
+                cold_want,
+                "{fault_model:?} cold-start fleet"
+            );
+
+            // Pass 2 (each node observes the SCP-advertised QuorumSets of its
+            // connected peers): EVERY node in the bowtie must refuse — both
+            // with `previous = None` and with `previous = Some(&cold_qsets[v])`
+            // — and the resulting fleet must enjoy quorum intersection.
+            let refused_qsets: Vec<QuorumSet> = (0..n)
+                .map(|v| {
+                    let connected: Vec<libp2p::PeerId> = views[v]
+                        .iter()
+                        .filter(|&&x| x != v)
+                        .map(|&x| peers[x])
+                        .collect();
+                    let observed: std::collections::BTreeMap<libp2p::PeerId, QuorumSet> = views[v]
+                        .iter()
+                        .filter(|&&x| x != v)
+                        .map(|&x| (peers[x], cold_qsets[x].clone()))
+                        .collect();
+                    let (qs_none, snap_none, fleet_none) = gated_scp_quorum_set_with_peers(
+                        &cfg, &peers[v], &connected, None, &observed,
+                    );
+                    let (qs, snap, fleet_snap) = gated_scp_quorum_set_with_peers(
+                        &cfg,
+                        &peers[v],
+                        &connected,
+                        Some(&cold_qsets[v]),
+                        &observed,
+                    );
+                    assert_eq!(
+                        qs, qs_none,
+                        "{fault_model:?} node {v} previous must not leak unsafe bowtie set"
+                    );
+                    assert_eq!(snap.intersection_refused, snap_none.intersection_refused);
+                    assert_eq!(fleet_snap, fleet_none);
+                    assert!(
+                        snap.intersection_refused,
+                        "#1844 {fault_model:?} node {v} must refuse bowtie"
+                    );
+                    assert_eq!(
+                        fleet_snap.status,
+                        QuorumFleetIntersection::Refused,
+                        "#1844 {fault_model:?} node {v} fleet status"
+                    );
+                    assert_eq!(
+                        (snap.quorum_size, snap.quorum_threshold),
+                        (views[v].len(), views[v].len() as u32),
+                        "#1844 {fault_model:?} node {v} tightens to unanimity over M_v"
+                    );
+                    qs
+                })
+                .collect();
+            let refused_fleet = gate_fleet(&refused_qsets, &peers);
             assert!(
-                !lean_fbas(&fleet).has_quorum_intersection(),
-                "BUG #1844 {fault_model:?} bowtie"
+                lean_fbas(&refused_fleet).has_quorum_intersection(),
+                "#1844 {fault_model:?} bowtie fleet after gate refusal must intersect"
+            );
+
+            // Pass 3 & Pass 4 (steady-state fixed-point stability after nodes
+            // advertise their post-refusal sets): no flapping, leaves remain
+            // refused, and the converged fleet preserves quorum intersection.
+            let step = |prev_qsets: &[QuorumSet]| -> Vec<QuorumSet> {
+                (0..n)
+                    .map(|v| {
+                        let connected: Vec<libp2p::PeerId> = views[v]
+                            .iter()
+                            .filter(|&&x| x != v)
+                            .map(|&x| peers[x])
+                            .collect();
+                        let observed: std::collections::BTreeMap<libp2p::PeerId, QuorumSet> = views
+                            [v]
+                            .iter()
+                            .filter(|&&x| x != v)
+                            .map(|&x| (peers[x], prev_qsets[x].clone()))
+                            .collect();
+                        let (qs, _snap, _fleet_snap) = gated_scp_quorum_set_with_peers(
+                            &cfg,
+                            &peers[v],
+                            &connected,
+                            Some(&prev_qsets[v]),
+                            &observed,
+                        );
+                        qs
+                    })
+                    .collect()
+            };
+            let pass3 = step(&refused_qsets);
+            let pass4 = step(&pass3);
+            assert_eq!(
+                pass3, pass4,
+                "{fault_model:?} post-refusal fixed point must not flap"
+            );
+            assert!(
+                lean_fbas(&gate_fleet(&pass3, &peers)).has_quorum_intersection(),
+                "{fault_model:?} steady-state fleet must intersect"
             );
         }
+    }
+
+    /// #1844: healthy full-mesh `Recommended` clusters upgrade from
+    /// `Unverified` to `Verified` once all peers advertise their SCP quorum
+    /// sets, self-heal from a transient bowtie once missing peer links connect,
+    /// and recover cleanly on peer disconnect without ghost-member lock-in.
+    #[test]
+    fn recommended_full_mesh_verifies_heals_and_prunes_on_disconnect() {
+        use crate::config::{FaultModel, QuorumConfig, QuorumMode};
+
+        for fault_model in [FaultModel::Crash, FaultModel::Bft] {
+            let cfg = QuorumConfig {
+                mode: QuorumMode::Recommended,
+                fault_model,
+                ..QuorumConfig::default()
+            };
+
+            // Solo 1-of-1 has zero peers to observe -> immediately Verified.
+            let solo = synthetic_peers(1);
+            let (solo_qs, solo_snap, solo_fleet) = gated_scp_quorum_set_with_peers(
+                &cfg,
+                &solo[0],
+                &[],
+                None,
+                &std::collections::BTreeMap::new(),
+            );
+            assert_eq!((solo_qs.members.len(), solo_qs.threshold), (1, 1));
+            assert!(!solo_snap.intersection_refused);
+            assert_eq!(solo_fleet.status, QuorumFleetIntersection::Verified);
+
+            // Full cliques n = 2..=7: cold start is Unverified, 1 round of
+            // SCP advertisements upgrades every node to Verified.
+            for n in 2..=7usize {
+                let peers = synthetic_peers(n);
+                let cold: Vec<QuorumSet> = (0..n)
+                    .map(|v| {
+                        let connected: Vec<libp2p::PeerId> =
+                            (0..n).filter(|&x| x != v).map(|x| peers[x]).collect();
+                        let (qs, snap, fleet) = gated_scp_quorum_set_with_peers(
+                            &cfg,
+                            &peers[v],
+                            &connected,
+                            None,
+                            &std::collections::BTreeMap::new(),
+                        );
+                        assert!(!snap.intersection_refused);
+                        assert_eq!(fleet.status, QuorumFleetIntersection::Unverified);
+                        qs
+                    })
+                    .collect();
+
+                for v in 0..n {
+                    let connected: Vec<libp2p::PeerId> =
+                        (0..n).filter(|&x| x != v).map(|x| peers[x]).collect();
+                    let observed: std::collections::BTreeMap<libp2p::PeerId, QuorumSet> = (0..n)
+                        .filter(|&x| x != v)
+                        .map(|x| (peers[x], cold[x].clone()))
+                        .collect();
+                    let (qs, snap, fleet) = gated_scp_quorum_set_with_peers(
+                        &cfg,
+                        &peers[v],
+                        &connected,
+                        Some(&cold[v]),
+                        &observed,
+                    );
+                    assert!(
+                        !snap.intersection_refused,
+                        "{fault_model:?} clique n={n} v={v}"
+                    );
+                    assert_eq!(
+                        fleet,
+                        QuorumFleetSnapshot {
+                            status: QuorumFleetIntersection::Verified,
+                            observed_quorum_peers: n - 1,
+                            expected_quorum_peers: n - 1,
+                        },
+                        "{fault_model:?} clique n={n} v={v}"
+                    );
+                    assert_eq!(qs, cold[v]);
+                }
+            }
+        }
+
+        // Disconnect pruning: on a 5-node Crash clique {0..4}, when node 4
+        // disconnects, pruning node 4 invalidates pre-disconnect 3-of-5 peer
+        // snapshots that still listed node 4 so surviving nodes 0..3 drop
+        // cleanly to 3-of-4 (Unverified, NOT spuriously refused) and then
+        // re-verify once survivors advertise 3-of-4.
+        let cfg = QuorumConfig::default();
+        let peers = synthetic_peers(5);
+        let five_clique_qsets: Vec<QuorumSet> = (0..5)
+            .map(|v| {
+                let connected: Vec<libp2p::PeerId> =
+                    (0..5).filter(|&x| x != v).map(|x| peers[x]).collect();
+                gated_scp_quorum_set(&cfg, &peers[v], &connected, None).0
+            })
+            .collect();
+        let mut peer_sets_at_0: std::collections::BTreeMap<libp2p::PeerId, QuorumSet> = (1..5)
+            .map(|x| (peers[x], five_clique_qsets[x].clone()))
+            .collect();
+        let survivors: Vec<libp2p::PeerId> = vec![peers[1], peers[2], peers[3]];
+        prune_peer_quorum_sets_on_disconnect(&peers[4], &survivors, &mut peer_sets_at_0);
+        assert!(
+            peer_sets_at_0.is_empty(),
+            "stale 5-clique snapshots referencing departed peer 4 must be invalidated"
+        );
+        let (qs_after_drop, snap_after_drop, fleet_after_drop) = gated_scp_quorum_set_with_peers(
+            &cfg,
+            &peers[0],
+            &survivors,
+            Some(&five_clique_qsets[0]),
+            &peer_sets_at_0,
+        );
+        assert!(!snap_after_drop.intersection_refused);
+        assert_eq!(
+            (qs_after_drop.members.len(), qs_after_drop.threshold),
+            (4, 3)
+        );
+        assert_eq!(fleet_after_drop.status, QuorumFleetIntersection::Unverified);
+    }
+
+    /// #1844: wire `ScpMessage` observation records only valid connected-peer
+    /// envelopes, rejects spoofed outer/inner sender mismatches or unconnected
+    /// senders, and suppressed over-cap peers cannot poison an honest clique.
+    #[test]
+    fn observe_scp_peer_quorum_set_hygiene_and_suppressed_peer_isolation() {
+        use bth_consensus_scp::{
+            msg::{Msg, NominatePayload, Topic},
+            QuorumSetMember,
+        };
+
+        let cfg = QuorumConfig {
+            mode: QuorumMode::Recommended,
+            max_auto_members: 3,
+            ..QuorumConfig::default()
+        };
+        // Sort 5 peers by NodeID so local + first 3 form a deterministic
+        // 4-clique and the 4th peer is suppressed by `max_auto_members = 3`.
+        let local = ed25519_peer_id([0xC1; 32]);
+        let mut all_peers = synthetic_peers(4);
+        all_peers.sort_by_key(peer_id_to_node_id);
+        let admitted = &all_peers[..3];
+        let suppressed = all_peers[3];
+        let stranger = ed25519_peer_id([0xC2; 32]);
+
+        let wire_msg = |outer: &NodeID, inner_sender: &NodeID, qs: QuorumSet| {
+            let topic = Topic::Nominate(NominatePayload {
+                X: std::collections::BTreeSet::new(),
+                Y: std::collections::BTreeSet::new(),
+            });
+            let msg: Msg<crate::consensus::ConsensusValue> =
+                Msg::new(inner_sender.clone(), qs, 1, topic);
+            crate::consensus::ScpMessage {
+                sender: bincode::serialize(outer).unwrap(),
+                slot_index: 1,
+                payload: bincode::serialize(&msg).unwrap(),
+            }
+        };
+
+        let mut peer_quorum_sets = std::collections::BTreeMap::new();
+
+        // 1. Unconnected stranger is ignored (bounded map).
+        let stranger_id = peer_id_to_node_id(&stranger);
+        let stranger_qs = QuorumSet::new(1, vec![QuorumSetMember::Node(stranger_id.clone())]);
+        assert!(!observe_scp_peer_quorum_set(
+            &wire_msg(&stranger_id, &stranger_id, stranger_qs),
+            &local,
+            &all_peers,
+            &mut peer_quorum_sets,
+        ));
+        assert!(peer_quorum_sets.is_empty());
+
+        // 2. Outer/inner sender mismatch is ignored.
+        let p0_id = peer_id_to_node_id(&admitted[0]);
+        let p1_id = peer_id_to_node_id(&admitted[1]);
+        let valid_p0_qs = QuorumSet::new(1, vec![QuorumSetMember::Node(p0_id.clone())]);
+        assert!(!observe_scp_peer_quorum_set(
+            &wire_msg(&p1_id, &p0_id, valid_p0_qs),
+            &local,
+            &all_peers,
+            &mut peer_quorum_sets,
+        ));
+        assert!(peer_quorum_sets.is_empty());
+
+        // 3. Invalid QuorumSet (threshold > members) fails Msg::validate() and
+        // is ignored.
+        let invalid_qs = QuorumSet::new(3, vec![QuorumSetMember::Node(p0_id.clone())]);
+        assert!(!observe_scp_peer_quorum_set(
+            &wire_msg(&p0_id, &p0_id, invalid_qs),
+            &local,
+            &all_peers,
+            &mut peer_quorum_sets,
+        ));
+        assert!(peer_quorum_sets.is_empty());
+
+        // 4. Honest 4-clique {local, admitted[0..3]} advertises matching 3-of-4
+        // sets while the suppressed 5th peer advertises a 1-of-1 solo set:
+        // the suppressed peer cannot trigger a refusal on `local`.
+        let clique_members: Vec<QuorumSetMember<NodeID>> = std::iter::once(local)
+            .chain(admitted.iter().copied())
+            .map(|p| QuorumSetMember::Node(peer_id_to_node_id(&p)))
+            .collect();
+        let clique_qs = QuorumSet::new(3, clique_members);
+        for peer in admitted {
+            let pid = peer_id_to_node_id(peer);
+            let m = wire_msg(&pid, &pid, clique_qs.clone());
+            assert!(observe_scp_peer_quorum_set(
+                &m,
+                &local,
+                &all_peers,
+                &mut peer_quorum_sets,
+            ));
+            // Duplicate advertisement is debounced (returns false).
+            assert!(!observe_scp_peer_quorum_set(
+                &m,
+                &local,
+                &all_peers,
+                &mut peer_quorum_sets,
+            ));
+        }
+        let sup_id = peer_id_to_node_id(&suppressed);
+        let sup_qs = QuorumSet::new(1, vec![QuorumSetMember::Node(sup_id.clone())]);
+        assert!(observe_scp_peer_quorum_set(
+            &wire_msg(&sup_id, &sup_id, sup_qs),
+            &local,
+            &all_peers,
+            &mut peer_quorum_sets,
+        ));
+
+        let (qs, snap, fleet) =
+            gated_scp_quorum_set_with_peers(&cfg, &local, &all_peers, None, &peer_quorum_sets);
+        assert!(!snap.intersection_refused);
+        assert_eq!(snap.suppressed_peers, 1);
+        assert_eq!((qs.members.len(), qs.threshold), (4, 3));
+        assert_eq!(
+            fleet,
+            QuorumFleetSnapshot {
+                status: QuorumFleetIntersection::Verified,
+                observed_quorum_peers: 3,
+                expected_quorum_peers: 3,
+            }
+        );
     }
 
     /// The fleet when nodes with their bit set in `runs_b` run Explicit config
