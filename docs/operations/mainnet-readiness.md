@@ -40,6 +40,14 @@ pay while enough age-matched outputs accumulate. Selecting the confidential
 fee rule and validating population incidence remain open.
 [Wallet fee and ring study](../research/ct-wallet-fee-limits.md) · [Rehearsal evidence](testnet-stress-evidence/2026-12-06-ct-wallet-fee-ceiling.json)
 
+### Exact payments when two input rings overlap
+
+A customer held 1.30 BTH and 1.25 BTH from two certified deposits in the same origin epoch. The smaller receipt covered a 0.996778774528 BTH purchase and its 0.253221225472 BTH fee exactly. The larger receipt needed a change output and could not cover that price on its own. The previous wallet refused all three automatic quote trials at the frozen parent. The revised wallet offered the exact fee in all three. Each quote was declined before a separate sale.
+
+All five private validators confirmed the sale at height 18,278. The customer reviewed the fee for 36.59 seconds while a new block became certified, then approved once. The wallet submitted once. A restored wallet held the unspent 1.30 BTH receipt. Independent macOS and Linux readers checked both deposits, the customer's spend and the closing snapshot. The committee and both readers ran on one physical host.
+
+Using the same two receipts, the previous selector found 50 quotes within the exact fee ceiling across 4,096 age-window draws. The revised selector found 3,845. All 251 remaining refusals had too few eligible outputs in the smaller receipt's sampled window. Lowering the ceiling by one picocredit ruled out all 4,096. The observed fee was 25.4% of the principal. This test covers availability for one exact same-epoch purchase. Mixed-epoch settlement, fee policy and wider network delivery remain open. [Certified payment and six receipt-age comparisons](testnet-stress-evidence/2026-12-06-ct-wallet-single-receipt.json) · [Replay fixture](../../botho-wallet/tests/fixtures/ct1-single-receipt/members.json)
+
 ## December 5 confidential payment rehearsal
 
 The launch target for an ordinary confidential payment is one approval, with
