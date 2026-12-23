@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-06",
+  "packet": "ct-wallet-repeat-purchases-23eeb64b-20261206",
+  "startingPacket": "ct-wallet-fee-ceiling-e634282a-20261206",
+  "startingManifestSha256": "623f270fa3f9a10d58c0174bb8033259b2d15aaa63da94bb177f920558c15333",
+  "wallet": "e634282afdc5aacc4a7c0ec35d2425019b98b65d",
+  "node": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+  "studySource": "23eeb64b84faf01c79c55522178bd4450251475c",
+  "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec",
+  "threshold": 4,
+  "validators": 5,
+  "producerCount": 1,
+  "startHeight": 17323,
+  "closingSnapshot": {
+    "height": 17359,
+    "tip": "169979eed6a469275bda066adfaad08d005b0fd4e4c85722b9f21dbc8432cea5",
+    "state_root": "cff7ed8f7549031f3912cfc56799f4950a18b2713cffb1115523cf98d3b8a125",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+  },
+  "certificateHeights": 37,
+  "replicaCertificatesAtSampledHeights": 15,
+  "incomingChange": [
+    {
+      "leg": "candidate-capped",
+      "amountPico": 93557549056,
+      "origin": 0,
+      "height": 17322
+    },
+    {
+      "leg": "uncapped-settled",
+      "amountPico": 22396920784896,
+      "origin": 0,
+      "height": 17323
+    }
+  ],
+  "closingUnspentPico": 22490478333952,
+  "totalTransfersAtStartAndFinish": 5,
+  "probes": [
+    {
+      "role": "customer",
+      "height": 17323,
+      "approvals": 0,
+      "submissions": 0,
+      "funded": false,
+      "reason": "Error: No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input",
+      "prompted": false
+    },
+    {
+      "role": "payer",
+      "height": 17323,
+      "approvals": 0,
+      "submissions": 0,
+      "funded": true,
+      "quote": {
+        "parent": "0a096cd4556bb49f45c716f5d1daaa8db916ecb826d7cc459722a3ab7a7284eb",
+        "height": 17323,
+        "amount": 1000000000000,
+        "fee": 706158430208,
+        "change": 48293841569792
+      },
+      "prompted": true
+    },
+    {
+      "role": "customer",
+      "height": 17335,
+      "approvals": 0,
+      "submissions": 0,
+      "funded": false,
+      "reason": "Error: No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input",
+      "prompted": false
+    },
+    {
+      "role": "payer",
+      "height": 17335,
+      "approvals": 0,
+      "submissions": 0,
+      "funded": true,
+      "quote": {
+        "parent": "b25e992370e5c43577b9a8184112f684c55149c19bf98e8771ed912ba07e0a7c",
+        "height": 17335,
+        "amount": 1000000000000,
+        "fee": 706158430208,
+        "change": 48293841569792
+      },
+      "prompted": true
+    },
+    {
+      "role": "customer",
+      "height": 17359,
+      "approvals": 0,
+      "submissions": 0,
+      "funded": false,
+      "reason": "Error: No same-epoch set of mature unspent inputs covers the amount and fee with 19 distinct in-window decoys per input",
+      "prompted": false
+    },
+    {
+      "role": "payer",
+      "height": 17359,
+      "approvals": 0,
+      "submissions": 0,
+      "funded": true,
+      "quote": {
+        "parent": "169979eed6a469275bda066adfaad08d005b0fd4e4c85722b9f21dbc8432cea5",
+        "height": 17359,
+        "amount": 1000000000000,
+        "fee": 706158430208,
+        "change": 48293841569792
+      },
+      "prompted": true
+    }
+  ],
+  "isolation": "Five test validators and one proof-of-work producer on macOS ARM64, bound to loopback, from the previous synthetic mainnet-genesis rehearsal. Replay and snapshot restoration checked on macOS and network-disabled Linux ARM64 on the same physical host.",
+  "simulation": {
+    "histories": 7680,
+    "scheduledPurchases": 92160,
+    "attemptsPerWallet": 12,
+    "feeUnitsPico": [
+      250000000000,
+      125000000000,
+      25000000000
+    ],
+    "rawCsvSha256": "44c7fdee3256d9e0e522849047f073c3309c8f46ccde63f2589c492bc48ab685",
+    "platforms": [
+      "macOS ARM64",
+      "Linux ARM64 with networking disabled"
+    ]
+  },
+  "nativeTiming": {
+    "campaign": "q20261122-x2-campaign",
+    "firstHeight": 0,
+    "lastHeight": 7772,
+    "indexedTransactions": 22411,
+    "nonemptyBlocks": 6817,
+    "sourceArchiveSha256": {
+      "n1": "faff152b978446f19e8eba458065492573e12f85417b19a61dac50b6b60538c0",
+      "n5": "eeb64342e40a10ea28f26e11d7e09eeac7f182c3e2fcfe8389ffbb587bb1beaa"
+    },
+    "ledgerSha256": {
+      "n1": "d4426329eebd790bf83d57409d605876ad02bbcfb07679f14b99fb091455ca09",
+      "n5": "ee61fcb61c1531ae8e11591fc189a60a2064451b80f21cddf43b6607c5b6a4ad"
+    },
+    "exportSha256": "7aa0a1a04b7a4047a89bac96d4431b3de6a5fb88a38832bc424d5664fb116d96"
+  },
+  "limitations": "Fixed household purchase schedules, constructed starting balances and receipts, and assumed funding of third-party traffic. Native transaction timing supplies only a proxy for compatible confidential decoys. Fee proceeds and new household income are excluded.",
+  "signedManifestSha256": "cc2ec1384b19109391f84e2297e167d99f68207a86494de08d60f0ea8587c379",
+  "manifestSigningKey": "73AB23AA31E60B762EE31D79509270807A93B257"
+}

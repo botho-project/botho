@@ -25,6 +25,7 @@ Across the 159 newly fundable cases, the median fee reduction was larger for
 the 1,000 BTH wallets. Each comparison prices the same purchase twice. The
 starting quote exceeded the ceiling, so these reductions compare offered
 prices. The simulation records no revenue from a declined payment.
+[Repeated purchases with the resulting change](ct-wallet-repeat-purchases.md)
 
 | Wallet balance | Newly fundable cases | Same input count | One additional input | Median fee reduction from first quote |
 |---|---:|---:|---:|---:|
