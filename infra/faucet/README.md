@@ -421,6 +421,7 @@ min_peers = 1
 [minting]
 enabled = true
 threads = 2
+pause_on_high_balance = false        # keep making blocks at any balance
 
 [faucet]
 enabled = true
@@ -516,6 +517,7 @@ And update the `[minting]` section:
 [minting]
 enabled = true
 threads = 2
+pause_on_high_balance = false        # keep making blocks at any balance
 ```
 
 Set secure permissions:

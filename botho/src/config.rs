@@ -976,6 +976,16 @@ pub struct MintingConfig {
     /// Number of minting threads (0 = auto-detect)
     #[serde(default = "default_threads")]
     pub threads: u32,
+
+    /// Stop minting while the wallet holds a large balance and no transaction
+    /// is pending. Turn this off where the chain must keep growing without
+    /// payments: wallets need new blocks to find decoys (#2145).
+    #[serde(default = "default_pause_on_high_balance")]
+    pub pause_on_high_balance: bool,
+}
+
+fn default_pause_on_high_balance() -> bool {
+    true
 }
 
 fn default_threads() -> u32 {
@@ -1124,6 +1134,7 @@ impl Default for MintingConfig {
         Self {
             enabled: false,
             threads: 0,
+            pause_on_high_balance: default_pause_on_high_balance(),
         }
     }
 }
@@ -1387,6 +1398,16 @@ mod tests {
         // metrics_port = 0 still disables metrics regardless of address.
         let off = network_from_toml("listen_address = \"127.0.0.1\"\nmetrics_port = 0\n");
         assert_eq!(off.metrics_socket_addr(Network::Mainnet), None);
+    }
+
+    #[test]
+    fn test_pause_on_high_balance_defaults_on_and_can_be_turned_off() {
+        let old: MintingConfig = toml::from_str("enabled = true\nthreads = 2\n").unwrap();
+        assert!(old.pause_on_high_balance);
+        assert!(MintingConfig::default().pause_on_high_balance);
+        let faucet = include_str!("../../infra/faucet/faucet-config.toml.template");
+        let faucet: Config = toml::from_str(faucet).unwrap();
+        assert!(!faucet.minting.pause_on_high_balance);
     }
 
     #[test]

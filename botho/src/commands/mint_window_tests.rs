@@ -156,7 +156,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn spawn(controlled: bool) -> Self {
+    fn spawn(controlled: bool, pause_on_high_balance: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let config_path = dir.path().join("config.toml");
         let wallet = Wallet::from_mnemonic(MNEMONIC).unwrap();
@@ -199,6 +199,7 @@ impl Harness {
         let addr = reservation.local_addr().unwrap();
         let mut config = Config::new(MNEMONIC.into(), Network::Testnet);
         config.minting.threads = 1;
+        config.minting.pause_on_high_balance = pause_on_high_balance;
         config.network.listen_address = Some("127.0.0.1".parse().unwrap());
         config.network.gossip_port = Some(0);
         config.network.rpc_port = Some(addr.port());
@@ -405,6 +406,7 @@ fn assert_started(event: &Event) {
 fn mint_window_runtime_regression() {
     baseline_attempt();
     controlled_attempt();
+    pause_off_attempt();
 }
 
 /// Narrow local probe; the combined selector above is the CI gate.
@@ -414,9 +416,35 @@ fn mint_window_controlled_probe() {
     controlled_attempt();
 }
 
+/// Narrow local probe; the combined selector above is the CI gate.
+#[test]
+#[ignore = "serial RandomX probe; covered by the combined CI selector"]
+fn balance_pause_off_probe() {
+    pause_off_attempt();
+}
+
+/// #2145: with the pause off, a high balance and an empty mempool do not stop
+/// minting, even after a mint window ends. The balance is never scanned.
+fn pause_off_attempt() {
+    let node = Harness::spawn(true, false);
+    assert_started(&node.next("tick"));
+    let expired = || Step {
+        clock: Some((Some(node.until), node.expires)),
+        ..Step::default()
+    };
+    assert_started(&node.step(expired(), "after_expiry"));
+    for _ in 0..2 {
+        node.control.send(expired()).unwrap();
+        let next = node.events.recv_timeout(node.remaining()).unwrap();
+        assert_eq!(next.stage, "tick", "{next:?}");
+        assert_started(&node.next("after_expiry"));
+    }
+    node.finish();
+}
+
 fn baseline_attempt() {
     // Attempt 1: unmodified 10-second interval and real wall/monotonic clocks.
-    let baseline = Harness::spawn(false);
+    let baseline = Harness::spawn(false, true);
     let first = baseline.next("tick");
     assert_started(&first);
     assert!(first.websocket.contains(&true));
@@ -453,7 +481,7 @@ fn baseline_attempt() {
 fn controlled_attempt() {
     // Attempt 2: drive clock rollback plus monotonic expiry and scan failure,
     // then use the same production policy/resume path with explicit inputs.
-    let controlled = Harness::spawn(true);
+    let controlled = Harness::spawn(true, true);
     let first_tick = controlled.next("tick");
     assert_started(&first_tick);
     controlled.wait_for_hashing(&first_tick);
