@@ -245,6 +245,8 @@ async fn run_classical(
             "             (node fee floor; local estimate was {})",
             format_amount(fee)
         );
+    } else if fee_estimate.total_fee < MIN_TX_FEE {
+        println!("             (network minimum; the estimate below is lower)");
     }
     println!("  Total:     {}", format_amount(total));
     println!();
