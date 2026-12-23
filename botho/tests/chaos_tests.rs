@@ -8,6 +8,7 @@
 //! - Combined chaos factors
 //!
 //! These tests are marked #[ignore] for nightly/manual runs only.
+#![deny(warnings, clippy::all)]
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -33,9 +34,8 @@ use bth_consensus_scp::{
 };
 
 use botho::{
-    block::{Block, BlockHeader, BlockLotterySummary, MintingTx},
-    ledger::{ChainState, Ledger},
-    transaction::PICOCREDITS_PER_CREDIT,
+    block::{calculate_block_reward, Block, BlockHeader, BlockLotterySummary, MintingTx},
+    ledger::{ChainState, Ledger, MAX_FUTURE_TIMESTAMP_SECS},
 };
 
 use botho_wallet::WalletKeys;
@@ -53,6 +53,18 @@ const QUORUM_K: usize = 3;
 
 /// SCP timebase for testing
 const SCP_TIMEBASE_MS: u64 = 100;
+
+/// Interval for rebroadcasting stalled SCP messages (#1544 / #1549).
+///
+/// Mirrors `ConsensusService::rebroadcast_if_stalled`: `bth_consensus_scp`
+/// suppresses duplicate statements in `Slot::out_msg`, so under packet loss a
+/// dropped `Nominate`, ballot, or `Externalize` requires periodic re-broadcast
+/// of `ScpNode::get_rebroadcast_messages()` for peers to converge.
+const SCP_REBROADCAST_INTERVAL: Duration = Duration::from_millis(200);
+
+/// Number of recent externalized slots retained so lagging peers under packet
+/// loss can catch up across multiple rounds.
+const RETAINED_EXTERNALIZED_SLOTS: usize = 16;
 
 /// Maximum values per slot
 const MAX_SLOT_VALUES: usize = 50;
@@ -92,6 +104,7 @@ enum ChaosBehavior {
 )]
 struct ConsensusValue {
     pub tx_hash: [u8; 32],
+    pub block_height: u64,
     pub priority: u64,
     pub is_minting: bool,
 }
@@ -103,6 +116,7 @@ impl bth_crypto_digestible::Digestible for ConsensusValue {
         transcript: &mut DT,
     ) {
         self.tx_hash.append_to_transcript(context, transcript);
+        self.block_height.append_to_transcript(context, transcript);
         self.priority.append_to_transcript(context, transcript);
         self.is_minting.append_to_transcript(context, transcript);
     }
@@ -112,8 +126,9 @@ impl std::fmt::Display for ConsensusValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "CV({}..., p={}, m={})",
+            "CV({}..., h={}, p={}, m={})",
             hex::encode(&self.tx_hash[0..4]),
+            self.block_height,
             self.priority,
             self.is_minting
         )
@@ -186,11 +201,25 @@ impl ChaosTestNetwork {
         for entry in self.nodes.iter() {
             entry.value().stop();
         }
-        thread::sleep(Duration::from_millis(100));
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
     }
 
     fn get_node(&self, index: usize) -> dashmap::mapref::one::Ref<'_, NodeID, ChaosTestNode> {
         self.nodes.get(&self.node_ids[index]).unwrap()
+    }
+
+    fn highest_chain_state(&self) -> ChainState {
+        (0..NUM_NODES)
+            .map(|i| self.get_node(i).chain_state())
+            .max_by_key(|s| s.height)
+            .expect("chaos network has nodes")
+    }
+
+    fn create_minting_tx_on_tip(&self, recipient_seed: u8, clock_offset_secs: i64) -> MintingTx {
+        let tip_state = self.highest_chain_state();
+        create_test_minting_tx_for_parent(&tip_state, recipient_seed, clock_offset_secs)
     }
 
     fn broadcast_minting_tx(&self, minting_tx: MintingTx) {
@@ -208,9 +237,9 @@ impl ChaosTestNetwork {
         }
     }
 
-    fn wait_for_slot_majority(
+    fn wait_for_height_majority(
         &self,
-        target_slot: SlotIndex,
+        target_height: u64,
         min_nodes: usize,
         timeout: Duration,
     ) -> bool {
@@ -218,8 +247,8 @@ impl ChaosTestNetwork {
 
         while Instant::now() < deadline {
             let mut count = 0;
-            for entry in self.slot_progress.iter() {
-                if *entry.value() >= target_slot {
+            for i in 0..NUM_NODES {
+                if self.get_node(i).chain_state().height >= target_height {
                     count += 1;
                 }
             }
@@ -228,7 +257,7 @@ impl ChaosTestNetwork {
                 return true;
             }
 
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(25));
         }
 
         false
@@ -280,11 +309,19 @@ impl ChaosTestNetwork {
         println!("\nMessage Statistics:");
         for i in 0..NUM_NODES {
             let node = self.get_node(i);
+            let slot = self
+                .slot_progress
+                .get(&node.node_id)
+                .map(|s| *s.value())
+                .unwrap_or(0);
             println!(
-                "  Node {}: sent={}, dropped={}",
+                "  Node {} ({}): sent={}, dropped={}, slot={}, height={}",
                 i,
+                node.node_id,
                 node.messages_sent(),
-                node.messages_dropped()
+                node.messages_dropped(),
+                slot,
+                node.chain_state().height
             );
         }
     }
@@ -446,10 +483,11 @@ fn run_chaos_node(
         logger,
     );
     scp_node.scp_timebase = Duration::from_millis(SCP_TIMEBASE_MS);
+    scp_node.set_max_externalized_slots(RETAINED_EXTERNALIZED_SLOTS);
 
     let mut pending_values: Vec<ConsensusValue> = Vec::new();
     let mut current_slot: SlotIndex = 1;
-    let mut rng = rand::rng();
+    let mut last_rebroadcast = (Instant::now(), current_slot);
 
     loop {
         if shutdown.load(Ordering::SeqCst) {
@@ -458,77 +496,95 @@ fn run_chaos_node(
 
         let current_behavior = behavior.read().unwrap().clone();
 
-        // Apply clock skew effect (simulated via additional delay)
+        // Apply clock skew effect (simulated via per-tick processing delay on
+        // lagging clocks, draining any queued messages that arrived during the
+        // delay so the node does not fall unboundedly behind its inbox).
         match &current_behavior {
-            ChaosBehavior::ClockSkew(skew_ms) => {
-                if *skew_ms > 0 {
-                    // Ahead: process faster (no delay)
-                } else {
-                    // Behind: add delay to simulate slow processing
-                    thread::sleep(Duration::from_millis((-*skew_ms) as u64 / 10));
-                }
+            ChaosBehavior::ClockSkew(skew_ms) if *skew_ms < 0 => {
+                thread::sleep(Duration::from_millis((-*skew_ms) as u64 / 10));
             }
-            ChaosBehavior::Combined { clock_skew_ms, .. } => {
-                if *clock_skew_ms < 0 {
-                    thread::sleep(Duration::from_millis((-*clock_skew_ms) as u64 / 10));
-                }
+            ChaosBehavior::Combined { clock_skew_ms, .. } if *clock_skew_ms < 0 => {
+                thread::sleep(Duration::from_millis((-*clock_skew_ms) as u64 / 10));
             }
             _ => {}
         }
 
-        // Check for packet loss on receive
-        let should_drop = match &current_behavior {
-            ChaosBehavior::PacketLoss(prob) => rng.random::<f64>() < *prob,
-            ChaosBehavior::Combined { packet_loss, .. } => rng.random::<f64>() < *packet_loss,
-            _ => false,
-        };
-
-        match receiver.try_recv() {
-            Ok(TestNodeMessage::MintingTx(minting_tx)) => {
-                if should_drop {
-                    messages_dropped.fetch_add(1, Ordering::SeqCst);
-                    continue;
+        let mut received_any = false;
+        let mut should_stop = false;
+        for _ in 0..64 {
+            match receiver.try_recv() {
+                Ok(TestNodeMessage::MintingTx(minting_tx)) => {
+                    received_any = true;
+                    // Local block-candidate injection (stands in for each
+                    // node's local Minter); peer-to-peer packet loss is
+                    // modeled once per hop in `broadcast_with_chaos` so
+                    // `PacketLoss(0.5)` is 50% link loss rather than 75%.
+                    let cv = ConsensusValue {
+                        tx_hash: minting_tx.hash(),
+                        block_height: minting_tx.block_height,
+                        priority: minting_tx.pow_priority(),
+                        is_minting: true,
+                    };
+                    pending_values.push(cv);
                 }
-
-                let cv = ConsensusValue {
-                    tx_hash: minting_tx.hash(),
-                    priority: minting_tx.pow_priority(),
-                    is_minting: true,
-                };
-                pending_values.push(cv);
-            }
-            Ok(TestNodeMessage::ScpMsg(msg)) => {
-                if should_drop {
-                    messages_dropped.fetch_add(1, Ordering::SeqCst);
-                    continue;
+                Ok(TestNodeMessage::ScpMsg(msg)) => {
+                    received_any = true;
+                    if let Ok(Some(out_msg)) = scp_node.handle_message(&msg) {
+                        broadcast_with_chaos(
+                            &nodes_map,
+                            &peers,
+                            out_msg,
+                            &current_behavior,
+                            &messages_sent,
+                            &messages_dropped,
+                        );
+                    }
                 }
-
-                if let Ok(Some(out_msg)) = scp_node.handle_message(&msg) {
-                    broadcast_with_chaos(
-                        &nodes_map,
-                        &peers,
-                        out_msg,
-                        &current_behavior,
-                        &messages_sent,
-                        &messages_dropped,
-                    );
+                Ok(TestNodeMessage::Stop) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    should_stop = true;
+                    break;
                 }
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
             }
-            Ok(TestNodeMessage::Stop) => break,
-            Err(crossbeam_channel::TryRecvError::Empty) => {
-                thread::yield_now();
-            }
-            Err(crossbeam_channel::TryRecvError::Disconnected) => break,
         }
 
-        // Propose pending values
-        if !pending_values.is_empty() {
-            let to_propose: BTreeSet<ConsensusValue> = pending_values
-                .iter()
-                .take(MAX_SLOT_VALUES)
-                .cloned()
-                .collect();
+        if should_stop {
+            break;
+        }
+        if !received_any {
+            thread::sleep(Duration::from_millis(2));
+        }
 
+        // Apply any slots externalized during `handle_message` BEFORE reading
+        // `current_height` / proposing, so an already-settled MintingTx is
+        // never re-proposed into the newly-opened next SCP slot.
+        while let Some(externalized) = scp_node.get_externalized_values(current_slot) {
+            if let Err(e) = apply_block(&ledger, &pending_minting_txs, externalized.as_slice()) {
+                eprintln!(
+                    "[chaos-node {}] slot {} failed to apply block: {}",
+                    node_id, current_slot, e
+                );
+            }
+
+            pending_values.retain(|v| !externalized.contains(v));
+            slot_progress.insert(node_id.clone(), current_slot);
+            current_slot += 1;
+            last_rebroadcast = (Instant::now(), current_slot);
+        }
+
+        let current_height = ledger.read().unwrap().get_chain_state().unwrap().height;
+        let next_height = current_height + 1;
+        pending_values.retain(|v| !v.is_minting || v.block_height >= next_height);
+
+        // Propose pending values targeting the next block height
+        let to_propose: BTreeSet<ConsensusValue> = pending_values
+            .iter()
+            .filter(|v| !v.is_minting || v.block_height == next_height)
+            .take(MAX_SLOT_VALUES)
+            .cloned()
+            .collect();
+
+        if !to_propose.is_empty() {
             if let Ok(Some(out_msg)) = scp_node.propose_values(to_propose) {
                 broadcast_with_chaos(
                     &nodes_map,
@@ -553,15 +609,36 @@ fn run_chaos_node(
             );
         }
 
+        // Rebroadcast latest SCP messages when a slot is stalled (#1544/#1549)
+        if last_rebroadcast.1 != current_slot {
+            last_rebroadcast = (Instant::now(), current_slot);
+        } else if last_rebroadcast.0.elapsed() >= SCP_REBROADCAST_INTERVAL {
+            last_rebroadcast = (Instant::now(), current_slot);
+            for out_msg in scp_node.get_rebroadcast_messages() {
+                broadcast_with_chaos(
+                    &nodes_map,
+                    &peers,
+                    out_msg,
+                    &current_behavior,
+                    &messages_sent,
+                    &messages_dropped,
+                );
+            }
+        }
+
         // Check for externalization
-        if let Some(externalized) = scp_node.get_externalized_values(current_slot) {
-            if let Err(_e) = apply_block(&ledger, &pending_minting_txs, externalized.as_slice()) {
-                // Log error but continue
+        while let Some(externalized) = scp_node.get_externalized_values(current_slot) {
+            if let Err(e) = apply_block(&ledger, &pending_minting_txs, externalized.as_slice()) {
+                eprintln!(
+                    "[chaos-node {}] slot {} failed to apply block: {}",
+                    node_id, current_slot, e
+                );
             }
 
             pending_values.retain(|v| !externalized.contains(v));
             slot_progress.insert(node_id.clone(), current_slot);
             current_slot += 1;
+            last_rebroadcast = (Instant::now(), current_slot);
         }
     }
 }
@@ -605,38 +682,40 @@ fn apply_block(
     let minting_value = externalized.iter().find(|v| v.is_minting);
 
     if let Some(cv) = minting_value {
-        let pending = pending_minting_txs.lock().unwrap();
-        if let Some(minting_tx) = pending.get(&cv.tx_hash) {
-            let chain_state = ledger.read().unwrap().get_chain_state().unwrap();
+        let minting_tx = pending_minting_txs
+            .lock()
+            .unwrap()
+            .get(&cv.tx_hash)
+            .cloned()
+            .ok_or_else(|| format!("Minting tx {} missing from pending pool", cv))?;
 
-            let block = Block {
-                header: BlockHeader {
-                    version: 1,
-                    prev_block_hash: chain_state.tip_hash,
-                    tx_root: [0u8; 32],
-                    timestamp: minting_tx.timestamp,
-                    height: chain_state.height + 1,
-                    difficulty: minting_tx.difficulty,
-                    nonce: minting_tx.nonce,
-                    minter_view_key: minting_tx.minter_view_key,
-                    minter_spend_key: minting_tx.minter_spend_key,
-                },
-                minting_tx: minting_tx.clone(),
-                transactions: vec![],
-                lottery_outputs: Vec::new(),
-                lottery_summary: BlockLotterySummary::default(),
-            };
+        let block = Block {
+            header: BlockHeader {
+                version: 1,
+                prev_block_hash: minting_tx.prev_block_hash,
+                tx_root: [0u8; 32],
+                timestamp: minting_tx.timestamp,
+                height: minting_tx.block_height,
+                difficulty: minting_tx.difficulty,
+                nonce: minting_tx.nonce,
+                minter_view_key: minting_tx.minter_view_key,
+                minter_spend_key: minting_tx.minter_spend_key,
+            },
+            minting_tx,
+            transactions: vec![],
+            lottery_outputs: Vec::new(),
+            lottery_summary: BlockLotterySummary::default(),
+        };
 
-            let ledger = ledger.write().unwrap();
-            // Protocol 7.0.0 (#1640): seal the V2 body (draw, payouts,
-            // summary, body root) with the production producer.
-            let block = ledger
-                .seal_block(block)
-                .map_err(|e| format!("Failed to seal block: {:?}", e))?;
-            ledger
-                .add_block(&block)
-                .map_err(|e| format!("Failed to apply block: {:?}", e))?;
-        }
+        let ledger = ledger.write().unwrap();
+        // Protocol 7.0.0 (#1640): seal the V2 body (draw, payouts,
+        // summary, body root) with the production producer.
+        let block = ledger
+            .seal_block(block)
+            .map_err(|e| format!("Failed to seal block: {:?}", e))?;
+        ledger
+            .add_block(&block)
+            .map_err(|e| format!("Failed to apply block: {:?}", e))?;
     }
 
     Ok(())
@@ -646,23 +725,34 @@ fn apply_block(
 // Helper Functions
 // ============================================================================
 
-fn create_test_minting_tx(height: u64, recipient_seed: u8) -> MintingTx {
+fn create_test_minting_tx_for_parent(
+    parent: &ChainState,
+    recipient_seed: u8,
+    clock_offset_secs: i64,
+) -> MintingTx {
     let wallet = create_test_wallet(recipient_seed);
     let minter_address = wallet.account_key().default_subaddress();
 
-    let reward = 50 * PICOCREDITS_PER_CREDIT;
-    let timestamp = SystemTime::now()
+    let height = parent.height + 1;
+    let reward = calculate_block_reward(height, parent.total_mined);
+    let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-
-    let prev_block_hash = [0u8; 32];
+    let skewed_now = if clock_offset_secs >= 0 {
+        now.saturating_add(clock_offset_secs as u64)
+    } else {
+        now.saturating_sub((-clock_offset_secs) as u64)
+    };
+    // Protocol 8.0.0 (#1848): stamp strictly above median time past, mirroring
+    // production minters (`max(local_clock, MTP + 1)`).
+    let timestamp = skewed_now.max(parent.next_min_timestamp());
 
     let mut minting_tx = MintingTx::new(
         height,
         reward,
         &minter_address,
-        prev_block_hash,
+        parent.tip_hash,
         TRIVIAL_DIFFICULTY,
         timestamp,
     );
@@ -717,21 +807,24 @@ fn test_50_percent_packet_loss() {
     for round in 1..=3 {
         println!("Round {}:", round);
 
-        let minting_tx = create_test_minting_tx(round as u64, round as u8);
+        let minting_tx = network.create_minting_tx_on_tip(round as u8, 0);
+        let target_height = minting_tx.block_height;
         network.broadcast_minting_tx(minting_tx);
 
         // With 50% loss, use extended timeout
-        let reached = network.wait_for_slot_majority(round as SlotIndex, QUORUM_K, CHAOS_TIMEOUT);
-
-        if reached {
-            println!("  Consensus reached for round {}", round);
-        } else {
-            println!("  Warning: Round {} did not complete within timeout", round);
-        }
-
-        network.pending_minting_txs.lock().unwrap().clear();
-        thread::sleep(Duration::from_millis(200));
+        let reached = network.wait_for_height_majority(target_height, QUORUM_K, CHAOS_TIMEOUT);
+        assert!(
+            reached,
+            "Quorum should reach consensus for round {} under 50% packet loss",
+            round
+        );
+        println!("  Consensus reached for round {}", round);
     }
+
+    // Allow in-flight Externalize rebroadcasts to settle across lagging nodes
+    // before checking that all progressed nodes converged on the same tip.
+    let final_height = network.highest_chain_state().height;
+    let _ = network.wait_for_height_majority(final_height, NUM_NODES, Duration::from_secs(10));
 
     network.print_message_stats();
 
@@ -762,36 +855,82 @@ fn test_clock_skew() {
     let mut network = build_chaos_network(behaviors);
     thread::sleep(Duration::from_millis(300));
 
-    // Run multiple rounds to test consistency
-    for round in 1..=5 {
-        println!("Round {}:", round);
+    // Run 5 rounds with both sub-second SCP processing skew and wall-clock
+    // block timestamp skew within Protocol 8.0.0 (#1848) consensus bounds:
+    // - forward skew <= MAX_FUTURE_TIMESTAMP_SECS (60s): +30s, +45s
+    // - backward skew relative to parent (> MTP, < parent.timestamp): -10s, -5s
+    let round_clock_offsets_secs: [i64; 5] = [0, 30, -10, 45, -5];
 
-        let minting_tx = create_test_minting_tx(round as u64, round as u8);
+    for (idx, &offset_secs) in round_clock_offsets_secs.iter().enumerate() {
+        let round = idx + 1;
+        println!("Round {} (clock offset {}s):", round, offset_secs);
+
+        let minting_tx = network.create_minting_tx_on_tip(round as u8, offset_secs);
+        let target_height = minting_tx.block_height;
         network.broadcast_minting_tx(minting_tx);
 
-        let reached = network.wait_for_slot_majority(round as SlotIndex, NUM_NODES, CHAOS_TIMEOUT);
+        let reached = network.wait_for_height_majority(target_height, NUM_NODES, CHAOS_TIMEOUT);
 
         if reached {
             println!("  All nodes reached consensus for round {}", round);
         } else {
             // With clock skew, some nodes may lag - verify quorum at least
-            let quorum_reached = network.wait_for_slot_majority(
-                round as SlotIndex,
-                QUORUM_K,
-                Duration::from_secs(5),
-            );
+            let quorum_reached =
+                network.wait_for_height_majority(target_height, QUORUM_K, Duration::from_secs(5));
             assert!(
                 quorum_reached,
                 "Quorum should reach consensus despite clock skew"
             );
             println!("  Quorum reached consensus for round {}", round);
         }
-
-        network.pending_minting_txs.lock().unwrap().clear();
     }
+
+    let final_height = network.highest_chain_state().height;
+    let _ = network.wait_for_height_majority(final_height, NUM_NODES, Duration::from_secs(10));
 
     // Verify consistency among nodes that made progress
     network.verify_majority_consistency(QUORUM_K);
+
+    // Protocol 8.0.0 (#1848) negative invariant: a block stamped beyond the
+    // 60-second future timestamp bound (`MAX_FUTURE_TIMESTAMP_SECS`) must be
+    // rejected by ledger validation.
+    {
+        let excessive_skew_secs = (MAX_FUTURE_TIMESTAMP_SECS + 30) as i64;
+        let bad_minting_tx = network.create_minting_tx_on_tip(99, excessive_skew_secs);
+        let node0 = network.get_node(0);
+        let pre_height = node0.chain_state().height;
+        let bad_block = Block {
+            header: BlockHeader {
+                version: 1,
+                prev_block_hash: bad_minting_tx.prev_block_hash,
+                tx_root: [0u8; 32],
+                timestamp: bad_minting_tx.timestamp,
+                height: bad_minting_tx.block_height,
+                difficulty: bad_minting_tx.difficulty,
+                nonce: bad_minting_tx.nonce,
+                minter_view_key: bad_minting_tx.minter_view_key,
+                minter_spend_key: bad_minting_tx.minter_spend_key,
+            },
+            minting_tx: bad_minting_tx,
+            transactions: vec![],
+            lottery_outputs: Vec::new(),
+            lottery_summary: BlockLotterySummary::default(),
+        };
+        let ledger = node0.ledger.write().unwrap();
+        let sealed = ledger
+            .seal_block(bad_block)
+            .expect("sealing future-skewed block should succeed");
+        let err = ledger
+            .add_block(&sealed)
+            .expect_err("block exceeding 60s future timestamp bound must be rejected (#1848)");
+        assert!(
+            err.to_string().contains("too far in the future"),
+            "expected future-bound error, got: {}",
+            err
+        );
+        drop(ledger);
+        assert_eq!(node0.chain_state().height, pre_height);
+    }
 
     network.stop();
     println!("\n=== Clock Skew Test Complete ===\n");
@@ -826,19 +965,20 @@ fn test_combined_chaos() {
     for round in 1..=3 {
         println!("Round {}:", round);
 
-        let minting_tx = create_test_minting_tx(round as u64, round as u8);
+        let minting_tx = network.create_minting_tx_on_tip(round as u8, 0);
+        let target_height = minting_tx.block_height;
         network.broadcast_minting_tx(minting_tx);
 
-        let reached = network.wait_for_slot_majority(round as SlotIndex, QUORUM_K, CHAOS_TIMEOUT);
+        let reached = network.wait_for_height_majority(target_height, QUORUM_K, CHAOS_TIMEOUT);
         assert!(
             reached,
             "Quorum should reach consensus even under combined chaos"
         );
         println!("  Quorum reached consensus for round {}", round);
-
-        network.pending_minting_txs.lock().unwrap().clear();
-        thread::sleep(Duration::from_millis(100));
     }
+
+    let final_height = network.highest_chain_state().height;
+    let _ = network.wait_for_height_majority(final_height, NUM_NODES, Duration::from_secs(10));
 
     network.print_message_stats();
     network.verify_majority_consistency(QUORUM_K);
@@ -867,26 +1007,25 @@ fn test_progressive_chaos() {
 
     // Phase 1: Normal operation
     println!("Phase 1: Normal operation");
-    let minting_tx = create_test_minting_tx(1, 1);
+    let minting_tx = network.create_minting_tx_on_tip(1, 0);
     network.broadcast_minting_tx(minting_tx);
     assert!(
-        network.wait_for_slot_majority(1, NUM_NODES, Duration::from_secs(30)),
+        network.wait_for_height_majority(1, NUM_NODES, Duration::from_secs(30)),
         "Normal operation should succeed"
     );
-    network.pending_minting_txs.lock().unwrap().clear();
 
     // Phase 2: Introduce 20% packet loss on 2 nodes
     println!("\nPhase 2: 20% packet loss on 2 nodes");
     network.set_node_behavior(0, ChaosBehavior::PacketLoss(0.2));
     network.set_node_behavior(1, ChaosBehavior::PacketLoss(0.2));
 
-    let minting_tx = create_test_minting_tx(2, 2);
+    let minting_tx = network.create_minting_tx_on_tip(2, 0);
+    let phase2_height = minting_tx.block_height;
     network.broadcast_minting_tx(minting_tx);
     assert!(
-        network.wait_for_slot_majority(2, QUORUM_K, CHAOS_TIMEOUT),
+        network.wait_for_height_majority(phase2_height, QUORUM_K, CHAOS_TIMEOUT),
         "20% loss should not prevent consensus"
     );
-    network.pending_minting_txs.lock().unwrap().clear();
 
     // Phase 3: Increase to 40% on 3 nodes
     println!("\nPhase 3: 40% packet loss on 3 nodes");
@@ -894,19 +1033,16 @@ fn test_progressive_chaos() {
     network.set_node_behavior(1, ChaosBehavior::PacketLoss(0.4));
     network.set_node_behavior(2, ChaosBehavior::PacketLoss(0.4));
 
-    let minting_tx = create_test_minting_tx(3, 3);
+    let minting_tx = network.create_minting_tx_on_tip(3, 0);
+    let phase3_height = minting_tx.block_height;
     network.broadcast_minting_tx(minting_tx);
-    let reached = network.wait_for_slot_majority(3, QUORUM_K, CHAOS_TIMEOUT);
-    println!(
-        "  Result: {}",
-        if reached {
-            "Consensus achieved"
-        } else {
-            "Consensus not achieved (expected under high adversity)"
-        }
-    );
+    let reached = network.wait_for_height_majority(phase3_height, QUORUM_K, CHAOS_TIMEOUT);
+    assert!(reached, "40% loss on 3 nodes should still reach consensus");
+    let _ = network.wait_for_height_majority(phase3_height, NUM_NODES, Duration::from_secs(10));
+    println!("  Result: Consensus achieved");
 
     network.print_message_stats();
+    network.verify_majority_consistency(QUORUM_K);
 
     network.stop();
     println!("\n=== Progressive Chaos Test Complete ===\n");
@@ -928,11 +1064,12 @@ fn test_chaos_baseline_all_normal() {
     let mut network = build_chaos_network(behaviors);
     thread::sleep(Duration::from_millis(200));
 
-    let minting_tx = create_test_minting_tx(1, 1);
+    let minting_tx = network.create_minting_tx_on_tip(1, 0);
     network.broadcast_minting_tx(minting_tx);
 
-    let reached = network.wait_for_slot_majority(1, NUM_NODES, Duration::from_secs(30));
+    let reached = network.wait_for_height_majority(1, NUM_NODES, Duration::from_secs(30));
     assert!(reached, "All normal nodes should reach consensus quickly");
+    network.verify_majority_consistency(NUM_NODES);
 
     // Verify zero message drops
     for i in 0..NUM_NODES {
