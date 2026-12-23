@@ -33,13 +33,17 @@ Old-protocol nodes were not firewalled, and none of them prevented the new chain
 ## Result
 
 - All five nodes reported `fefae12` and the same genesis, each with three or four peers.
-- The first block took more than a minute, while the miner prepared. Every node logged one stall warning for slot 1 and then recovered. Idle blocks then arrived about 30–45 seconds apart.
+- The first block took more than a minute, while the miner prepared. Every node logged one stall warning for slot 1 and then recovered. Idle blocks then arrived about 40 seconds apart on average, with gaps from 8 to 63 seconds.
 - At height 34 the faucet paid 1 BTH to a new command-line wallet. Transaction `292b69a4c6b15f1d989b6853ca612d23d0c01365fcd3ef02a281aab2a8612866` was confirmed, and the wallet showed the 1 BTH balance at height 38.
 - At height 38 all five nodes had the same tip.
 
 **Not tested:** a payment from the web wallet, the Snap or the mobile app, or a spend from the command-line wallet. The website's code already asks the node for protocol 10 fees.
 
-**Problem found:** the command-line wallet cannot find the public nodes by itself, because its built-in addresses are wrong. This check used an SSH tunnel to the EU node. The bug predates the relaunch and is tracked in [#2141](https://github.com/botho-project/botho/issues/2141).
+**Problem found:** the command-line wallet cannot find the public nodes by itself, because its built-in addresses are wrong. This check used an SSH tunnel to the EU node. The bug predates the relaunch and was fixed later that day in [#2144](https://github.com/botho-project/botho/pull/2144).
+
+## Temporary faucet setting
+
+The faucet is the only miner, and it stops when it holds more than 10,000 BTH and nothing is pending. That would have stopped the chain at about block 200, before most received coins could be spent ([#2145](https://github.com/botho-project/botho/issues/2145)). At height 90 the faucet was restarted with `--testnet-mint-until 1798300196`, which keeps it mining until 2026-12-26 15:49:56 UTC. The setting is in `/etc/systemd/system/botho.service.d/50-mint-window-20261223.conf` on `faucet.botho.io`. The node refuses to start with an expired deadline, so to restart the service after that time, first remove that file and run `systemctl daemon-reload`.
 
 ## Backups and rollback
 
@@ -50,4 +54,4 @@ Each host keeps root-only backups. They contain node keys, and the faucet's also
 | `/var/backups/botho-relaunch-20261223` | Final protocol 8 binary (`504da425`), its ledger and a full `testnet.tar.gz` |
 | `/var/backups/botho-hotfix-20261223` | November binary (`bc742555`), its unit file and `testnet.tar.gz` |
 
-To return to the protocol 8 chain, stop all five nodes, move the new `ledger/` aside, then restore the old binary and ledger on every host before starting any of them. Protocol 8 and protocol 10 nodes cannot share a network. Going back would abandon the new chain, so it needs its own decision.
+To return to the protocol 8 chain, stop all five nodes, move the new `ledger/` aside, then restore the `504da425` binary and its ledger from `/var/backups/botho-relaunch-20261223` on every host before starting any of them. Protocol 8 and protocol 10 nodes cannot share a network. Going back would abandon the new chain, so it needs its own decision.

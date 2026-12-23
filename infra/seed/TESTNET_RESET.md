@@ -1,5 +1,9 @@
 # Testnet Reset & Multi-Seed Bootstrap (operator runbook)
 
+> **Out of date.** The testnet now runs protocol `10.0.0`; see the
+> [2026-12-23 relaunch](../../docs/operations/testnet-relaunch-2026-12-23.md).
+> The versions and steps below describe the protocol `6.0.0` reset.
+
 This document covers the **coordinated testnet reset** onto current `main`
 (protocol `6.0.0`) and the **multi-seed bootstrap** plan. It was written for
 the #323 reset (protocol `2.0.0`), updated for the #606 reset (protocol
