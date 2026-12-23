@@ -76,7 +76,7 @@ The test builds 721 valid mint-only blocks from the empty local genesis, retaini
 real PoW/reward/time checks and canonical maturity. Bootstrap lottery emission is
 zero, so the reserve remains unfunded until an ordinary fee-paying transfer.
 The existing `tx_lifecycle_integration` signing/recovery implementation is shared
-through `tests/common/positive_transfer.rs`; its original integration wrapper
+through `botho/tests/common/positive_transfer.rs`; its original integration wrapper
 still obtains decoys from Ledger. The new fixture supplies actual persisted,
 distinct outputs to the same 20-member positive operation.
 

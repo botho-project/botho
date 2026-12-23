@@ -108,9 +108,9 @@ The following assets require protection in the Botho system:
 
 | Component | Protection | Location |
 |-----------|------------|----------|
-| Mnemonic | ChaCha20-Poly1305 + Argon2id | `~/.botho-wallet/wallet.enc` |
+| Mnemonic | ChaCha20-Poly1305 + Argon2id | `~/.botho-wallet/wallet.dat` |
 | Cache data | SQLite (unencrypted) | `~/.botho-wallet/cache.db` |
-| Node config | TOML (may contain mnemonic) | `~/.botho/config.toml` |
+| Node config | TOML (may contain mnemonic) | `~/.botho/<network>/config.toml` |
 
 **File references:**
 - Wallet encryption: `botho-wallet/src/storage.rs:189-220`
@@ -426,7 +426,7 @@ analysis):
 
 ### 3. Wallet File Attack Surface
 
-**Files:** `~/.botho-wallet/wallet.enc`, `~/.botho/config.toml`
+**Files:** `~/.botho-wallet/wallet.dat`, `~/.botho/<network>/config.toml`
 
 | Entry Point | Input | Validation | Reference |
 |-------------|-------|------------|-----------|
@@ -539,7 +539,7 @@ shipped. Mainnet regional hostnames are still scaffolding, gated behind
 | DNS poisoning / spoofed TXT seeds | Falls back to hardcoded seeds on DNS failure; block validation rejects any peer's invalid chain regardless of how it was discovered | Partial — DNS records are **not** cryptographically pinned (no DNSSEC dependency); a poisoned resolver can bias peer selection / attempt eclipse |
 | Eclipse via seed-list control | Multi-region seed diversity (testnet regionals live & default-on 2026-07-04, #613; DNS failover and seed-availability alerting still tracked there); per-IP connection caps | Partial |
 | Malicious primary seed | Mainnet primary seed multiaddr pins a peer ID; testnet primary resolves peer ID dynamically (host re-key without client release) | Partial (testnet unpinned by design) |
-| Protocol downgrade / incompatible peers | Major-version mismatch disconnects (`PROTOCOL_VERSION` 4.0.0, `consensus_incompatibility`, #605/#626); minor/patch differences warn only | Mitigated (upgrade hygiene, not a security boundary — see I1) |
+| Protocol downgrade / incompatible peers | Major-version mismatch disconnects (`PROTOCOL_VERSION` 10.0.0, `consensus_incompatibility`, `botho/src/network/discovery.rs`); minor/patch differences warn only | Mitigated (upgrade hygiene, not a security boundary — see I1) |
 | Redial storm after version disconnect | Per-IP caps bound cost; no ban/backoff window yet (L1) | Partial |
 
 **Note:** protocol versions are self-reported via libp2p identify. The
@@ -865,7 +865,7 @@ mempool's dynamic base can only make a node *stricter*.
 | Key compromise | Argon2id + ChaCha20-Poly1305 | `storage.rs:189-220` |
 | Signature forgery | Ed25519, CLSAG verification | `transaction.rs:1335-1357` |
 | Quantum harvest-now-decrypt-later | ML-KEM-768 for stealth addresses | `pq_onetime_keys.rs` |
-| Replay attacks | Key images (CLSAG) | `ledger/store.rs:800-845` |
+| Replay attacks | Key images (CLSAG) | `botho/src/ledger/store.rs` |
 
 #### 2. Network Attacks
 

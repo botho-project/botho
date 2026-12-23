@@ -80,7 +80,7 @@ Botho already implements comprehensive Sybil resistance:
 | Protection Layer | Implementation | Effectiveness |
 |------------------|----------------|---------------|
 | Per-IP Connection Limiting | `connection_limiter.rs` - Max 10 connections/IP | High |
-| Per-Peer Gossipsub Rate Limiting | `gossip/rate_limit.rs` - Per-message-type limits | High |
+| Per-Peer Gossipsub Rate Limiting | `gossip/src/rate_limit.rs` - Per-message-type limits | High |
 | Sync Request Rate Limiting | `network/sync.rs` - Block sync throttling | High |
 | RPC Rate Limiting | `rpc/rate_limit.rs` - Per-API-key limits | High |
 | Message Size Limits | Transaction, block, SCP message caps | High |

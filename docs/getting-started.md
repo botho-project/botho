@@ -40,9 +40,9 @@ Initialize a new wallet with a 24-word mnemonic:
 botho init
 ```
 
-This creates:
-- `~/.botho/config.toml` - Configuration file containing your mnemonic
-- `~/.botho/ledger.db/` - Blockchain database directory
+This creates (defaulting to `testnet`; pass `--mainnet` when mainnet is enabled):
+- `~/.botho/testnet/config.toml` - Configuration file containing your mnemonic
+- `~/.botho/testnet/ledger/` - Blockchain database directory (created on first `botho run`)
 
 **Important:** Back up your mnemonic phrase securely. It's the only way to recover your wallet.
 
@@ -120,15 +120,16 @@ Shows:
 
 ## Data Directory
 
-All Botho data is stored in `~/.botho/`:
+All Botho data is stored under `~/.botho/<network>/` (`testnet` by default, or `mainnet` with `--mainnet`):
 
 ```
-~/.botho/
+~/.botho/testnet/
 ├── config.toml      # Configuration + wallet mnemonic
-├── ledger.db/       # Blockchain (LMDB)
+├── node_key         # Persistent libp2p peer identity keypair
+├── ledger/          # Blockchain (LMDB)
 │   ├── data.mdb
 │   └── lock.mdb
-└── pending_txs.bin  # Pending transactions
+└── pending_txs.bin  # Pending transactions queued while offline
 ```
 
 ## Next Steps

@@ -1,6 +1,6 @@
 # Configuration Reference
 
-Botho uses a single TOML configuration file located at `~/.botho/config.toml`.
+Botho uses a single TOML configuration file per network, located at `~/.botho/<network>/config.toml` (`~/.botho/testnet/config.toml` by default, or `~/.botho/mainnet/config.toml` with `--mainnet`).
 
 ## Full Example
 
@@ -36,7 +36,7 @@ mode = "recommended"   # or "explicit"
 fault_model = "crash"  # (recommended mode) "crash" (default) or "bft"
 min_peers = 1          # For recommended mode: minimum peers before minting
 threshold = 2          # For explicit mode: required agreement count
-members = []           # For explicit mode: list of trusted peer IDs
+members = ["12D3KooW..."] # For explicit mode: trusted peer IDs (never leave [] when mode = "explicit")
 
 [minting]
 enabled = false

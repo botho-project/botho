@@ -13,9 +13,15 @@ mobile/
 ├── rust-bridge/             # Rust FFI crate (UniFFI bindings)
 │   ├── Cargo.toml
 │   ├── build.rs
-│   └── src/
-│       ├── lib.rs           # Rust implementation
-│       └── botho_mobile.udl # UniFFI interface definition
+│   ├── uniffi.toml
+│   ├── src/
+│   │   ├── lib.rs           # Rust implementation
+│   │   ├── botho_mobile.udl # UniFFI interface definition
+│   │   ├── ct1_history.rs   # CT1 receipt archive verification
+│   │   ├── rpc.rs           # JSON-RPC client helpers
+│   │   ├── wallet_ops.rs    # Wallet key, sync, and signing operations
+│   │   └── bin/
+│   └── tests/
 └── app/                     # React Native app (Expo)
     ├── app/                 # Expo Router screens
     ├── src/

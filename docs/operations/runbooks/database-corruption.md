@@ -60,7 +60,7 @@ cp -r ~/.botho/mainnet/ledger ~/.botho/mainnet/ledger.corrupted.$(date +%Y%m%d)
 rm -rf ~/.botho/mainnet/ledger
 
 # 4. Preserve config (contains mnemonic)
-ls -la ~/.botho/config.toml  # Verify it exists
+ls -la ~/.botho/mainnet/config.toml  # Verify it exists
 
 # 5. Start service to resync
 sudo systemctl start botho
