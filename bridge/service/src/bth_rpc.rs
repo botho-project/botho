@@ -138,6 +138,15 @@ impl RpcOutput {
     pub fn explicit_cluster_weight(&self) -> u64 {
         self.cluster_tags.iter().map(|(_, w)| *w).sum()
     }
+
+    /// Whether this output carries an entry for `cluster_id` (whatever its
+    /// weight). Under consensus Rule 2 / C6 (`check_cluster_tag_inheritance`),
+    /// ring presence is by entry rather than rounded mass, so even a tiny
+    /// weight whose `amount * weight / TAG_WEIGHT_SCALE` rounds to 0 makes the
+    /// cluster a ring cluster (#1868).
+    pub fn carries_cluster(&self, cluster_id: u64) -> bool {
+        self.cluster_tags.iter().any(|&(id, _)| id == cluster_id)
+    }
 }
 
 /// A block's bridge-relevant outputs, as decoded from `chain_getOutputs`.
@@ -366,6 +375,8 @@ struct RawOutput {
     amount_commitment: String,
     #[serde(rename = "clusterTags", default)]
     cluster_tags: Vec<[u64; 2]>,
+    #[serde(rename = "clusterTagsDec", default)]
+    cluster_tags_dec: Vec<(String, u64)>,
     #[serde(rename = "eMemo", default)]
     e_memo: Option<String>,
     #[serde(rename = "kemCiphertext", default)]
@@ -443,17 +454,34 @@ fn decode_block_outputs(block: &Value) -> Result<RpcBlockOutputs, RpcError> {
     for raw in raw_outputs {
         let parsed: RawOutput = serde_json::from_value(raw.clone())
             .map_err(|e| RpcError::Decode(format!("chain_getOutputs output: {e}")))?;
+        // Prefer the lossless decimal-string `clusterTagsDec` representation
+        // (#1687) when present so 64-bit cluster IDs (e.g. SHA-256-derived
+        // bridge-import cluster IDs > 2^53) survive intermediate JSON proxies
+        // unrounded; fall back to `clusterTags` for older nodes/fixtures.
+        let cluster_tags = if !parsed.cluster_tags_dec.is_empty() {
+            parsed
+                .cluster_tags_dec
+                .into_iter()
+                .map(|(id, w)| {
+                    id.parse::<u64>().map(|id| (id, w)).map_err(|e| {
+                        RpcError::Decode(format!("chain_getOutputs clusterTagsDec: {e}"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            parsed
+                .cluster_tags
+                .into_iter()
+                .map(|[id, w]| (id, w))
+                .collect()
+        };
         outputs.push(RpcOutput {
             tx_hash: parsed.tx_hash,
             output_index: parsed.output_index,
             target_key: parsed.target_key,
             public_key: parsed.public_key,
             amount: decode_amount(&parsed.amount_commitment)?,
-            cluster_tags: parsed
-                .cluster_tags
-                .into_iter()
-                .map(|[id, w]| (id, w))
-                .collect(),
+            cluster_tags,
             e_memo: parsed.e_memo,
             kem_ciphertext: parsed.kem_ciphertext,
             lottery: parsed.lottery,
@@ -671,5 +699,51 @@ mod tests {
         let mut unflagged = base;
         unflagged.lottery = false;
         assert_eq!(unflagged.class(), OutputClass::Malformed);
+    }
+
+    #[test]
+    fn decode_block_outputs_prefers_lossless_cluster_tags_dec() {
+        let exact_id: u64 = u64::MAX - 17; // > 2^53: rounded by JS numbers
+        let rounded_id: u64 = exact_id - 42;
+        let block = json!({
+            "height": 99,
+            "outputs": [
+                {
+                    "txHash": "11",
+                    "outputIndex": 0,
+                    "targetKey": "22",
+                    "publicKey": "33",
+                    "amountCommitment": hex::encode(100u64.to_le_bytes()),
+                    "clusterTags": [[rounded_id, 1_000_000]],
+                    "clusterTagsDec": [[exact_id.to_string(), 1_000_000], ["77", 0]]
+                }
+            ]
+        });
+        let decoded = decode_block_outputs(&block).unwrap();
+        let out = &decoded.outputs[0];
+        assert_eq!(out.cluster_tags, vec![(exact_id, 1_000_000), (77, 0)]);
+        assert!(out.carries_cluster(exact_id));
+        assert!(
+            out.carries_cluster(77),
+            "zero-weight entry still counts as present"
+        );
+        assert!(!out.carries_cluster(rounded_id));
+
+        // Malformed clusterTagsDec fails closed as RpcError::Decode.
+        let bad = json!({
+            "height": 99,
+            "outputs": [{
+                "txHash": "11",
+                "outputIndex": 0,
+                "targetKey": "22",
+                "publicKey": "33",
+                "amountCommitment": hex::encode(100u64.to_le_bytes()),
+                "clusterTagsDec": [["not-a-u64", 1_000]]
+            }]
+        });
+        assert!(matches!(
+            decode_block_outputs(&bad),
+            Err(RpcError::Decode(_))
+        ));
     }
 }
