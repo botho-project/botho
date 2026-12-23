@@ -41,6 +41,7 @@ members = []           # For explicit mode: list of trusted peer IDs
 [minting]
 enabled = false
 threads = 0  # 0 = auto-detect CPU count
+pause_on_high_balance = true  # Stop above 10,000 BTH while nothing is pending
 ```
 
 ## Sections
@@ -185,6 +186,11 @@ Use explicit mode for:
 |-----|------|---------|-------------|
 | `enabled` | boolean | false | Whether to mine |
 | `threads` | integer | 0 | Number of minting threads (0 = auto-detect) |
+| `pause_on_high_balance` | boolean | true | Stop minting while the wallet holds more than 10,000 BTH and no transaction is pending. It resumes when one arrives or the balance falls below 5,000 BTH. |
+
+Set `pause_on_high_balance = false` on a node that must keep the chain growing,
+such as the only minter on a testnet. Wallets need new blocks before they can
+find enough decoys to spend.
 
 ## Example Configurations
 

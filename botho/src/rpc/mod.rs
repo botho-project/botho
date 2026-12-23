@@ -2504,7 +2504,8 @@ async fn handle_wallet_balance(id: Value, state: &RpcState) -> JsonRpcResponse {
         if mempool.is_key_image_pending(&output.key_image) {
             continue;
         }
-        confirmed_balance += output.utxo.output.amount;
+        // A long-lived minter can hold more than u64::MAX picocredits (#2145).
+        confirmed_balance = confirmed_balance.saturating_add(output.utxo.output.amount);
         utxo_count += 1;
         if output.lottery_payout {
             lottery_payout_count += 1;
@@ -4129,7 +4130,7 @@ async fn handle_faucet_request(
             debug!("Faucet: skipping UTXO with pending key image in mempool");
             continue;
         }
-        info!(
+        debug!(
             "Faucet: UTXO {} owned, unspent - id={}, key_image={}",
             idx,
             hex::encode(&output.utxo.id.to_bytes()[0..8]),
@@ -4151,7 +4152,11 @@ async fn handle_faucet_request(
     let mut priced = None;
     for _ in 0..MAX_FEE_PASSES {
         // Check balance
-        let total_balance: u64 = utxos.iter().map(|u| u.output.amount).sum();
+        // Saturate: a long-lived minter can hold more than u64::MAX (#2145).
+        let total_balance = utxos
+            .iter()
+            .map(|u| u.output.amount)
+            .fold(0, u64::saturating_add);
         let required = amount.saturating_add(fee);
 
         if total_balance < required {
@@ -4902,6 +4907,68 @@ mod tests {
         drop(ledger);
         drop(state);
         drop(dir);
+    }
+
+    /// #2145: a minter that never pauses can hold more than `u64::MAX`
+    /// picocredits. Release builds check overflow, so a plain sum panics.
+    #[tokio::test]
+    async fn balance_above_u64_max_does_not_break_the_wallet_or_faucet() {
+        use crate::{
+            ledger::{Ledger, UtxoSnapshot},
+            mempool::Mempool,
+            transaction::{TxOutput, Utxo, UtxoId},
+        };
+        let wallet = Wallet::from_mnemonic(
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+             abandon about",
+        )
+        .unwrap();
+        let address = wallet.default_address();
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Ledger::open(dir.path()).unwrap();
+        let outputs = (1..=2u8)
+            .map(|n| Utxo {
+                id: UtxoId::new([n; 32], 0),
+                output: TxOutput::new(u64::MAX - 1, &address),
+                created_at: 0,
+            })
+            .collect();
+        let chain = ledger.get_chain_state().unwrap();
+        let snapshot =
+            UtxoSnapshot::new(0, chain.tip_hash, chain, outputs, vec![], vec![]).unwrap();
+        ledger.seed_fixture_snapshot_unvalidated(&snapshot).unwrap();
+        let state = RpcState::new(
+            ledger,
+            Mempool::new(),
+            Network::Testnet,
+            None,
+            None,
+            vec![],
+            Arc::new(WsBroadcaster::new(16)),
+        )
+        .with_faucet(
+            FaucetState::new(crate::config::FaucetConfig {
+                enabled: true,
+                ..Default::default()
+            }),
+            wallet,
+        );
+
+        let balance = handle_wallet_balance(json!(1), &state)
+            .await
+            .result
+            .unwrap();
+        assert_eq!(balance["utxoCount"], json!(2));
+        assert_eq!(balance["confirmed"], json!(u64::MAX));
+
+        let address = Address::classical(address, Network::Testnet)
+            .to_address_string()
+            .unwrap();
+        let grant =
+            handle_faucet_request(json!(1), &json!({ "address": address }), &state, None).await;
+        // The balance and coin selection work; this chain just has no decoys.
+        let result = grant.result.expect("a warming-up reply");
+        assert_eq!(result["warmingUp"], json!(true), "{result}");
     }
 
     fn empty_test_state() -> RpcState {

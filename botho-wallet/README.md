@@ -90,7 +90,7 @@ selected rings through approval and expiry retries.
 
 ```sh
 botho-wallet --wallet payer.wallet ct1-send "$recipient" 1.250000000001 \
-  --rpc 127.0.0.1:17110
+  --rpc 127.0.0.1:17110 --committee committee.json
 ```
 
 To verify settlement locally, obtain the committee file independently and pass
@@ -137,12 +137,17 @@ when binding the proof to the current parent. Automatic discovery requires
 complete block history on the selected validator.
 
 The CLI checks the network genesis, prepares the recipient and change outputs,
-then displays the parent, exact amount, fee and change. An optional
+then displays the parent, exact amount, fee and change. It generates and verifies
+the local proof while the customer reviews those terms. An optional
 `--max-fee <BTH>` applies to the initial payment and every repriced attempt.
-An over-limit attempt stops before approval or submission. A parent change during
-review discards the old approval. The wallet requires a fresh confirmation
-before submitting the new proof. After acceptance it waits for the certified
-block. If that block excludes the proof, the wallet requests a new approval.
+With a pinned committee, one approval covers the displayed amount, fee and change
+through the displayed last spend height (eight blocks after the reviewed parent).
+The wallet keeps the recipient, inputs and rings fixed. Each replacement needs a
+new proof for its exact parent and a chain of committee-signed blocks back to the
+reviewed parent. After a submission, the wallet verifies exclusion from the
+certified batch before preparing a replacement. A change in price or expiry of
+the approval stops the send. Closing the CLI ends the approval.
+Without a committee file, the wallet asks again after a parent change.
 Before submission the wallet saves the transaction ID, committee identifier and
 reviewed parent in a private directory alongside the wallet file. An interrupted
 payment remains unresolved until its committee certifies the reviewed block.

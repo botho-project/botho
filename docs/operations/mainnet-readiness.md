@@ -1,7 +1,7 @@
 # Mainnet readiness: requirements and evidence
 
 **Mainnet launch is blocked.** The full checklist review below is dated
-2026-09-20. The November update covers the isolated endurance candidate, wallet payments and operator monitoring.
+2026-09-20. The December updates cover confidential wallet approvals and fee incidence. The November update covers the isolated endurance candidate, wallet payments and operator monitoring.
 The September review compared baseline `65687275d394eec0265dc7f2a59566d47ca2bd87`
 (2026-09-19) with merged source at
 [`4ef0af75603ec6c6fb58ec06031a8c38823bccad`](https://github.com/botho-project/botho/tree/4ef0af75603ec6c6fb58ec06031a8c38823bccad)
@@ -25,6 +25,115 @@ retain reproducible evidence against an exact release candidate. Firm
 selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
+
+## December 6 confidential payments from two origin epochs
+
+A 49.35 BTH payment settled on the private five-validator chain after one
+approval and 47.04 seconds of fee review. Three new blocks increased issuance in
+the selected epoch while the customer reviewed the 0.603079215104 BTH fee.
+
+Across 27,072 modeled wallet quotes, the funding order changed which household
+group paid more for the same 25 BTH purchase. The smaller households paid more
+as a fraction of their opening balance under either funding order. With equal independent odds for
+each reward's origin, a 0.65 BTH ceiling funded 71.88% of smaller households
+and 99.999905% of larger households. Acquisition frequency also changed what
+the public source epoch revealed. Inferring household incidence requires evidence on how often households receive
+coins from each source. Fee-policy selection and independent review remain open.
+[Two-epoch study](../research/ct-epoch-inventories.md) · [Checkpoint and payment evidence](testnet-stress-evidence/2026-12-06-ct-epoch-inventories.json)
+
+The same committee subsequently confirmed a 50 BTH invoice from a 1 BTH
+older receipt and a 50 BTH newer reward. The two payments cost
+0.853079215104 BTH and required two approvals. On those inputs, the modeled
+one-payment fee with hidden amount weights and fixed equal output tags was
+0.5 BTH. Proportional output tags in a separate controlled comparison
+identified all four possible older input amounts even when the fee was
+constant. The choice of output tags and one-approval settlement across
+origins remain open. [Mixed-invoice study](../research/ct-mixed-invoice-access.md) · [Certified receipts](testnet-stress-evidence/2026-12-06-ct-mixed-invoice.json)
+
+## December 6 wallet fee ceilings
+
+In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee
+review and one approval. A 0.51 BTH maximum led the wallet to spend two small
+receipts for a fee of 0.506442450944 BTH. The same customer paid
+0.603079215104 BTH when it used one larger receipt for another 1 BTH
+payment. A certified snapshot restored all five transfers, including the three
+that funded the customer. Across 1,792 simulated attempts the revised wallet
+found 757 quotes within the ceiling, up from 598. Smaller receipts affect
+both the apparent wealth signal in a paid fee and the customer's ability to
+pay while enough age-matched outputs accumulate. Selecting the confidential
+fee rule and validating population incidence remain open.
+[Wallet fee and ring study](../research/ct-wallet-fee-limits.md) · [Rehearsal evidence](testnet-stress-evidence/2026-12-06-ct-wallet-fee-ceiling.json)
+
+The same customer's wallet held 22.490478333952 BTH in change after those
+two purchases. It could not fund another 1 BTH purchase after 12 or 36 new
+blocks. Five validators agreed that both outputs remained unspent and a
+funded control wallet obtained quotes at both heights. In a separate study
+of 92,160 repeated purchase attempts, lowering the size fee improved purchase
+access. Whether the larger wallets paid a higher fee percentage depended on
+their starting denominations. Both the fee rule and the supply of usable
+decoys after an origin epoch closes affect launch readiness.
+[Repeated-purchase study](../research/ct-wallet-repeat-purchases.md) · [Certified continuation](testnet-stress-evidence/2026-12-06-ct-repeat-purchases.json)
+
+### Exact payments when two input rings overlap
+
+A customer held 1.30 BTH and 1.25 BTH from two certified deposits in the same origin epoch. The smaller receipt covered a 0.996778774528 BTH purchase and its 0.253221225472 BTH fee exactly. The larger receipt needed a change output and could not cover that price on its own. The previous wallet refused all three automatic quote trials at the frozen parent. The revised wallet offered the exact fee in all three. Each quote was declined before a separate sale.
+
+All five private validators confirmed the sale at height 18,278. The customer reviewed the fee for 36.59 seconds while a new block became certified, then approved once. The wallet submitted once. A restored wallet held the unspent 1.30 BTH receipt. Independent macOS and Linux readers checked both deposits, the customer's spend and the closing snapshot. The committee and both readers ran on one physical host.
+
+Using the same two receipts, the previous selector found 50 quotes within the exact fee ceiling across 4,096 age-window draws. The revised selector found 3,845. All 251 remaining refusals had too few eligible outputs in the smaller receipt's sampled window. Lowering the ceiling by one picocredit ruled out all 4,096. The observed fee was 25.4% of the principal. This test covers availability for one exact same-epoch purchase. Mixed-epoch settlement, fee policy and wider network delivery remain open. [Certified payment and six receipt-age comparisons](testnet-stress-evidence/2026-12-06-ct-wallet-single-receipt.json) · [Replay fixture](../../botho-wallet/tests/fixtures/ct1-single-receipt/members.json)
+
+## December 5 confidential payment rehearsal
+
+The launch target for an ordinary confidential payment is one approval, with
+time to read the fee. The standalone wallet candidate displays the recipient,
+amount, fee, change and last permissible spend height. With a locally pinned
+committee, it can sign again for the same inputs and terms on a certified
+descendant. After submission it must verify exclusion from the signed block
+before replacing the transaction. The candidate grants eight spend heights
+from the quote and limits a send to eight attempts.
+
+Each run below used five local validators, two proof-of-work producers and a
+nonproducing wallet relay. Each of the thirty payments prompted once. The
+short schedule tested one and sixteen inputs with 1, 3 and 10 seconds to read
+the fee. The longer schedule tested one, three, eight and sixteen inputs with
+15 or 30 seconds to read. An updated producer waits up to two seconds after a
+parent change before proposing an empty block. Mining continues during that
+interval, and a ready producer can propose a funded block as soon as it has
+the payment.
+
+| Run | Producers with the wait | Confirmed | Accepted submissions excluded | Median block interval |
+| --- | ---: | ---: | ---: | ---: |
+| Wallet candidate, short schedule | 0 of 2 | 3/6 | 25 of 28 | 4.21 s |
+| Wallet candidate, short schedule | 1 of 2 | 5/6 | 16 of 21 | 4.02 s |
+| Wallet candidate, short schedule | 2 of 2 | 6/6 | 7 of 13 | 5.56 s |
+| Combined build, short schedule | 2 of 2 | 6/6 | 4 of 10 | 5.94 s |
+| Combined build, longer schedule | 2 of 2 | 6/6 | 4 of 10 | 5.26 s |
+
+In the mixed run the sixteen-input payment expired after ten seconds of
+review and four accepted submissions. The producer using the immediate
+schedule won all four blocks and each certified block excluded the payment.
+Both producers used the updated schedule in the combined build at
+`35b08c36`. Across its twelve cases every confirmed payment preserved the
+recipient amount, fee and change. One eight-input payment confirmed at the
+last height authorized by the customer.
+
+Across all five runs, an independent reader opened all 84 submitted signed
+transactions, including the two that returned a parent-change response.
+Every wire preserved both output amounts, the fee and the selected input set.
+The five closed-ledger copies per run agreed across 186 certified heights.
+Separate decline, fee-cap, expiry and unpinned-wallet checks produced zero
+submissions and zero new receipts. The retained packet is
+`ct-wallet-single-approval-35b08c36-20261205`.
+[Per-payment outcomes, timing and exact revisions](testnet-stress-evidence/2026-12-05-ct-wallet-approval.json)
+
+These were loopback committees on one ARM64 Mac. The observed mixed-version
+miss and the block intervals above the five-second target keep short-block
+delivery open. Measure ordinary payments and actual approval prompts across
+the intended network and wallet platforms on the reviewed candidate before
+freeze. The separate protocol review evaluates multi-height proof validity.
+[Short-block delivery](https://github.com/botho-project/botho/issues/2070) ·
+[Validity decision](https://github.com/botho-project/botho/issues/2072) ·
+[Release-candidate acceptance](https://github.com/botho-project/botho/issues/1310)
 
 ## November 23–26 endurance result
 
@@ -1675,6 +1784,13 @@ networks finished with zero accounting difference. These tests ran on
 one physical host with the original protocol-10 node at `c9212bac`.
 The release binaries and checks are in `x2-shared-grant-signing-20261120`.
 
+The December 6 candidate at `52b18d09` also checks signed fee quotes against
+the relay's committed block height and hash. On ARM64 macOS and Linux, three
+native wallet round trips passed, including lottery payout recovery through
+RPC and a subsequent spend. Both platforms passed the 24 adapter tests,
+including one-grant parity and node validation of a sixteen-output grant.
+The Linux replay ran with container networking disabled. [Signer and fee-quote changes](https://github.com/botho-project/botho/pull/2081)
+
 An interrupted identity setup previously left nine files visible and
 prevented a retry. In a local November 19 drill, the operator stopped
 the updated command while it was preparing the second validator. Two
@@ -1815,7 +1931,29 @@ pending engineering readiness.
 The mixed-input fee comparison for #2052 holds output value and age constant
 across the public protocol 10 rule and three possible confidential rules.
 Maintainers still need to select the aggregation and disclosure rules and
-validate the proof cost. [Integer examples and reproduction command](../research/ct-mixed-input-fees.md)
+validate the proof cost. In the December 5 household simulations the estimated
+fee gradient changed sign with spending size and with the association between
+wealth and coin origin. The public fee also conveyed information about the mix.
+None of twelve paired native-fee runs cleared the 0.05 Gini-reduction benchmark
+at both ten and twenty years. The confidential fee-policy decision remains open. [Integer examples](../research/ct-mixed-input-fees.md) ·
+[Household incidence and privacy simulations](../research/ct-privacy-progressivity.md)
+
+In a 999-mix sensitivity test, grouping public fees reduced disclosure from
+3.09 to 1.28 bits on a 5 BTH purchase. The band mean made 1,338 of 3,368
+previously fundable small purchases exceed the available inputs. The band
+minimum kept all 3,368 fundable and lowered gross fee revenue by 18.07% in
+the separate 5 BTH panel. Reducing the two-input size fee from 0.50 to 0.25
+BTH raised the fundable count under the original hidden-weight rule from
+3,368 to all 5,994 small purchases. The fee rule remains open for review.
+[Prices, funding and revenue by household](../research/ct-privacy-progressivity.md#quoting-the-same-public-fee-for-several-input-mixes)
+
+The fee-incidence decision also depends on who can receive the lottery proceeds.
+With 5 BTH purchases, changing only the initial funding denomination reversed
+which household group bore the larger net fee as a share of opening wealth.
+Eight certified draws included zero of twelve mature confidential receipts and change
+outputs. Each draw included 24 native awards from those same payment blocks.
+Qualifying confidential receipts and their public links to awards remain open
+design decisions. [Funded simulations and ledger measurements](../research/ct-fee-beneficiaries.md)
 
 | Gate and requirement | Current evidence/status | Evidence needed to close; owner/action |
 |---|---|---|
@@ -1984,6 +2122,14 @@ snapshot, repeated decoys and research transcript limit the result to the
 prototype. Physical phones, accepted ledger state and network inclusion still
 need qualification. The evidence packet is `ct1-wallet-proof-20261120`.
 [Exact-height requirement](../design/ct-transaction-contract.md)
+
+### Confidential payments from mining rewards after the first halving, December 6 UTC
+
+At height 6,307,200 the scheduled block reward falls to 25 BTH. Of that amount, 22.5 BTH belongs to the miner and 2.5 BTH enters the lottery. The wallet now uses the miner payout for input selection and the full reward for gross epoch issuance. The boundary tests check the schedule through the fifth halving and the capped share after it. [Reward accounting and wallet RPC fields](../api.md#confidential-wallet-funding-context)
+
+Two independent five-validator rehearsals each settled a 23 BTH payment from two 22.5 BTH mining outputs. Each customer approved once after 15 seconds. The certified fee was 0.551539607552 BTH and the payer recovered 21.448460392448 BTH in change. With two producers running, the relay advanced three blocks during review. The first accepted submission was excluded by a certified block. The replacement settled five blocks after the quote. Each replica recorded the same burn and lottery reserve.
+
+The rehearsal seeded a synthetic checkpoint before the first halving and validated the next 341 native blocks. A harness ran the wallet’s scanner and automatic selector over that suffix and passed the selected rings to the standalone CLI. The committees ran on one host. A full historical rescan and release-candidate testing remain open. [Certified payments, funding and assumptions](testnet-stress-evidence/2026-12-06-ct-miner-funding.json)
 
 ### Wallet proof timing with rehearsal output weights, November 20
 

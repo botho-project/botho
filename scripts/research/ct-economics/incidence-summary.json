@@ -1,0 +1,1571 @@
+{
+  "quote_count": 114912,
+  "matched": {
+    "wealth_curve": {
+      "lower_fee_pct": 30.919655,
+      "higher_fee_pct": 31.903429,
+      "gap_pp": 0.983774,
+      "lower_funded_pct": 100.0,
+      "higher_funded_pct": 100.0,
+      "lower_exact_spend_pct": 0.0,
+      "higher_exact_spend_pct": 0.0,
+      "share_fee_bits": 0.485461,
+      "share_public_bits": 0.485461,
+      "owner_public_bits": 0.071274,
+      "distinct_public_outcomes": 2,
+      "shares_identified_exactly": 0
+    },
+    "hidden_factors": {
+      "lower_fee_pct": 18.089006,
+      "higher_fee_pct": 24.80543,
+      "gap_pp": 6.716425,
+      "lower_funded_pct": 100.0,
+      "higher_funded_pct": 100.0,
+      "lower_exact_spend_pct": 0.0,
+      "higher_exact_spend_pct": 0.0,
+      "share_fee_bits": 2.720583,
+      "share_public_bits": 2.720583,
+      "owner_public_bits": 0.233325,
+      "distinct_public_outcomes": 8,
+      "shares_identified_exactly": 3
+    },
+    "bucket_factors": {
+      "lower_fee_pct": 18.206552,
+      "higher_fee_pct": 24.868725,
+      "gap_pp": 6.662172,
+      "lower_funded_pct": 100.0,
+      "higher_funded_pct": 100.0,
+      "lower_exact_spend_pct": 0.0,
+      "higher_exact_spend_pct": 0.0,
+      "share_fee_bits": 2.549787,
+      "share_public_bits": 2.945039,
+      "owner_public_bits": 0.238698,
+      "distinct_public_outcomes": 9,
+      "shares_identified_exactly": 4
+    },
+    "declared_split": {
+      "lower_fee_pct": 18.089006,
+      "higher_fee_pct": 24.80543,
+      "gap_pp": 6.716425,
+      "lower_funded_pct": 100.0,
+      "higher_funded_pct": 100.0,
+      "lower_exact_spend_pct": 0.0,
+      "higher_exact_spend_pct": 0.0,
+      "share_fee_bits": 2.720583,
+      "share_public_bits": 4.247928,
+      "owner_public_bits": 0.244471,
+      "distinct_public_outcomes": 19,
+      "shares_identified_exactly": 19
+    },
+    "equal_inputs": {
+      "lower_fee_pct": 20.995116,
+      "higher_fee_pct": 20.995116,
+      "gap_pp": 0.0,
+      "lower_funded_pct": 100.0,
+      "higher_funded_pct": 100.0,
+      "lower_exact_spend_pct": 0.0,
+      "higher_exact_spend_pct": 0.0,
+      "share_fee_bits": 0.0,
+      "share_public_bits": 0.0,
+      "owner_public_bits": 0.0,
+      "distinct_public_outcomes": 1,
+      "shares_identified_exactly": 0
+    },
+    "maximum": {
+      "lower_fee_pct": 31.990233,
+      "higher_fee_pct": 31.990233,
+      "gap_pp": 0.0,
+      "lower_funded_pct": 100.0,
+      "higher_funded_pct": 100.0,
+      "lower_exact_spend_pct": 0.0,
+      "higher_exact_spend_pct": 0.0,
+      "share_fee_bits": 0.0,
+      "share_public_bits": 0.0,
+      "owner_public_bits": 0.0,
+      "distinct_public_outcomes": 1,
+      "shares_identified_exactly": 0
+    },
+    "per_input": {
+      "lower_fee_pct": 18.089006,
+      "higher_fee_pct": 24.80543,
+      "gap_pp": 6.716425,
+      "lower_funded_pct": 100.0,
+      "higher_funded_pct": 100.0,
+      "lower_exact_spend_pct": 0.0,
+      "higher_exact_spend_pct": 0.0,
+      "share_fee_bits": 2.720583,
+      "share_public_bits": 2.720583,
+      "owner_public_bits": 0.233325,
+      "distinct_public_outcomes": 8,
+      "shares_identified_exactly": 3
+    },
+    "base_only": {
+      "lower_fee_pct": 10.0,
+      "higher_fee_pct": 10.0,
+      "gap_pp": 0.0,
+      "lower_funded_pct": 100.0,
+      "higher_funded_pct": 100.0,
+      "lower_exact_spend_pct": 0.0,
+      "higher_exact_spend_pct": 0.0,
+      "share_fee_bits": 0.0,
+      "share_public_bits": 0.0,
+      "owner_public_bits": 0.0,
+      "distinct_public_outcomes": 1,
+      "shares_identified_exactly": 0
+    }
+  },
+  "rounding": {
+    "wealth_curve": {
+      "0": {
+        "lower_fee_pct": 27.669389,
+        "higher_fee_pct": 28.563874,
+        "gap_pp": 0.894484,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 4.247928,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      },
+      "2": {
+        "lower_fee_pct": 30.919655,
+        "higher_fee_pct": 31.903429,
+        "gap_pp": 0.983774,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.485461,
+        "share_public_bits": 0.485461,
+        "owner_public_bits": 0.071274
+      },
+      "4": {
+        "lower_fee_pct": 28.330016,
+        "higher_fee_pct": 29.140183,
+        "gap_pp": 0.810166,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 1.058277,
+        "share_public_bits": 1.058277,
+        "owner_public_bits": 0.12328
+      }
+    },
+    "hidden_factors": {
+      "0": {
+        "lower_fee_pct": 16.641474,
+        "higher_fee_pct": 22.335368,
+        "gap_pp": 5.693895,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 4.247928,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      },
+      "2": {
+        "lower_fee_pct": 18.089006,
+        "higher_fee_pct": 24.80543,
+        "gap_pp": 6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233325
+      },
+      "4": {
+        "lower_fee_pct": 16.998536,
+        "higher_fee_pct": 22.96628,
+        "gap_pp": 5.967744,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 4.037401,
+        "share_public_bits": 4.037401,
+        "owner_public_bits": 0.243939
+      }
+    },
+    "bucket_factors": {
+      "0": {
+        "lower_fee_pct": 16.693284,
+        "higher_fee_pct": 22.283558,
+        "gap_pp": 5.590274,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.945039,
+        "share_public_bits": 2.945039,
+        "owner_public_bits": 0.238698
+      },
+      "2": {
+        "lower_fee_pct": 18.206552,
+        "higher_fee_pct": 24.868725,
+        "gap_pp": 6.662172,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.549787,
+        "share_public_bits": 2.945039,
+        "owner_public_bits": 0.238698
+      },
+      "4": {
+        "lower_fee_pct": 17.131906,
+        "higher_fee_pct": 23.013751,
+        "gap_pp": 5.881845,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.945039,
+        "share_public_bits": 2.945039,
+        "owner_public_bits": 0.238698
+      }
+    },
+    "declared_split": {
+      "0": {
+        "lower_fee_pct": 16.641474,
+        "higher_fee_pct": 22.335368,
+        "gap_pp": 5.693895,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 4.247928,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      },
+      "2": {
+        "lower_fee_pct": 18.089006,
+        "higher_fee_pct": 24.80543,
+        "gap_pp": 6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      },
+      "4": {
+        "lower_fee_pct": 16.998536,
+        "higher_fee_pct": 22.96628,
+        "gap_pp": 5.967744,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 4.037401,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      }
+    }
+  },
+  "association": {
+    "independent": {
+      "wealth_curve": {
+        "lower_fee_pct": 31.411542,
+        "higher_fee_pct": 31.411542,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.485461,
+        "share_public_bits": 0.485461,
+        "owner_public_bits": 0.0
+      },
+      "hidden_factors": {
+        "lower_fee_pct": 21.447218,
+        "higher_fee_pct": 21.447218,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.0
+      },
+      "bucket_factors": {
+        "lower_fee_pct": 21.537638,
+        "higher_fee_pct": 21.537638,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.549787,
+        "share_public_bits": 2.945039,
+        "owner_public_bits": 0.0
+      },
+      "declared_split": {
+        "lower_fee_pct": 21.447218,
+        "higher_fee_pct": 21.447218,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.0
+      },
+      "equal_inputs": {
+        "lower_fee_pct": 20.995116,
+        "higher_fee_pct": 20.995116,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "maximum": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "per_input": {
+        "lower_fee_pct": 21.447218,
+        "higher_fee_pct": 21.447218,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.0
+      },
+      "base_only": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      }
+    },
+    "reversed": {
+      "wealth_curve": {
+        "lower_fee_pct": 31.903429,
+        "higher_fee_pct": 30.919655,
+        "gap_pp": -0.983774,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.485461,
+        "share_public_bits": 0.485461,
+        "owner_public_bits": 0.071274
+      },
+      "hidden_factors": {
+        "lower_fee_pct": 24.80543,
+        "higher_fee_pct": 18.089006,
+        "gap_pp": -6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233325
+      },
+      "bucket_factors": {
+        "lower_fee_pct": 24.868725,
+        "higher_fee_pct": 18.206552,
+        "gap_pp": -6.662172,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.549787,
+        "share_public_bits": 2.945039,
+        "owner_public_bits": 0.238698
+      },
+      "declared_split": {
+        "lower_fee_pct": 24.80543,
+        "higher_fee_pct": 18.089006,
+        "gap_pp": -6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      },
+      "equal_inputs": {
+        "lower_fee_pct": 20.995116,
+        "higher_fee_pct": 20.995116,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "maximum": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "per_input": {
+        "lower_fee_pct": 24.80543,
+        "higher_fee_pct": 18.089006,
+        "gap_pp": -6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233325
+      },
+      "base_only": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      }
+    }
+  },
+  "principal_and_input_count": {
+    "1": {
+      "2": {
+        "lower_fee_pct": null,
+        "higher_fee_pct": null,
+        "gap_pp": null,
+        "lower_funded_pct": 0.0,
+        "higher_funded_pct": 0.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": null,
+        "share_public_bits": null,
+        "owner_public_bits": null
+      },
+      "8": {
+        "lower_fee_pct": null,
+        "higher_fee_pct": null,
+        "gap_pp": null,
+        "lower_funded_pct": 0.0,
+        "higher_funded_pct": 0.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": null,
+        "share_public_bits": null,
+        "owner_public_bits": null
+      },
+      "16": {
+        "lower_fee_pct": null,
+        "higher_fee_pct": null,
+        "gap_pp": null,
+        "lower_funded_pct": 0.0,
+        "higher_funded_pct": 0.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": null,
+        "share_public_bits": null,
+        "owner_public_bits": null
+      }
+    },
+    "10": {
+      "2": {
+        "lower_fee_pct": 18.089006,
+        "higher_fee_pct": 24.80543,
+        "gap_pp": 6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233325
+      },
+      "8": {
+        "lower_fee_pct": 48.089006,
+        "higher_fee_pct": 54.80543,
+        "gap_pp": 6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233325
+      },
+      "16": {
+        "lower_fee_pct": 87.865991,
+        "higher_fee_pct": 93.067929,
+        "gap_pp": 5.201938,
+        "lower_funded_pct": 98.421053,
+        "higher_funded_pct": 80.526316,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.498078,
+        "share_public_bits": 2.498078,
+        "owner_public_bits": 0.181116
+      }
+    },
+    "100": {
+      "2": {
+        "lower_fee_pct": 9.009074,
+        "higher_fee_pct": 15.907063,
+        "gap_pp": 6.897989,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.860321,
+        "share_public_bits": 2.860321,
+        "owner_public_bits": 0.235369
+      },
+      "8": {
+        "lower_fee_pct": 12.009074,
+        "higher_fee_pct": 18.907063,
+        "gap_pp": 6.897989,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.860321,
+        "share_public_bits": 2.860321,
+        "owner_public_bits": 0.235369
+      },
+      "16": {
+        "lower_fee_pct": 16.009074,
+        "higher_fee_pct": 22.907063,
+        "gap_pp": 6.897989,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.860321,
+        "share_public_bits": 2.860321,
+        "owner_public_bits": 0.235369
+      }
+    }
+  },
+  "sensitivity": {
+    "smaller_pool": {
+      "wealth_curve": {
+        "lower_fee_pct": 17.711049,
+        "higher_fee_pct": 20.083679,
+        "gap_pp": 2.37263,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 1.712095,
+        "share_public_bits": 1.712095,
+        "owner_public_bits": 0.199726
+      },
+      "hidden_factors": {
+        "lower_fee_pct": 14.21811,
+        "higher_fee_pct": 17.807798,
+        "gap_pp": 3.589688,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233226
+      },
+      "bucket_factors": {
+        "lower_fee_pct": 14.103276,
+        "higher_fee_pct": 17.434362,
+        "gap_pp": 3.331086,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.549787,
+        "share_public_bits": 2.945039,
+        "owner_public_bits": 0.238698
+      },
+      "declared_split": {
+        "lower_fee_pct": 14.21811,
+        "higher_fee_pct": 17.807798,
+        "gap_pp": 3.589688,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      },
+      "equal_inputs": {
+        "lower_fee_pct": 15.497558,
+        "higher_fee_pct": 15.497558,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "maximum": {
+        "lower_fee_pct": 20.995116,
+        "higher_fee_pct": 20.995116,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "per_input": {
+        "lower_fee_pct": 14.21811,
+        "higher_fee_pct": 17.807798,
+        "gap_pp": 3.589688,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233226
+      },
+      "base_only": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      }
+    },
+    "both_high": {
+      "wealth_curve": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "hidden_factors": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "bucket_factors": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 2.102933,
+        "owner_public_bits": 0.0
+      },
+      "declared_split": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "equal_inputs": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "maximum": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "per_input": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "base_only": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      }
+    },
+    "young_reset": {
+      "wealth_curve": {
+        "lower_fee_pct": 30.919655,
+        "higher_fee_pct": 31.903429,
+        "gap_pp": 0.983774,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.485461,
+        "share_public_bits": 0.485461,
+        "owner_public_bits": 0.071274
+      },
+      "hidden_factors": {
+        "lower_fee_pct": 18.089006,
+        "higher_fee_pct": 24.80543,
+        "gap_pp": 6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233325
+      },
+      "bucket_factors": {
+        "lower_fee_pct": 18.206552,
+        "higher_fee_pct": 24.868725,
+        "gap_pp": 6.662172,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.549787,
+        "share_public_bits": 2.945039,
+        "owner_public_bits": 0.238698
+      },
+      "declared_split": {
+        "lower_fee_pct": 18.089006,
+        "higher_fee_pct": 24.80543,
+        "gap_pp": 6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      },
+      "equal_inputs": {
+        "lower_fee_pct": 20.995116,
+        "higher_fee_pct": 20.995116,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "maximum": {
+        "lower_fee_pct": 31.990233,
+        "higher_fee_pct": 31.990233,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "per_input": {
+        "lower_fee_pct": 18.089006,
+        "higher_fee_pct": 24.80543,
+        "gap_pp": 6.716425,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 2.720583,
+        "share_public_bits": 2.720583,
+        "owner_public_bits": 0.233325
+      },
+      "base_only": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      }
+    },
+    "young_retain": {
+      "wealth_curve": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "hidden_factors": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "bucket_factors": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 2.945039,
+        "owner_public_bits": 0.238698
+      },
+      "declared_split": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 4.247928,
+        "owner_public_bits": 0.244471
+      },
+      "equal_inputs": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "maximum": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "per_input": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      },
+      "base_only": {
+        "lower_fee_pct": 10.0,
+        "higher_fee_pct": 10.0,
+        "gap_pp": 0.0,
+        "lower_funded_pct": 100.0,
+        "higher_funded_pct": 100.0,
+        "lower_exact_spend_pct": 0.0,
+        "higher_exact_spend_pct": 0.0,
+        "share_fee_bits": 0.0,
+        "share_public_bits": 0.0,
+        "owner_public_bits": 0.0
+      }
+    }
+  },
+  "unknown_principal": {
+    "wealth_curve": {
+      "share_fee_bits": 0.159123,
+      "share_public_bits": 0.159123,
+      "owner_public_bits": 0.027213,
+      "share_public_bits_if_size_known": 0.549363
+    },
+    "hidden_factors": {
+      "share_fee_bits": 1.948938,
+      "share_public_bits": 1.948938,
+      "owner_public_bits": 0.217238,
+      "share_public_bits_if_size_known": 2.70178
+    },
+    "bucket_factors": {
+      "share_fee_bits": 1.800785,
+      "share_public_bits": 2.692315,
+      "owner_public_bits": 0.236911,
+      "share_public_bits_if_size_known": 2.91937
+    },
+    "declared_split": {
+      "share_fee_bits": 1.948938,
+      "share_public_bits": 4.247928,
+      "owner_public_bits": 0.244471,
+      "share_public_bits_if_size_known": 4.247928
+    },
+    "equal_inputs": {
+      "share_fee_bits": 0.0,
+      "share_public_bits": 0.0,
+      "owner_public_bits": 0.0,
+      "share_public_bits_if_size_known": 0.0
+    },
+    "maximum": {
+      "share_fee_bits": 0.0,
+      "share_public_bits": 0.0,
+      "owner_public_bits": 0.0,
+      "share_public_bits_if_size_known": 0.0
+    },
+    "per_input": {
+      "share_fee_bits": 1.948938,
+      "share_public_bits": 1.948938,
+      "owner_public_bits": 0.217238,
+      "share_public_bits_if_size_known": 2.70178
+    },
+    "base_only": {
+      "share_fee_bits": 0.0,
+      "share_public_bits": 0.0,
+      "owner_public_bits": 0.0,
+      "share_public_bits_if_size_known": 0.0
+    }
+  },
+  "spending": {
+    "0": {
+      "equal_ticket": {
+        "lower": {
+          "fee_pct_of_payment": 8.089006,
+          "fee_pct_of_wealth": 0.40445
+        },
+        "higher": {
+          "fee_pct_of_payment": 14.80543,
+          "fee_pct_of_wealth": 0.074027
+        },
+        "gap_pp": 6.716425
+      },
+      "equal_fraction": {
+        "lower": {
+          "fee_pct_of_payment": 8.089006,
+          "fee_pct_of_wealth": 0.40445
+        },
+        "higher": {
+          "fee_pct_of_payment": 14.907063,
+          "fee_pct_of_wealth": 0.745353
+        },
+        "gap_pp": 6.818057
+      }
+    },
+    "25000000000": {
+      "equal_ticket": {
+        "lower": {
+          "fee_pct_of_payment": 9.089006,
+          "fee_pct_of_wealth": 0.45445
+        },
+        "higher": {
+          "fee_pct_of_payment": 15.80543,
+          "fee_pct_of_wealth": 0.079027
+        },
+        "gap_pp": 6.716425
+      },
+      "equal_fraction": {
+        "lower": {
+          "fee_pct_of_payment": 9.089006,
+          "fee_pct_of_wealth": 0.45445
+        },
+        "higher": {
+          "fee_pct_of_payment": 15.007063,
+          "fee_pct_of_wealth": 0.750353
+        },
+        "gap_pp": 5.918057
+      }
+    },
+    "125000000000": {
+      "equal_ticket": {
+        "lower": {
+          "fee_pct_of_payment": 13.089006,
+          "fee_pct_of_wealth": 0.65445
+        },
+        "higher": {
+          "fee_pct_of_payment": 19.80543,
+          "fee_pct_of_wealth": 0.099027
+        },
+        "gap_pp": 6.716425
+      },
+      "equal_fraction": {
+        "lower": {
+          "fee_pct_of_payment": 13.089006,
+          "fee_pct_of_wealth": 0.65445
+        },
+        "higher": {
+          "fee_pct_of_payment": 15.407063,
+          "fee_pct_of_wealth": 0.770353
+        },
+        "gap_pp": 2.318057
+      }
+    },
+    "250000000000": {
+      "equal_ticket": {
+        "lower": {
+          "fee_pct_of_payment": 18.089006,
+          "fee_pct_of_wealth": 0.90445
+        },
+        "higher": {
+          "fee_pct_of_payment": 24.80543,
+          "fee_pct_of_wealth": 0.124027
+        },
+        "gap_pp": 6.716425
+      },
+      "equal_fraction": {
+        "lower": {
+          "fee_pct_of_payment": 18.089006,
+          "fee_pct_of_wealth": 0.90445
+        },
+        "higher": {
+          "fee_pct_of_payment": 15.907063,
+          "fee_pct_of_wealth": 0.795353
+        },
+        "gap_pp": -2.181943
+      }
+    }
+  },
+  "net_incidence": {
+    "equal_ticket": {
+      "wealth_curve": {
+        "pool_bth": 477.455442,
+        "burn_bth": 119.36386,
+        "lower_payout_pct_for_equal_burden": 59.248558,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.289521,
+            "higher_net_pct_of_wealth": 0.033871
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 1.317535,
+            "higher_net_pct_of_wealth": -0.06893
+          }
+        }
+      },
+      "hidden_factors": {
+        "pool_bth": 325.997715,
+        "burn_bth": 81.499429,
+        "lower_payout_pct_for_equal_burden": 50.441003,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.046562,
+            "higher_net_pct_of_wealth": 0.038238
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.748471,
+            "higher_net_pct_of_wealth": -0.031953
+          }
+        }
+      },
+      "bucket_factors": {
+        "pool_bth": 327.372105,
+        "burn_bth": 81.843026,
+        "lower_payout_pct_for_equal_burden": 50.560805,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.048822,
+            "higher_net_pct_of_wealth": 0.038193
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.75369,
+            "higher_net_pct_of_wealth": -0.032294
+          }
+        }
+      },
+      "declared_split": {
+        "pool_bth": 325.997715,
+        "burn_bth": 81.499429,
+        "lower_payout_pct_for_equal_burden": 50.441003,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.046562,
+            "higher_net_pct_of_wealth": 0.038238
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.748471,
+            "higher_net_pct_of_wealth": -0.031953
+          }
+        }
+      },
+      "equal_inputs": {
+        "pool_bth": 319.125767,
+        "burn_bth": 79.781442,
+        "lower_payout_pct_for_equal_burden": 60.227273,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.209951,
+            "higher_net_pct_of_wealth": 0.020995
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.897064,
+            "higher_net_pct_of_wealth": -0.047716
+          }
+        }
+      },
+      "maximum": {
+        "pool_bth": 486.251535,
+        "burn_bth": 121.562884,
+        "lower_payout_pct_for_equal_burden": 60.227273,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.319902,
+            "higher_net_pct_of_wealth": 0.03199
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 1.366855,
+            "higher_net_pct_of_wealth": -0.072705
+          }
+        }
+      },
+      "per_input": {
+        "pool_bth": 325.997715,
+        "burn_bth": 81.499429,
+        "lower_payout_pct_for_equal_burden": 50.441003,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.046562,
+            "higher_net_pct_of_wealth": 0.038238
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.748471,
+            "higher_net_pct_of_wealth": -0.031953
+          }
+        }
+      },
+      "base_only": {
+        "pool_bth": 152.0,
+        "burn_bth": 38.0,
+        "lower_payout_pct_for_equal_burden": 60.227273,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.1,
+            "higher_net_pct_of_wealth": 0.01
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.427273,
+            "higher_net_pct_of_wealth": -0.022727
+          }
+        }
+      }
+    },
+    "equal_fraction": {
+      "wealth_curve": {
+        "pool_bth": 2295.387967,
+        "burn_bth": 573.846992,
+        "lower_payout_pct_for_equal_burden": 10.524095,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": -4.494512,
+            "higher_net_pct_of_wealth": 0.751476
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.447711,
+            "higher_net_pct_of_wealth": 0.257254
+          }
+        }
+      },
+      "hidden_factors": {
+        "pool_bth": 1346.413225,
+        "burn_bth": 336.603306,
+        "lower_payout_pct_for_equal_burden": 10.490483,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": -2.638742,
+            "higher_net_pct_of_wealth": 0.441034
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.260233,
+            "higher_net_pct_of_wealth": 0.151136
+          }
+        }
+      },
+      "bucket_factors": {
+        "pool_bth": 1340.929411,
+        "burn_bth": 335.232353,
+        "lower_payout_pct_for_equal_burden": 10.625957,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": -2.618434,
+            "higher_net_pct_of_wealth": 0.438281
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.268735,
+            "higher_net_pct_of_wealth": 0.149565
+          }
+        }
+      },
+      "declared_split": {
+        "pool_bth": 1346.413225,
+        "burn_bth": 336.603306,
+        "lower_payout_pct_for_equal_burden": 10.490483,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": -2.638742,
+            "higher_net_pct_of_wealth": 0.441034
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.260233,
+            "higher_net_pct_of_wealth": 0.151136
+          }
+        }
+      },
+      "equal_inputs": {
+        "pool_bth": 1238.317488,
+        "burn_bth": 309.579372,
+        "lower_payout_pct_for_equal_burden": 13.834096,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": -2.208974,
+            "higher_net_pct_of_wealth": 0.383834
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.457259,
+            "higher_net_pct_of_wealth": 0.117211
+          }
+        }
+      },
+      "maximum": {
+        "pool_bth": 2324.634976,
+        "burn_bth": 581.158744,
+        "lower_payout_pct_for_equal_burden": 10.800603,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": -4.517949,
+            "higher_net_pct_of_wealth": 0.757668
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.487246,
+            "higher_net_pct_of_wealth": 0.257148
+          }
+        }
+      },
+      "per_input": {
+        "pool_bth": 1346.413225,
+        "burn_bth": 336.603306,
+        "lower_payout_pct_for_equal_burden": 10.490483,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": -2.638742,
+            "higher_net_pct_of_wealth": 0.441034
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.260233,
+            "higher_net_pct_of_wealth": 0.151136
+          }
+        }
+      },
+      "base_only": {
+        "pool_bth": 152.0,
+        "burn_bth": 38.0,
+        "lower_payout_pct_for_equal_burden": 60.227273,
+        "outcomes": {
+          "equal_records": {
+            "lower_net_pct_of_wealth": 0.1,
+            "higher_net_pct_of_wealth": 0.01
+          },
+          "wealth_proportional_records": {
+            "lower_net_pct_of_wealth": 0.427273,
+            "higher_net_pct_of_wealth": -0.022727
+          }
+        }
+      }
+    }
+  },
+  "circulation": {
+    "equal_volume": {
+      "0": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.983774,
+          "seed_min_pp": 0.983774,
+          "seed_max_pp": 0.983774,
+          "expected_gap_pp": 0.983774,
+          "mean_owner_public_bits": 0.071274
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 6.716425,
+          "seed_min_pp": 6.716425,
+          "seed_max_pp": 6.716425,
+          "expected_gap_pp": 6.716425,
+          "mean_owner_public_bits": 0.233325
+        }
+      },
+      "1": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.929666,
+          "seed_min_pp": 0.913752,
+          "seed_max_pp": 0.951946,
+          "expected_gap_pp": 0.929666,
+          "mean_owner_public_bits": 0.06542
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 6.362968,
+          "seed_min_pp": 6.32315,
+          "seed_max_pp": 6.402322,
+          "expected_gap_pp": 6.347021,
+          "mean_owner_public_bits": 0.207177
+        }
+      },
+      "4": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.788562,
+          "seed_min_pp": 0.764161,
+          "seed_max_pp": 0.811903,
+          "expected_gap_pp": 0.784553,
+          "mean_owner_public_bits": 0.050909
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 5.406074,
+          "seed_min_pp": 5.299682,
+          "seed_max_pp": 5.524268,
+          "expected_gap_pp": 5.356306,
+          "mean_owner_public_bits": 0.148509
+        }
+      },
+      "13": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.468691,
+          "seed_min_pp": 0.43315,
+          "seed_max_pp": 0.496806,
+          "expected_gap_pp": 0.471529,
+          "mean_owner_public_bits": 0.022603
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 3.270301,
+          "seed_min_pp": 3.063171,
+          "seed_max_pp": 3.401144,
+          "expected_gap_pp": 3.219227,
+          "mean_owner_public_bits": 0.057968
+        }
+      },
+      "26": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.22335,
+          "seed_min_pp": 0.19444,
+          "seed_max_pp": 0.25173,
+          "expected_gap_pp": 0.226007,
+          "mean_owner_public_bits": 0.006637
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 1.570025,
+          "seed_min_pp": 1.345654,
+          "seed_max_pp": 1.760412,
+          "expected_gap_pp": 1.542997,
+          "mean_owner_public_bits": 0.015782
+        }
+      },
+      "52": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.048031,
+          "seed_min_pp": 0.019386,
+          "seed_max_pp": 0.083042,
+          "expected_gap_pp": 0.051922,
+          "mean_owner_public_bits": 0.000458
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 0.415614,
+          "seed_min_pp": 0.078702,
+          "seed_max_pp": 0.673885,
+          "expected_gap_pp": 0.35448,
+          "mean_owner_public_bits": 0.001652
+        }
+      }
+    },
+    "equal_turnover": {
+      "0": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.983774,
+          "seed_min_pp": 0.983774,
+          "seed_max_pp": 0.983774,
+          "expected_gap_pp": 0.983774,
+          "mean_owner_public_bits": 0.071274
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 6.716425,
+          "seed_min_pp": 6.716425,
+          "seed_max_pp": 6.716425,
+          "expected_gap_pp": 6.716425,
+          "mean_owner_public_bits": 0.233325
+        }
+      },
+      "1": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.883781,
+          "seed_min_pp": 0.872376,
+          "seed_max_pp": 0.897838,
+          "expected_gap_pp": 0.885396,
+          "mean_owner_public_bits": 0.060576
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 6.038522,
+          "seed_min_pp": 5.92908,
+          "seed_max_pp": 6.100355,
+          "expected_gap_pp": 6.044782,
+          "mean_owner_public_bits": 0.18545
+        }
+      },
+      "4": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.639236,
+          "seed_min_pp": 0.598655,
+          "seed_max_pp": 0.675042,
+          "expected_gap_pp": 0.645454,
+          "mean_owner_public_bits": 0.036842
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 4.417484,
+          "seed_min_pp": 4.253139,
+          "seed_max_pp": 4.603644,
+          "expected_gap_pp": 4.406646,
+          "mean_owner_public_bits": 0.100905
+        }
+      },
+      "13": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.242712,
+          "seed_min_pp": 0.21672,
+          "seed_max_pp": 0.261279,
+          "expected_gap_pp": 0.250062,
+          "mean_owner_public_bits": 0.007644
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 1.66531,
+          "seed_min_pp": 1.47953,
+          "seed_max_pp": 1.835606,
+          "expected_gap_pp": 1.707225,
+          "mean_owner_public_bits": 0.017062
+        }
+      },
+      "26": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.069515,
+          "seed_min_pp": 0.016203,
+          "seed_max_pp": 0.098956,
+          "expected_gap_pp": 0.063562,
+          "mean_owner_public_bits": 0.0009
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 0.494239,
+          "seed_min_pp": 0.222922,
+          "seed_max_pp": 0.710686,
+          "expected_gap_pp": 0.433954,
+          "mean_owner_public_bits": 0.002343
+        }
+      },
+      "52": {
+        "wealth_curve": {
+          "mean_gap_pp": 0.007981,
+          "seed_min_pp": -0.018807,
+          "seed_max_pp": 0.032117,
+          "expected_gap_pp": 0.004107,
+          "mean_owner_public_bits": 5.4e-05
+        },
+        "hidden_factors": {
+          "mean_gap_pp": 0.032352,
+          "seed_min_pp": -0.211529,
+          "seed_max_pp": 0.24003,
+          "expected_gap_pp": 0.028038,
+          "mean_owner_public_bits": 0.000547
+        }
+      }
+    }
+  }
+}

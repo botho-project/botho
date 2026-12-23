@@ -1,0 +1,175 @@
+{
+  "date": "2026-12-06",
+  "packet": "ct-two-epoch-inventories-915c78e0-20261206",
+  "startingPacket": "ct-funded-market-351b5bab-20261206",
+  "startingManifestSha256": "b767fb280b5c47c3e6b752d7e303dfb1eea6769e48a09d4893afdb8cd220fd1f",
+  "modelSource": "915c78e0a64bd9a63300efdaf68138cf3fd43382",
+  "ordinaryWallet": "e634282afdc5aacc4a7c0ec35d2425019b98b65d",
+  "node": "2b46af4887d57e017b127bd4bf42f01dcd1f3751",
+  "environment": {
+    "network": "private loopback with mainnet genesis",
+    "validators": 5,
+    "quorum": 4,
+    "proofOfWorkProducers": 1,
+    "walletRelayProduces": false
+  },
+  "platforms": [
+    "macOS ARM64",
+    "Linux ARM64, network-isolated Docker on the same physical host"
+  ],
+  "inventory": {
+    "checkpoint": {
+      "height": 17885,
+      "tip": "1fdc0ecb496b4a421009748dc879255179d5ccafc11a9c8171d75e55a4776461",
+      "state_root": "bdb58609eaad5719941c73b712ba847858a33051a1bbe895ee25addf45c04eb5",
+      "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+    },
+    "fundingHeightsScanned": 17885,
+    "publicLayoutRows": 641,
+    "eligibleUnspentRewardsByEpoch": [
+      200,
+      200
+    ],
+    "rewardPico": "50000000000000",
+    "payerUnspentCountByEpoch": [
+      290,
+      606
+    ],
+    "payerUnspentPicoByEpoch": [
+      "13876644574128128",
+      "30300000000000000"
+    ],
+    "grossIssuancePicoByEpoch": [
+      "863950000000000000",
+      "30300000000000000"
+    ],
+    "eligibleHeightInclusive": [
+      17080,
+      17479
+    ]
+  },
+  "simulation": {
+    "counterfactualInvoices": 27072,
+    "seeds": 64,
+    "notesPerHousehold": [
+      2,
+      20
+    ],
+    "originZeroProbabilityPerNote": [
+      0.25,
+      0.5,
+      0.75
+    ],
+    "rawCsvSha256": "814ded0187f50b2415e0ccf087698e9f3167dd310d9c11f3d7222a85b82e8fe8",
+    "archiveSha256": "fa5e4bf08c54c604143a1f34e9fd27687d514d79e78dc2f2de3e467282026234",
+    "scope": "One invoice at a time with matched seeds, actual wallet and real funding records. Proportional invoice parts were quoted independently at the same parent.",
+    "report": "docs/research/ct-epoch-inventories.md"
+  },
+  "fixed25BthQuotes": [
+    {
+      "role": "payer",
+      "amount": "25",
+      "cap": null,
+      "feePico": 706158430208,
+      "changePico": 24293841569792,
+      "epoch": 0,
+      "inputs": 1,
+      "calls": {
+        "node_getStatus": 2,
+        "wallet_getFundingContext": 1
+      }
+    },
+    {
+      "role": "payer",
+      "amount": "25",
+      "cap": null,
+      "feePico": 603079215104,
+      "changePico": 24396920784896,
+      "epoch": 1,
+      "inputs": 1,
+      "calls": {
+        "node_getStatus": 2,
+        "wallet_getFundingContext": 1
+      }
+    }
+  ],
+  "automatic49_35BthQuotes": [
+    {
+      "role": "payer",
+      "amount": "49.35",
+      "cap": null,
+      "feePico": 912316860416,
+      "changePico": 49737683139584,
+      "epoch": 0,
+      "inputs": 2,
+      "calls": {
+        "node_getStatus": 3,
+        "wallet_scanFunding": 559,
+        "wallet_getFundingContext": 1
+      }
+    },
+    {
+      "role": "payer",
+      "amount": "49.35",
+      "cap": "0.65",
+      "feePico": 603079215104,
+      "changePico": 46920784896,
+      "epoch": 1,
+      "inputs": 1,
+      "calls": {
+        "node_getStatus": 3,
+        "wallet_scanFunding": 559,
+        "wallet_getFundingContext": 1
+      }
+    },
+    {
+      "role": "payer",
+      "amount": "49.35",
+      "cap": "0.60",
+      "reason": "Error: Payment fee 0.603079215104 BTH exceeds --max-fee 0.600000 BTH",
+      "calls": {
+        "node_getStatus": 1,
+        "wallet_scanFunding": 559
+      }
+    }
+  ],
+  "reviewedPayment": {
+    "tx": "09e17f233ef3f48a80fa1b1ebe87cefacd3a70ee7883493e6a5a3a23b11f948a",
+    "quoteHeight": 17885,
+    "signedParentHeight": 17888,
+    "settledHeight": 17889,
+    "grossAtDisplayPico": "30300000000000000",
+    "grossAtSigningPico": "30450000000000000",
+    "reviewSeconds": 47.03832804202102,
+    "blocksWhileReviewing": 3,
+    "approvals": 1,
+    "submissions": 1,
+    "principalPico": 49350000000000,
+    "feePico": 603079215104,
+    "changePico": 46920784896,
+    "burnPico": 120615843021,
+    "ringMembers": 20,
+    "ringMembersOwnedByPayerAtOpening": 20,
+    "outputOrigins": [
+      1,
+      1
+    ]
+  },
+  "signedClosingSnapshot": {
+    "height": 17889,
+    "tip": "2a6bb8bb3ee738e9fecf2fc08e0a83b8d4dc2ed591384c45f2f6bba5a98cc251",
+    "state_root": "00b223e452cb09c1ec202b1127fe277a493b54ea91bbdb2c8c4bae65a1d0e5d4",
+    "committee": "a0c387e3aa740a7eacaf4f729da4d33b39e6bb6be701ddb62d8242ab017cf3ec"
+  },
+  "closingSnapshotSha256": "6a0358f82b692a4a97e1332bd1a0e1f2e888d4cbe369f246e684098552851758",
+  "certifiedHeightsIncludingStartingTip": 5,
+  "limitations": [
+    "One host and one producer with all current-epoch rewards assigned to the payer.",
+    "Household wealth, note denominations and acquisition patterns are controlled. Quoted fees precede redistribution.",
+    "No mixed-origin transaction or double settlement of a split invoice was tested."
+  ],
+  "signedManifestSha256": "b0e1ec4679dbdb57f22ec6b31cad4dc5bc810eaa0dcaf62bca87f4c3dc80db56",
+  "signingKey": "73AB23AA31E60B762EE31D79509270807A93B257",
+  "replayResultSha256": "a12e3d798455ca80c5ca8f7be659de1101a348414ec3f89bc5f86e4417eafa42",
+  "modelReport": "../../research/ct-epoch-inventories.md"
+}
