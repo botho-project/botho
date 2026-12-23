@@ -1,37 +1,42 @@
 //! Node Discovery
 //!
-//! Multi-layer node discovery inspired by Bitcoin's approach:
-//! 1. DNS seeds (primary) - maintained by trusted community members
-//! 2. Hardcoded bootstrap nodes (fallback) - updated with releases
-//! 3. Peer exchange (gossip) - learn peers from connected nodes
+//! Candidate nodes, in the order the wallet tries them:
+//! 1. A node on this computer, on the network's standard RPC port
+//! 2. The project's public nodes, over HTTPS ([`public_endpoints`])
+//! 3. Peers learned from nodes used before
+//!
+//! A user can bypass all of these by naming a node.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     net::SocketAddr,
-    time::{Duration, Instant},
+    time::Instant,
 };
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
-/// DNS seed hostnames that resolve to active Botho nodes
-const DNS_SEEDS: &[&str] = &[
-    "seed.botho.network",
-    "seed2.botho.network",
-    "seed.botho-nodes.org",
+/// Public testnet nodes. Every host must be under a domain the project owns
+/// (#2141): whoever answers here can misreport balances, fees and decoys.
+const TESTNET_PUBLIC_ENDPOINTS: &[&str] = &[
+    "https://seed.botho.io/rpc",
+    "https://seed2.botho.io/rpc",
+    "https://eu.seed.botho.io/rpc",
+    "https://ap.seed.botho.io/rpc",
 ];
 
-/// Hardcoded bootstrap nodes as fallback (geographically distributed)
+/// Public nodes for `network`. There is no mainnet yet, so it has none.
+pub fn public_endpoints(network: bth_address_codec::Network) -> &'static [&'static str] {
+    match network {
+        bth_address_codec::Network::Mainnet => &[],
+        bth_address_codec::Network::Testnet => TESTNET_PUBLIC_ENDPOINTS,
+    }
+}
+
+/// Additional addresses to try on this computer
 const BOOTSTRAP_NODES: &[&str] = &[
-    // These would be updated with each release
     "127.0.0.1:8545", // Local development
 ];
-
-/// Default RPC port for Botho nodes
-const DEFAULT_PORT: u16 = 8545;
-
-/// Timeout for probing nodes
-const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Health status for a node
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -85,9 +90,6 @@ impl NodeHealth {
 /// Node discovery manager
 #[derive(Debug)]
 pub struct NodeDiscovery {
-    /// DNS seed hostnames
-    dns_seeds: Vec<String>,
-
     /// Hardcoded bootstrap node addresses
     bootstrap_nodes: Vec<SocketAddr>,
 
@@ -116,7 +118,6 @@ impl NodeDiscovery {
             .collect();
 
         Self {
-            dns_seeds: DNS_SEEDS.iter().map(|s| s.to_string()).collect(),
             bootstrap_nodes,
             known_peers: HashSet::new(),
             node_health: HashMap::new(),
@@ -130,8 +131,8 @@ impl NodeDiscovery {
     }
 
     /// Try a co-located node on the selected network's standard port first.
-    /// DNS seeds, cached peers and custom or legacy bootstrap ports remain
-    /// candidates.
+    /// Cached peers and custom or legacy bootstrap ports remain candidates.
+    /// Public nodes are not included; see [`public_endpoints`].
     pub async fn discover_for_network(
         &mut self,
         network: bth_address_codec::Network,
@@ -151,31 +152,11 @@ impl NodeDiscovery {
         nodes
     }
 
-    /// Discover nodes using layered fallback strategy
+    /// List local candidates and healthy peers, best first
     pub async fn discover(&mut self) -> Vec<SocketAddr> {
-        let mut nodes = Vec::new();
+        let mut nodes = self.bootstrap_nodes.clone();
 
-        // 1. Try DNS seeds first (most up-to-date)
-        info!("Querying DNS seeds...");
-        for seed in &self.dns_seeds {
-            match self.resolve_dns_seed(seed).await {
-                Ok(addrs) => {
-                    debug!("DNS seed {} returned {} addresses", seed, addrs.len());
-                    nodes.extend(addrs);
-                }
-                Err(e) => {
-                    debug!("DNS seed {} failed: {}", seed, e);
-                }
-            }
-        }
-
-        // 2. Fall back to hardcoded bootstrap nodes if DNS failed
-        if nodes.is_empty() {
-            info!("DNS seeds unavailable, using bootstrap nodes");
-            nodes.extend(self.bootstrap_nodes.iter().cloned());
-        }
-
-        // 3. Include known good peers from previous sessions
+        // Include known good peers from previous sessions
         let healthy_peers: Vec<_> = self
             .known_peers
             .iter()
@@ -204,20 +185,8 @@ impl NodeDiscovery {
 
         self.last_discovery = Some(Instant::now());
 
-        info!("Discovered {} unique nodes", result.len());
+        debug!("{} local or previously used node addresses", result.len());
         result
-    }
-
-    /// Resolve a DNS seed to IP addresses
-    async fn resolve_dns_seed(&self, seed: &str) -> Result<Vec<SocketAddr>> {
-        let host = format!("{}:{}", seed, DEFAULT_PORT);
-
-        let addrs: Vec<SocketAddr> =
-            tokio::time::timeout(PROBE_TIMEOUT, tokio::net::lookup_host(&host))
-                .await??
-                .collect();
-
-        Ok(addrs)
     }
 
     /// Add peers discovered from a connected node
@@ -309,7 +278,6 @@ impl NodeDiscovery {
             .collect();
 
         Ok(Self {
-            dns_seeds: DNS_SEEDS.iter().map(|s| s.to_string()).collect(),
             bootstrap_nodes: BOOTSTRAP_NODES
                 .iter()
                 .filter_map(|s| s.parse().ok())
@@ -341,7 +309,6 @@ mod tests {
             let local = SocketAddr::from(([127, 0, 0, 1], port));
             let custom = SocketAddr::from(([127, 0, 0, 1], 49123));
             let mut discovery = NodeDiscovery::new();
-            discovery.dns_seeds.clear();
             discovery.add_bootstrap_node(local);
             discovery.add_bootstrap_node(custom);
             let nodes = discovery.discover_for_network(network).await;
@@ -361,10 +328,23 @@ mod tests {
         assert_eq!(health.score(), 0);
     }
 
+    /// #2141: the wallet once looked for nodes under domains nobody owned.
     #[test]
-    fn test_discovery_new() {
-        let discovery = NodeDiscovery::new();
-        assert!(!discovery.dns_seeds.is_empty());
+    fn public_endpoints_are_https_on_the_project_domain() {
+        use bth_address_codec::Network;
+        assert!(!public_endpoints(Network::Testnet).is_empty());
+        for network in [Network::Mainnet, Network::Testnet] {
+            for endpoint in public_endpoints(network) {
+                let url = reqwest::Url::parse(endpoint).unwrap();
+                assert_eq!(url.scheme(), "https", "{endpoint}");
+                assert!(url.host_str().unwrap().ends_with(".botho.io"), "{endpoint}");
+            }
+        }
+        // Nothing else is contacted by default except this computer.
+        assert!(NodeDiscovery::new()
+            .bootstrap_nodes
+            .iter()
+            .all(|addr| addr.ip().is_loopback()));
     }
 
     #[test]

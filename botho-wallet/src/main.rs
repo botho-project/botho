@@ -62,6 +62,9 @@ enum Commands {
         /// Show detailed UTXO breakdown
         #[arg(long)]
         detailed: bool,
+
+        #[command(flatten)]
+        node: commands::NodeChoice,
     },
 
     /// Send BTH to an address
@@ -83,12 +86,18 @@ enum Commands {
         /// secure)
         #[arg(long)]
         quantum_private: bool,
+
+        #[command(flatten)]
+        node: commands::NodeChoice,
     },
 
     /// Look up a submitted transaction on the wallet's network
     Status {
         /// Full 64-character transaction hash printed by send
         tx_hash: String,
+
+        #[command(flatten)]
+        node: commands::NodeChoice,
     },
 
     /// Sync wallet with the network
@@ -96,6 +105,9 @@ enum Commands {
         /// Force full rescan from genesis
         #[arg(long)]
         full: bool,
+
+        #[command(flatten)]
+        node: commands::NodeChoice,
     },
 
     /// Show transaction history
@@ -103,6 +115,9 @@ enum Commands {
         /// Maximum number of transactions to show
         #[arg(short, long, default_value = "20")]
         limit: usize,
+
+        #[command(flatten)]
+        node: commands::NodeChoice,
     },
 
     /// Verify a first-epoch CT1 rehearsal archive and show this test wallet's
@@ -140,6 +155,9 @@ enum Commands {
         /// Discover new nodes
         #[arg(long)]
         discover: bool,
+
+        #[command(flatten)]
+        node: commands::NodeChoice,
     },
 }
 
@@ -174,13 +192,16 @@ async fn main() -> Result<()> {
             commands::init::run_on_network(&wallet_path, recover, network).await
         }
         Commands::Address { pq } => commands::address::run(&wallet_path, pq).await,
-        Commands::Balance { detailed } => commands::balance::run(&wallet_path, detailed).await,
+        Commands::Balance { detailed, node } => {
+            commands::balance::run(&wallet_path, detailed, node).await
+        }
         Commands::Send {
             address,
             amount,
             yes,
             quantum_private,
             fee_limit,
+            node,
         } => {
             commands::send::run(
                 &wallet_path,
@@ -189,12 +210,17 @@ async fn main() -> Result<()> {
                 yes,
                 quantum_private,
                 fee_limit,
+                node,
             )
             .await
         }
-        Commands::Status { tx_hash } => commands::status::run(&wallet_path, &tx_hash).await,
-        Commands::Sync { full } => commands::sync::run(&wallet_path, full).await,
-        Commands::History { limit } => commands::history::run(&wallet_path, limit).await,
+        Commands::Status { tx_hash, node } => {
+            commands::status::run(&wallet_path, &tx_hash, node).await
+        }
+        Commands::Sync { full, node } => commands::sync::run(&wallet_path, full, node).await,
+        Commands::History { limit, node } => {
+            commands::history::run(&wallet_path, limit, node).await
+        }
         #[cfg(feature = "ct1-archive")]
         Commands::Ct1History(args) => commands::ct1_history::run(&wallet_path, args),
         #[cfg(feature = "ct1-wallet")]
@@ -207,6 +233,8 @@ async fn main() -> Result<()> {
             historical_pq,
         } => commands::export::scanner(&wallet_path, &output, historical_pq),
         Commands::Export { output } => commands::export::run(&wallet_path, output).await,
-        Commands::Nodes { discover } => commands::nodes::run(&wallet_path, discover).await,
+        Commands::Nodes { discover, node } => {
+            commands::nodes::run(&wallet_path, discover, node).await
+        }
     }
 }

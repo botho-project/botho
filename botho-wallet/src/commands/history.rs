@@ -4,13 +4,13 @@ use anyhow::Result;
 use std::path::Path;
 
 use crate::{
-    discovery::NodeDiscovery,
-    rpc_pool::RpcPool,
     storage::EncryptedWallet,
     transaction::{format_amount, OwnedUtxo},
 };
 
-use super::{decrypt_wallet_with_rate_limiting, print_error, print_success, print_warning};
+use super::{
+    decrypt_wallet_with_rate_limiting, print_error, print_success, print_warning, NodeChoice,
+};
 
 /// Transaction type from RPC
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +70,7 @@ pub struct HistoryEntry {
 }
 
 /// Run the history command
-pub async fn run(wallet_path: &Path, limit: usize) -> Result<()> {
+pub async fn run(wallet_path: &Path, limit: usize, node: NodeChoice) -> Result<()> {
     // Check wallet exists
     if !EncryptedWallet::exists(wallet_path) {
         print_error("No wallet found. Run 'botho-wallet init' first.");
@@ -101,20 +101,18 @@ pub async fn run(wallet_path: &Path, limit: usize) -> Result<()> {
     }
 
     // Connect to RPC to get transaction details
-    let discovery = wallet
-        .get_discovery_state(&password)?
-        .unwrap_or_else(NodeDiscovery::new);
-
-    let mut rpc = RpcPool::for_network(discovery, wallet.address_network()?);
-    if let Err(e) = rpc.connect().await {
-        print_warning(&format!(
-            "Could not connect to RPC: {}. Showing cached data only.",
-            e
-        ));
-        // Show basic history without crypto type
-        print_basic_history(&utxos, limit);
-        return Ok(());
-    }
+    let mut rpc = match node.connect(&wallet, &password).await {
+        Ok(rpc) => rpc,
+        Err(e) => {
+            print_warning(&format!(
+                "Could not connect to RPC: {}. Showing cached data only.",
+                e
+            ));
+            // Show basic history without crypto type
+            print_basic_history(&utxos, limit);
+            return Ok(());
+        }
+    };
 
     // Fetch transaction details from RPC
     let mut history: Vec<HistoryEntry> = Vec::new();

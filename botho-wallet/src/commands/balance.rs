@@ -4,7 +4,6 @@ use anyhow::Result;
 use std::path::Path;
 
 use crate::{
-    discovery::NodeDiscovery,
     keys::WalletKeys,
     rpc_pool::RpcPool,
     storage::EncryptedWallet,
@@ -13,10 +12,10 @@ use crate::{
 
 use crate::transaction::wallet_balance_snapshot_in_range;
 
-use super::{decrypt_wallet_with_rate_limiting, print_error, print_success};
+use super::{decrypt_wallet_with_rate_limiting, print_error, print_success, NodeChoice};
 
 /// Run the balance command
-pub async fn run(wallet_path: &Path, detailed: bool) -> Result<()> {
+pub async fn run(wallet_path: &Path, detailed: bool, node: NodeChoice) -> Result<()> {
     // Check wallet exists
     if !EncryptedWallet::exists(wallet_path) {
         print_error("No wallet found. Run 'botho-wallet init' first.");
@@ -32,14 +31,9 @@ pub async fn run(wallet_path: &Path, detailed: bool) -> Result<()> {
     println!();
     println!("Connecting to network...");
 
-    let discovery = wallet
-        .get_discovery_state(&password)?
-        .unwrap_or_else(NodeDiscovery::new);
+    let mut rpc = node.connect(&wallet, &password).await?;
 
-    let mut rpc = RpcPool::for_network(discovery, wallet.address_network()?);
-    rpc.connect().await?;
-
-    println!("Connected to {} nodes", rpc.connected_count());
+    println!("Connected to {}", rpc.describe_connection());
 
     let range = crate::storage::customer_subaddresses(wallet_path)?;
 
