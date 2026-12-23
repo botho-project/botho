@@ -4,7 +4,7 @@
 #![cfg(all(unix, feature = "pq"))]
 use botho::{
     block::{Block, BlockHeader, BlockLotterySummary, MintingTx},
-    consensus::{BlockBuilder, LotteryFeeConfig},
+    consensus::{BlockBuilder, ConsensusConfig, LotteryFeeConfig},
     ledger::Ledger,
     mempool::Mempool,
     rpc::{RpcState, WsBroadcaster},
@@ -103,6 +103,8 @@ struct Priced {
 /// `sign(request)` runs the adapter (callers add their own retries).
 async fn prepare_priced(url: &str, request: Value, mut sign: impl FnMut(Value) -> Value) -> Priced {
     let base = std::path::PathBuf::from(request["artifact"].as_str().unwrap());
+    let height = request["height"].as_u64().unwrap();
+    let parent = rpc_once(url, "getBlockByHeight", json!({"height":height})).await;
     let mut min_fee = 0u64;
     let mut rejected = 0;
     for pass in 0..botho_wallet::fee_estimation::MAX_FEE_PASSES {
@@ -115,6 +117,9 @@ async fn prepare_priced(url: &str, request: Value, mut sign: impl FnMut(Value) -
         let prepared = sign(request);
         let tx_hex = hex::encode(std::fs::read(&artifact).unwrap());
         let quote = rpc_once(url, "estimateFee", json!({"tx_hex": tx_hex})).await;
+        assert_eq!(quote["pricingContext"]["height"], height);
+        assert_eq!(quote["pricingContext"]["blockHash"], parent["hash"]);
+        assert_eq!(quote["inclusionHeight"], height + 1);
         let fee = prepared["fee"].as_u64().unwrap();
         assert_eq!(quote["txFee"].as_u64(), Some(fee));
         assert!(quote["minimumFee"].as_u64().unwrap() >= bth_transaction_clsag::MIN_TX_FEE);
@@ -161,6 +166,10 @@ async fn receive_prepare_submit_restore_and_respend() {
         let sink=botho_wallet::WalletKeys::generate().unwrap();
         let ledger=Ledger::open(&dir.path().join("ledger")).unwrap();
         ledger.set_difficulty(TRIVIAL_DIFFICULTY).unwrap();
+        let state=Arc::new(RpcState::new(ledger,Mempool::new(),Network::Testnet,None,None,
+            vec!["*".to_owned()],Arc::new(WsBroadcaster::new(100))).with_faucet(
+                botho::rpc::FaucetState::new(botho::config::FaucetConfig {enabled:true,
+                    amount:1_000_000_000_000, ..Default::default()}),faucet_wallet));
         // Use the production 720-block lottery maturity threshold. The first
         // 21 sink coinbases are eligible when the grant is mined at height
         // 741, while the faucet's height-100 coinbase is still outside the
@@ -172,12 +181,8 @@ async fn receive_prepare_submit_restore_and_respend() {
             "run this fixture without a lottery-age environment override");
         for height in 1..=FUNDING_HEIGHT {
             let address=if height==100 {faucet_keys.public_address()} else {sink.public_address()};
-            mine_block(&ledger,&address,vec![]);
+            mine_block(&state,&address,vec![]);
         }
-        let state=Arc::new(RpcState::new(ledger,Mempool::new(),Network::Testnet,None,None,
-            vec!["*".to_owned()],Arc::new(WsBroadcaster::new(100))).with_faucet(
-                botho::rpc::FaucetState::new(botho::config::FaucetConfig {enabled:true,
-                    amount:1_000_000_000_000, ..Default::default()}),faucet_wallet));
         let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr=listener.local_addr().unwrap(); drop(listener);
         let server_state=state.clone();
@@ -187,12 +192,12 @@ async fn receive_prepare_submit_restore_and_respend() {
         let grant=rpc(&url,"faucet_request",json!({"address":address_a})).await;
         let grant_hash: [u8;32]=hex::decode(grant["txHash"].as_str().unwrap()).unwrap().try_into().unwrap();
         let grant_tx=state.mempool.read().unwrap().get(&grant_hash).unwrap().clone();
-        mine_block(&state.ledger.read().unwrap(),&sink.public_address(),vec![grant_tx]);
+        mine_block(&state,&sink.public_address(),vec![grant_tx]);
         assert_eq!(!state.ledger.read().unwrap().get_tip().unwrap().lottery_outputs.is_empty(),
             LOTTERY_REACHED,
             "funding block lottery payouts must match the fixture's lottery-reaching mode");
         state.mempool.write().unwrap().remove_tx(&grant_hash);
-        for _ in 0..SPEND_AGE_BLOCKS {mine_block(&state.ledger.read().unwrap(),&sink.public_address(),vec![]);}
+        for _ in 0..SPEND_AGE_BLOCKS {mine_block(&state,&sink.public_address(),vec![]);}
         let mut fees=0u64;
         for (round,sender,recipient) in [(0,&a,&address_b),(1,&b,&address_a)] {
             let height=state.ledger.read().unwrap().get_chain_state().unwrap().height;
@@ -269,10 +274,7 @@ async fn receive_prepare_submit_restore_and_respend() {
             let submitted=rpc(&url,"tx_submit",json!({"tx_hex":hex::encode(bytes)})).await;
             assert_eq!(submitted["txHash"],prepared["hash"]);
             fees+=prepared["fee"].as_u64().unwrap();
-            {
-                let ledger=state.ledger.read().unwrap();
-                mine_block(&ledger,&sink.public_address(),vec![tx.clone()]);
-            }
+            mine_block(&state,&sink.public_address(),vec![tx.clone()]);
             state.mempool.write().unwrap().remove_tx(&tx.hash());
             let receipt=rpc(&url,"getTransactionStatus",json!({"hash":prepared["hash"]})).await;
             assert_eq!(receipt["confirmed"],true);
@@ -299,7 +301,7 @@ async fn receive_prepare_submit_restore_and_respend() {
             let initial=adapter(json!({"operation":"scan","wallet":a,"blocks":blocks}));
             let opening=initial["owned"][0]["utxo"]["amount"].as_u64().unwrap();
             assert_eq!(balance+fees,opening,"exact accounting after round {round}");
-            if round==0 {for _ in 0..SPEND_AGE_BLOCKS {mine_block(&state.ledger.read().unwrap(),&sink.public_address(),vec![]);}}
+            if round==0 {for _ in 0..SPEND_AGE_BLOCKS {mine_block(&state,&sink.public_address(),vec![]);}}
         }
         server.abort();
     }).await.expect("fixture exceeded eight minute deadline");
@@ -420,11 +422,6 @@ async fn v2_payout_round_trip(source: ContextSource) {
             720,
             "run this fixture without a lottery-age environment override"
         );
-        // Wallet A mints every block, so every lottery candidate (and so
-        // every winner) is A's.
-        for _ in 1..=FUNDING_HEIGHT {
-            mine_block(&ledger, &winner.public_address(), vec![]);
-        }
         let state = Arc::new(RpcState::new(
             ledger,
             Mempool::new(),
@@ -434,6 +431,11 @@ async fn v2_payout_round_trip(source: ContextSource) {
             vec!["*".to_owned()],
             Arc::new(WsBroadcaster::new(100)),
         ));
+        // Wallet A mints every block, so every lottery candidate (and so
+        // every winner) is A's.
+        for _ in 1..=FUNDING_HEIGHT {
+            mine_block(&state, &winner.public_address(), vec![]);
+        }
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         drop(listener);
@@ -550,10 +552,7 @@ async fn v2_payout_round_trip(source: ContextSource) {
                 let tx: botho::transaction::Transaction = bincode::deserialize(&bytes).unwrap();
                 let submitted = rpc(&url, "tx_submit", json!({"tx_hex":hex::encode(bytes)})).await;
                 assert_eq!(submitted["txHash"], prepared["hash"]);
-                {
-                    let ledger = state.ledger.read().unwrap();
-                    mine_block(&ledger, &winner, vec![tx.clone()]);
-                }
+                mine_block(&state, &winner, vec![tx.clone()]);
                 state.mempool.write().unwrap().remove_tx(&tx.hash());
                 let receipt = rpc(
                     &url,
@@ -584,11 +583,7 @@ async fn v2_payout_round_trip(source: ContextSource) {
         // at ±5% (#1692) a window holds 19 one-output blocks from age ~200;
         // 400 leaves margin.
         for _ in 0..400 {
-            mine_block(
-                &state.ledger.read().unwrap(),
-                &winner.public_address(),
-                vec![],
-            );
+            mine_block(&state, &winner.public_address(), vec![]);
         }
 
         // Discover: the largest V2 payout whose source A still holds.
@@ -771,10 +766,11 @@ fn apply_lottery_to_block(block: Block, ledger: &Ledger) -> Block {
 
 /// Mine a single block crediting `minter_address` and append it to the ledger.
 fn mine_block(
-    ledger: &Ledger,
+    rpc: &RpcState,
     minter_address: &PublicAddress,
     transactions: Vec<botho::transaction::Transaction>,
 ) {
+    let ledger = rpc.ledger.read().unwrap();
     let state = ledger.get_chain_state().expect("Failed to get chain state");
     let prev_block = ledger.get_tip().expect("Failed to get tip");
     let prev_hash = prev_block.hash();
@@ -810,8 +806,20 @@ fn mine_block(
         lottery_summary: BlockLotterySummary::default(),
     };
 
-    let block = apply_lottery_to_block(block, ledger);
+    let block = apply_lottery_to_block(block, &ledger);
     ledger
         .add_block(&block)
         .expect("Failed to add funding block");
+    drop(ledger);
+
+    // The fixture mines blocks directly and uses fixed 20-second slots. Publish
+    // each committed sample so the RPC can quote a draft at the current tip.
+    let config = ConsensusConfig::fixed_timing(20);
+    rpc.mempool.write().unwrap().record_committed_fee(
+        &block.header,
+        config.slot_duration.as_secs(),
+        block.transactions.len(),
+        config.max_txs_per_slot,
+        config.is_at_min_block_time(config.slot_duration),
+    );
 }

@@ -1675,6 +1675,13 @@ networks finished with zero accounting difference. These tests ran on
 one physical host with the original protocol-10 node at `c9212bac`.
 The release binaries and checks are in `x2-shared-grant-signing-20261120`.
 
+The December 6 candidate at `52b18d09` also checks signed fee quotes against
+the relay's committed block height and hash. On ARM64 macOS and Linux, three
+native wallet round trips passed, including lottery payout recovery through
+RPC and a subsequent spend. Both platforms passed the 24 adapter tests,
+including one-grant parity and node validation of a sixteen-output grant.
+The Linux replay ran with container networking disabled. [Signer and fee-quote changes](https://github.com/botho-project/botho/pull/2081)
+
 An interrupted identity setup previously left nine files visible and
 prevented a retry. In a local November 19 drill, the operator stopped
 the updated command while it was preparing the second validator. Two
