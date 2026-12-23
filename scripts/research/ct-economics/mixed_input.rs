@@ -10,10 +10,10 @@ const BTH: u64 = 1_000_000_000_000;
 const ISSUANCE: u64 = 10_000_000 * BTH;
 
 #[derive(Clone, Copy)]
-struct Input {
-    amount: u64,
-    wealth: u64,
-    factor: u64,
+pub(super) struct Input {
+    pub(super) amount: u64,
+    pub(super) wealth: u64,
+    pub(super) factor: u64,
 }
 
 fn weighted_factor(inputs: &[Input], weight: impl Fn(u64) -> u64) -> u64 {
@@ -53,7 +53,7 @@ fn declared_split(inputs: &[Input], domestic: u64, background: u64) -> u64 {
         .unwrap()
 }
 
-fn factors(inputs: &[Input], domestic: u64, background: u64) -> [u64; 6] {
+pub(super) fn factors(inputs: &[Input], domestic: u64, background: u64) -> [u64; 6] {
     // All twenty members have the same origin class in a ring. This holds
     // member selection constant while comparing how the inputs combine.
     let members: Vec<_> = inputs

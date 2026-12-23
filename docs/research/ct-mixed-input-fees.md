@@ -98,4 +98,8 @@ staged arithmetic in the September candidate would need a separate decision
 before being used in an activated format. [Protocol 9 exact-charge work](https://github.com/botho-project/botho/pull/1955) ·
 [Combined-proof work](https://github.com/botho-project/botho/issues/1307)
 
+The December household study uses these six aggregation rules with a common
+candidate fee format to measure affordability, fee disclosure and the effect
+of funds circulating between owners. [Household incidence and privacy simulations](ct-privacy-progressivity.md)
+
 A 50 BTH invoice now has two certified ordinary payment receipts and a matched comparison of the proposed mixed fees. The result depends on how much origin the recipient and change carry forward. [Invoice access and output-tag disclosure](ct-mixed-invoice-access.md)

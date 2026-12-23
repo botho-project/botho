@@ -106,6 +106,11 @@ pub const fn mainnet_policy() -> MonetaryPolicy {
     }
 }
 
+/// Spendable coinbase value after routing the scheduled share to the lottery.
+pub fn miner_payout(height: u64, gross_reward: u64) -> u64 {
+    gross_reward.saturating_sub(mainnet_policy().lottery_emission_share(height, gross_reward))
+}
+
 /// Test/development monetary policy with faster parameters.
 ///
 /// Uses same 5s block assumption but with accelerated halving for testing.
