@@ -114,7 +114,16 @@ fn constants_and_band_match_production() {
             wallet::age_similarity_envelope(age),
             age_similarity_envelope(age)
         );
-        for offset in [0, 1, width / 2, width.saturating_sub(1), width, width + 3] {
+        let sub_span = 2 * AGE_SIMILARITY_SPREAD_BPS as u128 * age as u128;
+        let max_off = sub_span.saturating_sub(1).min(u64::MAX as u128) as u64;
+        for offset in [
+            0,
+            1,
+            max_off / 2,
+            max_off.saturating_sub(1),
+            max_off,
+            max_off.saturating_add(3),
+        ] {
             let want = age_similarity_window(age, offset);
             assert_eq!(
                 port::age_similarity_window(age, offset),
@@ -446,6 +455,17 @@ fn web_port_matches_decoy_age_band_fixture() {
         assert_eq!(hi, band["maxAge"].as_u64().unwrap(), "age {age}");
         assert_eq!(lo > hi, band["degenerate"].as_bool().unwrap(), "age {age}");
     }
+    for env in fixture["envelopes"].as_array().unwrap() {
+        let age = env["realAge"].as_u64().unwrap();
+        let (lo, hi) = port::age_similarity_envelope(age);
+        assert_eq!(lo, env["minAge"].as_u64().unwrap(), "envelope age {age}");
+        assert_eq!(hi, env["maxAge"].as_u64().unwrap(), "envelope age {age}");
+        assert_eq!(
+            lo > hi,
+            env["degenerate"].as_bool().unwrap(),
+            "envelope age {age}"
+        );
+    }
     for w in fixture["windows"].as_array().unwrap() {
         let age = w["realAge"].as_u64().unwrap();
         let offset = w["offset"].as_u64().unwrap();
@@ -460,6 +480,21 @@ fn web_port_matches_decoy_age_band_fixture() {
             lo > hi,
             w["degenerate"].as_bool().unwrap(),
             "{age}@{offset}"
+        );
+    }
+    for d in fixture["draws"].as_array().unwrap() {
+        let age = d["realAge"].as_u64().unwrap();
+        let words: Vec<u32> = serde_json::from_value(d["words"].clone()).unwrap();
+        let mut iter = words.into_iter();
+        let (lo, hi) = port::web_draw_window(age, &mut || {
+            iter.next().expect("web_draw_window over-consumed words")
+        });
+        assert_eq!(iter.next(), None, "unused words in {}", d["name"]);
+        assert_eq!(
+            (lo, hi),
+            (d["minAge"].as_u64().unwrap(), d["maxAge"].as_u64().unwrap()),
+            "{}",
+            d["name"]
         );
     }
     for case in fixture["fallback"].as_array().unwrap() {

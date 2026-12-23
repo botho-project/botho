@@ -14,10 +14,12 @@
 //! 2× ratio) let an age-heuristic adversary fingerprint CLI-wallet rings by
 //! their unusually broad ring-age spread (issue #614 item 4).
 //!
-//! Since #1692 / #1755 the window's POSITION is random
-//! ([`draw_age_similarity_window`]): the real input's age is uniform inside it,
-//! and decoys are drawn uniformly from it. A window centred on the real input
-//! made it the median-age ring member. The node, this crate's CLI ring builder
+//! Since #1692 / #1755 / #1862 every picker draws a fixed log-width (geometric)
+//! age window ([`draw_age_similarity_window`]) with log-uniform lower edge and
+//! multiplicative ratio `1 + 2 × spread` = `1.10×`, sampling decoys uniformly
+//! inside it. Setting the width from the window's lower edge rather than the
+//! real age makes ring members exchangeable given the ring while preserving the
+//! `1.10×` `@max` over-charge cap. The node, this crate's CLI ring builder
 //! (`ring_builder::select_rpc_decoys_from_history`), the web/Snap picker and
 //! the mobile bridge (through [`select_aged_decoys`], #1861) use the same rule.
 //!
@@ -83,47 +85,91 @@ pub fn age_similarity_band(real_input_age: u64) -> (u64, u64) {
     (min_age, max_age)
 }
 
-/// Total width `W = 2 × delta` of the decoy age window, in blocks. Mirrors the
-/// node's `age_similarity_window_width` (pinned by
+const BPS_DENOM: u128 = 10_000;
+const WINDOW_SPREAD_SUB_BLOCKS: u128 = 2 * AGE_SIMILARITY_SPREAD_BPS as u128;
+const WINDOW_RATIO_NUM: u128 = BPS_DENOM + WINDOW_SPREAD_SUB_BLOCKS;
+const MAX_U64_WINDOW_AGE: u64 = (u64::MAX - 1) / (2 * WINDOW_RATIO_NUM as u64);
+
+fn age_similarity_window_sub(real_input_age: u64, sub_offset: u128) -> (u64, u64) {
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let u = u_max - sub_offset.min(u_span - 1);
+    let lo = ((u / WINDOW_RATIO_NUM) + 1).max(MIN_DECOY_AGE_BLOCKS as u128) as u64;
+    let hi = (u / BPS_DENOM).min(u64::MAX as u128) as u64;
+    (lo, hi)
+}
+
+/// Tight upper bound `floor(real_age × 2 × spread / 10_000)` on `max_age −
+/// min_age` across every geometric window [`draw_age_similarity_window`] can
+/// draw for `real_input_age`, in blocks. Mirrors the node's
+/// `age_similarity_window_width` (pinned by
 /// `botho/tests/privacy_sim_route_parity.rs`).
 pub fn age_similarity_window_width(real_input_age: u64) -> u64 {
-    2 * (real_input_age as u128 * AGE_SIMILARITY_SPREAD_BPS as u128 / 10_000) as u64
+    ((real_input_age as u128 * WINDOW_SPREAD_SUB_BLOCKS) / BPS_DENOM) as u64
 }
 
-/// The inclusive decoy-age window at `offset` blocks below the real age:
-/// `[real − offset, real − offset + W]`, lower bound floored at
-/// [`MIN_DECOY_AGE_BLOCKS`], `offset` clamped to `0..=W`. Mirrors the node's
-/// `age_similarity_window`.
+/// The inclusive fixed log-width (geometric) decoy-age window at sub-block
+/// `offset` (`0..2*spread_bps*real_age`, clamped) below the young-edge
+/// placement (#1862), lower bound floored at [`MIN_DECOY_AGE_BLOCKS`]. Mirrors
+/// the node's `age_similarity_window`.
 pub fn age_similarity_window(real_input_age: u64, offset: u64) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    let start = real_input_age - offset.min(width);
-    (start.max(MIN_DECOY_AGE_BLOCKS), start + width)
+    age_similarity_window_sub(real_input_age, offset as u128)
 }
 
-/// Draw the random-offset decoy-age window for one ring (#1692): offset
-/// uniform in `0..=W` (`rng.random_range(0..=W)`, one draw), so the real
-/// input's age is uniform inside the window. Mirrors the node's
+/// Draw the fixed log-width (geometric) decoy-age window for one ring (#1862):
+/// sub-block `u` in `[10_000·real, (10_000 + 2·spread)·real)` weighted by
+/// `1 / (2u + 1)` via exact integer rejection sampling. Mirrors the node's
 /// `draw_age_similarity_window`.
 pub fn draw_age_similarity_window<R: rand::Rng + ?Sized>(
     real_input_age: u64,
     rng: &mut R,
 ) -> (u64, u64) {
     use rand::RngExt;
-    let width = age_similarity_window_width(real_input_age);
-    let offset = rng.random_range(0..=width);
-    age_similarity_window(real_input_age, offset)
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    if real_input_age <= MAX_U64_WINDOW_AGE {
+        let u_min = (BPS_DENOM as u64) * real_input_age;
+        let u_span = (WINDOW_SPREAD_SUB_BLOCKS as u64) * real_input_age;
+        let u_max = u_min + u_span - 1;
+        let threshold = 2 * u_min + 1;
+        loop {
+            let offset = rng.random_range(0..u_span);
+            let u = u_max - offset;
+            if rng.random_range(0..(2 * u + 1)) < threshold {
+                return age_similarity_window_sub(real_input_age, offset as u128);
+            }
+        }
+    }
+    let a = real_input_age as u128;
+    let u_min = BPS_DENOM * a;
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * a;
+    let u_max = u_min + u_span - 1;
+    let threshold = 2 * u_min + 1;
+    loop {
+        let offset = rng.random_range(0..u_span);
+        let u = u_max - offset;
+        if rng.random_range(0..(2 * u + 1)) < threshold {
+            return age_similarity_window_sub(real_input_age, offset);
+        }
+    }
 }
 
-/// Union of every window [`draw_age_similarity_window`] can return:
-/// `[real − W, real + W]`, lower bound floored at [`MIN_DECOY_AGE_BLOCKS`].
+/// Union of every geometric window [`draw_age_similarity_window`] can return
+/// for `real_input_age`.
 pub fn age_similarity_envelope(real_input_age: u64) -> (u64, u64) {
-    let width = age_similarity_window_width(real_input_age);
-    (
-        real_input_age
-            .saturating_sub(width)
-            .max(MIN_DECOY_AGE_BLOCKS),
-        real_input_age.saturating_add(width),
-    )
+    if real_input_age < MIN_DECOY_AGE_BLOCKS {
+        return (MIN_DECOY_AGE_BLOCKS, real_input_age);
+    }
+    let u_span = WINDOW_SPREAD_SUB_BLOCKS * (real_input_age as u128);
+    let (lo, _) = age_similarity_window_sub(real_input_age, u_span - 1);
+    let (_, hi) = age_similarity_window_sub(real_input_age, 0);
+    (lo, hi)
 }
 
 /// Pick `count` ring decoys for one real input of age `real_input_age` from an
@@ -598,7 +644,9 @@ pub fn validate_decoys(
     let lowest = in_envelope.iter().map(|&(_, a)| a).chain([real_age]).min();
     let highest = in_envelope.iter().map(|&(_, a)| a).chain([real_age]).max();
     if let (Some(lowest), Some(highest)) = (lowest, highest) {
-        if highest - lowest > width {
+        let exceeds_geometric = lowest >= MIN_DECOY_AGE_BLOCKS
+            && (highest as u128) * BPS_DENOM >= (lowest as u128) * WINDOW_RATIO_NUM;
+        if highest - lowest > width || exceeds_geometric {
             // Attribute the violation to the decoy farthest from the real age.
             if let Some(&(i, age)) = in_envelope
                 .iter()
@@ -607,10 +655,8 @@ pub fn validate_decoys(
                 violations.push((
                     i,
                     format!(
-                        "Ring age span {} exceeds the window width {} (decoy age {})",
-                        highest - lowest,
-                        width,
-                        age
+                        "Ring age span [{lowest}, {highest}] ({}) exceeds one geometric window (max width {width}, decoy age {age})",
+                        highest - lowest
                     ),
                 ));
             }
@@ -715,15 +761,16 @@ mod tests {
     #[test]
     fn test_age_similarity_window_matches_node_rule() {
         assert_eq!(age_similarity_window_width(1000), 100);
-        assert_eq!(age_similarity_window(1000, 0), (1000, 1100));
-        assert_eq!(age_similarity_window(1000, 100), (900, 1000));
-        assert_eq!(age_similarity_window(1000, 50), age_similarity_band(1000));
-        assert_eq!(age_similarity_window(1000, 999), (900, 1000));
-        assert_eq!(age_similarity_envelope(1000), (900, 1100));
+        assert_eq!(age_similarity_window(1000, 0), (1000, 1099));
+        assert_eq!(age_similarity_window(1000, 999_999), (910, 1000));
+        assert_eq!(age_similarity_window(1000, 499_999), (955, 1050));
+        assert_eq!(age_similarity_window(1000, 2_000_000), (910, 1000));
+        assert_eq!(age_similarity_envelope(1000), (910, 1099));
         let mut rng = OsRng;
         for _ in 0..200 {
             let (lo, hi) = draw_age_similarity_window(1000, &mut rng);
-            assert!(lo <= 1000 && 1000 <= hi && hi - lo == 100);
+            assert!(lo <= 1000 && 1000 <= hi && hi - lo <= 100);
+            assert!((hi as u128) * BPS_DENOM < (lo as u128) * WINDOW_RATIO_NUM);
         }
     }
 
@@ -1093,13 +1140,14 @@ mod tests {
 
     #[test]
     fn test_validate_decoys_all_valid() {
-        // Real age 1000 -> window envelope [900, 1100] (±5% windows).
+        // Real age 1000 -> geometric midpoint window [955, 1050] inside envelope [910,
+        // 1099].
         let real_utxo = create_utxo(0, 9_000, &[]);
         let cluster_wealth = create_cluster_wealth();
 
         let decoys = vec![
-            create_utxo(1, 9_050, &[]), // age 950 - in band
-            create_utxo(2, 8_950, &[]), // age 1050 - in band
+            create_utxo(1, 9_045, &[]), // age 955 - in geometric window [955, 1050]
+            create_utxo(2, 8_950, &[]), // age 1050 - in geometric window [955, 1050]
         ];
 
         let violations = validate_decoys(
@@ -1247,6 +1295,15 @@ mod tests {
                 ages.sort_unstable();
                 assert_eq!(ages, expected, "{}", case["name"]);
             }
+        }
+
+        for e in fixture["envelopes"].as_array().unwrap() {
+            let real = e["realAge"].as_u64().unwrap();
+            assert_eq!(
+                age_similarity_envelope(real),
+                (e["minAge"].as_u64().unwrap(), e["maxAge"].as_u64().unwrap()),
+                "envelope for {real}"
+            );
         }
 
         // windows[]: for each pinned (realAge, offset), a pool dense across the

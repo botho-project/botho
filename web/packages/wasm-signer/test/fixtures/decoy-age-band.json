@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared web<->native decoy age-band conformance vectors (#1693, #1692). Checked by web/packages/wasm-signer/test/decoy-selection.test.ts (ageSimilarityBand, ageSimilarityWindow) AND botho/src/decoy_selection.rs (age_similarity_band, age_similarity_window). bands[]: the band CENTRED on the real age (reference only since #1692). windows[]: the random-offset window every picker draws (#1692/#1755): width W = 2*floor(realAge*spreadBps/10000), offset clamped to 0..=W, window [realAge-offset, realAge-offset+W] with the lower bound floored at minDecoyAgeBlocks; pickers draw the offset uniformly in 0..=W. degenerate=true means minAge>maxAge: nothing is in-window and both pickers use nearest-age fallback. Edit only together with both implementations. fallback[]: pools whose selected SET is RNG-independent for EVERY window offset (distinct distances); ages below minDecoyAgeBlocks are ineligible.",
+  "_comment": "Shared web<->native decoy age-band conformance vectors (#1693, #1692, #1862). Checked by web/packages/wasm-signer/test/decoy-selection.test.ts, botho/src/decoy_selection.rs, botho-wallet/src/decoy_selection.rs, bridge/service/src/bth_scan.rs, and botho/tests/privacy_sim_route_parity.rs. bands[]: the band CENTRED on the real age (reference only since #1692). envelopes[]: union of every geometric window drawable for realAge. windows[]: fixed log-width (geometric) window (#1862) at sub-block offset o in 0..2*spreadBps*realAge: u = (10000+2*spreadBps)*realAge - 1 - clamp(o), window [max(minDecoyAgeBlocks, floor(u/(10000+2*spreadBps))+1), floor(u/10000)], drawn with weight proportional to 1/(2*u+1) via exact integer rejection sampling. width = floor(realAge*2*spreadBps/10000) is the tight upper bound on maxAge-minAge. draws[]: deterministic u32 CSPRNG streams (including exact-boundary rejection retries and >2^53 64-bit BigInt bounds) for drawAgeSimilarityWindow. fallback[]: pools whose selected SET is RNG-independent for EVERY window offset.",
   "minDecoyAgeBlocks": 10,
   "ageSimilaritySpreadBps": 500,
   "bands": [
@@ -130,6 +130,134 @@
       "degenerate": false
     }
   ],
+  "envelopes": [
+    {
+      "realAge": 0,
+      "minAge": 10,
+      "maxAge": 0,
+      "degenerate": true
+    },
+    {
+      "realAge": 1,
+      "minAge": 10,
+      "maxAge": 1,
+      "degenerate": true
+    },
+    {
+      "realAge": 5,
+      "minAge": 10,
+      "maxAge": 5,
+      "degenerate": true
+    },
+    {
+      "realAge": 9,
+      "minAge": 10,
+      "maxAge": 9,
+      "degenerate": true
+    },
+    {
+      "realAge": 10,
+      "minAge": 10,
+      "maxAge": 10,
+      "degenerate": false
+    },
+    {
+      "realAge": 11,
+      "minAge": 11,
+      "maxAge": 12,
+      "degenerate": false
+    },
+    {
+      "realAge": 12,
+      "minAge": 11,
+      "maxAge": 13,
+      "degenerate": false
+    },
+    {
+      "realAge": 19,
+      "minAge": 18,
+      "maxAge": 20,
+      "degenerate": false
+    },
+    {
+      "realAge": 20,
+      "minAge": 19,
+      "maxAge": 21,
+      "degenerate": false
+    },
+    {
+      "realAge": 50,
+      "minAge": 46,
+      "maxAge": 54,
+      "degenerate": false
+    },
+    {
+      "realAge": 99,
+      "minAge": 91,
+      "maxAge": 108,
+      "degenerate": false
+    },
+    {
+      "realAge": 100,
+      "minAge": 91,
+      "maxAge": 109,
+      "degenerate": false
+    },
+    {
+      "realAge": 101,
+      "minAge": 92,
+      "maxAge": 111,
+      "degenerate": false
+    },
+    {
+      "realAge": 109,
+      "minAge": 100,
+      "maxAge": 119,
+      "degenerate": false
+    },
+    {
+      "realAge": 110,
+      "minAge": 101,
+      "maxAge": 120,
+      "degenerate": false
+    },
+    {
+      "realAge": 111,
+      "minAge": 101,
+      "maxAge": 122,
+      "degenerate": false
+    },
+    {
+      "realAge": 1000,
+      "minAge": 910,
+      "maxAge": 1099,
+      "degenerate": false
+    },
+    {
+      "realAge": 4321,
+      "minAge": 3929,
+      "maxAge": 4753,
+      "degenerate": false
+    },
+    {
+      "realAge": 21600,
+      "minAge": 19637,
+      "maxAge": 23759,
+      "degenerate": false
+    },
+    {
+      "realAge": 1000000,
+      "minAge": 909091,
+      "maxAge": 1099999,
+      "degenerate": false
+    },
+    {
+      "realAge": 9007199254740,
+      "minAge": 8188362958855,
+      "maxAge": 9907919180213,
+      "degenerate": false
+    }
+  ],
   "windows": [
     {
       "realAge": 0,
@@ -206,7 +334,7 @@
     {
       "realAge": 10,
       "offset": 0,
-      "width": 0,
+      "width": 1,
       "minAge": 10,
       "maxAge": 10,
       "degenerate": false
@@ -214,15 +342,55 @@
     {
       "realAge": 10,
       "offset": 1,
-      "width": 0,
+      "width": 1,
       "minAge": 10,
       "maxAge": 10,
       "degenerate": false
     },
     {
       "realAge": 10,
-      "offset": 5,
-      "width": 0,
+      "offset": 999,
+      "width": 1,
+      "minAge": 10,
+      "maxAge": 10,
+      "degenerate": false
+    },
+    {
+      "realAge": 10,
+      "offset": 1000,
+      "width": 1,
+      "minAge": 10,
+      "maxAge": 10,
+      "degenerate": false
+    },
+    {
+      "realAge": 10,
+      "offset": 5000,
+      "width": 1,
+      "minAge": 10,
+      "maxAge": 10,
+      "degenerate": false
+    },
+    {
+      "realAge": 10,
+      "offset": 9998,
+      "width": 1,
+      "minAge": 10,
+      "maxAge": 10,
+      "degenerate": false
+    },
+    {
+      "realAge": 10,
+      "offset": 9999,
+      "width": 1,
+      "minAge": 10,
+      "maxAge": 10,
+      "degenerate": false
+    },
+    {
+      "realAge": 10,
+      "offset": 10005,
+      "width": 1,
       "minAge": 10,
       "maxAge": 10,
       "degenerate": false
@@ -230,23 +398,63 @@
     {
       "realAge": 11,
       "offset": 0,
-      "width": 0,
+      "width": 1,
       "minAge": 11,
-      "maxAge": 11,
+      "maxAge": 12,
       "degenerate": false
     },
     {
       "realAge": 11,
       "offset": 1,
-      "width": 0,
+      "width": 1,
+      "minAge": 11,
+      "maxAge": 12,
+      "degenerate": false
+    },
+    {
+      "realAge": 11,
+      "offset": 999,
+      "width": 1,
+      "minAge": 11,
+      "maxAge": 12,
+      "degenerate": false
+    },
+    {
+      "realAge": 11,
+      "offset": 1000,
+      "width": 1,
       "minAge": 11,
       "maxAge": 11,
       "degenerate": false
     },
     {
       "realAge": 11,
-      "offset": 5,
-      "width": 0,
+      "offset": 5500,
+      "width": 1,
+      "minAge": 11,
+      "maxAge": 11,
+      "degenerate": false
+    },
+    {
+      "realAge": 11,
+      "offset": 10998,
+      "width": 1,
+      "minAge": 11,
+      "maxAge": 11,
+      "degenerate": false
+    },
+    {
+      "realAge": 11,
+      "offset": 10999,
+      "width": 1,
+      "minAge": 11,
+      "maxAge": 11,
+      "degenerate": false
+    },
+    {
+      "realAge": 11,
+      "offset": 11005,
+      "width": 1,
       "minAge": 11,
       "maxAge": 11,
       "degenerate": false
@@ -254,48 +462,128 @@
     {
       "realAge": 12,
       "offset": 0,
-      "width": 0,
+      "width": 1,
       "minAge": 12,
-      "maxAge": 12,
+      "maxAge": 13,
       "degenerate": false
     },
     {
       "realAge": 12,
       "offset": 1,
-      "width": 0,
+      "width": 1,
+      "minAge": 12,
+      "maxAge": 13,
+      "degenerate": false
+    },
+    {
+      "realAge": 12,
+      "offset": 999,
+      "width": 1,
+      "minAge": 12,
+      "maxAge": 13,
+      "degenerate": false
+    },
+    {
+      "realAge": 12,
+      "offset": 1000,
+      "width": 1,
+      "minAge": 12,
+      "maxAge": 13,
+      "degenerate": false
+    },
+    {
+      "realAge": 12,
+      "offset": 6000,
+      "width": 1,
       "minAge": 12,
       "maxAge": 12,
       "degenerate": false
     },
     {
       "realAge": 12,
-      "offset": 5,
-      "width": 0,
-      "minAge": 12,
+      "offset": 11998,
+      "width": 1,
+      "minAge": 11,
+      "maxAge": 12,
+      "degenerate": false
+    },
+    {
+      "realAge": 12,
+      "offset": 11999,
+      "width": 1,
+      "minAge": 11,
+      "maxAge": 12,
+      "degenerate": false
+    },
+    {
+      "realAge": 12,
+      "offset": 12005,
+      "width": 1,
+      "minAge": 11,
       "maxAge": 12,
       "degenerate": false
     },
     {
       "realAge": 19,
       "offset": 0,
-      "width": 0,
+      "width": 1,
       "minAge": 19,
-      "maxAge": 19,
+      "maxAge": 20,
       "degenerate": false
     },
     {
       "realAge": 19,
       "offset": 1,
-      "width": 0,
+      "width": 1,
+      "minAge": 19,
+      "maxAge": 20,
+      "degenerate": false
+    },
+    {
+      "realAge": 19,
+      "offset": 999,
+      "width": 1,
+      "minAge": 19,
+      "maxAge": 20,
+      "degenerate": false
+    },
+    {
+      "realAge": 19,
+      "offset": 1000,
+      "width": 1,
+      "minAge": 19,
+      "maxAge": 20,
+      "degenerate": false
+    },
+    {
+      "realAge": 19,
+      "offset": 9500,
+      "width": 1,
       "minAge": 19,
       "maxAge": 19,
       "degenerate": false
     },
     {
       "realAge": 19,
-      "offset": 5,
-      "width": 0,
-      "minAge": 19,
+      "offset": 18998,
+      "width": 1,
+      "minAge": 18,
+      "maxAge": 19,
+      "degenerate": false
+    },
+    {
+      "realAge": 19,
+      "offset": 18999,
+      "width": 1,
+      "minAge": 18,
+      "maxAge": 19,
+      "degenerate": false
+    },
+    {
+      "realAge": 19,
+      "offset": 19005,
+      "width": 1,
+      "minAge": 18,
       "maxAge": 19,
       "degenerate": false
     },
@@ -304,30 +592,62 @@
       "offset": 0,
       "width": 2,
       "minAge": 20,
-      "maxAge": 22,
+      "maxAge": 21,
       "degenerate": false
     },
     {
       "realAge": 20,
       "offset": 1,
       "width": 2,
-      "minAge": 19,
+      "minAge": 20,
       "maxAge": 21,
       "degenerate": false
     },
     {
       "realAge": 20,
-      "offset": 2,
+      "offset": 999,
       "width": 2,
-      "minAge": 18,
+      "minAge": 20,
+      "maxAge": 21,
+      "degenerate": false
+    },
+    {
+      "realAge": 20,
+      "offset": 1000,
+      "width": 2,
+      "minAge": 20,
+      "maxAge": 21,
+      "degenerate": false
+    },
+    {
+      "realAge": 20,
+      "offset": 10000,
+      "width": 2,
+      "minAge": 20,
       "maxAge": 20,
       "degenerate": false
     },
     {
       "realAge": 20,
-      "offset": 7,
+      "offset": 19998,
       "width": 2,
-      "minAge": 18,
+      "minAge": 19,
+      "maxAge": 20,
+      "degenerate": false
+    },
+    {
+      "realAge": 20,
+      "offset": 19999,
+      "width": 2,
+      "minAge": 19,
+      "maxAge": 20,
+      "degenerate": false
+    },
+    {
+      "realAge": 20,
+      "offset": 20005,
+      "width": 2,
+      "minAge": 19,
       "maxAge": 20,
       "degenerate": false
     },
@@ -336,53 +656,69 @@
       "offset": 0,
       "width": 4,
       "minAge": 40,
-      "maxAge": 44,
+      "maxAge": 43,
       "degenerate": false
     },
     {
       "realAge": 40,
       "offset": 1,
       "width": 4,
-      "minAge": 39,
+      "minAge": 40,
       "maxAge": 43,
       "degenerate": false
     },
     {
       "realAge": 40,
-      "offset": 2,
+      "offset": 999,
       "width": 4,
-      "minAge": 38,
-      "maxAge": 42,
+      "minAge": 40,
+      "maxAge": 43,
       "degenerate": false
     },
     {
       "realAge": 40,
-      "offset": 3,
+      "offset": 1000,
       "width": 4,
-      "minAge": 37,
+      "minAge": 40,
+      "maxAge": 43,
+      "degenerate": false
+    },
+    {
+      "realAge": 40,
+      "offset": 20000,
+      "width": 4,
+      "minAge": 39,
       "maxAge": 41,
       "degenerate": false
     },
     {
       "realAge": 40,
-      "offset": 4,
+      "offset": 39998,
       "width": 4,
-      "minAge": 36,
+      "minAge": 37,
       "maxAge": 40,
       "degenerate": false
     },
     {
       "realAge": 40,
-      "offset": 9,
+      "offset": 39999,
       "width": 4,
-      "minAge": 36,
+      "minAge": 37,
+      "maxAge": 40,
+      "degenerate": false
+    },
+    {
+      "realAge": 40,
+      "offset": 40005,
+      "width": 4,
+      "minAge": 37,
       "maxAge": 40,
       "degenerate": false
     },
     {
       "realAge": 50,
       "offset": 0,
-      "width": 4,
+      "width": 5,
       "minAge": 50,
       "maxAge": 54,
       "degenerate": false
@@ -390,39 +726,55 @@
     {
       "realAge": 50,
       "offset": 1,
-      "width": 4,
-      "minAge": 49,
-      "maxAge": 53,
+      "width": 5,
+      "minAge": 50,
+      "maxAge": 54,
       "degenerate": false
     },
     {
       "realAge": 50,
-      "offset": 2,
-      "width": 4,
+      "offset": 999,
+      "width": 5,
+      "minAge": 50,
+      "maxAge": 54,
+      "degenerate": false
+    },
+    {
+      "realAge": 50,
+      "offset": 1000,
+      "width": 5,
+      "minAge": 50,
+      "maxAge": 54,
+      "degenerate": false
+    },
+    {
+      "realAge": 50,
+      "offset": 25000,
+      "width": 5,
       "minAge": 48,
       "maxAge": 52,
       "degenerate": false
     },
     {
       "realAge": 50,
-      "offset": 3,
-      "width": 4,
-      "minAge": 47,
-      "maxAge": 51,
-      "degenerate": false
-    },
-    {
-      "realAge": 50,
-      "offset": 4,
-      "width": 4,
+      "offset": 49998,
+      "width": 5,
       "minAge": 46,
       "maxAge": 50,
       "degenerate": false
     },
     {
       "realAge": 50,
-      "offset": 9,
-      "width": 4,
+      "offset": 49999,
+      "width": 5,
+      "minAge": 46,
+      "maxAge": 50,
+      "degenerate": false
+    },
+    {
+      "realAge": 50,
+      "offset": 50005,
+      "width": 5,
       "minAge": 46,
       "maxAge": 50,
       "degenerate": false
@@ -430,47 +782,63 @@
     {
       "realAge": 99,
       "offset": 0,
-      "width": 8,
+      "width": 9,
       "minAge": 99,
-      "maxAge": 107,
+      "maxAge": 108,
       "degenerate": false
     },
     {
       "realAge": 99,
       "offset": 1,
-      "width": 8,
-      "minAge": 98,
-      "maxAge": 106,
+      "width": 9,
+      "minAge": 99,
+      "maxAge": 108,
       "degenerate": false
     },
     {
       "realAge": 99,
-      "offset": 4,
-      "width": 8,
+      "offset": 999,
+      "width": 9,
+      "minAge": 99,
+      "maxAge": 108,
+      "degenerate": false
+    },
+    {
+      "realAge": 99,
+      "offset": 1000,
+      "width": 9,
+      "minAge": 99,
+      "maxAge": 108,
+      "degenerate": false
+    },
+    {
+      "realAge": 99,
+      "offset": 49500,
+      "width": 9,
       "minAge": 95,
       "maxAge": 103,
       "degenerate": false
     },
     {
       "realAge": 99,
-      "offset": 7,
-      "width": 8,
-      "minAge": 92,
-      "maxAge": 100,
-      "degenerate": false
-    },
-    {
-      "realAge": 99,
-      "offset": 8,
-      "width": 8,
+      "offset": 98998,
+      "width": 9,
       "minAge": 91,
       "maxAge": 99,
       "degenerate": false
     },
     {
       "realAge": 99,
-      "offset": 13,
-      "width": 8,
+      "offset": 98999,
+      "width": 9,
+      "minAge": 91,
+      "maxAge": 99,
+      "degenerate": false
+    },
+    {
+      "realAge": 99,
+      "offset": 99005,
+      "width": 9,
       "minAge": 91,
       "maxAge": 99,
       "degenerate": false
@@ -480,46 +848,62 @@
       "offset": 0,
       "width": 10,
       "minAge": 100,
-      "maxAge": 110,
+      "maxAge": 109,
       "degenerate": false
     },
     {
       "realAge": 100,
       "offset": 1,
       "width": 10,
-      "minAge": 99,
+      "minAge": 100,
       "maxAge": 109,
       "degenerate": false
     },
     {
       "realAge": 100,
-      "offset": 5,
+      "offset": 999,
       "width": 10,
-      "minAge": 95,
-      "maxAge": 105,
+      "minAge": 100,
+      "maxAge": 109,
       "degenerate": false
     },
     {
       "realAge": 100,
-      "offset": 9,
+      "offset": 1000,
+      "width": 10,
+      "minAge": 100,
+      "maxAge": 109,
+      "degenerate": false
+    },
+    {
+      "realAge": 100,
+      "offset": 50000,
+      "width": 10,
+      "minAge": 96,
+      "maxAge": 104,
+      "degenerate": false
+    },
+    {
+      "realAge": 100,
+      "offset": 99998,
       "width": 10,
       "minAge": 91,
-      "maxAge": 101,
-      "degenerate": false
-    },
-    {
-      "realAge": 100,
-      "offset": 10,
-      "width": 10,
-      "minAge": 90,
       "maxAge": 100,
       "degenerate": false
     },
     {
       "realAge": 100,
-      "offset": 15,
+      "offset": 99999,
       "width": 10,
-      "minAge": 90,
+      "minAge": 91,
+      "maxAge": 100,
+      "degenerate": false
+    },
+    {
+      "realAge": 100,
+      "offset": 100005,
+      "width": 10,
+      "minAge": 91,
       "maxAge": 100,
       "degenerate": false
     },
@@ -535,39 +919,55 @@
       "realAge": 101,
       "offset": 1,
       "width": 10,
-      "minAge": 100,
+      "minAge": 101,
+      "maxAge": 111,
+      "degenerate": false
+    },
+    {
+      "realAge": 101,
+      "offset": 999,
+      "width": 10,
+      "minAge": 101,
+      "maxAge": 111,
+      "degenerate": false
+    },
+    {
+      "realAge": 101,
+      "offset": 1000,
+      "width": 10,
+      "minAge": 101,
       "maxAge": 110,
       "degenerate": false
     },
     {
       "realAge": 101,
-      "offset": 5,
+      "offset": 50500,
       "width": 10,
-      "minAge": 96,
+      "minAge": 97,
       "maxAge": 106,
       "degenerate": false
     },
     {
       "realAge": 101,
-      "offset": 9,
+      "offset": 100998,
       "width": 10,
       "minAge": 92,
-      "maxAge": 102,
-      "degenerate": false
-    },
-    {
-      "realAge": 101,
-      "offset": 10,
-      "width": 10,
-      "minAge": 91,
       "maxAge": 101,
       "degenerate": false
     },
     {
       "realAge": 101,
-      "offset": 15,
+      "offset": 100999,
       "width": 10,
-      "minAge": 91,
+      "minAge": 92,
+      "maxAge": 101,
+      "degenerate": false
+    },
+    {
+      "realAge": 101,
+      "offset": 101005,
+      "width": 10,
+      "minAge": 92,
       "maxAge": 101,
       "degenerate": false
     },
@@ -583,46 +983,62 @@
       "realAge": 109,
       "offset": 1,
       "width": 10,
-      "minAge": 108,
-      "maxAge": 118,
+      "minAge": 109,
+      "maxAge": 119,
       "degenerate": false
     },
     {
       "realAge": 109,
-      "offset": 5,
+      "offset": 999,
       "width": 10,
-      "minAge": 104,
+      "minAge": 109,
+      "maxAge": 119,
+      "degenerate": false
+    },
+    {
+      "realAge": 109,
+      "offset": 1000,
+      "width": 10,
+      "minAge": 109,
+      "maxAge": 119,
+      "degenerate": false
+    },
+    {
+      "realAge": 109,
+      "offset": 54500,
+      "width": 10,
+      "minAge": 105,
       "maxAge": 114,
       "degenerate": false
     },
     {
       "realAge": 109,
-      "offset": 9,
+      "offset": 108998,
       "width": 10,
       "minAge": 100,
-      "maxAge": 110,
-      "degenerate": false
-    },
-    {
-      "realAge": 109,
-      "offset": 10,
-      "width": 10,
-      "minAge": 99,
       "maxAge": 109,
       "degenerate": false
     },
     {
       "realAge": 109,
-      "offset": 15,
+      "offset": 108999,
       "width": 10,
-      "minAge": 99,
+      "minAge": 100,
+      "maxAge": 109,
+      "degenerate": false
+    },
+    {
+      "realAge": 109,
+      "offset": 109005,
+      "width": 10,
+      "minAge": 100,
       "maxAge": 109,
       "degenerate": false
     },
     {
       "realAge": 110,
       "offset": 0,
-      "width": 10,
+      "width": 11,
       "minAge": 110,
       "maxAge": 120,
       "degenerate": false
@@ -630,40 +1046,56 @@
     {
       "realAge": 110,
       "offset": 1,
-      "width": 10,
-      "minAge": 109,
-      "maxAge": 119,
+      "width": 11,
+      "minAge": 110,
+      "maxAge": 120,
       "degenerate": false
     },
     {
       "realAge": 110,
-      "offset": 5,
-      "width": 10,
+      "offset": 999,
+      "width": 11,
+      "minAge": 110,
+      "maxAge": 120,
+      "degenerate": false
+    },
+    {
+      "realAge": 110,
+      "offset": 1000,
+      "width": 11,
+      "minAge": 110,
+      "maxAge": 120,
+      "degenerate": false
+    },
+    {
+      "realAge": 110,
+      "offset": 55000,
+      "width": 11,
       "minAge": 105,
       "maxAge": 115,
       "degenerate": false
     },
     {
       "realAge": 110,
-      "offset": 9,
-      "width": 10,
+      "offset": 109998,
+      "width": 11,
       "minAge": 101,
-      "maxAge": 111,
-      "degenerate": false
-    },
-    {
-      "realAge": 110,
-      "offset": 10,
-      "width": 10,
-      "minAge": 100,
       "maxAge": 110,
       "degenerate": false
     },
     {
       "realAge": 110,
-      "offset": 15,
-      "width": 10,
-      "minAge": 100,
+      "offset": 109999,
+      "width": 11,
+      "minAge": 101,
+      "maxAge": 110,
+      "degenerate": false
+    },
+    {
+      "realAge": 110,
+      "offset": 110005,
+      "width": 11,
+      "minAge": 101,
       "maxAge": 110,
       "degenerate": false
     },
@@ -672,46 +1104,62 @@
       "offset": 0,
       "width": 20,
       "minAge": 200,
-      "maxAge": 220,
+      "maxAge": 219,
       "degenerate": false
     },
     {
       "realAge": 200,
       "offset": 1,
       "width": 20,
-      "minAge": 199,
+      "minAge": 200,
       "maxAge": 219,
       "degenerate": false
     },
     {
       "realAge": 200,
-      "offset": 10,
+      "offset": 999,
       "width": 20,
-      "minAge": 190,
-      "maxAge": 210,
+      "minAge": 200,
+      "maxAge": 219,
       "degenerate": false
     },
     {
       "realAge": 200,
-      "offset": 19,
+      "offset": 1000,
       "width": 20,
-      "minAge": 181,
-      "maxAge": 201,
+      "minAge": 200,
+      "maxAge": 219,
       "degenerate": false
     },
     {
       "realAge": 200,
-      "offset": 20,
+      "offset": 100000,
       "width": 20,
-      "minAge": 180,
+      "minAge": 191,
+      "maxAge": 209,
+      "degenerate": false
+    },
+    {
+      "realAge": 200,
+      "offset": 199998,
+      "width": 20,
+      "minAge": 182,
       "maxAge": 200,
       "degenerate": false
     },
     {
       "realAge": 200,
-      "offset": 25,
+      "offset": 199999,
       "width": 20,
-      "minAge": 180,
+      "minAge": 182,
+      "maxAge": 200,
+      "degenerate": false
+    },
+    {
+      "realAge": 200,
+      "offset": 200005,
+      "width": 20,
+      "minAge": 182,
       "maxAge": 200,
       "degenerate": false
     },
@@ -720,46 +1168,62 @@
       "offset": 0,
       "width": 100,
       "minAge": 1000,
-      "maxAge": 1100,
+      "maxAge": 1099,
       "degenerate": false
     },
     {
       "realAge": 1000,
       "offset": 1,
       "width": 100,
-      "minAge": 999,
+      "minAge": 1000,
       "maxAge": 1099,
       "degenerate": false
     },
     {
       "realAge": 1000,
-      "offset": 50,
+      "offset": 999,
       "width": 100,
-      "minAge": 950,
-      "maxAge": 1050,
+      "minAge": 1000,
+      "maxAge": 1099,
       "degenerate": false
     },
     {
       "realAge": 1000,
-      "offset": 99,
+      "offset": 1000,
       "width": 100,
-      "minAge": 901,
-      "maxAge": 1001,
+      "minAge": 1000,
+      "maxAge": 1099,
       "degenerate": false
     },
     {
       "realAge": 1000,
-      "offset": 100,
+      "offset": 500000,
       "width": 100,
-      "minAge": 900,
+      "minAge": 955,
+      "maxAge": 1049,
+      "degenerate": false
+    },
+    {
+      "realAge": 1000,
+      "offset": 999998,
+      "width": 100,
+      "minAge": 910,
       "maxAge": 1000,
       "degenerate": false
     },
     {
       "realAge": 1000,
-      "offset": 105,
+      "offset": 999999,
       "width": 100,
-      "minAge": 900,
+      "minAge": 910,
+      "maxAge": 1000,
+      "degenerate": false
+    },
+    {
+      "realAge": 1000,
+      "offset": 1000005,
+      "width": 100,
+      "minAge": 910,
       "maxAge": 1000,
       "degenerate": false
     },
@@ -775,39 +1239,55 @@
       "realAge": 4321,
       "offset": 1,
       "width": 432,
-      "minAge": 4320,
+      "minAge": 4321,
+      "maxAge": 4753,
+      "degenerate": false
+    },
+    {
+      "realAge": 4321,
+      "offset": 999,
+      "width": 432,
+      "minAge": 4321,
+      "maxAge": 4753,
+      "degenerate": false
+    },
+    {
+      "realAge": 4321,
+      "offset": 1000,
+      "width": 432,
+      "minAge": 4321,
       "maxAge": 4752,
       "degenerate": false
     },
     {
       "realAge": 4321,
-      "offset": 216,
+      "offset": 2160500,
       "width": 432,
-      "minAge": 4105,
+      "minAge": 4125,
       "maxAge": 4537,
       "degenerate": false
     },
     {
       "realAge": 4321,
-      "offset": 431,
+      "offset": 4320998,
       "width": 432,
-      "minAge": 3890,
-      "maxAge": 4322,
-      "degenerate": false
-    },
-    {
-      "realAge": 4321,
-      "offset": 432,
-      "width": 432,
-      "minAge": 3889,
+      "minAge": 3929,
       "maxAge": 4321,
       "degenerate": false
     },
     {
       "realAge": 4321,
-      "offset": 437,
+      "offset": 4320999,
       "width": 432,
-      "minAge": 3889,
+      "minAge": 3929,
+      "maxAge": 4321,
+      "degenerate": false
+    },
+    {
+      "realAge": 4321,
+      "offset": 4321005,
+      "width": 432,
+      "minAge": 3929,
       "maxAge": 4321,
       "degenerate": false
     },
@@ -816,46 +1296,62 @@
       "offset": 0,
       "width": 2160,
       "minAge": 21600,
-      "maxAge": 23760,
+      "maxAge": 23759,
       "degenerate": false
     },
     {
       "realAge": 21600,
       "offset": 1,
       "width": 2160,
-      "minAge": 21599,
+      "minAge": 21600,
       "maxAge": 23759,
       "degenerate": false
     },
     {
       "realAge": 21600,
-      "offset": 1080,
+      "offset": 999,
       "width": 2160,
-      "minAge": 20520,
-      "maxAge": 22680,
+      "minAge": 21600,
+      "maxAge": 23759,
       "degenerate": false
     },
     {
       "realAge": 21600,
-      "offset": 2159,
+      "offset": 1000,
       "width": 2160,
-      "minAge": 19441,
-      "maxAge": 21601,
+      "minAge": 21600,
+      "maxAge": 23759,
       "degenerate": false
     },
     {
       "realAge": 21600,
-      "offset": 2160,
+      "offset": 10800000,
       "width": 2160,
-      "minAge": 19440,
+      "minAge": 20619,
+      "maxAge": 22679,
+      "degenerate": false
+    },
+    {
+      "realAge": 21600,
+      "offset": 21599998,
+      "width": 2160,
+      "minAge": 19637,
       "maxAge": 21600,
       "degenerate": false
     },
     {
       "realAge": 21600,
-      "offset": 2165,
+      "offset": 21599999,
       "width": 2160,
-      "minAge": 19440,
+      "minAge": 19637,
+      "maxAge": 21600,
+      "degenerate": false
+    },
+    {
+      "realAge": 21600,
+      "offset": 21600005,
+      "width": 2160,
+      "minAge": 19637,
       "maxAge": 21600,
       "degenerate": false
     },
@@ -864,46 +1360,62 @@
       "offset": 0,
       "width": 100000,
       "minAge": 1000000,
-      "maxAge": 1100000,
+      "maxAge": 1099999,
       "degenerate": false
     },
     {
       "realAge": 1000000,
       "offset": 1,
       "width": 100000,
-      "minAge": 999999,
+      "minAge": 1000000,
       "maxAge": 1099999,
       "degenerate": false
     },
     {
       "realAge": 1000000,
-      "offset": 50000,
+      "offset": 999,
       "width": 100000,
-      "minAge": 950000,
-      "maxAge": 1050000,
+      "minAge": 1000000,
+      "maxAge": 1099999,
       "degenerate": false
     },
     {
       "realAge": 1000000,
-      "offset": 99999,
+      "offset": 1000,
       "width": 100000,
-      "minAge": 900001,
-      "maxAge": 1000001,
+      "minAge": 1000000,
+      "maxAge": 1099999,
       "degenerate": false
     },
     {
       "realAge": 1000000,
-      "offset": 100000,
+      "offset": 500000000,
       "width": 100000,
-      "minAge": 900000,
+      "minAge": 954546,
+      "maxAge": 1049999,
+      "degenerate": false
+    },
+    {
+      "realAge": 1000000,
+      "offset": 999999998,
+      "width": 100000,
+      "minAge": 909091,
       "maxAge": 1000000,
       "degenerate": false
     },
     {
       "realAge": 1000000,
-      "offset": 100005,
+      "offset": 999999999,
       "width": 100000,
-      "minAge": 900000,
+      "minAge": 909091,
+      "maxAge": 1000000,
+      "degenerate": false
+    },
+    {
+      "realAge": 1000000,
+      "offset": 1000000005,
+      "width": 100000,
+      "minAge": 909091,
       "maxAge": 1000000,
       "degenerate": false
     },
@@ -912,48 +1424,142 @@
       "offset": 0,
       "width": 900719925474,
       "minAge": 9007199254740,
-      "maxAge": 9907919180214,
+      "maxAge": 9907919180213,
       "degenerate": false
     },
     {
       "realAge": 9007199254740,
       "offset": 1,
       "width": 900719925474,
-      "minAge": 9007199254739,
+      "minAge": 9007199254740,
       "maxAge": 9907919180213,
       "degenerate": false
     },
     {
       "realAge": 9007199254740,
-      "offset": 450359962737,
+      "offset": 999,
       "width": 900719925474,
-      "minAge": 8556839292003,
-      "maxAge": 9457559217477,
+      "minAge": 9007199254740,
+      "maxAge": 9907919180213,
       "degenerate": false
     },
     {
       "realAge": 9007199254740,
-      "offset": 900719925473,
+      "offset": 1000,
       "width": 900719925474,
-      "minAge": 8106479329267,
-      "maxAge": 9007199254741,
+      "minAge": 9007199254740,
+      "maxAge": 9907919180213,
       "degenerate": false
     },
     {
       "realAge": 9007199254740,
-      "offset": 900719925474,
+      "offset": 4503599627370000,
       "width": 900719925474,
-      "minAge": 8106479329266,
+      "minAge": 8597781106798,
+      "maxAge": 9457559217476,
+      "degenerate": false
+    },
+    {
+      "realAge": 9007199254740,
+      "offset": 9007199254739998,
+      "width": 900719925474,
+      "minAge": 8188362958855,
       "maxAge": 9007199254740,
       "degenerate": false
     },
     {
       "realAge": 9007199254740,
-      "offset": 900719925479,
+      "offset": 9007199254739999,
       "width": 900719925474,
-      "minAge": 8106479329266,
+      "minAge": 8188362958855,
       "maxAge": 9007199254740,
       "degenerate": false
+    },
+    {
+      "realAge": 9007199254740,
+      "offset": 9007199254740005,
+      "width": 900719925474,
+      "minAge": 8188362958855,
+      "maxAge": 9007199254740,
+      "degenerate": false
+    }
+  ],
+  "draws": [
+    {
+      "name": "below-floor age 0 consumes no RNG",
+      "realAge": 0,
+      "words": [],
+      "minAge": 10,
+      "maxAge": 0
+    },
+    {
+      "name": "below-floor age 5 consumes no RNG",
+      "realAge": 5,
+      "words": [],
+      "minAge": 10,
+      "maxAge": 5
+    },
+    {
+      "name": "below-floor age 9 consumes no RNG",
+      "realAge": 9,
+      "words": [],
+      "minAge": 10,
+      "maxAge": 9
+    },
+    {
+      "name": "exact threshold rejection at r == 2*u_min+1 then acceptance at r == 2*u_min",
+      "realAge": 1000,
+      "words": [
+        0,
+        20000001,
+        999999,
+        20000000
+      ],
+      "minAge": 910,
+      "maxAge": 1000
+    },
+    {
+      "name": "mulberry32 seed 1862 age 11",
+      "realAge": 11,
+      "words": [
+        1594126199,
+        365667692
+      ],
+      "minAge": 11,
+      "maxAge": 11
+    },
+    {
+      "name": "mulberry32 seed 1862 age 1000",
+      "realAge": 1000,
+      "words": [
+        1594126199,
+        365667692
+      ],
+      "minAge": 989,
+      "maxAge": 1087
+    },
+    {
+      "name": "mulberry32 seed 1735 age 1000000",
+      "realAge": 1000000,
+      "words": [
+        2562088209,
+        580688830,
+        1893230835
+      ],
+      "minAge": 948902,
+      "maxAge": 1043791
+    },
+    {
+      "name": "mulberry32 seed 1306 age 9007199254740",
+      "realAge": 9007199254740,
+      "words": [
+        4113446494,
+        2467491127,
+        3232859015,
+        4221487320
+      ],
+      "minAge": 8222970019202,
+      "maxAge": 9045267021122
     }
   ],
   "fallback": [

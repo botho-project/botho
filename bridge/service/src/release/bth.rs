@@ -1716,7 +1716,7 @@ mod tests {
         );
         assert!(
             saw_shifted_young && saw_shifted_old,
-            "random-offset window must reach both sides of the envelope [900, 1100]"
+            "geometric window must reach both sides of the envelope [910, 1099]"
         );
     }
 
@@ -1837,8 +1837,9 @@ mod tests {
         let created_at_height = release_created_at_height(chain_tip).unwrap();
         let scan_start = chain_tip - RESERVE_SCAN_WINDOW; // 15_000
 
-        // 1. Recent input at height 20_000 (age 5_000, W 500, envelope [19_500, 20_500]
-        //    subset of [15_000, 25_000]): zero missing ranges.
+        // 1. Recent input at height 20_000 (age 5_000, geometric envelope ages [4_546,
+        //    5_499] -> heights [19_501, 20_454] subset of [15_000, 25_000]): zero
+        //    missing ranges.
         let recent_owned = scan_reserve_output_at(
             &rpc_from_tx_output(
                 &TxOutput::new(5_000_000_000_000, &reserve.default_subaddress()),
@@ -1857,8 +1858,8 @@ mod tests {
         );
 
         // 2. Boundary input at height 15_200 (inside RESERVE_SCAN_WINDOW, but age =
-        //    9_800, W = 980 -> envelope heights [14_220, 16_180] extends 780 blocks
-        //    below scan_start = 15_000).
+        //    9_800 -> geometric envelope ages [8_910, 10_779] -> heights [14_221,
+        //    16_090] extends 779 blocks below scan_start = 15_000).
         let edge_owned = scan_reserve_output_at(
             &rpc_from_tx_output(
                 &TxOutput::new(5_000_000_000_000, &reserve.default_subaddress()),
@@ -1873,12 +1874,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             missing_envelope_ranges(chain_tip, &[(scan_start, chain_tip)], &[edge_owned]),
-            vec![(14_220, 14_999)]
+            vec![(14_221, 14_999)]
         );
 
         // 3. Old reserve input at height 5_000 (< scan_start = 15_000): real_age =
-        //    20_000, W = 2_000, envelope ages [18_000, 22_000] -> envelope heights
-        //    [3_000, 7_000].
+        //    20_000 -> geometric envelope ages [18_182, 21_999] -> envelope heights
+        //    [3_001, 6_818].
         let old_owned = scan_reserve_output_at(
             &rpc_from_tx_output(
                 &TxOutput::new(5_000_000_000_000, &reserve.default_subaddress()),
@@ -1897,7 +1898,7 @@ mod tests {
                 &[(scan_start, chain_tip)],
                 std::slice::from_ref(&old_owned)
             ),
-            vec![(3_000, 7_000)]
+            vec![(3_001, 6_818)]
         );
 
         // Initial `[15_000, 25_000]` scan only saw recent decoys around 20_000.
@@ -1978,7 +1979,7 @@ mod tests {
 
         assert_eq!(
             *fetched_ranges.borrow(),
-            vec![(3_000, 7_000)],
+            vec![(3_001, 6_818)],
             "must issue exactly one extra chain_getOutputs call for the missing envelope"
         );
         assert_eq!(inputs[0].decoys.len(), 19);
@@ -2464,7 +2465,7 @@ mod tests {
 
         assert_eq!(
             *get_outputs_calls.lock().unwrap(),
-            vec![(15_000, 25_000), (14_220, 14_999)],
+            vec![(15_000, 25_000), (14_221, 14_999)],
             "must scan recent window then fetch the missing older envelope half"
         );
 
@@ -2482,7 +2483,7 @@ mod tests {
         let ring = &tx.inputs.clsag()[0].ring;
         assert!(
             ring.iter().any(|m| older_env_keys.contains(&m.target_key)),
-            "ring must include decoys fetched from the [14_220, 14_999] extra envelope"
+            "ring must include decoys fetched from the [14_221, 14_999] extra envelope"
         );
         let resolved: Vec<Vec<(ClusterTagVector, u64)>> = vec![ring
             .iter()
