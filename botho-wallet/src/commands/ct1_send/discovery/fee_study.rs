@@ -3,6 +3,7 @@ use super::*;
 use rand::{rngs::StdRng, SeedableRng};
 use std::io::{BufWriter, Write};
 
+mod epochs;
 mod single_receipt;
 
 const BTH: u64 = 1_000_000_000_000;
