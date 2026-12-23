@@ -32,11 +32,9 @@ PROVISION_LIB="$REPO_ROOT/scripts/install/provision-skills.sh"
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/assert.sh"
 
+# Local assert_eq kept: takes (actual, expected, msg); shared assert_eq is (expected, actual, msg).
 assert_eq() {
     if [[ "$1" == "$2" ]]; then pass "$3"; else fail "$3 (expected '$2', got '$1')"; fi
-}
-assert_contains() {
-    if [[ "$1" == *"$2"* ]]; then pass "$3"; else fail "$3 (missing substring: '$2' in: $1)"; fi
 }
 
 if [[ ! -f "$PROVISION_LIB" ]]; then
@@ -54,7 +52,7 @@ make_real_checkout() {
     local c; c="$(mktemp -d)"
     mkdir -p "$c/defaults/.claude/commands/loom" "$c/defaults/.claude/agents"
     # A handful of representative skill files + a cross-referenced include.
-    for s in builder judge sweep probe-protocol; do
+    for s in builder judge sweep judge-reference; do
         echo "# $s skill" > "$c/defaults/.claude/commands/loom/$s.md"
     done
     echo "# star skill" > "$c/defaults/.claude/commands/loom/star.md"
@@ -268,7 +266,8 @@ echo "Test 13: resync-installed.sh (re)provisions user-scope links best-effort, 
 set +e
 RESYNC="$REPO_ROOT/defaults/scripts/resync-installed.sh"
 make_resync_repo() {
-    local r; r="$(mktemp -d)"
+    local r
+    r="$(mktemp -d)" || return 1
     mkdir -p "$r/scripts/install" "$r/defaults/hooks" "$r/.loom/hooks" \
              "$r/defaults/.claude/commands/loom" "$r/defaults/.claude/agents"
     cp "$REPO_ROOT/scripts/loom" "$r/scripts/loom"
@@ -276,22 +275,30 @@ make_resync_repo() {
     echo "# star" > "$r/defaults/.claude/commands/loom/star.md"
     echo "# loom-builder agent" > "$r/defaults/.claude/agents/loom-builder.md"
     echo A > "$r/defaults/hooks/guard.sh"; echo OLD > "$r/.loom/hooks/guard.sh"
-    git -C "$r" init -q
+    # Resync uses the source index to decide which hooks the checkout ships.
+    git -C "$r" init -q || return 1
+    git -C "$r" add -- defaults/hooks/guard.sh || return 1
     printf '%s\n' "$r"
 }
 if [[ -f "$RESYNC" ]]; then
-    RR=$(make_resync_repo); HR=$(mktemp -d)
+    RR=$(make_resync_repo) || exit 1
+    HR=$(mktemp -d)
     (cd "$RR" && HOME="$HR" bash "$RESYNC" >/dev/null 2>&1); rc=$?
     assert_eq "$rc" "0" "resync exits 0 with provisioning enabled"
     assert_eq "$(cat "$RR/.loom/hooks/guard.sh")" "A" "resync still syncs the repo surfaces"
     [[ -L "$HR/.claude/commands/loom" && -L "$HR/.claude/commands/star.md" && -L "$HR/.claude/agents/loom-builder.md" ]] \
         && pass "resync created the commands, /star and agent links" || fail "resync did not create the user-scope links"
-    # dry-run provisions nothing
-    RR2=$(make_resync_repo); HR2=$(mktemp -d)
-    (cd "$RR2" && HOME="$HR2" bash "$RESYNC" --dry-run >/dev/null 2>&1)
+    # Dry-run reports the shipped update without applying it or provisioning links.
+    RR2=$(make_resync_repo) || exit 1
+    HR2=$(mktemp -d)
+    out=$(cd "$RR2" && HOME="$HR2" bash "$RESYNC" --dry-run 2>&1); rc=$?
+    assert_eq "$rc" "2" "dry-run exits 2 for resync drift"
+    assert_contains "$out" "would update hooks/guard.sh" "dry-run reports the tracked hook update"
+    assert_eq "$(cat "$RR2/.loom/hooks/guard.sh")" "OLD" "dry-run leaves the installed hook untouched"
     [[ -e "$HR2/.claude" ]] && fail "--dry-run provisioned user-scope links" || pass "--dry-run provisions nothing"
     # a provisioning failure (broken lib) does not change the exit status
-    RR3=$(make_resync_repo); HR3=$(mktemp -d)
+    RR3=$(make_resync_repo) || exit 1
+    HR3=$(mktemp -d)
     echo 'provision_loom_skills() { return 1; }; provision_loom_dispatcher() { exit 9; }' > "$RR3/scripts/install/provision-skills.sh"
     (cd "$RR3" && HOME="$HR3" bash "$RESYNC" >/dev/null 2>&1); rc=$?
     assert_eq "$rc" "0" "provisioning failure does not change resync's exit status"
@@ -357,7 +364,8 @@ assert_eq "$(_pskill_version_lt 0.19.1160 0.19.27 && echo lt || echo ge)" "ge" "
 
 echo "Test 18: resync-installed.sh passes its SOURCE_ROOT as the reference"
 if [[ -f "$RESYNC" ]]; then
-    RR4=$(make_resync_repo); echo "0.19.1160" > "$RR4/VERSION"
+    RR4=$(make_resync_repo) || exit 1
+    echo "0.19.1160" > "$RR4/VERSION"
     HR4=$(mktemp -d)
     STALE=$(make_real_checkout); echo "0.19.27" > "$STALE/VERSION"
     (cd "$RR4" && HOME="$HR4" LOOM_HOME="$STALE" bash "$RESYNC" >/dev/null 2>&1)

@@ -40,7 +40,12 @@
 #      overridable here via `--ttl-minutes` or `LOOM_LEASE_TTL_MINUTES`).
 #   2. OWNED: the freshest lease's `host=` field equals this sweep's own
 #      host identity (no other host's lease has superseded this one via a
-#      reclaim or a race).
+#      reclaim or a race). With the optional `--sweep-id ID` (Issue
+#      #15043), "own" additionally requires the lease's `sweep=` to equal
+#      `ID` -- a shared worker runs several dispatches under one `host=`,
+#      which host-only matching cannot tell apart; callers that omit the
+#      flag (or pass an empty ID) keep the host-only predicate and
+#      messages unchanged.
 #
 # On failure of EITHER condition, `check` exits non-zero (distinct codes for
 # each failure reason, see below) and logs which condition failed plus the
@@ -101,11 +106,20 @@
 #   - The freshest lease comment fails to parse (malformed marker) -> PASS.
 #   - The `gh api` call itself fails (network, rate limit, auth) -> PASS.
 #   - The freshest lease comment is EXPIRED (older than ttl-minutes) AND
-#     belongs to a host OTHER THAN this sweep's own -> PASS (Issue #6783,
-#     see below).
+#     is not this sweep's own (a host OTHER THAN this sweep's own, or --
+#     with `--sweep-id` -- another dispatch on this same host) -> PASS
+#     (Issue #6783, see below).
+#   - The freshest lease comment is EXPIRED and IS this sweep's own, but this
+#     host's renewal loop for that exact (host, sweep) is alive and reporting
+#     that it could not renew (a forge write outage) -> PASS with a WARN
+#     (Issue #16969, see "Write-outage tolerance" below).
 #
-# Only a lease that is either (a) expired AND owned by THIS sweep's own host,
-# or (b) fresh but held by a DIFFERENT host, causes an abort. This is
+# Only a lease that is either (a) expired AND owned by THIS sweep's own host
+# while no live renewer reports an outage for it, or (b) fresh but held by a
+# DIFFERENT host, causes an abort. With
+# `--sweep-id` (Issue #15043) "owned by this sweep" means the (host,
+# sweep) pair: an expired or fresh lease of a same-host peer dispatch is
+# then an abandoned/superseded PEER's, never "own". This is
 # deliberate: a false abort (blocking a legitimately-owned sweep on a
 # transient `gh` hiccup, or on a dead peer's abandoned record) is a strictly
 # worse failure mode here than an occasional missed fence -- the fence is a
@@ -134,9 +148,57 @@
 #     live holds the claim; the abandoned record is no longer treated as
 #     fencing evidence.
 #
+# With `--sweep-id` (Issue #15043) "own" in both bullets means the (host,
+# sweep) pair: an expired same-host lease from a DIFFERENT dispatch of this
+# shared host is an abandoned peer's record and PASSes, exactly as a
+# different host's does -- the pre-#15043 host-only comparison read it as
+# "own" and aborted exit `3` forever.
+#
 # Exit `4` (SUPERSEDED -- a different, FRESH lease from a live peer) is
 # unaffected by this change: that case still means a live peer genuinely
-# holds the claim, and aborting there remains unambiguously correct.
+# holds the claim, and aborting there remains unambiguously correct. With
+# `--sweep-id`, a FRESH lease from a same-host peer dispatch is also exit
+# `4` (#15043): a live co-tenant genuinely holds the claim, and host-only
+# matching would have let this sweep push into it.
+#
+# ## Write-outage tolerance: a live renewer that cannot write (Issue #16969)
+#
+# An expired OWN lease means "this sweep's renewal loop died" only when the
+# loop is in fact gone. During a forge write outage -- an exhausted
+# installation REST quota refusing every PATCH for longer than the TTL, as in
+# the incidents #16969 recorded -- the loop stays up, logs each refused cycle
+# and keeps going, yet the lease comment's `updated_at` ages past the TTL all
+# the same, and this fence aborted a live step's completed work at its last
+# step before the push.
+#
+# `sweep-lease-renew.sh start` therefore refreshes one local heartbeat file
+# per cycle, saying when the cycle ran and whether it renewed the lease:
+#
+#   <LOOM_LEASE_RENEW_STATE_DIR or ~/.loom/lease-renew>/heartbeat/
+#     issue-<N>-<sha256("<host>|<sweep>")[:16]>.heartbeat
+#     cycle_at=<epoch> interval=<secs> renewal=<ok|failed> detail=<token>
+#
+# When the freshest lease is EXPIRED and this sweep's own, `check` reads the
+# heartbeat of THAT lease's (host, sweep) -- the key its own renewer writes
+# under -- and PASSes (exit `0`) with a `WARN:` line instead of aborting when
+# BOTH hold: the heartbeat was written within two renew intervals, and its
+# cycle did not renew the lease (`renewal=failed`: `renew-once` failed, or
+# the cycle skipped its PATCH because the issue state was unreadable). A
+# missing, stale, unreadable or `ok` heartbeat keeps the EXPIRED abort, so a
+# dead owner is caught exactly as before -- and so is a sweep whose loop was
+# started with no --host/--sweep-id pair ("newest wins"), which writes none.
+# Nothing else changes: a lease this sweep does not own never consults a
+# heartbeat, exit `4` and the branch leg are untouched, and no forge call is
+# added. The heartbeat costs nothing to read here and is the one signal the
+# forge itself cannot carry: a write outage is exactly when nothing can be
+# written to it.
+#
+# This is fail-open with eyes open. The lease IS stale on the forge's clock,
+# so a peer whose own writes the outage does not block can still reclaim the
+# claim under Phase 2 while this sweep proceeds; that is the accepted
+# trade-off against discarding every live step's work for the length of an
+# outage. And the heartbeat is local to a host: a fence that cannot see the
+# host's filesystem (a session container) finds none and aborts as before.
 #
 # ## Branch-collision hard stop (Issue #9453 Phase 4, #10027)
 #
@@ -158,19 +220,26 @@
 # unverifiable LEASE comment is common (predates the lease feature, a
 # transient `gh` hiccup) and blocking on it would strand legitimate sweeps.
 #
-# A closed PR's preserved head is NOT a collision (#10027). The harm is a
-# second, *competing* PR, which a branch whose only PR was closed without
-# merging cannot produce -- yet such a branch is often deliberately kept on
-# `origin` (it holds the only copy of something), which used to make every
-# fence on its issue exit 5 forever. So on an existing branch the check asks
-# is asked with `--closed-pr-head`: the daemon exits `6` instead of `0` only
-# on POSITIVE evidence -- the tip is exactly the head of a PR closed without
-# merging, no open PR heads the branch, AND the issue has no open linked PR on
-# any branch (`forge check-open-pr`'s own union, asked in-process). Everything
-# short of that stays a collision: a racing claimant's fresh push (no PR at
-# all yet), an open PR, an unreachable forge. Builders should pass `--branch`
-# with the branch they will actually push, so the question is about that
-# branch.
+# A dead PR's preserved head is NOT a collision (#10027, #16198). The harm is
+# a second, *competing* PR, which a branch whose only PRs are dead cannot
+# produce -- yet such a branch is often deliberately kept on `origin` (a
+# closed-unmerged one holds the only copy of something; a merged one is left
+# behind when auto-delete-head-branches is off), which used to make every
+# fence on its issue exit 5 forever. So on an existing branch the check is
+# asked with `--closed-pr-head`: the daemon exits `6` instead of `0` only on
+# POSITIVE evidence -- the tip is exactly the head of a PR closed without
+# merging (#10027), or of a PR MERGED whose head it has proven an ancestor of
+# the default branch with `git merge-base --is-ancestor` (#16198: a squash or
+# rebase merge leaves the head OFF the default branch, and a push over that
+# tip would still need a force) -- no open PR heads the branch, AND the issue
+# has no open linked PR on any branch (`forge check-open-pr`'s own union,
+# asked in-process). Everything short of that stays a collision: a racing
+# claimant's fresh push (no PR at all yet), an open PR, a tip moved past the
+# PR head, an ancestry check that could not be answered, an unreachable forge.
+# The two shapes share exit `6` on purpose: this fence only needs "not a
+# competing PR"; the daemon's stderr (`CLOSED_PR_HEAD:` / `MERGED_PR_HEAD:`)
+# tells them apart for the caller. Builders should pass `--branch` with the
+# branch they will actually push, so the question is about that branch.
 #
 # A `loom-daemon` that cannot answer at all -- missing binary (126/127), or a
 # usage error (2: clap's "unrecognized subcommand"/"unexpected argument" from
@@ -199,21 +268,27 @@
 #
 # ## Commands
 #
-#   sweep-lease-fence.sh check <issue> [--branch B] [--host HOST] [--ttl-minutes N]
+#   sweep-lease-fence.sh check <issue> [--branch B] [--host HOST] [--ttl-minutes N] [--sweep-id ID]
 #     Perform the fencing check for <issue>. --branch names the branch about
 #     to be pushed (default `feature/issue-<issue>`; validated by the daemon,
 #     `loom-daemon/src/refname.rs`). --host defaults to the PUBLISHED
 #     form of this host's own identity (Issue #6322): the opaque id
 #     (`opaque_host_id`, mirroring `sweep_registry::opaque_host_id` byte for
 #     byte) of the raw identity `sweep_registry::host_identity()` resolves
-#     (`LOOM_HOST_ID` env > `$HOSTNAME` > the `hostname` binary >
-#     `unknown-host`) -- unless `LOOM_LEASE_PUBLISH_HOSTNAME` opts into raw
+#     (`LOOM_LEASE_HOST_ID` env > `LOOM_HOST_ID` env > `$HOSTNAME` > the
+#     `hostname` binary > `unknown-host`) -- unless `LOOM_LEASE_PUBLISH_HOSTNAME` opts into raw
 #     publishing, in which case the raw identity is used directly, matching
 #     `write_lease_comment`'s own opt-in. An explicit --host is used verbatim
 #     (no transform applied) -- it is the caller's job to pass whatever value
 #     was actually published. --ttl-minutes defaults to
 #     `LOOM_LEASE_TTL_MINUTES` or 15 (Phase 2's default,
-#     `DEFAULT_LEASE_TTL_MINUTES` in claim_reconciliation.rs).
+#     `DEFAULT_LEASE_TTL_MINUTES` in claim_reconciliation.rs). --sweep-id
+#     (Issue #15043) optionally narrows the OWNED predicate: with it, "own
+#     lease" additionally requires the lease's `sweep=` to equal ID, so two
+#     dispatches sharing one host= (a shared worker running several sweeps)
+#     are told apart. An EMPTY --sweep-id is treated as omitted (host-only),
+#     never as "match nothing"; callers without a dispatch id (a manual /
+#     `--no-daemon` run) simply omit the flag.
 #
 #     Exit codes (precedence when several apply: 5, then 3/4, then 6, then 0;
 #     the lease and branch verdicts are both printed regardless):
@@ -221,19 +296,27 @@
 #          this host; no lease comment found; a lease comment that failed to
 #          parse; a `gh` fetch failure; or an EXPIRED lease owned by a
 #          DIFFERENT host (all fail-open, see above and Issue #6783) -- AND
-#          the branch is absent, this worktree's own push, or a closed PR's
-#          preserved head (#10027).
+#          the branch is absent, this worktree's own push, or a dead PR's
+#          preserved head -- closed without merging (#10027), or merged with
+#          its head on the default branch (#16198). Also an EXPIRED lease
+#          owned by THIS sweep whose live renewer reports it could not renew
+#          (Issue #16969): a PASS with a `WARN:` line, not a silent one.
 #       1  Usage error (bad issue number, unknown flag, non-numeric
 #          --ttl-minutes).
 #       3  ABORT: EXPIRED -- the freshest lease comment is older than
 #          ttl-minutes AND belongs to THIS sweep's own host (Issue #6783: an
 #          expired lease owned by a different host now PASSes instead, see
-#          above).
+#          above; with --sweep-id, "own" means the (host, sweep) pair, Issue
+#          #15043 -- an expired same-host PEER lease PASSes as abandoned) --
+#          UNLESS this host's renewal loop for that (host, sweep) reports a
+#          fresh cycle that could not renew, which is exit `0` with a WARN
+#          instead (Issue #16969, see "Write-outage tolerance" below).
 #       4  ABORT: SUPERSEDED -- the freshest lease comment is still FRESH but
-#          its host= differs from this sweep's own host.
+#          its host= differs from this sweep's own host (with --sweep-id, a
+#          fresh lease of a same-host peer dispatch too, Issue #15043).
 #       5  ABORT: BRANCH_COLLISION -- the branch already exists on `origin`,
-#          this worktree never pushed it, and it is not a closed PR's
-#          preserved head with no open PR (Issue #9453 Phase 4, #10027; see
+#          this worktree never pushed it, and it is not a dead PR's preserved
+#          head with no open PR (Issue #9453 Phase 4, #10027, #16198; see
 #          "Branch-collision hard stop" above). Also the fail-closed answer
 #          when the branch probe itself failed. Takes precedence over 0/3/4/6.
 #          NEVER retry with a suffix branch -- adopt the existing branch (if
@@ -248,8 +331,19 @@
 #   .loom/scripts/sweep-lease-fence.sh check 6309
 #   .loom/scripts/sweep-lease-fence.sh check 6309 --host studio-host --ttl-minutes 15
 #   .loom/scripts/sweep-lease-fence.sh check 6309 --branch "$(git rev-parse --abbrev-ref HEAD)"
+#   .loom/scripts/sweep-lease-fence.sh check 6309 --sweep-id "$LOOM_SWEEP_ID"   # #15043
 
 set -euo pipefail
+
+# #14488: one binary for the whole lease chain (see loom_select_lease_bin).
+# Fail-open: a tree without the locator keeps `${LOOM_DAEMON_BIN:-loom-daemon}`.
+# shellcheck source=lib/locate-daemon-bin.sh
+_lease_lib="$(dirname "${BASH_SOURCE[0]}")/lib/locate-daemon-bin.sh"
+LEASE_READ_API=(gh api)
+if [[ -r "$_lease_lib" ]]; then
+    source "$_lease_lib" && loom_select_lease_bin "$PWD" && loom_select_lease_read || true
+fi
+unset _lease_lib
 
 LEASE_MARKER_PREFIX="<!-- loom:lease host="
 YIELD_MARKER_PREFIX="<!-- loom:lease-yield host="
@@ -332,17 +426,31 @@ gh_repo_path() {
 }
 
 # --- Host identity, mirroring sweep_registry::host_identity()'s precedence -
+# `LOOM_LEASE_HOST_ID` is first, as in `host_identity::lease_host_identity`:
+# a dispatcher exports its own lease host id to the session it spawns, so a
+# session whose hostname differs (a Codex session container) still names the
+# host its lease was published under, not its container. Every value is
+# trimmed and a whitespace-only one counts as unset, matching Rust's
+# `non_blank` (#13998) -- " " must fall through to the next link, and
+# "worker-4 " must hash to the same opaque id as `worker-4`, or the two
+# sides of the publish/compare contract disagree on a hand-set variable.
+trim() {
+    local s="${1-}"
+    s="${s#"${s%%[![:space:]]*}"}" # ltrim
+    s="${s%"${s##*[![:space:]]}"}" # rtrim
+    printf '%s' "$s"
+}
+
 resolve_host() {
-    if [[ -n "${LOOM_HOST_ID:-}" ]]; then
-        printf '%s' "$LOOM_HOST_ID"
-        return 0
-    fi
-    if [[ -n "${HOSTNAME:-}" ]]; then
-        printf '%s' "$HOSTNAME"
-        return 0
-    fi
-    local h
-    h="$(hostname 2>/dev/null || true)"
+    local v h
+    for v in "${LOOM_LEASE_HOST_ID-}" "${LOOM_HOST_ID-}" "${HOSTNAME-}"; do
+        h="$(trim "$v")"
+        if [[ -n "$h" ]]; then
+            printf '%s' "$h"
+            return 0
+        fi
+    done
+    h="$(trim "$(hostname 2>/dev/null || true)")"
     if [[ -n "$h" ]]; then
         printf '%s' "$h"
         return 0
@@ -363,6 +471,15 @@ iso_to_epoch() {
         return 0
     }
     return 1
+}
+
+# --- ISO-8601 <- epoch (the same dual-path idiom, reversed) ------------------
+# Prints nothing when neither `date` dialect can format the value.
+epoch_to_iso() {
+    local epoch="$1" out
+    out="$(date -u -d "@${epoch}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || out=""
+    [[ -n "$out" ]] || { out="$(date -u -r "$epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || out=""; }
+    printf '%s' "$out"
 }
 
 # --- Parse `host=`/`sweep=` out of a lease marker's literal first line
@@ -411,13 +528,56 @@ parse_lease_yield_marker_line() {
     printf '%s\t%s' "$host" "$sweep_id"
 }
 
+# --- Lease heartbeat (Issue #16969) -----------------------------------------
+# Where `sweep-lease-renew.sh start`'s loop records, once per cycle, that it
+# is alive and whether it could renew the lease. Same path and format as that
+# writer (no shared library, ADR-0018); test-sweep-lease-renew-lifecycle.sh
+# runs the two against each other. Read here, never written.
+LEASE_HEARTBEAT_DIR="${LOOM_LEASE_RENEW_STATE_DIR:-${HOME:-/tmp}/.loom/lease-renew}/heartbeat"
+
+lease_heartbeat_path() {
+    local hash
+    hash="$(printf '%s|%s' "$2" "$3" | sha256_hex_stdin)" || return 1
+    [[ -n "$hash" ]] || return 1
+    printf '%s/issue-%s-%s.heartbeat' "$LEASE_HEARTBEAT_DIR" "$1" "${hash:0:16}"
+}
+
+# lease_outage_heartbeat <issue> <host> <sweep> <now-epoch> -- does a LIVE
+# renewer for exactly this (issue, host, sweep) report that it could not renew
+# the lease? Prints "<cycle-epoch> <interval-secs> <detail-token>" and returns
+# 0 only when the heartbeat was written within two renew intervals of
+# <now-epoch> AND its cycle did not renew (`renewal=failed`). Returns 1 for a
+# missing, stale, unreadable or `ok` heartbeat, and with no sha256 tool: the
+# caller then keeps its EXPIRED abort.
+lease_outage_heartbeat() {
+    local path line cycle_at="" interval="" renewal="" detail="" age
+    path="$(lease_heartbeat_path "$1" "$2" "$3")" || return 1
+    [[ -f "$path" && -r "$path" ]] || return 1
+    while IFS= read -r line; do
+        case "$line" in
+            cycle_at=*) cycle_at="${line#cycle_at=}" ;;
+            interval=*) interval="${line#interval=}" ;;
+            renewal=*) renewal="${line#renewal=}" ;;
+            detail=*) detail="${line#detail=}" ;;
+        esac
+    done < "$path"
+    [[ "$renewal" == failed && "$cycle_at" =~ ^[0-9]+$ && "$interval" =~ ^[0-9]+$ ]] || return 1
+    ((interval > 0)) || return 1
+    age=$(($4 - cycle_at))
+    ((age >= 0 && age <= 2 * interval)) || return 1
+    printf '%s %s %s' "$cycle_at" "$interval" "$detail"
+}
+
 # check_branch_collision <issue> <branch> -- the #9453 Phase 4 hard stop.
 # RETURNS (never exits) 0 = not a collision, 5 = BRANCH_COLLISION (incl. a
 # failed probe, fail CLOSED), 6 = BRANCH_PROBE_UNAVAILABLE (daemon missing or
 # too old, or it refused the --branch name). The caller runs the lease legs
 # regardless (#10027). Every decision beyond "which exit code" lives in
 # `loom-daemon forge check-branch --closed-pr-head` -- see the header doc's
-# "Branch-collision hard stop".
+# "Branch-collision hard stop" -- including which retained heads count as
+# dead: a PR closed without merging (#10027) or merged with its head on the
+# default branch (#16198). Both answer `6`, so this arm needs no change; the
+# daemon's own `CLOSED_PR_HEAD:` / `MERGED_PR_HEAD:` diagnostic is relayed.
 check_branch_collision() {
     local issue="$1" branch="$2" out rc
     # This worktree already has push-tracking configured for <branch> -- a
@@ -427,7 +587,7 @@ check_branch_collision() {
     [[ "$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2> /dev/null || true)" == "origin/${branch}" ]] && return 0
     out="$("${LOOM_DAEMON_BIN:-loom-daemon}" forge check-branch "$issue" --branch "$branch" --closed-pr-head 2>&1)" && rc=0 || rc=$?
     # A loom-daemon predating --branch/--closed-pr-head refuses them (clap exit 2). For the default
-    # branch that is the only possible cause, so re-ask the pre-#10027 question (no closed-head
+    # branch that is the only possible cause, so re-ask the pre-#10027 question (no dead-head
     # exemption, same fail-closed mapping) instead of stalling every push until the daemon rolls.
     [[ "$rc" == 2 && "$branch" == "feature/issue-${issue}" ]] && { out="$("${LOOM_DAEMON_BIN:-loom-daemon}" forge check-branch "$issue" 2>&1)" && rc=0 || rc=$?; }
     case "$rc" in
@@ -447,7 +607,7 @@ cmd_check() {
         exit 1
     }
 
-    local host="" ttl_minutes="$DEFAULT_TTL_MINUTES" branch="feature/issue-${issue}"
+    local host="" ttl_minutes="$DEFAULT_TTL_MINUTES" branch="feature/issue-${issue}" sweep_id=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --branch)
@@ -456,6 +616,15 @@ cmd_check() {
                 ;;
             --host)
                 host="${2:-}"
+                shift 2
+                ;;
+            --sweep-id)
+                # Issue #15043: optional narrowing of the OWNED predicate to
+                # this dispatch's sweep id. An EMPTY value is treated as
+                # omitted (host-only), never as "match nothing" -- callers
+                # pass "$LOOM_SWEEP_ID" unconditionally guarded only by
+                # non-emptiness, and a manual / --no-daemon run has none.
+                sweep_id="${2:-}"
                 shift 2
                 ;;
             --ttl-minutes)
@@ -486,17 +655,19 @@ cmd_check() {
     # Precedence: 5, then a lease abort (3/4), then 6, then 0.
     local rc=0 lease_rc=0
     check_branch_collision "$issue" "$branch" || rc=$?
-    check_lease "$issue" "$host" "$ttl_minutes" || lease_rc=$?
+    check_lease "$issue" "$host" "$ttl_minutes" "$sweep_id" || lease_rc=$?
     echo "VERDICT: issue #${issue} branch-exit=${rc} (${branch}) lease-exit=${lease_rc}" >&2
     ((rc == 5 || lease_rc == 0)) && exit "$rc"
     exit "$lease_rc"
 }
 
-# check_lease <issue> <host> <ttl_minutes> -- the lease legs (FRESH/OWNED).
-# RETURNS 0 (PASS, incl. every fail-open case), 3 (EXPIRED) or 4
-# (SUPERSEDED); prints its own PASS/ABORT line. See the header doc.
+# check_lease <issue> <host> <ttl_minutes> [sweep_id] -- the lease legs
+# (FRESH/OWNED). RETURNS 0 (PASS, incl. every fail-open case), 3 (EXPIRED)
+# or 4 (SUPERSEDED); prints its own PASS/ABORT line. See the header doc.
+# A non-empty <sweep_id> (Issue #15043) narrows "own lease" to leases whose
+# sweep= also matches it; an empty one keeps the host-only predicate.
 check_lease() {
-    local issue="$1" host="$2" ttl_minutes="$3"
+    local issue="$1" host="$2" ttl_minutes="$3" sweep_id="${4:-}"
     local repo_path
     repo_path="$(gh_repo_path)"
 
@@ -509,11 +680,10 @@ check_lease() {
     # fetched together in ONE round trip so the yield-exclusion filter below
     # never needs a second `gh api` call.
     local comments_ndjson
-    if ! comments_ndjson="$(gh api "repos/${repo_path}/issues/${issue}/comments" \
+    if ! comments_ndjson="$("${LEASE_READ_API[@]}" "repos/${repo_path}/issues/${issue}/comments" \
         --paginate --jq \
-        ".[] | select(.body != null and ((.body | startswith(\"${LEASE_MARKER_PREFIX}\")) or (.body | startswith(\"${YIELD_MARKER_PREFIX}\")))) | {updated_at: .updated_at, body: .body, user: {login: .user.login, type: .user.type}, author_association: .author_association}" \
-        2>&1)"; then
-        echo "PASS: could not fetch comments for issue #${issue} (${comments_ndjson}) -- unverifiable, failing open (proceeding with push/PR-open)" >&2
+        ".[] | select(.body != null and ((.body | startswith(\"${LEASE_MARKER_PREFIX}\")) or (.body | startswith(\"${YIELD_MARKER_PREFIX}\")))) | {updated_at: .updated_at, body: .body, user: {login: .user.login, type: .user.type}, author_association: .author_association}")"; then
+        echo "PASS: could not fetch comments for issue #${issue} -- unverifiable, failing open (proceeding with push/PR-open)" >&2
         return 0
     fi
     # #9548: lease/yield markers count only from a TRUSTED author; an outsider's
@@ -601,6 +771,17 @@ check_lease() {
     lease_host="${parsed%%$'\t'*}"
     lease_sweep="${parsed#*$'\t'}"
 
+    # Ownership predicate (Issue #15043): "own lease" always requires the
+    # host to match; with a non-empty --sweep-id it additionally requires
+    # the sweep id to match, so two dispatches sharing one host= (a shared
+    # worker running several sweeps) are told apart. Without the flag this
+    # is exactly the pre-#15043 host-only comparison, and every message
+    # below stays byte-identical for that case.
+    local owned="0"
+    if [[ "$lease_host" == "$host" && ( -z "$sweep_id" || "$lease_sweep" == "$sweep_id" ) ]]; then
+        owned="1"
+    fi
+
     local updated_epoch now_epoch
     if ! updated_epoch="$(iso_to_epoch "$updated_at")"; then
         echo "PASS: freshest lease comment on issue #${issue} has an unparseable updated_at ('${updated_at}') -- no evidence to fence against; proceeding with push/PR-open" >&2
@@ -614,8 +795,25 @@ check_lease() {
     age_minutes="$(awk -v s="$age_seconds" 'BEGIN { printf "%.2f", s / 60 }')"
     ttl_seconds="$(awk -v m="$ttl_minutes" 'BEGIN { printf "%d", m * 60 }')"
 
+    # Issue #16969: an expired lease of THIS sweep means a dead owner only if
+    # its renewer is gone. Read once, and only for an expired OWN lease: a
+    # peer's lease never consults this host's heartbeats.
+    local heartbeat="" cycle_at cycle_interval cycle_detail cycle_when
+    if ((age_seconds > ttl_seconds)) && [[ "$owned" == "1" ]]; then
+        heartbeat="$(lease_outage_heartbeat "$issue" "$lease_host" "$lease_sweep" "$now_epoch")" || heartbeat=""
+    fi
+
     if ((age_seconds > ttl_seconds)); then
-        if [[ "$lease_host" == "$host" ]]; then
+        if [[ "$owned" == "1" ]]; then
+            if [[ -n "$heartbeat" ]]; then
+                read -r cycle_at cycle_interval cycle_detail <<< "$heartbeat"
+                cycle_when="$(epoch_to_iso "$cycle_at")"
+                # A live renewer that could not renew: the lease is stale
+                # because nothing could be written, not because nobody is
+                # left to write it. Fail open, and say so.
+                echo "WARN: lease fence for issue #${issue} is PASSING an EXPIRED own lease -- the freshest lease comment (host=${lease_host} sweep=${lease_sweep}) was last renewed at ${updated_at}, age ${age_minutes} min > ttl ${ttl_minutes} min, but this host's renewal loop for that (host, sweep) ran at ${cycle_when:-epoch ${cycle_at}} (interval ${cycle_interval}s) and its last cycle did not renew it (${cycle_detail:-renewal failed}): a live owner in a forge write outage, not a dead one (#16969). Proceeding with push/PR-open; the lease is stale on the forge's clock, so a peer whose own writes the outage does not block may meanwhile have reclaimed the claim." >&2
+                return 0
+            fi
             echo "ABORT: EXPIRED -- lease fence failed for issue #${issue}. Freshest lease comment (host=${lease_host} sweep=${lease_sweep}) was last renewed at ${updated_at}, age ${age_minutes} min > ttl ${ttl_minutes} min. This sweep (host=${host}) is aborting BEFORE push/PR-open (Epic #6165 Phase 3, #6309) rather than proceed on a stale claim it can no longer trust as its own. Not contesting or cleaning up the peer/lease -- the loom:building label and claim are left alone." >&2
             return 3
         fi
@@ -630,16 +828,34 @@ check_lease() {
         # the freshest lease comment on its own (the #6694/PR #6773
         # incident). PASS instead -- this is fail-open, not fail-safe: it
         # does not contest or clean up the abandoned record.
+        if [[ -n "$sweep_id" && "$lease_host" == "$host" ]]; then
+            # Issue #15043: same HOST, a different DISPATCH -- on a shared
+            # worker host-only matching could not tell an abandoned
+            # predecessor apart from this sweep's own record.
+            echo "PASS: freshest lease comment on issue #${issue} (host=${lease_host} sweep=${lease_sweep}) is EXPIRED (last renewed at ${updated_at}, age ${age_minutes} min > ttl ${ttl_minutes} min) and belongs to a DIFFERENT dispatch on this SAME host than this sweep (host=${host} sweep=${sweep_id}) -- an abandoned same-host peer's lease (#15043) is no longer live evidence of a peer's claim; proceeding with push/PR-open" >&2
+            return 0
+        fi
         echo "PASS: freshest lease comment on issue #${issue} (host=${lease_host} sweep=${lease_sweep}) is EXPIRED (last renewed at ${updated_at}, age ${age_minutes} min > ttl ${ttl_minutes} min) and belongs to a DIFFERENT host than this sweep (${host}) -- an abandoned peer lease is no longer live evidence of a peer's claim; proceeding with push/PR-open" >&2
         return 0
     fi
 
-    if [[ "$lease_host" != "$host" ]]; then
+    if [[ "$owned" != "1" ]]; then
+        if [[ -n "$sweep_id" && "$lease_host" == "$host" ]]; then
+            # Issue #15043: a FRESH lease from a live same-host peer -- with
+            # host-only matching this sweep would have read its co-tenant's
+            # lease as its own and pushed into a superseded claim.
+            echo "ABORT: SUPERSEDED -- lease fence failed for issue #${issue}. The freshest lease comment (updated_at=${updated_at}, age ${age_minutes} min <= ttl ${ttl_minutes} min) is held by host=${lease_host} sweep=${lease_sweep} -- the SAME host as this sweep (host=${host} sweep=${sweep_id}) but a DIFFERENT dispatch. Another dispatch on this shared host has superseded this sweep's claim (#15043). Aborting BEFORE push/PR-open (Epic #6165 Phase 3, #6309). Not contesting or cleaning up the peer's claim -- the loom:building label is left alone." >&2
+            return 4
+        fi
         echo "ABORT: SUPERSEDED -- lease fence failed for issue #${issue}. The freshest lease comment (updated_at=${updated_at}, age ${age_minutes} min <= ttl ${ttl_minutes} min) is held by host=${lease_host} sweep=${lease_sweep}, not this sweep's own host=${host}. Another host's dispatch or reclaim has superseded this sweep's claim. Aborting BEFORE push/PR-open (Epic #6165 Phase 3, #6309). Not contesting or cleaning up the peer's claim -- the loom:building label is left alone." >&2
         return 4
     fi
 
-    echo "PASS: lease fence OK for issue #${issue} -- freshest lease (host=${lease_host} sweep=${lease_sweep}) updated_at=${updated_at}, age ${age_minutes} min <= ttl ${ttl_minutes} min, host matches this sweep (${host}). Proceeding with push/PR-open." >&2
+    if [[ -n "$sweep_id" ]]; then
+        echo "PASS: lease fence OK for issue #${issue} -- freshest lease (host=${lease_host} sweep=${lease_sweep}) updated_at=${updated_at}, age ${age_minutes} min <= ttl ${ttl_minutes} min, host and sweep both match this sweep (host=${host} sweep=${sweep_id}). Proceeding with push/PR-open." >&2
+    else
+        echo "PASS: lease fence OK for issue #${issue} -- freshest lease (host=${lease_host} sweep=${lease_sweep}) updated_at=${updated_at}, age ${age_minutes} min <= ttl ${ttl_minutes} min, host matches this sweep (${host}). Proceeding with push/PR-open." >&2
+    fi
     return 0
 }
 

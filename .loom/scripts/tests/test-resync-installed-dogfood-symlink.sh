@@ -2,9 +2,8 @@
 # test-resync-installed-dogfood-symlink.sh - NEW-FILE dogfood symlink install
 # for the docs surface in resync-installed.sh (#8841)
 #
-# Split out as its own file rather than grown into test-resync-installed.sh
-# (frozen by the file-size ratchet, .loom/docs/file-size-policy.md) — same
-# pattern as test-resync-installed-local-fix-guard.sh and
+# Split out as its own file rather than grown into test-resync-installed.sh —
+# same pattern as test-resync-installed-local-fix-guard.sh and
 # test-resync-installed-agent-skills-guard.sh.
 #
 # What regressed (#8841): in the Loom source repo every `.loom/docs/*.md` is a
@@ -232,6 +231,7 @@ printf 'NEW-SCRIPT\n' > "$REPO3/defaults/scripts/lib/baz.sh"
 chmod +x "$REPO3/defaults/scripts/lib/baz.sh"
 printf 'NEW-HOOK\n' > "$REPO3/defaults/hooks/new-guard.sh"
 chmod +x "$REPO3/defaults/hooks/new-guard.sh"
+git -C "$REPO3" add -- defaults/scripts/lib/baz.sh defaults/hooks/new-guard.sh || exit 1
 OUT="$(cd "$REPO3" && bash "$SCRIPT" 2>&1)"
 if [[ -f "$REPO3/.loom/scripts/lib/baz.sh" && ! -L "$REPO3/.loom/scripts/lib/baz.sh" ]]; then
     pass "(4) a brand-new scripts/ file is a REGULAR FILE, not a symlink"
@@ -274,6 +274,7 @@ echo "Test group 7: a nested defaults/docs/<sub>/<name>.md gets the right ../ de
 REPO5="$(make_dogfood_fixture dogfood-nested)"
 mkdir -p "$REPO5/defaults/docs/sub"
 printf 'NESTED\n' > "$REPO5/defaults/docs/sub/nested-doc.md"
+git -C "$REPO5" add -- defaults/docs/sub/nested-doc.md || exit 1
 OUT="$(cd "$REPO5" && bash "$SCRIPT" 2>&1)"
 NDST="$REPO5/.loom/docs/sub/nested-doc.md"
 if [[ -L "$NDST" ]] && \

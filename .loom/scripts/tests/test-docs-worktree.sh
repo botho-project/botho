@@ -35,7 +35,7 @@ REPO_ROOT="$(cd "$SCRIPTS_DIR/../.." && pwd)"
 
 DOCS_WORKTREE_SH="$SCRIPTS_DIR/docs-worktree.sh"
 # guard-worktree-paths.sh and guide.md are both shipped (installed at
-# .loom/hooks/guard-worktree-paths.sh and .claude/commands/loom/guide.md
+# .loom/hooks/guard-worktree-paths.sh and .claude/commands/loom/guide-documents.md
 # respectively), so resolve each the way each layout actually lays it out:
 # the installed path first (consumer repos, and Loom's own dogfooded
 # checkout), falling back to the defaults/ source-tree path (a bare source
@@ -45,24 +45,14 @@ if [[ -f "$REPO_ROOT/.loom/hooks/guard-worktree-paths.sh" ]]; then
 else
     GUARD_SH="$REPO_ROOT/defaults/hooks/guard-worktree-paths.sh"
 fi
-if [[ -f "$REPO_ROOT/.claude/commands/loom/guide.md" ]]; then
-    GUIDE_MD="$REPO_ROOT/.claude/commands/loom/guide.md"
+if [[ -f "$REPO_ROOT/.claude/commands/loom/guide-documents.md" ]]; then
+    GUIDE_MD="$REPO_ROOT/.claude/commands/loom/guide-documents.md"
 else
-    GUIDE_MD="$REPO_ROOT/defaults/.claude/commands/loom/guide.md"
+    GUIDE_MD="$REPO_ROOT/defaults/.claude/commands/loom/guide-documents.md"
 fi
 WORK_PLAN_MD="$REPO_ROOT/WORK_PLAN.md"
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/assert.sh"
-
-assert_grep() {
-    local pattern="$1" file="$2" msg="$3"
-    if grep -qE "$pattern" "$file"; then pass "$msg"; else fail "$msg (missing pattern: $pattern)"; fi
-}
-
-assert_no_grep() {
-    local pattern="$1" file="$2" msg="$3"
-    if grep -qE "$pattern" "$file"; then fail "$msg (unexpected pattern: $pattern)"; else pass "$msg"; fi
-}
 
 if ! command -v jq >/dev/null 2>&1; then
     echo "SKIP: jq not available"

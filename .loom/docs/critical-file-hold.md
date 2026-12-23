@@ -9,19 +9,19 @@ have to carry the incident narrative that explains it (issues #6879, #9016,
 
 ## Why a durable hold and not a transient retry (#6879)
 
-Criteria #1/#4/#5/#6 of `champion-pr-merge.md` → "Safety Criteria" are mechanical
+The `judge-approval`, `mergeable`, `recency` and `ci-green` criteria of `champion-pr-merge.md` → "Safety Criteria" are mechanical
 failures: they clear on their own, or on the next push, so they use the shared
 "Transient failures" template in that file's "PR Rejection Workflow". A
 critical-file FAIL is not like them. It is a **one-way terminal state** —
 nothing about a diff's critical-file-ness changes without a human decision or a
-later push that narrows the diff — so it gets a durable hold on criterion #2's
+later push that narrows the diff — so it gets a durable hold on the `merge-risk` criterion's
 pattern instead: `loom:blocked` with a reason-only park record (#11861; it was
 `loom:operator` before that label became a no-op for every role).
 
-It does **not** need criterion #2's sticky-hold judgment-call machinery (#4742).
-That machinery exists because #2 is a judgment call that a later re-read might
+It does **not** need the `merge-risk` criterion's sticky-hold judgment-call machinery (#4742).
+That machinery exists because `merge-risk` is a judgment call that a later re-read might
 answer differently, so a hold has to be pinned lest it "silently evaporate".
-Criterion #3's check-loop is a deterministic file-pattern match: the same diff
+The `critical-files` criterion's check-loop is a deterministic file-pattern match: the same diff
 always produces the same verdict, and nothing but the file list can change it.
 
 ## Why the operator's release is the label's ABSENCE (#9016)
@@ -35,7 +35,7 @@ The hold keeps `loom:pr` (Judge really did approve) and adds the hold label
 `merge-pr.sh` refuses any PR carrying both at once — the verdict-contradiction
 guard #8112, which has **no** override flag by design. So the operator's only
 route was to remove the label and merge; but the next Champion tick
-re-added it, because the criterion-#3 verdict is deterministic and nothing on the
+re-added it, because the `critical-files` criterion verdict is deterministic and nothing on the
 PR recorded that a human had already decided. On merge train #8996 (2026-09-26)
 the label came back 1m42s after the operator's release comment; the PR merged
 only by removing the label and running `merge-pr.sh` in the *same* shell command.
@@ -51,6 +51,16 @@ That inference is sound because Champion never removes the hold label while
 an episode is open: since #11861 the label is `loom:blocked` and it stays on
 through a Doctor round-trip too, so "an open episode + the label absent" can
 only mean a human removed it.
+
+The label staying on through that round-trip had a second consequence (#14833):
+with the label present, a FAIL tick used to stand silent even when the head had
+moved, so no `champion:hold-state` record ever named the new head and
+`merge-pr.sh --release-hold` refused the release forever (the only way through
+was stripping `loom:blocked` by hand, unaudited). The `stands` answer is now
+head-scoped: a FAIL with the label on and the latest state marker at an older
+(or unrecorded) head posts the hold notice again for the current head — one
+notice per held head, no equivalence carry, the label's presence being the
+operator's standing decision.
 
 ### Two other shapes that were rejected
 
@@ -69,7 +79,7 @@ every tree-identical re-date push (#8248's freshness remedy, #8508, retired by
 the operator had already released on a byte-identical diff. #9348 paid that tax
 four times to land one PR on 2026-09-28.
 
-The criterion-#3 verdict is a pure function of the PR's **file list**, so the
+The `critical-files` criterion verdict is a pure function of the PR's **file list**, so the
 operator's decision is a decision about the *change*, not about a commit id. The
 release is therefore scoped to the change, and whether the change survived a head
 move is re-derived from the repository by `loom-daemon forge verdict-equivalent`
@@ -80,6 +90,34 @@ no second comparison can drift from it; that drift is exactly what #9576 cost).
 An audit of 16 merged PRs whose heads moved after approval found six moved
 heads: four clean fleet merges of `main`, two rebases, all six with
 byte-identical patches.
+
+### Unreadable compares and the requested-change carry (#13114)
+
+Two further cases cost operators a second release for the same concern:
+
+- **An unreadable forge compare.** `patch_identity` retries a compare that gives
+  no parsable answer twice (fixed short backoff, no loop) before answering
+  "could not tell", then (#13359) compares the two heads' merge-base-relative
+  patches from local git (hunk headers ignored; equal non-empty patches keep the
+  release, anything else is "could not tell"). Only when both reads fail does the
+  hold re-arm (fail closed), naming each failed read, and its reason line carries `equivalence=unread`, and the re-arm's
+  `hold.transition` record uses the trigger `champion_role_equivalence_unread`,
+  so an outage is countable apart from a real change. An unreadable PR base
+  branch likewise carries `equivalence=base-unread` and the trigger
+  `champion_role_equivalence_base_unread` (#13149); any other `equivalence=…`
+  text maps to plain `champion_role`, never to the raw string.
+- **A Doctor push that makes only the requested change.** A trusted human
+  comment (the #9548 rule; never a bot or Champion) posted after the hold may
+  carry one `release-scope: <path> [<path>...]` line naming the paths the Doctor
+  was asked to change. The tick passes them as `forge verdict-equivalent
+  [--repo "$LOOM_REPO"] --allowed-paths`; the verb answers `EQUIVALENCE_KIND=requested-change` only
+  when the per-file delta between the two three-dot compares is non-empty and
+  lies wholly inside that set. The release comment records the kind and the
+  paths so the Judge's re-verdict can confirm the change. Any other delta, no
+  line, or either kill switch (`LOOM_VERDICT_EQUIVALENCE`,
+  `LOOM_VERDICT_TREE_CARVEOUT`) re-arms as before. Judge verdicts never carry on
+  this kind (`verdict-staleness-guard.sh` passes no paths), and CI is not
+  exempted.
 
 Three properties are not negotiable, and the prompt restates each one:
 
@@ -126,7 +164,7 @@ tick, and `verdict_equivalence/noop_chain_tests.rs` covers the proof.
 A respected release posts a `<!-- champion:critical-file-release-respected -->`
 comment carrying two further markers:
 
-- `<!-- champion:hold-state head=<sha> -->` — the same marker criterion #2
+- `<!-- champion:hold-state head=<sha> -->` — the same marker the `merge-risk` criterion
   records and `merge-pr.sh` reads back at merge time (#7419), so an operator
   merging some other head already gets a staleness warning for free. On an
   equivalent head move this line is **re-anchored** at the new head, which is
@@ -138,6 +176,50 @@ comment carrying two further markers:
 
 No marker comment is ever rewritten or deleted. A cleared notice ends an episode;
 a later FAIL is a fresh episode, never a permanent exemption.
+
+## Queue-mode handoff for a released PR (#13321)
+
+The release is the operator's decision; on a `merge-queue` repo the merge itself is
+not the operator's to finish. `merge-pr.sh` holds (exit 5) for lack of the
+`loom/merge-authorization` context that only the queue handoff posts, and
+`forge merge-queue step` needs the status-posting credential, which lives on fleet
+hosts by design. Left alone, a released PR sat green and approved forever, and the only
+exit was disabling the ruleset by hand.
+
+So when the tick finds `loom-daemon forge merge-queue mode` answering a literal
+`mode=queue`, a **released** PR is handed to the queue by Champion, exactly as an
+ordinary approved PR is: the tick prints `CF-RELEASED-HANDOFF pr=N head=<sha>`,
+`critical-files` is treated as passed for that pass, the other criteria run as usual,
+and Step 3 calls `forge merge-queue step --approved-sha <sha>` with the released head.
+No new marker, flag or config key: the existing release record is the evidence.
+
+The handoff is gated, each leg failing closed:
+
+| Case | Result |
+|---|---|
+| `released` at the current head (or carried there by #9416/#13114 equivalence), trusted record, `loom:blocked` absent | handoff |
+| `held`, `none`, `stands`, `rearm`, `defer` (untrusted or unreadable marker read) | no handoff |
+| `loom:blocked` present (it is shared with the `merge-risk` hold) | no handoff |
+| head moved after the release and not provably equivalent | re-armed hold, no handoff; Step 3 also re-reads the head and refuses a mismatch |
+| the step draw's Champion re-evaluation ladder: a `champion_merge` rung not yet due, for the evaluated head | no Champion step is dispatched, so no row above runs: no handoff and no comment. The daemon log names the PR, its head and the due time, once per rung: `champion_merge not drawn at head <sha>: re-evaluation ladder rung <n> holds until <time> (#16798)` |
+| a rung for an earlier head | the draw checks the remaining gates. Its log names the blocking reason, or records dispatch when Champion receives the PR |
+| direct mode, an older daemon, an unreadable `mode` answer | no handoff; the operator merges with `merge-pr.sh`, as before |
+
+The two ladder rows are a gate **before** the tick: nothing in `champion-critical-file-hold.md` runs until the step draw dispatches the PR. Every Champion step that ends `held` writes its next rung into the PR body, beside the park record: `<!-- loom:reeval step=champion_merge rung=<n> next=<time> head=<sha> -->`, 1 h doubling to 7 d. Before #16798, a PR on rung 7 waited until the next day even after approval at a new head and an operator release. Champion reports the commit it evaluated on its final `held` line. A later push lifts that rung and its local mirror. Other cooldowns and queue checks still apply. An outcome or marker without a head keeps its time-based delay. A release at the same head lifts the rung at once, and once: the rung records the release it evaluated.
+
+A second release at the same head (#17697). The first release can end `held` again — Champion respects the critical-file release, then another criterion holds the PR and the label returns. Removing the label once more is a new release, but the removal itself leaves nothing the tick can read: `RestIssue` carries the labels as they are now and no label events. So an ordinary merge also records which release it evaluated from the trusted thread around it, as `thread=<hex>` on the same rung marker: Champion's hold notices, and the trusted comments that are not Champion's own output. The rung, its local mirror and the captain's hold all compare that value (`HoldObservation::changed_since`), so they agree on whether a release is new:
+
+| On the PR since the run that ended `held` | The next removal of `loom:blocked` is |
+|---|---|
+| a new Champion hold notice, or a trusted comment that is not Champion's own (a release comment, a Judge verdict) | a **new release**: the rung lifts and the captain grants before its timer, on any crew |
+| Champion's `<!-- champion:critical-file-release-respected -->` (or a ratification release) alone | the **same release**: the rung lifts, because the comment is a new trusted input, but the captain keeps its timer |
+| nothing new | the **same release**: the rung holds until `next` |
+| a base move alone | not a release: the rung lifts, the captain keeps its timer |
+
+One release still buys one run. A removal that leaves nothing new on the PR has nothing to be told apart by, and waits for `next` and for the captain's timer; a release comment with the removal is what makes it seen. A claim whose inputs could not be completed (CI, the base tip or the formal reviews unread, or a comment listing that does not match the row's comment count) carries the step and the head alone, with no thread: a first release is still granted on those, and a second is not read as new. Bookkeeping comments (lease, claim and stand-down records) never count.
+
+Step 3 never merges a handed-off PR directly: a `DIRECT` answer from `merge-queue step`
+is not a merge for it. Who may release and the hold criteria are unchanged.
 
 ## Workflow files need the `workflow` token scope (#10539)
 

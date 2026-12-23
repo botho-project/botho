@@ -101,9 +101,9 @@
 #
 # requires-daemon: labels optional  only --prune-undeclared/--migrate-retired need `labels undeclared`/`labels migrate`; an older binary is refused with a clear message there and every other path is unaffected
 #
-# This is the installed-tree counterpart of the source-only
-# scripts/install/sync-labels.sh. It is self-contained apart from the
-# shipped .loom/scripts/lib/forge-helpers.sh helper library.
+# This is the only label-sync implementation; the installer's Step 4 calls the
+# installed copy (#13148). It is self-contained apart from the shipped
+# .loom/scripts/lib/forge-helpers.sh helper library.
 
 set -euo pipefail
 
@@ -475,11 +475,12 @@ WRITE_ATTEMPTS=0 WRITE_FAILURES=0
 # (seconds) pins the wait, so a test need not sleep.
 GH_WRITE_OUT=""
 gh_label_write() {
-  local attempt=0 delay
+  local attempt=0 delay out_lc
   while ! GH_WRITE_OUT=$(gh label "$@" 2>&1); do
-    [[ "$attempt" -lt 4 && "${GH_WRITE_OUT,,}" =~ rate.limit|http.429 ]] || return 1
+    out_lc="$(_lower "$GH_WRITE_OUT")"
+    [[ "$attempt" -lt 4 && "$out_lc" =~ rate.limit|http.429 ]] || return 1
     delay=$((5 << attempt))
-    [[ "${GH_WRITE_OUT,,}" =~ retry-after:?[[:space:]]*([0-9]+) ]] && delay="${BASH_REMATCH[1]}"
+    [[ "$out_lc" =~ retry-after:?[[:space:]]*([0-9]+) ]] && delay="${BASH_REMATCH[1]}"
     delay="${SYNC_LABELS_RETRY_DELAY:-$((delay > 60 ? 60 : delay))}"
     warning "GitHub rate limit on label write; retrying in ${delay}s ($((++attempt))/4)"
     sleep "$delay"

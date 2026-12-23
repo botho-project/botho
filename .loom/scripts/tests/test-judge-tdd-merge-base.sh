@@ -52,30 +52,10 @@ if [[ -d "$SCRIPTS_DIR/../../.claude/commands/loom" ]]; then
 else
     PROMPT_DIR="$(cd "$SCRIPTS_DIR/../.claude/commands/loom" && pwd)"
 fi
-JUDGE_MD="$PROMPT_DIR/judge.md"
+JUDGE_MD="$PROMPT_DIR/judge-evaluation.md"
 JUDGE_REF_MD="$PROMPT_DIR/judge-reference.md"
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/assert.sh"
-
-assert_eq() {
-    local expected="$1" actual="$2" msg="$3"
-    if [[ "$expected" == "$actual" ]]; then
-        pass "$msg"
-    else
-        fail "$msg"
-        echo "    Expected: '$expected'"
-        echo "    Actual:   '$actual'"
-    fi
-}
-
-assert_contains() {
-    local haystack="$1" needle="$2" msg="$3"
-    if [[ "$haystack" == *"$needle"* ]]; then
-        pass "$msg"
-    else
-        fail "$msg (missing '$needle' in: ${haystack//$'\n'/ | })"
-    fi
-}
 
 for f in "$JUDGE_MD" "$JUDGE_REF_MD"; do
     [[ -f "$f" ]] || { echo "FATAL: subject not found: $f" >&2; exit 1; }
@@ -352,6 +332,8 @@ echo "--- judge.md points at the runnable recipe ---"
 
 assert_contains "$(cat "$JUDGE_MD")" "tdd_merge_base_run" \
     "judge.md names the function a Judge is expected to run"
+assert_contains "$(cat "$JUDGE_MD")" "# external-fn: tdd_merge_base_run" \
+    "judge.md's call site carries an explicit external-fn load instruction (#17340)"
 
 echo
 echo "Results: $TESTS_PASSED/$TESTS_RUN passed, $TESTS_FAILED failed"
