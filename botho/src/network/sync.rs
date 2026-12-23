@@ -1780,7 +1780,9 @@ impl ChainSyncManager {
         // Filter to peers at or near max height
         let top_peers: Vec<_> = candidates
             .iter()
-            .filter(|(_, status)| status.height + HEIGHT_EQUIVALENCE_THRESHOLD >= max_height)
+            .filter(|(_, status)| {
+                status.height.saturating_add(HEIGHT_EQUIVALENCE_THRESHOLD) >= max_height
+            })
             .collect();
 
         // Among top peers, select by reputation score (lower is better)
@@ -4416,6 +4418,28 @@ mod tests {
         // The genuinely current request is still tracked and still active.
         assert!(manager.on_request_failed(Some(new_blocks), "Timeout".into()));
         assert!(matches!(manager.state(), SyncState::Failed { .. }));
+    }
+
+    /// A peer chooses the height it advertises. No value may stop the node,
+    /// whether it is joining the network or already synced.
+    #[test]
+    fn extreme_advertised_heights_do_not_overflow() {
+        for height in [u64::MAX, u64::MAX - 1, u64::MAX - 9] {
+            for synced in [false, true] {
+                let (hostile, honest) = (make_peer_id(), make_peer_id());
+                let peers = [honest, hostile];
+                let mut manager = ChainSyncManager::new(100);
+                if synced {
+                    manager.on_status(honest, 100, [1; 32]);
+                    assert!(matches!(manager.state(), SyncState::Synced));
+                }
+                manager.on_status(hostile, height, [2; 32]);
+                manager.on_status(honest, 150, [1; 32]);
+                let (_, start_height, _) =
+                    requested_blocks(manager.tick(&peers)).expect("a block request");
+                assert_eq!(start_height, 101);
+            }
+        }
     }
 
     /// Regression 2b: an old block request to the SAME peer, superseded by a
