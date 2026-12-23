@@ -2,26 +2,27 @@
 
 A wallet's choice of inputs changes both the fee it offers and which payments
 it can fund. In a paired simulation, automatic selection found a payment below
-the sender's ceiling in **757 of 1,792 cases**, up from **598** when the wallet
-applied the ceiling to its first funded quote. All 598 previously acceptable
+the sender's ceiling in **777 of 1,792 cases**, up from **577** when the wallet
+applied the ceiling to its first funded quote. All 577 previously acceptable
 quotes returned the same input count, fee and change under the same seed.
 
 | Opening inventory | Cases | First quote under the ceiling | Wallet searches within ceiling |
 |---|---:|---:|---:|
-| One output holding the entire balance | 448 | 129 | 129 |
-| Ten equal outputs | 448 | 187 | 208 |
-| All outputs worth 10 BTH | 448 | 170 | 212 |
-| Ten 0.8 BTH receipts plus one reserve output | 448 | 112 | 208 |
+| One output holding the entire balance | 448 | 112 | 112 |
+| Ten equal outputs | 448 | 176 | 227 |
+| All outputs worth 10 BTH | 448 | 160 | 219 |
+| Ten 0.8 BTH receipts plus one reserve output | 448 | 129 | 219 |
 
 For a 1 BTH purchase with ten 0.8 BTH receipts, the first quote spent the
-reserve output. Its fee was **0.912316860416 BTH** for the 100 BTH wallet
-and **4.898046511104 BTH** for the 1,000 BTH wallet. With a maximum of
-0.51 BTH, both wallets instead selected two receipts totaling 1.6 BTH and
-quoted **0.503221225472 to 0.506442450944 BTH** across the sampled rings.
-Holding a larger reserve accounted for the original fee gap. A customer who
-holds only one output has no other denomination to select.
+reserve output. When its ring included a native reward, its fee was
+**0.912316860416 BTH** for the 100 BTH wallet and **4.898046511104 BTH** for
+the 1,000 BTH wallet. With a maximum of 0.51 BTH, those wallets instead
+selected two receipts totaling 1.6 BTH and quoted **0.500000 to
+0.506442450944 BTH** across the sampled rings. Holding a larger reserve
+accounted for the original fee gap. A customer who holds only one output has
+no other denomination to select.
 
-Across the 159 newly fundable cases, the median fee reduction was larger for
+Across the 200 newly fundable cases, the median fee reduction was larger for
 the 1,000 BTH wallets. Each comparison prices the same purchase twice. The
 starting quote exceeded the ceiling, so these reductions compare offered
 prices. The simulation records no revenue from a declined payment.
@@ -29,8 +30,8 @@ prices. The simulation records no revenue from a declined payment.
 
 | Wallet balance | Newly fundable cases | Same input count | One additional input | Median fee reduction from first quote |
 |---|---:|---:|---:|---:|
-| 100 BTH | 50 | 18 | 32 | 44.5% |
-| 1,000 BTH | 109 | 45 | 64 | 89.7% |
+| 100 BTH | 72 | 42 | 30 | 9.3% |
+| 1,000 BTH | 128 | 68 | 60 | 45.2% |
 
 A sender willing to pay at most 10% of the purchase could make none of the
 0.5 or 1 BTH purchases in either cohort. The candidate charges at least
@@ -42,7 +43,7 @@ persists even when the wallet can select small receipts.
 |---|---:|---:|
 | 0.5 BTH | 0 / 128 | 0 / 128 |
 | 1 BTH | 0 / 128 | 0 / 128 |
-| 5 BTH | 6 / 128 | 19 / 128 |
+| 5 BTH | 2 / 128 | 25 / 128 |
 | 10 BTH | 97 / 128 | 97 / 128 |
 | 50 BTH | 128 / 128 | 128 / 128 |
 
@@ -58,14 +59,14 @@ sets the number of chargeable units for either output shape.
 
 | Purchase | 0.25 BTH per unit | 0.125 BTH per unit | 0.025 BTH per unit |
 |---|---:|---:|---:|
-| 0.5 BTH | 0 | 0 | 6 |
-| 1 BTH | 0 | 0 | 6 |
-| 5 BTH | 6 | 51 | 97 |
+| 0.5 BTH | 0 | 0 | 2 |
+| 1 BTH | 0 | 0 | 2 |
+| 5 BTH | 2 | 50 | 97 |
 | 10 BTH | 97 | 97 | 97 |
 | 50 BTH | 128 | 128 | 128 |
 
-Halving the size fee brings 45 more 5 BTH first offers within the limit.
-Even with a 90% cut, 122 of 128 first offers still exceed the limit for a
+Halving the size fee brings 48 more 5 BTH first offers within the limit.
+Even with a 90% cut, 126 of 128 first offers still exceed the limit for a
 1 BTH purchase. A customer using other inputs could get a different price.
 These counterfactuals do not measure changes in traffic, validator revenue
 or customer behavior under a new rule.
@@ -82,8 +83,8 @@ also include the wallet attempts that the simulation could observe locally.
 |---:|---|---:|---:|---:|
 | 0 | No ceiling | 32 / 32 | 32 / 32 | 0.311 |
 | 0 | 0.51 BTH | 8 / 32 | 8 / 32 | 0.000 |
-| 3 | No ceiling | 32 / 32 | 32 / 32 | 0.295 |
-| 3 | 0.51 BTH | 15 / 32 | 20 / 32 | 0.013 |
+| 3 | No ceiling | 32 / 32 | 32 / 32 | 0.289 |
+| 3 | 0.51 BTH | 18 / 32 | 21 / 32 | 0.002 |
 
 In the first capped row, only the wallets with small receipts and a reserve
 could pay. Both cohorts paid the same fee. With three extra payments per
@@ -180,7 +181,7 @@ each creating two confidential outputs in the same epoch. Their role here
 is to supply ring members. A different sampled ring can change the fee on
 the same denomination. With zero extra payments the wallet found **328 of
 896** capped payments, up from **280**. With three extra payments it found
-**429 of 896**, up from **318**. The trial measures wallet funding and fee
+**449 of 896**, up from **297**. The trial measures wallet funding and fee
 incidence. Public disclosure across an actual population, future spending of
 change and fee-pool awards require distinct observations.
 
@@ -189,7 +190,7 @@ change and fee-pool awards require distinct observations.
 The CSV records every attempted amount, seed, ceiling, input count and fee.
 A zero candidate input count means the selector found no qualifying set.
 The SHA-256 digest is
-`64be6d1056eb3df562070f520d8fde1d827b8fbce99a62ff45d9b1c956c84e0b`.
+`3875a349abaab3088b601a64528da4617245425b8e5872a65622bba356a65f20`.
 [All 1,792 paired quotes](generated/ct-wallet-fee-limit-quotes.csv)
 
 ```sh

@@ -57,8 +57,8 @@ fn sparse_receipt_quotes() {
     let amount = 996_778_774_528;
     let exact_fee = 5 * BTH / 4 - amount;
     for (cap, expected) in [
-        (None, [251, 3795, 50]),
-        (Some(exact_fee), [251, 3845, 0]),
+        (None, [496, 3600, 0]),
+        (Some(exact_fee), [496, 3600, 0]),
         (Some(exact_fee - 1), [4096, 0, 0]),
     ] {
         let mut counts = [0; 3];
