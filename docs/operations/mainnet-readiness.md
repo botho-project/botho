@@ -26,6 +26,28 @@ selection, engagement and spending are deferred; the external assessment
 remains a later launch gate. Internal testing cannot guarantee that an
 external reviewer will find no further defects.
 
+## December 6 wallet fee ceilings
+
+In a five-validator rehearsal a customer sent 1 BTH after 34.1 seconds of fee
+review and one approval. A 0.51 BTH maximum led the wallet to spend two small
+receipts for a fee of 0.506442450944 BTH. The same customer paid
+0.603079215104 BTH when it used one larger receipt for another 1 BTH
+payment. A certified snapshot restored all five transfers, including the three
+that funded the customer. Across 1,792 simulated attempts the revised wallet
+found 757 quotes within the ceiling, up from 598. Smaller receipts affect
+both the apparent wealth signal in a paid fee and the customer's ability to
+pay while enough age-matched outputs accumulate. Selecting the confidential
+fee rule and validating population incidence remain open.
+[Wallet fee and ring study](../research/ct-wallet-fee-limits.md) · [Rehearsal evidence](testnet-stress-evidence/2026-12-06-ct-wallet-fee-ceiling.json)
+
+### Exact payments when two input rings overlap
+
+A customer held 1.30 BTH and 1.25 BTH from two certified deposits in the same origin epoch. The smaller receipt covered a 0.996778774528 BTH purchase and its 0.253221225472 BTH fee exactly. The larger receipt needed a change output and could not cover that price on its own. The previous wallet refused all three automatic quote trials at the frozen parent. The revised wallet offered the exact fee in all three. Each quote was declined before a separate sale.
+
+All five private validators confirmed the sale at height 18,278. The customer reviewed the fee for 36.59 seconds while a new block became certified, then approved once. The wallet submitted once. A restored wallet held the unspent 1.30 BTH receipt. Independent macOS and Linux readers checked both deposits, the customer's spend and the closing snapshot. The committee and both readers ran on one physical host.
+
+Using the same two receipts, the previous selector found 50 quotes within the exact fee ceiling across 4,096 age-window draws. The revised selector found 3,845. All 251 remaining refusals had too few eligible outputs in the smaller receipt's sampled window. Lowering the ceiling by one picocredit ruled out all 4,096. The observed fee was 25.4% of the principal. This test covers availability for one exact same-epoch purchase. Mixed-epoch settlement, fee policy and wider network delivery remain open. [Certified payment and six receipt-age comparisons](testnet-stress-evidence/2026-12-06-ct-wallet-single-receipt.json) · [Replay fixture](../../botho-wallet/tests/fixtures/ct1-single-receipt/members.json)
+
 ## December 5 confidential payment rehearsal
 
 The launch target for an ordinary confidential payment is one approval, with
@@ -1727,6 +1749,13 @@ confirmed the batch and all five payments on each network, and both
 networks finished with zero accounting difference. These tests ran on
 one physical host with the original protocol-10 node at `c9212bac`.
 The release binaries and checks are in `x2-shared-grant-signing-20261120`.
+
+The December 6 candidate at `52b18d09` also checks signed fee quotes against
+the relay's committed block height and hash. On ARM64 macOS and Linux, three
+native wallet round trips passed, including lottery payout recovery through
+RPC and a subsequent spend. Both platforms passed the 24 adapter tests,
+including one-grant parity and node validation of a sixteen-output grant.
+The Linux replay ran with container networking disabled. [Signer and fee-quote changes](https://github.com/botho-project/botho/pull/2081)
 
 An interrupted identity setup previously left nine files visible and
 prevented a retry. In a local November 19 drill, the operator stopped

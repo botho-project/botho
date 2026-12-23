@@ -1,5 +1,6 @@
 //! Prepare and approve a parent-bound confidential payment using a trusted
 //! committee validator.
+#[cfg(not(test))]
 use super::{decrypt_wallet_with_rate_limiting, prompt_confirm};
 use crate::{
     keys::WalletKeys,
@@ -23,7 +24,11 @@ mod approval;
 mod discovery;
 mod funding;
 mod receipt;
+#[cfg(test)]
+mod run_tests;
 use receipt::{Decision, Journal, Receipt};
+#[cfg(test)]
+use run_tests::{decrypt_wallet_with_rate_limiting, prompt_confirm};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -40,7 +45,9 @@ pub struct Args {
     /// endpoint
     #[arg(long, value_name = "PEM")]
     rpc_ca: Option<PathBuf>,
-    /// Verify the final decision against this locally selected committee file.
+    /// Verify the payment against this locally selected committee file. One
+    /// approval then covers retries on certified blocks while the fee and
+    /// change stay the same, through eight blocks after the reviewed one
     #[arg(long, value_name = "FILE")]
     committee: Option<PathBuf>,
     /// Override automatic local discovery with an explicit funding ring file
