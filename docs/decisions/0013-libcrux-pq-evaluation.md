@@ -1,6 +1,6 @@
 # ADR 0013: libcrux as the ML-KEM-768 Implementation (ML-DSA Deferred)
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-11-02
 **Decision Makers**: Core Team
 **Related**: issue [#1715](https://github.com/botho-project/botho/issues/1715) (this evaluation), [#1825](https://github.com/botho-project/botho/issues/1825) (migration), epic [#1704](https://github.com/botho-project/botho/issues/1704) (formal methods), [ADR 0006](0006-pq-architecture-ratification.md) (PQ architecture), [ADR 0008](0008-universal-pq-address-format-and-hybrid-stealth.md) (v2 address format); harness: [`scripts/research/libcrux-eval/`](../../scripts/research/libcrux-eval/README.md)
@@ -133,8 +133,10 @@ timing side channel in decomposition (RUSTSEC-2025-0144, fixed in
 ## 2. Wire compatibility (results)
 
 The harness is `scripts/research/libcrux-eval/`. It lives in its own Cargo
-workspace and is not a member of the node workspace, so libcrux appears in
-neither the node dependency graph nor the root `Cargo.lock`. It drives
+workspace (with a committed `scripts/research/libcrux-eval/Cargo.lock` so
+libcrux's transitive `0.0.x` crates cannot drift between evaluation runs) and
+is not a member of the node workspace, so the evaluation harness never enters
+the node dependency graph or the root `Cargo.lock`. It drives
 libcrux on every compiled backend (`Auto`, `Portable`, `Neon`) side by side
 with RustCrypto and with `bth-crypto-pq` itself.
 
@@ -189,8 +191,14 @@ RustCrypto. Honestly generated keys are always canonical, so no real wallet
 is affected. The only case is a hand-crafted v2 address, and the correct
 response to one is to reject it. A migration should call
 `validate_public_key` in `MlKem768PublicKey::from_bytes` (FIPS 203 §7.2
-requires this check anyway). This touches address parsing, not consensus:
-`check_kem_ciphertext` remains a length-only rule.
+requires this check anyway). This touches address parsing and send-side output
+construction, not chain consensus: validators never parse recipient ML-KEM
+public keys, and `check_kem_ciphertext` remains a length-only rule. For the
+bridge's native-BTH release leg (`bridge/service/src/bth_scan.rs`, which builds
+the recipient stealth output via `TxOutput::new_hybrid_to_address` →
+`MlKem768PublicKey::from_bytes`), every federation member must apply this same
+`MlKem768PublicKey::from_bytes` modulus check to recipient addresses taken from
+burn events so federation members cannot disagree on whether to build a release.
 
 **Conclusion:** the swap is wire-compatible for every key, ciphertext, and
 signature Botho has produced or will produce. Existing on-chain ciphertexts
@@ -332,7 +340,7 @@ so that caveat may be stale.
      live, privacy-critical decaps path. This is a real step up from zero
      proofs.
    - Even the verified portable backend is faster than the incumbent:
-     1.2–1.4× native and 1.4× on wasm at `opt-level = 3`.
+     ~1.2× native (1.18–1.39× across runs) and 1.4× on wasm at `opt-level = 3`.
 2. **Stay inside the proven envelope by construction.**
    - On every non-x86_64 target, `bth-crypto-pq` calls
      `mlkem768::portable::*` explicitly. This covers aarch64 servers, Apple
@@ -345,6 +353,9 @@ so that caveat may be stale.
 3. **Add FIPS 203 input validation.** Call `validate_public_key` in
    `MlKem768PublicKey::from_bytes`, and `validate_private_key_only` when a
    secret key is loaded from bytes. RustCrypto 0.2.3 offers neither check.
+   Bridge federation members building native-BTH releases must run matching
+   versions so every member applies this same `MlKem768PublicKey::from_bytes`
+   check to burn-event recipient addresses.
 4. **Defer ML-DSA.**
    - libcrux's ML-DSA high-level algorithm is unverified.
    - It has had two 2026 verify-path bugs that accepted invalid signatures.
@@ -366,8 +377,9 @@ The migration plan is in follow-up issue [#1825](https://github.com/botho-projec
    whose panic freedom and functional correctness are machine-checked. The
    portable backend is fully verified, and the generic KEM layer is mostly
    verified.
-2. Wallet scanning gets faster on every target measured: 1.2–1.4× native on
-   the verified portable backend, and 1.4× on wasm at `opt-level = 3`.
+2. Wallet scanning gets faster on every target measured: ~1.2× native
+   (1.18–1.39× across runs) on the verified portable backend, and 1.4× on wasm
+   at `opt-level = 3`.
 3. FIPS 203 §7.2 and §7.3 input checks become available.
 4. The `rand_core` 0.6 boundary goes away for ML-KEM. Note that
    `from_seed` still needs `rand_chacha` 0.3's exact ChaCha20 stream, so the

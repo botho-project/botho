@@ -5,9 +5,14 @@
 //! This crate provides wrappers around NIST-standardized post-quantum
 //! algorithms:
 //!
-//! - **ML-KEM-768** (Kyber): Key Encapsulation Mechanism for stealth address
-//!   key exchange
-//! - **ML-DSA-65** (Dilithium): Digital signatures for transaction signing
+//! - **ML-KEM-768** (FIPS 203, via Cryspen `libcrux-ml-kem`): Key Encapsulation
+//!   Mechanism for stealth address key exchange, restricted to libcrux's
+//!   formally verified backend envelope (`portable` on non-`x86_64`,
+//!   multiplexed AVX2/`portable` on `x86_64`; see
+//!   `docs/decisions/0013-libcrux-pq-evaluation.md`)
+//! - **ML-DSA-65** (FIPS 204, via RustCrypto `ml-dsa`): Digital signatures and
+//!   address key derivation (designated future signature family; ADR 0006, ADR
+//!   0013)
 //!
 //! # Quantum Resistance Strategy
 //!

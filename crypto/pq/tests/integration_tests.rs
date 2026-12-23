@@ -5,6 +5,7 @@
 //! 2. Key encapsulation/decapsulation
 //! 3. Signature creation and verification
 //! 4. One-time key derivation for stealth addresses
+#![allow(deprecated)]
 
 use bth_crypto_pq::{derive_onetime_sig_keypair, derive_pq_keys, MlDsa65KeyPair, MlKem768KeyPair};
 
@@ -592,7 +593,7 @@ fn test_mlkem_deterministic_keygen_vector() {
 
     // Verify the first 32 bytes of public key as a fingerprint
     // This ensures the implementation hasn't changed unexpectedly
-    let pk_fingerprint = &keypair1.public_key().as_bytes()[..32];
+    let _pk_fingerprint = &keypair1.public_key().as_bytes()[..32];
 
     // The public key should be reproducible - encapsulate and verify
     let (ct, ss_sender) = keypair1.public_key().encapsulate();
@@ -812,11 +813,11 @@ fn test_cross_platform_determinism() {
 
     // Generate ML-KEM keypair
     let kem_keypair = MlKem768KeyPair::from_seed(&seed);
-    let kem_pk_first_16 = &kem_keypair.public_key().as_bytes()[..16];
+    let _kem_pk_first_16 = &kem_keypair.public_key().as_bytes()[..16];
 
     // Generate ML-DSA keypair
     let sig_keypair = MlDsa65KeyPair::from_seed(&seed);
-    let sig_pk_first_16 = &sig_keypair.public_key().as_bytes()[..16];
+    let _sig_pk_first_16 = &sig_keypair.public_key().as_bytes()[..16];
 
     // Verify sizes are correct (this ensures we're testing valid keys)
     assert_eq!(kem_keypair.public_key().as_bytes().len(), 1184);
