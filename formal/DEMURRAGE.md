@@ -241,13 +241,12 @@ the default curve. `ringFactorExact` remains the model of
 `ring_centroid_implied_factor`, which the simulations still call.
 
 `Botho/Demurrage/RingFloor.lean` models the new kernel as `amountMatched`,
-`inputFloorWealth`, `ringFloorWealth` and `ringFloorFactor`. Status: **model;
-tested (finite DRT)**. No theorems are stated yet. New statements need their
-records approved on the base commit first (`formal/statements.txt`), so the
-dilution-resistance property (each input's floor is at least the spent
-member's wealth, whatever the other members are) and the no-over-charge
-property (decoys of other amounts do not move the floor) follow in a separate
-change.
+`inputFloorWealth`, `ringFloorWealth` and `ringFloorFactor`. Status:
+**proven (model) + tested (finite DRT)**; see
+[the five proved full-Nat properties and negative controls below](#proven-ring-floor-model-properties-2017).
+Conditional other-amount decoy inertness holds only when a match already
+exists, and there is no general no-overcharge property because richer
+same-amount decoys can raise an input's floor above the spent member's wealth.
 
 The DRT leg `ring_floor_factor` compares the Rust kernel against
 `ringFloorFactor`. Its generator draws up to 4 inputs of up to 25 members,
@@ -265,6 +264,75 @@ target/release/botho-formal-drt --cases 100000 --seed 1686 \
   --legs ring_floor_factor,ring_centroid_factor \
   --no-write-regressions --json /tmp/ring-floor-1686.json
 ```
+
+### Proven ring-floor model properties (#2017)
+
+Five claims about the unchanged canonical `inputFloorWealth` and
+`ringFloorWealth` definitions are **proven (model)** in `RingFloor.lean` and
+listed in `Theorems.lean`:
+
+| Claim in `Botho.Demurrage` | Explicit premise(s) | Conclusion |
+| --- | --- | --- |
+| `inputFloorWealth_ge_spent` | `(p, w) ∈ members` | `w ≤ inputFloorWealth p members` |
+| `inputFloorWealth_insert_other` | `∃ w, (p, w) ∈ left ++ right` and `a ≠ p` | `inputFloorWealth p (left ++ (a, v) :: right) = inputFloorWealth p (left ++ right)` |
+| `inputFloorWealth_insert_same_mono` | `∃ w, (p, w) ∈ left ++ right` | `inputFloorWealth p (left ++ right) ≤ inputFloorWealth p (left ++ (p, v) :: right)` |
+| `ringFloorWealth_ge_spent_mean` | `∀ s ∈ samples, (s.1, s.2.2) ∈ s.2.1` and `(Σ s.1 * s.2.2) / (Σ s.1) ≤ U128_MAX` | `(Σ s.1 * s.2.2) / (Σ s.1) ≤ ringFloorWealth (samples.map (fun s => (s.1, s.2.1)))` |
+| `ringFloorWealth_insert_zero` | none (unconditional) | `ringFloorWealth (left ++ (0, members) :: right) = ringFloorWealth (left ++ right)` |
+
+All scalar arguments range over `Nat` and all ring/input collections range over
+arbitrary finite lists, with no positivity, integer-width or cardinality
+premises. In `ringFloorWealth_ge_spent_mean`, each sample `s` is right-nested
+`(p, (members, w))`, division is `Nat.div` (so zero total pseudo amount gives
+`0 / 0 = 0` without a positive-total premise), and the clamp premise bounds
+only the spent-member floored integer mean rather than individual member
+wealths. The conclusion bounds that floored integer mean, not an unrounded
+rational mean.
+
+Sixteen unnamed kernel-checked examples supplement the universal proofs without
+adding manifest claims. Twelve positive examples cover empty rings and input
+lists, all-zero pseudo amounts, zero and duplicate matches, other-amount and
+same-amount insertions at the beginning, middle and end, unequal pseudo weights
+with nonexact division (`24 / 5 = 4`), zero-pseudo insertions at the beginning,
+middle and end, an individual wealth `U128_MAX + 1` whose two-input mean fits
+`U128_MAX`, `U128_MAX` equality, amounts and wealths above `u64::MAX`, and
+selected zero-valued spent members. Four negative controls delimit the exact
+premises and refute a general no-overcharge claim:
+
+- **Missing match on same-amount insertion**: `inputFloorWealth 1 [(2, 100)] = 100`,
+  while inserting `(1, 1)` switches away from the whole-ring fallback and
+  lowers the floor to `1`.
+- **Missing match on other-amount insertion**: `inputFloorWealth 1 [(2, 100)] = 100`,
+  while inserting `(3, 200)` raises the fallback maximum to `200`.
+- **Missing clamp premise**: one input `[(1, [(1, U128_MAX + 1)])]` has floored
+  spent mean `U128_MAX + 1`, while `ringFloorWealth` clamps to `U128_MAX`.
+- **No general no-overcharge theorem**: when `(1, 1)` is spent in
+  `[(1, 1), (1, 100)]`, `inputFloorWealth 1 = 100`; a richer same-amount decoy
+  raises the floor above the spent member's wealth.
+
+The five statement records were approved first in
+[PR #2033](https://github.com/botho-project/botho/pull/2033) (#2032), merged at
+`4dc54cf193ee7122843c7592bfa8eb5d6e51b6d1`. All **273 stored blocks** in
+`formal/statements.txt` remain byte-identical: **269 active claims** in
+`Theorems.lean` plus the four pending `Botho.Tags.*` records. The four
+executable definitions remain byte-for-byte unchanged, and the private helpers,
+five proof bodies and 16 unnamed examples match preserved proposal
+`5ac5f060d074fce3fa0f15df1eab8a96e7c77a73` (compiled and independently
+regenerated in proposal runs
+[42935387033](https://github.com/botho-project/botho/actions/runs/42935387033) /
+[42935455167](https://github.com/botho-project/botho/actions/runs/42935455167)
+and [42935727299](https://github.com/botho-project/botho/actions/runs/42935727299),
+which failed only the expected missing-five-record self-test with isolated
+verification skipped, while records CI verified the 264 prior claims). Final
+proof acceptance requires isolated kernel replay, axiom verification and
+statement binding of all 269 active claims against the merged records base.
+
+The historical `ring-floor-1686.json` receipt above and normal `ring_floor_factor`
+DRT runs remain finite **tested** correspondence evidence, separate from these
+full-`Nat` model proofs. Neither establishes universal Rust or extraction
+equivalence, integer-width/overflow/panic/allocation/cardinality/termination
+safety, arbitrary-curve monotonicity, full fee-floor/economic/privacy/no-overcharge
+guarantees, accepted-chain or genesis reachability, or confidential-amount
+(CT-era) properties.
 
 ## Charge is not always bounded by principal
 
@@ -388,12 +456,12 @@ target/release/botho-formal-drt --cases 100000 --seed 1711 \
 ```
 
 This is a partial #1711 contribution. The unconditional principal bound
-remains refuted; the four conditional bounds above and the later composition,
-quantile and centroid proof increments cover only their stated contracts.
-Further kernel/composition/rounding properties, adversarial dilution,
-full fee-floor/no-saturation bounds, binary fuzz-corpus replay and reachable
-transaction/block witnesses remain outstanding. Do not mark #1711 complete
-on these results or weaken its targets silently.
+remains refuted; the four conditional bounds above and the ring-floor,
+composition, quantile and centroid proof increments cover only their stated
+contracts. Further kernel/composition/rounding properties, end-to-end/CT-era
+dilution, full fee-floor/no-saturation bounds, binary fuzz-corpus replay and
+reachable transaction/block witnesses remain outstanding. Do not mark #1711
+complete on these results or weaken its targets silently.
 Changes to consensus arithmetic need their own reviewed policy, activation
 and regression work; the #1998 helper repair below leaves the production age
 selector unchanged.
