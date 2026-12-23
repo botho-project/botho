@@ -5,10 +5,21 @@ use hex::FromHex;
 
 use botho::{commands, config, telemetry};
 
+fn cli_version() -> &'static str {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| {
+        format!(
+            "{} (protocol {})",
+            env!("CARGO_PKG_VERSION"),
+            botho::network::PROTOCOL_VERSION
+        )
+    })
+}
+
 #[derive(Parser)]
 #[command(name = "botho")]
 #[command(about = "A privacy-preserving mined cryptocurrency", long_about = None)]
-#[command(version)]
+#[command(version = cli_version())]
 struct Cli {
     /// Use testnet (default during beta)
     #[arg(long, global = true, conflicts_with = "mainnet")]
@@ -464,6 +475,21 @@ fn init_basic_tracing(verbose: bool) {
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_version_reports_crate_and_protocol_version() {
+        let rendered = Cli::command().render_version();
+        let expected = format!(
+            "botho {} (protocol {})\n",
+            env!("CARGO_PKG_VERSION"),
+            botho::network::PROTOCOL_VERSION
+        );
+        assert_eq!(rendered, expected);
+        // Must preserve the `<name> ` prefix checked by
+        // `scripts/check-release-runtime.sh`.
+        assert!(rendered.starts_with("botho "));
+    }
 
     #[test]
     fn bounded_testnet_minting_flag_parses_without_implicitly_enabling_minting() {

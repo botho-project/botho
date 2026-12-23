@@ -1436,7 +1436,21 @@ async fn handle_node_status(id: Value, state: &RpcState) -> JsonRpcResponse {
     // Byzantine tolerance from the gate's installed QuorumSet. The last three
     // are null until the first evaluation. Inserted after the literal because
     // one more key would exceed `json!`'s macro recursion limit.
+    let protocol_version = if state.identity.protocol_version.is_empty() {
+        crate::network::PROTOCOL_VERSION
+    } else {
+        state.identity.protocol_version.as_str()
+    };
+    let min_protocol_version = if state.identity.min_protocol_version.is_empty() {
+        crate::network::MIN_SUPPORTED_PROTOCOL_VERSION
+    } else {
+        state.identity.min_protocol_version.as_str()
+    };
     if let Value::Object(map) = &mut status {
+        // Wire-protocol compatibility window (#1919), matching `node_getIdentity`
+        // and falling back to the binary's protocol constants when unwired.
+        map.insert("protocolVersion".into(), json!(protocol_version));
+        map.insert("minProtocolVersion".into(), json!(min_protocol_version));
         map.insert("quorumMode".into(), json!(quorum_mode));
         map.insert("quorumSize".into(), json!(quorum_size));
         map.insert("quorumThreshold".into(), json!(quorum_threshold));
@@ -1700,45 +1714,109 @@ async fn handle_mempool_info(id: Value, params: &Value, state: &RpcState) -> Jso
 /// the `cluster_getWealth*` string responses). A legacy numeric value is still
 /// accepted for backward compatibility. Missing / unparseable → 0.
 fn parse_cluster_wealth_param(params: &Value) -> u128 {
-    match params.get("cluster_wealth") {
+    match params
+        .get("cluster_wealth")
+        .or_else(|| params.get("clusterWealth"))
+    {
         Some(Value::String(s)) => s.parse::<u128>().unwrap_or(0),
         Some(v) => v.as_u64().map(u128::from).unwrap_or(0),
         None => 0,
     }
 }
 
+/// Number of blocks of inclusion-delay headroom priced into draft quotes,
+/// height-aware `estimateFee` requests, `botho send`, and the RPC faucet
+/// (#1926).
+///
+/// Under exact demurrage charging (#1875), `Ledger::consensus_fee_floor` grows
+/// with block height for aged wealthy-cluster coins, and
+/// `Mempool::remove_invalid` evicts any pending transaction whose fee falls
+/// below `tip + 1`'s floor (#1920). Pricing `settle_fee` and `resign_fee`
+/// across `[tip + 1, tip + 1 + FEE_HEADROOM_BLOCKS]` (~80s at 5s blocks) keeps
+/// settled transactions valid across `FEE_HEADROOM_BLOCKS` blocks of inclusion
+/// delay, even on pass 0 or when `elapsed < 64 * FEE_HEADROOM_BLOCKS` (where
+/// `floor / 64` alone is smaller than `FEE_HEADROOM_BLOCKS` blocks of demurrage
+/// growth).
+pub const FEE_HEADROOM_BLOCKS: u64 = 16;
+
 /// The fee a signed draft transaction must carry, priced by the node's own
-/// floor functions (#2001).
+/// floor functions (#2001, #1926).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DraftFeeQuote {
-    /// The height the floor is priced at: tip + 1, the earliest block that
-    /// can include the draft (as relay admission and block validation price).
+    /// The height the immediate admission floor is priced at: `tip + 1`, the
+    /// earliest block that can include the draft.
     pub inclusion_height: u64,
-    /// `Ledger::consensus_fee_floor`: the block-validity floor, including
-    /// the epoch-0 exit charge (#1685) and the import floor read from the
-    /// inputs (#1687).
+    /// `inclusion_height + FEE_HEADROOM_BLOCKS`: latest height covered by the
+    /// inclusion-delay headroom window (#1926).
+    pub headroom_height: u64,
+    /// `Ledger::consensus_fee_floor` at `inclusion_height`, including the
+    /// epoch-0 exit charge (#1685) and the import floor read from the inputs
+    /// (#1687).
     pub consensus_floor: u64,
-    /// The same floor at the mempool's congestion base: what relay
-    /// admission (`Mempool::add_tx`) requires. Never below `consensus_floor`.
+    /// Maximum of `consensus_floor` and `Ledger::consensus_fee_floor` at
+    /// `headroom_height` (#1926).
+    pub headroom_consensus_floor: u64,
+    /// The same floor at the mempool's congestion base at `inclusion_height`:
+    /// what relay admission (`Mempool::add_tx`) requires right now. Never below
+    /// `consensus_floor`.
     pub relay_floor: u64,
-    /// `max(relay_floor, MIN_TX_FEE)`: the least fee a node admits.
+    /// Maximum of `relay_floor` and `fee_floor_at_base` at `headroom_height`
+    /// (#1926). Never below `headroom_consensus_floor`.
+    pub headroom_relay_floor: u64,
+    /// `max(relay_floor, MIN_TX_FEE)`: the least fee a node admits at `tip +
+    /// 1`.
     pub minimum_fee: u64,
-    /// `bth_cluster_tax::settle_fee(relay_floor)`: a draft whose fee is at
-    /// least this is priced; a wallet may submit it.
+    /// Least fee a draft must carry to settle (#2001, #1926): covers both
+    /// `bth_cluster_tax::settle_fee(relay_floor)` and
+    /// `max(headroom_relay_floor, MIN_TX_FEE)`.
     pub settle_fee: u64,
-    /// `bth_cluster_tax::resign_fee(relay_floor)`: the fee to re-sign at when
-    /// the draft does not settle.
+    /// Fee to re-sign at when the draft does not settle: covers both
+    /// `bth_cluster_tax::resign_fee(relay_floor)` and
+    /// `bth_cluster_tax::settle_fee(headroom_relay_floor)`.
     pub resign_fee: u64,
 }
 
-/// Quote `tx` against `ledger` at the next block, with the relay size term
-/// at `relay_fee_base` (`Mempool::relay_fee_base`) (#2001).
+impl DraftFeeQuote {
+    fn from_floors(
+        inclusion_height: u64,
+        headroom_height: u64,
+        consensus_floor: u64,
+        headroom_consensus_floor: u64,
+        relay_floor: u64,
+        headroom_relay_floor: u64,
+    ) -> Self {
+        let headroom_consensus_floor = headroom_consensus_floor.max(consensus_floor);
+        let relay_floor = relay_floor.max(consensus_floor);
+        let headroom_relay_floor = headroom_relay_floor
+            .max(headroom_consensus_floor)
+            .max(relay_floor);
+        let settle_fee =
+            bth_cluster_tax::settle_fee(relay_floor).max(headroom_relay_floor.max(MIN_TX_FEE));
+        let resign_fee = bth_cluster_tax::resign_fee(relay_floor)
+            .max(bth_cluster_tax::settle_fee(headroom_relay_floor));
+        Self {
+            inclusion_height,
+            headroom_height,
+            consensus_floor,
+            headroom_consensus_floor,
+            relay_floor,
+            headroom_relay_floor,
+            minimum_fee: relay_floor.max(MIN_TX_FEE),
+            settle_fee,
+            resign_fee,
+        }
+    }
+}
+
+/// Quote `tx` against `ledger` at `tip + 1` with `FEE_HEADROOM_BLOCKS` blocks
+/// of inclusion-delay headroom, pricing the relay size term at
+/// `relay_fee_base` (`Mempool::relay_fee_base`) (#2001, #1926).
 ///
 /// Every number comes from `Ledger::fee_floor_at_base`, the function
 /// `Ledger::consensus_fee_floor` is, so a wallet that signs at `resign_fee`
-/// pays what block validation and relay require. Only the draft's ring
-/// members (resolved from the UTXO set) and its outputs are read; the draft's
-/// signatures and fee are not checked.
+/// pays what block validation and relay require across the headroom window.
+/// Only the draft's ring members (resolved from the UTXO set) and its outputs
+/// are read; the draft's signatures and fee are not checked.
 pub fn quote_draft_fee(
     ledger: &Ledger,
     tx: &crate::transaction::Transaction,
@@ -1754,18 +1832,26 @@ fn quote_draft_fee_at(
     tip_height: u64,
 ) -> Result<DraftFeeQuote, crate::ledger::LedgerError> {
     let inclusion_height = tip_height.saturating_add(1);
+    let headroom_height = inclusion_height.saturating_add(FEE_HEADROOM_BLOCKS);
     let consensus_floor = ledger.consensus_fee_floor(tx, inclusion_height)?;
+    let headroom_consensus_floor = ledger
+        .consensus_fee_floor(tx, headroom_height)?
+        .max(consensus_floor);
     let relay_floor = ledger
         .fee_floor_at_base(tx, inclusion_height, relay_fee_base)?
         .max(consensus_floor);
-    Ok(DraftFeeQuote {
+    let headroom_relay_floor = ledger
+        .fee_floor_at_base(tx, headroom_height, relay_fee_base)?
+        .max(headroom_consensus_floor)
+        .max(relay_floor);
+    Ok(DraftFeeQuote::from_floors(
         inclusion_height,
+        headroom_height,
         consensus_floor,
+        headroom_consensus_floor,
         relay_floor,
-        minimum_fee: relay_floor.max(MIN_TX_FEE),
-        settle_fee: bth_cluster_tax::settle_fee(relay_floor),
-        resign_fee: bth_cluster_tax::resign_fee(relay_floor),
-    })
+        headroom_relay_floor,
+    ))
 }
 
 /// The structural rules a draft must pass before it is priced (#2001 review
@@ -1880,6 +1966,10 @@ async fn handle_estimate_draft_fee(id: Value, tx_hex: &str, state: &RpcState) ->
             "minimumFee": quote.minimum_fee,
             "consensusFeeFloor": quote.consensus_floor,
             "relayFeeFloor": quote.relay_floor,
+            "headroomBlocks": FEE_HEADROOM_BLOCKS,
+            "headroomHeight": quote.headroom_height,
+            "headroomConsensusFeeFloor": quote.headroom_consensus_floor,
+            "headroomRelayFeeFloor": quote.headroom_relay_floor,
             "settleFee": quote.settle_fee,
             "resignFee": quote.resign_fee,
             "recommendedFee": quote.resign_fee,
@@ -1896,19 +1986,627 @@ async fn handle_estimate_draft_fee(id: Value, tx_hex: &str, state: &RpcState) ->
     )
 }
 
+fn parse_tag_pairs_json(value: &Value) -> Result<Vec<(u64, u32)>, String> {
+    let arr = value
+        .as_array()
+        .ok_or_else(|| "cluster_tags must be an array".to_string())?;
+    if arr.len() > bth_transaction_types::MAX_CLUSTER_TAGS {
+        return Err(format!(
+            "cluster_tags has {} entries (max {})",
+            arr.len(),
+            bth_transaction_types::MAX_CLUSTER_TAGS
+        ));
+    }
+    let mut pairs = Vec::with_capacity(arr.len());
+    for item in arr {
+        if let Some(pair) = item.as_array() {
+            if pair.len() != 2 {
+                return Err("tag pair array must have [cluster_id, weight]".to_string());
+            }
+            let id = pair[0]
+                .as_u64()
+                .ok_or_else(|| "cluster_id must be u64".to_string())?;
+            let weight = pair[1]
+                .as_u64()
+                .and_then(|w| u32::try_from(w).ok())
+                .ok_or_else(|| "tag weight must be u32".to_string())?;
+            pairs.push((id, weight));
+        } else {
+            let id = item
+                .get("cluster_id")
+                .or_else(|| item.get("clusterId"))
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+                })
+                .ok_or_else(|| "cluster_tag missing cluster_id".to_string())?;
+            let weight = item
+                .get("weight")
+                .and_then(Value::as_u64)
+                .and_then(|w| u32::try_from(w).ok())
+                .ok_or_else(|| "cluster_tag missing u32 weight".to_string())?;
+            pairs.push((id, weight));
+        }
+    }
+    Ok(pairs)
+}
+
+fn parse_target_key_hex(hex_str: &str) -> Result<[u8; 32], String> {
+    let bytes = hex::decode(hex_str).map_err(|e| format!("invalid target_key hex: {e}"))?;
+    <[u8; 32]>::try_from(bytes.as_slice())
+        .map_err(|_| "target_key must be 32 bytes (64 hex chars)".to_string())
+}
+
+struct ResolvedEstimateMember {
+    amount: u64,
+    created_at: u64,
+    tags: Vec<(u64, u32)>,
+}
+
+fn resolve_member_json(
+    item: &Value,
+    ledger: &Ledger,
+    tip_height: u64,
+) -> Result<ResolvedEstimateMember, String> {
+    if let Some(hex_key) = item.as_str() {
+        let key = parse_target_key_hex(hex_key)?;
+        let utxo = ledger
+            .get_utxo_by_target_key(&key)
+            .map_err(|e| format!("ledger read failed: {e}"))?
+            .ok_or_else(|| format!("unknown target_key {}", hex::encode(key)))?;
+        let tags = utxo
+            .output
+            .cluster_tags
+            .entries
+            .iter()
+            .map(|e| (e.cluster_id.0, e.weight))
+            .collect();
+        return Ok(ResolvedEstimateMember {
+            amount: utxo.output.amount,
+            created_at: utxo.created_at,
+            tags,
+        });
+    }
+    if let Some(hex_key) = item
+        .get("target_key")
+        .or_else(|| item.get("targetKey"))
+        .and_then(Value::as_str)
+    {
+        let key = parse_target_key_hex(hex_key)?;
+        if let Some(utxo) = ledger
+            .get_utxo_by_target_key(&key)
+            .map_err(|e| format!("ledger read failed: {e}"))?
+        {
+            let tags = match item.get("cluster_tags").or_else(|| item.get("clusterTags")) {
+                Some(v) => parse_tag_pairs_json(v)?,
+                None => utxo
+                    .output
+                    .cluster_tags
+                    .entries
+                    .iter()
+                    .map(|e| (e.cluster_id.0, e.weight))
+                    .collect(),
+            };
+            let amount = item
+                .get("amount")
+                .and_then(Value::as_u64)
+                .unwrap_or(utxo.output.amount);
+            let created_at = item
+                .get("created_at")
+                .or_else(|| item.get("createdAt"))
+                .and_then(Value::as_u64)
+                .unwrap_or(utxo.created_at);
+            return Ok(ResolvedEstimateMember {
+                amount,
+                created_at,
+                tags,
+            });
+        }
+        if item.get("amount").is_none() {
+            return Err(format!("unknown target_key {}", hex::encode(key)));
+        }
+    }
+
+    let amount = item
+        .get("amount")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "input/ring member missing amount".to_string())?;
+    let created_at = if let Some(h) = item
+        .get("created_at")
+        .or_else(|| item.get("createdAt"))
+        .and_then(Value::as_u64)
+    {
+        h
+    } else if let Some(age) = item
+        .get("age_blocks")
+        .or_else(|| item.get("ageBlocks"))
+        .or_else(|| item.get("input_age_blocks"))
+        .or_else(|| item.get("inputAgeBlocks"))
+        .and_then(Value::as_u64)
+    {
+        tip_height.saturating_sub(age)
+    } else {
+        tip_height
+    };
+    let tags = match item.get("cluster_tags").or_else(|| item.get("clusterTags")) {
+        Some(v) => parse_tag_pairs_json(v)?,
+        None => Vec::new(),
+    };
+    Ok(ResolvedEstimateMember {
+        amount,
+        created_at,
+        tags,
+    })
+}
+
+/// Metadata-aware `estimateFee` (#1926): computes the exact consensus & relay
+/// floors (base + accrued demurrage / capitalized class-exit charge) at both
+/// `tip + 1` and `tip + 1 + FEE_HEADROOM_BLOCKS` from caller-supplied input /
+/// ring / output metadata (or simple `created_at` / `input_age_blocks` +
+/// `cluster_wealth`).
+fn handle_estimate_metadata_fee(id: Value, params: &Value, state: &RpcState) -> JsonRpcResponse {
+    use bth_cluster_tax::{
+        consensus_fee::{CONSENSUS_FEE_BASE, CONSENSUS_RING_AGE_QUANTILE_BPS},
+        consensus_tx_size_bytes, resolve_fee_floor, ring_elapsed_quantile,
+        spend_demurrage_charge_with_exit_rate, FloorOutput, SpendRing, TransactionType,
+        WALLET_CLUSTER_DECAY_RATE,
+    };
+    use bth_transaction_types::{ClusterId, ClusterTagEntry, ClusterTagVector};
+
+    let amount = params.get("amount").and_then(Value::as_u64).unwrap_or(0);
+    let num_memos_param = params.get("memos").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let fallback_cluster_wealth = parse_cluster_wealth_param(params);
+
+    let (context, relay_fee_base, fee_config, mempool_avg_fee) = {
+        let mempool = read_lock!(state.mempool, id.clone());
+        let avg = if !mempool.is_empty() {
+            Some(mempool.total_fees() / mempool.len() as u64)
+        } else {
+            None
+        };
+        (
+            mempool.fee_rate_context(),
+            mempool.relay_fee_base(),
+            mempool.fee_config().clone(),
+            avg,
+        )
+    };
+
+    let ledger = read_lock!(state.ledger, id.clone());
+    let tip_state = ledger_read!(ledger.get_chain_state(), id.clone());
+    let tip_height = tip_state.height;
+    let inclusion_height = tip_height.saturating_add(1);
+    let headroom_height = inclusion_height.saturating_add(FEE_HEADROOM_BLOCKS);
+    let policy = crate::monetary::mainnet_policy();
+    let blocks_per_year = (365 * 24 * 60 * 60) / policy.target_block_time_secs.max(1);
+
+    let has_structured_inputs = params.get("inputs").is_some()
+        || params.get("ring").is_some()
+        || params.get("target_keys").is_some()
+        || params.get("targetKeys").is_some();
+
+    if !has_structured_inputs && params.get("outputs").is_none() {
+        // Simple age + wealth form: `{ amount, memos, cluster_wealth, created_at |
+        // input_age_blocks }`.
+        let created_at = if let Some(h) = params
+            .get("created_at")
+            .or_else(|| params.get("createdAt"))
+            .and_then(Value::as_u64)
+        {
+            h
+        } else if let Some(age) = params
+            .get("input_age_blocks")
+            .or_else(|| params.get("inputAgeBlocks"))
+            .and_then(Value::as_u64)
+        {
+            tip_height.saturating_sub(age)
+        } else {
+            tip_height
+        };
+        let n_out = params
+            .get("num_outputs")
+            .or_else(|| params.get("numOutputs"))
+            .and_then(Value::as_u64)
+            .unwrap_or(2) as usize;
+        if n_out == 0 || n_out > bth_transaction_types::MAX_OUTPUTS as usize {
+            return JsonRpcResponse::error(id, -32602, "num_outputs out of range");
+        }
+        let tx_size = consensus_tx_size_bytes(1, n_out, num_memos_param);
+        let factor = fee_config.cluster_factor(fallback_cluster_wealth);
+        let consensus_base = fee_config.minimum_fee_dynamic_with_outputs(
+            TransactionType::Hidden,
+            tx_size,
+            fallback_cluster_wealth,
+            n_out,
+            num_memos_param,
+            CONSENSUS_FEE_BASE,
+        );
+        let relay_base = fee_config.minimum_fee_dynamic_with_outputs(
+            TransactionType::Hidden,
+            tx_size,
+            fallback_cluster_wealth,
+            n_out,
+            num_memos_param,
+            relay_fee_base,
+        );
+        let demurrage_at = |h: u64| {
+            bth_cluster_tax::demurrage_charge(
+                amount,
+                factor,
+                h.saturating_sub(created_at),
+                policy.demurrage_rate_bps(h),
+                blocks_per_year,
+            )
+        };
+        let dem_next = demurrage_at(inclusion_height);
+        let dem_headroom = demurrage_at(headroom_height).max(dem_next);
+        let quote = DraftFeeQuote::from_floors(
+            inclusion_height,
+            headroom_height,
+            consensus_base.saturating_add(dem_next),
+            consensus_base.saturating_add(dem_headroom),
+            relay_base.saturating_add(dem_next),
+            relay_base.saturating_add(dem_headroom),
+        );
+        let avg_fee = mempool_avg_fee.unwrap_or(quote.resign_fee);
+        let recommended = avg_fee.max(quote.resign_fee);
+        return JsonRpcResponse::success(
+            id,
+            json!({
+                "minimumFee": quote.minimum_fee,
+                "consensusFeeFloor": quote.consensus_floor,
+                "relayFeeFloor": quote.relay_floor,
+                "headroomBlocks": FEE_HEADROOM_BLOCKS,
+                "headroomHeight": quote.headroom_height,
+                "headroomConsensusFeeFloor": quote.headroom_consensus_floor,
+                "headroomRelayFeeFloor": quote.headroom_relay_floor,
+                "settleFee": quote.settle_fee,
+                "resignFee": quote.resign_fee,
+                "demurrageFee": dem_headroom,
+                "inclusionHeight": quote.inclusion_height,
+                "pricingContext": context.map(fee_context_json),
+                "relayFeeBase": relay_fee_base,
+                "clusterFactor": factor,
+                "clusterFactorDisplay": format!("{:.2}x", factor as f64 / 1000.0),
+                "recommendedFee": recommended,
+                "highPriorityFee": recommended.saturating_mul(2),
+                "clusterWealth": fallback_cluster_wealth.to_string(),
+                "params": {
+                    "amount": amount,
+                    "txType": "hidden",
+                    "memos": num_memos_param,
+                    "clusterWealth": fallback_cluster_wealth.to_string(),
+                    "createdAt": created_at,
+                }
+            }),
+        );
+    }
+
+    // Structured `inputs` / `ring` / `target_keys` + `outputs` / `output_tags`.
+    let raw_inputs: Vec<Value> = if let Some(arr) = params.get("inputs").and_then(Value::as_array) {
+        arr.clone()
+    } else if let Some(ring) = params.get("ring") {
+        vec![json!({ "ring": ring })]
+    } else if let Some(keys) = params
+        .get("target_keys")
+        .or_else(|| params.get("targetKeys"))
+    {
+        vec![json!({ "target_keys": keys })]
+    } else {
+        Vec::new()
+    };
+
+    if raw_inputs.is_empty() {
+        return JsonRpcResponse::error(id, -32602, "inputs must not be empty");
+    }
+
+    let mut resolved_inputs: Vec<(u64, Vec<ResolvedEstimateMember>)> =
+        Vec::with_capacity(raw_inputs.len());
+    for raw in &raw_inputs {
+        let members_json: Vec<Value> = if let Some(ring) = raw.get("ring").and_then(Value::as_array)
+        {
+            ring.clone()
+        } else if let Some(keys) = raw
+            .get("target_keys")
+            .or_else(|| raw.get("targetKeys"))
+            .and_then(Value::as_array)
+        {
+            keys.clone()
+        } else {
+            vec![raw.clone()]
+        };
+        if members_json.is_empty() {
+            return JsonRpcResponse::error(id, -32602, "input ring must not be empty");
+        }
+        let mut members = Vec::with_capacity(members_json.len());
+        for m in &members_json {
+            match resolve_member_json(m, &ledger, tip_height) {
+                Ok(resolved) => members.push(resolved),
+                Err(msg) => return JsonRpcResponse::error(id, -32602, &msg),
+            }
+        }
+        let pseudo_amount = raw
+            .get("pseudo_output_amount")
+            .or_else(|| raw.get("pseudoOutputAmount"))
+            .or_else(|| raw.get("amount"))
+            .and_then(Value::as_u64)
+            .unwrap_or(members[0].amount);
+        resolved_inputs.push((pseudo_amount, members));
+    }
+
+    // Default inherited output tags when caller does not specify explicit
+    // output tags: merge each input's representative tags weighted by
+    // `pseudo_amount` at `decay_rate` (default `WALLET_CLUSTER_DECAY_RATE`).
+    let decay_rate = params
+        .get("decay_rate")
+        .or_else(|| params.get("decayRate"))
+        .and_then(Value::as_u64)
+        .and_then(|d| u32::try_from(d).ok())
+        .unwrap_or(WALLET_CLUSTER_DECAY_RATE);
+
+    let default_output_tags: Vec<(u64, u32)> = if let Some(explicit) = params
+        .get("output_tags")
+        .or_else(|| params.get("outputTags"))
+    {
+        match parse_tag_pairs_json(explicit) {
+            Ok(t) => t,
+            Err(msg) => return JsonRpcResponse::error(id, -32602, &msg),
+        }
+    } else {
+        let merge_inputs: Vec<(ClusterTagVector, u64)> = resolved_inputs
+            .iter()
+            .map(|(pseudo, members)| {
+                let entries = members[0]
+                    .tags
+                    .iter()
+                    .map(|&(id, weight)| ClusterTagEntry {
+                        cluster_id: ClusterId(id),
+                        weight,
+                    })
+                    .collect();
+                (
+                    ClusterTagVector {
+                        entries,
+                        decay_state: None,
+                    },
+                    *pseudo,
+                )
+            })
+            .collect();
+        ClusterTagVector::merge_weighted(&merge_inputs, decay_rate)
+            .entries
+            .into_iter()
+            .map(|e| (e.cluster_id.0, e.weight))
+            .collect()
+    };
+
+    let mut resolved_outputs: Vec<(u64, Vec<(u64, u32)>, bool)> = Vec::new();
+    if let Some(outs) = params.get("outputs").and_then(Value::as_array) {
+        if outs.is_empty() || outs.len() > bth_transaction_types::MAX_OUTPUTS as usize {
+            return JsonRpcResponse::error(id, -32602, "outputs count out of range");
+        }
+        for out in outs {
+            let Some(out_amt) = out.get("amount").and_then(Value::as_u64) else {
+                return JsonRpcResponse::error(id, -32602, "output missing amount");
+            };
+            let tags = match out.get("cluster_tags").or_else(|| out.get("clusterTags")) {
+                Some(v) => match parse_tag_pairs_json(v) {
+                    Ok(t) => t,
+                    Err(msg) => return JsonRpcResponse::error(id, -32602, &msg),
+                },
+                None => default_output_tags.clone(),
+            };
+            let has_memo = out
+                .get("has_memo")
+                .or_else(|| out.get("hasMemo"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            resolved_outputs.push((out_amt, tags, has_memo));
+        }
+    } else {
+        let total_pseudo: u64 = resolved_inputs
+            .iter()
+            .fold(0u64, |acc, (p, _)| acc.saturating_add(*p));
+        let primary = if amount > 0 { amount } else { total_pseudo };
+        let n_out = params
+            .get("num_outputs")
+            .or_else(|| params.get("numOutputs"))
+            .and_then(Value::as_u64)
+            .map(|n| n as usize)
+            .unwrap_or_else(|| {
+                if total_pseudo > primary.saturating_add(MIN_TX_FEE) {
+                    2
+                } else {
+                    1
+                }
+            });
+        if n_out == 0 || n_out > bth_transaction_types::MAX_OUTPUTS as usize {
+            return JsonRpcResponse::error(id, -32602, "num_outputs out of range");
+        }
+        resolved_outputs.push((primary, default_output_tags.clone(), num_memos_param > 0));
+        if n_out > 1 {
+            let change_total = total_pseudo
+                .saturating_sub(primary)
+                .saturating_sub(MIN_TX_FEE);
+            let per_extra = change_total / (n_out - 1) as u64;
+            for i in 1..n_out {
+                resolved_outputs.push((
+                    per_extra,
+                    default_output_tags.clone(),
+                    i < num_memos_param,
+                ));
+            }
+        }
+    }
+
+    let n_inputs = resolved_inputs.len();
+    let n_outputs = resolved_outputs.len();
+    let n_memos = resolved_outputs
+        .iter()
+        .filter(|(_, _, m)| *m)
+        .count()
+        .max(num_memos_param);
+    let tx_size = consensus_tx_size_bytes(n_inputs, n_outputs, n_memos);
+
+    // Pre-read cluster wealths and bridge-import membership fail-closed.
+    let mut cluster_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    for (_, members) in &resolved_inputs {
+        for m in members {
+            for &(cid, _) in &m.tags {
+                cluster_ids.insert(cid);
+            }
+        }
+    }
+    for (_, tags, _) in &resolved_outputs {
+        for &(cid, _) in tags {
+            cluster_ids.insert(cid);
+        }
+    }
+    let mut wealth_map: std::collections::HashMap<u64, u128> = std::collections::HashMap::new();
+    let mut import_set: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    for cid in cluster_ids {
+        let db_wealth = ledger_read!(ledger.get_cluster_wealth(cid), id.clone());
+        let effective = if db_wealth == 0 && fallback_cluster_wealth > 0 {
+            fallback_cluster_wealth
+        } else {
+            db_wealth
+        };
+        wealth_map.insert(cid, effective);
+        if ledger_read!(ledger.is_bridge_import_cluster(cid), id.clone()) {
+            import_set.insert(cid);
+        }
+    }
+
+    let floor_outputs: Vec<FloorOutput<'_>> = resolved_outputs
+        .iter()
+        .map(|(amt, tags, _)| FloorOutput {
+            amount: *amt,
+            tags: tags.as_slice(),
+        })
+        .collect();
+    let ring_slices: Vec<Vec<(u64, &[(u64, u32)])>> = resolved_inputs
+        .iter()
+        .map(|(_, members)| {
+            members
+                .iter()
+                .map(|m| (m.amount, m.tags.as_slice()))
+                .collect()
+        })
+        .collect();
+    let spend_rings: Vec<SpendRing<'_>> = resolved_inputs
+        .iter()
+        .zip(&ring_slices)
+        .map(|((pseudo, _), members)| SpendRing {
+            pseudo_amount: *pseudo,
+            members: members.as_slice(),
+        })
+        .collect();
+
+    let resolved = resolve_fee_floor(
+        &floor_outputs,
+        &spend_rings,
+        &|cid| wealth_map.get(&cid).copied().unwrap_or(0),
+        &|cid| import_set.contains(&cid),
+    );
+
+    let consensus_base = fee_config.minimum_fee_dynamic_with_outputs(
+        TransactionType::Hidden,
+        tx_size,
+        resolved.claimed_wealth,
+        n_outputs,
+        n_memos,
+        CONSENSUS_FEE_BASE,
+    );
+    let relay_base = fee_config.minimum_fee_dynamic_with_outputs(
+        TransactionType::Hidden,
+        tx_size,
+        resolved.claimed_wealth,
+        n_outputs,
+        n_memos,
+        relay_fee_base,
+    );
+
+    let output_sum: u64 = resolved_outputs
+        .iter()
+        .fold(0u64, |acc, (amt, _, _)| acc.saturating_add(*amt));
+    let ring_age_members: Vec<(u64, u64)> = resolved_inputs
+        .iter()
+        .flat_map(|(_, members)| members.iter().map(|m| (m.amount, m.created_at)))
+        .collect();
+
+    let demurrage_at = |h: u64| {
+        let elapsed = ring_elapsed_quantile(&ring_age_members, h, CONSENSUS_RING_AGE_QUANTILE_BPS);
+        spend_demurrage_charge_with_exit_rate(
+            output_sum,
+            resolved.demurrage_factor,
+            resolved.claimed_factor,
+            elapsed,
+            policy.demurrage_rate_bps(h),
+            policy.exit_pricing_rate_bps(h),
+            blocks_per_year,
+        )
+    };
+    let dem_next = demurrage_at(inclusion_height);
+    let dem_headroom = demurrage_at(headroom_height).max(dem_next);
+
+    let quote = DraftFeeQuote::from_floors(
+        inclusion_height,
+        headroom_height,
+        consensus_base.saturating_add(dem_next),
+        consensus_base.saturating_add(dem_headroom),
+        relay_base.saturating_add(dem_next),
+        relay_base.saturating_add(dem_headroom),
+    );
+    let avg_fee = mempool_avg_fee.unwrap_or(quote.resign_fee);
+    let recommended = avg_fee.max(quote.resign_fee);
+    let reported_factor = resolved.demurrage_factor;
+    let reported_wealth = resolved.claimed_wealth.max(fallback_cluster_wealth);
+
+    JsonRpcResponse::success(
+        id,
+        json!({
+            "minimumFee": quote.minimum_fee,
+            "consensusFeeFloor": quote.consensus_floor,
+            "relayFeeFloor": quote.relay_floor,
+            "headroomBlocks": FEE_HEADROOM_BLOCKS,
+            "headroomHeight": quote.headroom_height,
+            "headroomConsensusFeeFloor": quote.headroom_consensus_floor,
+            "headroomRelayFeeFloor": quote.headroom_relay_floor,
+            "settleFee": quote.settle_fee,
+            "resignFee": quote.resign_fee,
+            "demurrageFee": dem_headroom,
+            "inclusionHeight": quote.inclusion_height,
+            "pricingContext": context.map(fee_context_json),
+            "relayFeeBase": relay_fee_base,
+            "clusterFactor": reported_factor,
+            "clusterFactorDisplay": format!("{:.2}x", reported_factor as f64 / 1000.0),
+            "recommendedFee": recommended,
+            "highPriorityFee": recommended.saturating_mul(2),
+            "clusterWealth": reported_wealth.to_string(),
+            "params": {
+                "amount": output_sum,
+                "txType": "hidden",
+                "memos": n_memos,
+                "clusterWealth": reported_wealth.to_string(),
+            }
+        }),
+    )
+}
+
 /// `estimateFee` / `tx_estimateFee`.
 ///
-/// With `tx_hex` (a bincode-serialized signed draft, as for `tx_submit`) this
-/// returns the fee that draft must carry, priced by the node's consensus and
-/// relay floors ([`handle_estimate_draft_fee`], #2001). This is the
-/// authoritative quote: it includes the demurrage, the class-exit charge
-/// (#1685) and the input-read import floor (#1687), which depend on the
-/// draft's ring and output tags. Wallets sign, quote, and re-sign at
-/// `resignFee` until `feeSettles`.
-///
-/// Without `tx_hex` it returns the legacy size/cluster preview from `amount`,
-/// `memos` and `cluster_wealth`, which does NOT include demurrage or the exit
-/// charge; use it for display only.
+/// Three modes (#2001, #1926):
+/// 1. `tx_hex` / `txHex`: quotes a signed draft against the ledger's exact
+///    consensus and relay floors across `[tip + 1, tip + 1 +
+///    FEE_HEADROOM_BLOCKS]` ([`handle_estimate_draft_fee`]).
+/// 2. Input / output / age metadata (`inputs`, `ring`, `target_keys`,
+///    `outputs`, `output_tags`, `created_at`, or `input_age_blocks`): quotes
+///    the exact demurrage and class-exit floor across `[tip + 1, tip + 1 +
+///    FEE_HEADROOM_BLOCKS]` without requiring a full serialized draft
+///    ([`handle_estimate_metadata_fee`]).
+/// 3. Legacy `{ amount, memos, cluster_wealth }`: returns the
+///    backward-compatible size/cluster preview when no ring or age metadata is
+///    supplied.
 async fn handle_estimate_fee(id: Value, params: &Value, state: &RpcState) -> JsonRpcResponse {
     if let Some(tx_hex) = params
         .get("tx_hex")
@@ -1916,6 +2614,24 @@ async fn handle_estimate_fee(id: Value, params: &Value, state: &RpcState) -> Jso
         .and_then(|v| v.as_str())
     {
         return handle_estimate_draft_fee(id, tx_hex, state).await;
+    }
+    let has_height_metadata = [
+        "inputs",
+        "ring",
+        "target_keys",
+        "targetKeys",
+        "outputs",
+        "output_tags",
+        "outputTags",
+        "created_at",
+        "createdAt",
+        "input_age_blocks",
+        "inputAgeBlocks",
+    ]
+    .iter()
+    .any(|k| params.get(*k).is_some());
+    if has_height_metadata {
+        return handle_estimate_metadata_fee(id, params, state);
     }
     // Parse parameters
     let amount = params.get("amount").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -4123,6 +4839,7 @@ async fn handle_faucet_request(
     // Filter out outputs whose key image is pending in the mempool, to avoid
     // double-spend errors while a previous faucet transaction is unconfirmed.
     let mempool = read_lock!(state.mempool, id);
+    let relay_fee_base = mempool.relay_fee_base();
     let mut utxos = Vec::new();
     info!("Faucet: scanning {} owned unspent outputs", owned.len());
     for (idx, output) in owned.iter().enumerate() {
@@ -4142,11 +4859,10 @@ async fn handle_faucet_request(
     drop(mempool);
     info!("Faucet: found {} unspent UTXOs", utxos.len());
 
-    // Fee: start at the relay minimum, then re-sign at the consensus floor of
-    // the block that would include the grant plus headroom (the same loop as
-    // `botho send`). Since protocol 10.0.0 (#1685) the capitalized class-exit
-    // charge applies from block 1, so a grant whose decayed output tags claim
-    // less than its ring floor costs more than `MIN_TX_FEE` even in epoch 0.
+    // Fee: start at the relay minimum, then price through `quote_draft_fee_at`
+    // across `[tip + 1, tip + 1 + FEE_HEADROOM_BLOCKS]` (covering both the
+    // consensus floor — including demurrage and the #1685 class-exit charge —
+    // and the live relay fee base, #1926).
     const MAX_FEE_PASSES: usize = 8;
     let mut fee = MIN_TX_FEE;
     let mut priced = None;
@@ -4187,7 +4903,7 @@ async fn handle_faucet_request(
                 hex::encode(&utxo.output.target_key[0..8])
             );
             selected_utxos.push(utxo.clone());
-            selected_amount += utxo.output.amount;
+            selected_amount = selected_amount.saturating_add(utxo.output.amount);
         }
         info!(
             "Faucet: selected {} UTXOs totaling {} picocredits",
@@ -4292,21 +5008,18 @@ async fn handle_faucet_request(
             }
         };
 
-        let floor = match ledger.consensus_fee_floor(&tx, current_height + 1) {
-            Ok(f) => f,
+        let quote = match quote_draft_fee_at(&ledger, &tx, relay_fee_base, current_height) {
+            Ok(q) => q,
             Err(e) => {
                 error!("Faucet: failed to compute the consensus fee floor: {}", e);
                 return JsonRpcResponse::error(id, -32000, "Failed to compute the fee floor");
             }
         };
-        // 1/64 headroom absorbs ring-dependent jitter between passes and a
-        // short inclusion delay (as in `commands::send`).
-        let headroom = floor / 64;
-        if fee >= floor.saturating_add(headroom) {
+        if fee >= quote.settle_fee {
             priced = Some(tx);
             break;
         }
-        fee = floor.saturating_add(headroom.saturating_mul(2));
+        fee = quote.resign_fee.max(fee.saturating_add(1));
     }
     let Some(tx) = priced else {
         error!(
@@ -4541,21 +5254,23 @@ async fn handle_dev_settle_to_background(
             }
         };
 
-        let floor = match ledger.consensus_fee_floor(&tx, current_height + 1) {
-            Ok(f) => f,
+        let quote = match quote_draft_fee_at(
+            &ledger,
+            &tx,
+            bth_cluster_tax::consensus_fee::CONSENSUS_FEE_BASE,
+            current_height,
+        ) {
+            Ok(q) => q,
             Err(e) => {
                 error!("dev_settleToBackground: failed to price settlement: {}", e);
                 return JsonRpcResponse::error(id, -32000, "Failed to compute the fee floor");
             }
         };
-        // Headroom of 1/64 of the floor absorbs ring-dependent jitter between
-        // passes and a short inclusion delay (as in `commands::send`).
-        let headroom = floor / 64;
-        if fee >= floor.saturating_add(headroom) {
+        if fee >= quote.settle_fee {
             settled = Some((tx, change));
             break;
         }
-        fee = floor.saturating_add(headroom.saturating_mul(2));
+        fee = quote.resign_fee.max(fee.saturating_add(1));
     }
     let Some((tx, change)) = settled else {
         return JsonRpcResponse::error(
@@ -7319,5 +8034,506 @@ mod tests {
             rich_factor,
             poor_factor
         );
+    }
+
+    /// #1919: `node_getStatus` reports both the crate version and
+    /// `protocolVersion` / `minProtocolVersion`, falling back to the binary's
+    /// protocol constants when `NodeIdentity` is unwired and honoring an
+    /// injected `NodeIdentity` when present.
+    #[tokio::test]
+    async fn node_status_reports_crate_and_protocol_versions() {
+        let unwired = empty_test_state();
+        let status = handle_node_status(json!(1), &unwired)
+            .await
+            .result
+            .expect("node_getStatus succeeds");
+        assert_eq!(status["version"], json!(env!("CARGO_PKG_VERSION")));
+        assert_eq!(status["nodeVersion"], json!(env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            status["protocolVersion"],
+            json!(crate::network::PROTOCOL_VERSION)
+        );
+        assert_eq!(
+            status["minProtocolVersion"],
+            json!(crate::network::MIN_SUPPORTED_PROTOCOL_VERSION)
+        );
+
+        let injected = empty_test_state().with_identity(NodeIdentity {
+            peer_id: "12D3KooWStatusProtocolTest".to_string(),
+            node_id_public_key: "bb".repeat(32),
+            protocol_version: "10.1.0".to_string(),
+            min_protocol_version: "10.0.0".to_string(),
+            dns_seed_domain: "seeds.testnet.botho.io".to_string(),
+        });
+        let status = handle_node_status(json!(2), &injected)
+            .await
+            .result
+            .expect("node_getStatus succeeds with identity");
+        assert_eq!(status["version"], json!(env!("CARGO_PKG_VERSION")));
+        assert_eq!(status["protocolVersion"], json!("10.1.0"));
+        assert_eq!(status["minProtocolVersion"], json!("10.0.0"));
+    }
+
+    /// #1926 (#1913 probe case): a ring of two 1M BTH members in a 10M BTH
+    /// cluster, created at 7,999,000 and 7,999,010, spending 0.9M BTH at tips
+    /// around 8,000,000. Verifies that:
+    /// 1. `quote_draft_fee` and RPC `estimateFee` (`tx_hex`, structured
+    ///    `inputs` inline and via `target_keys`, and `created_at` /
+    ///    `input_age_blocks`) all price at or above `consensus_fee_floor(tx,
+    ///    tip + 1 + FEE_HEADROOM_BLOCKS)`, catching the gap where `floor +
+    ///    floor / 64` fell short at `tip = 8_000_000`.
+    /// 2. `commands::send::prepare` and `handle_faucet_request` both settle
+    ///    their signed transactions at or above `consensus_fee_floor(tx, tip +
+    ///    1 + FEE_HEADROOM_BLOCKS)` and survive `FEE_HEADROOM_BLOCKS` blocks of
+    ///    tip advancement without eviction by `Mempool::remove_invalid`.
+    #[tokio::test]
+    async fn probe_1913_all_fee_surfaces_cover_inclusion_delay_headroom() {
+        use crate::{
+            ledger::{Ledger, UtxoSnapshot},
+            mempool::Mempool,
+            transaction::{
+                ClsagRingInput, RingMember, Transaction, TxInputs, TxOutput, Utxo, UtxoId,
+                MIN_RING_SIZE,
+            },
+        };
+        use bth_transaction_types::{ClusterId, ClusterTagVector, TAG_WEIGHT_SCALE};
+        use std::collections::HashSet;
+
+        const BTH: u64 = 1_000_000_000_000;
+        let cluster = 9u64;
+        let wealth_10m: u128 = 10_000_000u128 * BTH as u128;
+        let full_tags = ClusterTagVector::from_pairs(&[(ClusterId(cluster), TAG_WEIGHT_SCALE)]);
+
+        let seed_two_member_probe =
+            |ledger: &Ledger, tip: u64| -> (Vec<RingMember>, crate::block::BlockHeader) {
+                let mut chain = ledger.get_chain_state().unwrap();
+                chain.height = tip;
+                let mut outputs = Vec::new();
+                let mut ring = Vec::new();
+                for (idx, created_at) in [(0u8, 7_999_000u64), (1u8, 7_999_010u64)] {
+                    let out = TxOutput {
+                        amount: 1_000_000 * BTH,
+                        target_key: [0x50 + idx; 32],
+                        public_key: [0x60 + idx; 32],
+                        e_memo: None,
+                        cluster_tags: full_tags.clone(),
+                        kem_ciphertext: None,
+                    };
+                    ring.push(RingMember::from_output(&out));
+                    outputs.push(Utxo {
+                        id: UtxoId::new([0x40 + idx; 32], 0),
+                        output: out,
+                        created_at,
+                    });
+                }
+                // Additional 7,999,010 ring members so a full `MIN_RING_SIZE` draft
+                // exercises `handle_estimate_fee` with `tx_hex` (`check_draft_structure`).
+                for extra in 2..(MIN_RING_SIZE as u8) {
+                    let out = TxOutput {
+                        amount: 1_000_000 * BTH,
+                        target_key: [0x50 + extra; 32],
+                        public_key: [0x60 + extra; 32],
+                        e_memo: None,
+                        cluster_tags: full_tags.clone(),
+                        kem_ciphertext: None,
+                    };
+                    ring.push(RingMember::from_output(&out));
+                    outputs.push(Utxo {
+                        id: UtxoId::new([0x40 + extra; 32], 0),
+                        output: out,
+                        created_at: 7_999_010,
+                    });
+                }
+                let snapshot = UtxoSnapshot::new(
+                    tip,
+                    chain.tip_hash,
+                    chain,
+                    outputs,
+                    vec![],
+                    vec![(cluster, wealth_10m)],
+                )
+                .unwrap();
+                ledger.seed_fixture_snapshot_unvalidated(&snapshot).unwrap();
+                let header = ledger.get_tip().unwrap().header;
+                (ring, header)
+            };
+
+        // ---- 1. Exact 2-member & full-ring #1913 probe across tips around 8M ----
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Ledger::open(dir.path()).unwrap();
+        let state = RpcState::new(
+            ledger,
+            Mempool::new(),
+            Network::Testnet,
+            None,
+            None,
+            vec![],
+            Arc::new(WsBroadcaster::new(16)),
+        );
+
+        for tip in [7_999_015u64, 8_000_000, 8_000_005] {
+            let (full_ring, aligned_header) = {
+                let ledger = state.ledger.read().unwrap();
+                seed_two_member_probe(&ledger, tip)
+            };
+            let two_member_ring = full_ring[..2].to_vec();
+            let probe_output = TxOutput {
+                amount: 900_000 * BTH,
+                target_key: [0x91; 32],
+                public_key: [0x92; 32],
+                e_memo: None,
+                cluster_tags: full_tags.clone(),
+                kem_ciphertext: None,
+            };
+            let two_member_tx = Transaction {
+                inputs: TxInputs::new(vec![ClsagRingInput {
+                    ring: two_member_ring.clone(),
+                    key_image: [7u8; 32],
+                    commitment_key_image: [0u8; 32],
+                    clsag_signature: Vec::new(),
+                    pseudo_output_amount: 1_000_000 * BTH,
+                }]),
+                outputs: vec![probe_output.clone()],
+                fee: 0,
+                created_at_height: tip,
+                settlement: None,
+            };
+            let full_ring_tx = Transaction {
+                inputs: TxInputs::new(vec![ClsagRingInput {
+                    ring: full_ring.clone(),
+                    key_image: [8u8; 32],
+                    commitment_key_image: [0u8; 32],
+                    clsag_signature: Vec::new(),
+                    pseudo_output_amount: 1_000_000 * BTH,
+                }]),
+                outputs: vec![probe_output],
+                fee: 0,
+                created_at_height: tip,
+                settlement: None,
+            };
+
+            let (floor_next, floor_at_k, direct_quote) = {
+                let ledger = state.ledger.read().unwrap();
+                let f_next = ledger.consensus_fee_floor(&two_member_tx, tip + 1).unwrap();
+                let f_k = ledger
+                    .consensus_fee_floor(&two_member_tx, tip + 1 + FEE_HEADROOM_BLOCKS)
+                    .unwrap();
+                assert_eq!(
+                    f_k,
+                    ledger
+                        .consensus_fee_floor(&full_ring_tx, tip + 1 + FEE_HEADROOM_BLOCKS)
+                        .unwrap(),
+                    "max-quantile age and amount-matched floor agree on 2-member and 20-member rings"
+                );
+                let q = quote_draft_fee(&ledger, &two_member_tx, 1).unwrap();
+                (f_next, f_k, q)
+            };
+            assert!(
+                floor_at_k > floor_next,
+                "tip {tip}: floor must rise over K={FEE_HEADROOM_BLOCKS} blocks"
+            );
+            assert!(
+                direct_quote.settle_fee >= floor_at_k,
+                "tip {tip}: quote_draft_fee settle_fee {} < floor_at_k {}",
+                direct_quote.settle_fee,
+                floor_at_k
+            );
+            if tip <= 8_000_000 {
+                // Sensitivity: at tip = 8_000_000 (and younger), the old `floor + floor/64`
+                // rule fell strictly below `consensus_fee_floor(tx, tip + 1 + K)`.
+                assert!(
+                    bth_cluster_tax::settle_fee(floor_next) < floor_at_k,
+                    "tip {tip}: probe must distinguish tip+1+K headroom from floor/64"
+                );
+            }
+
+            // Align relay pricing sample and verify `handle_estimate_fee` with `tx_hex`.
+            state
+                .mempool
+                .write()
+                .unwrap()
+                .record_committed_fee(&aligned_header, 5, 0, 100, false);
+            let tx_hex = hex::encode(bincode::serialize(&full_ring_tx).unwrap());
+            let draft_resp = handle_estimate_fee(json!(0), &json!({ "tx_hex": tx_hex }), &state)
+                .await
+                .result
+                .expect("tx_hex estimateFee succeeds");
+            assert_eq!(draft_resp["inclusionHeight"], json!(tip + 1));
+            assert_eq!(
+                draft_resp["headroomHeight"],
+                json!(tip + 1 + FEE_HEADROOM_BLOCKS)
+            );
+            assert_eq!(
+                draft_resp["headroomConsensusFeeFloor"].as_u64(),
+                Some(floor_at_k)
+            );
+            assert!(draft_resp["settleFee"].as_u64().unwrap() >= floor_at_k);
+            assert!(draft_resp["recommendedFee"].as_u64().unwrap() >= floor_at_k);
+
+            // RPC `estimateFee` with inline 2-member ring metadata (no `tx_hex`).
+            let inline_resp = handle_estimate_fee(
+                json!(1),
+                &json!({
+                    "inputs": [{
+                        "pseudo_output_amount": 1_000_000 * BTH,
+                        "ring": [
+                            {
+                                "amount": 1_000_000 * BTH,
+                                "created_at": 7_999_000u64,
+                                "cluster_tags": [{ "cluster_id": cluster, "weight": TAG_WEIGHT_SCALE }]
+                            },
+                            {
+                                "amount": 1_000_000 * BTH,
+                                "created_at": 7_999_010u64,
+                                "cluster_tags": [{ "cluster_id": cluster, "weight": TAG_WEIGHT_SCALE }]
+                            }
+                        ]
+                    }],
+                    "outputs": [{
+                        "amount": 900_000 * BTH,
+                        "cluster_tags": [{ "cluster_id": cluster, "weight": TAG_WEIGHT_SCALE }]
+                    }]
+                }),
+                &state,
+            )
+            .await
+            .result
+            .expect("inline metadata estimateFee succeeds");
+            assert_eq!(inline_resp["consensusFeeFloor"].as_u64(), Some(floor_next));
+            assert_eq!(
+                inline_resp["headroomConsensusFeeFloor"].as_u64(),
+                Some(floor_at_k)
+            );
+            assert!(inline_resp["settleFee"].as_u64().unwrap() >= floor_at_k);
+            assert!(inline_resp["recommendedFee"].as_u64().unwrap() >= floor_at_k);
+
+            // RPC `tx_estimateFee` resolving the two ring members by `target_keys` from the
+            // ledger.
+            let target_keys_resp = handle_estimate_fee(
+                json!(2),
+                &json!({
+                    "target_keys": [
+                        hex::encode(two_member_ring[0].target_key),
+                        hex::encode(two_member_ring[1].target_key),
+                    ],
+                    "outputs": [{
+                        "amount": 900_000 * BTH,
+                        "cluster_tags": [{ "cluster_id": cluster, "weight": TAG_WEIGHT_SCALE }]
+                    }]
+                }),
+                &state,
+            )
+            .await
+            .result
+            .expect("target_keys estimateFee succeeds");
+            assert_eq!(
+                target_keys_resp["headroomConsensusFeeFloor"].as_u64(),
+                Some(floor_at_k)
+            );
+            assert!(target_keys_resp["settleFee"].as_u64().unwrap() >= floor_at_k);
+
+            // RPC `estimateFee` with simple `{ amount, cluster_wealth, created_at,
+            // num_outputs: 1 }`.
+            let simple_age_resp = handle_estimate_fee(
+                json!(3),
+                &json!({
+                    "amount": 900_000 * BTH,
+                    "cluster_wealth": wealth_10m.to_string(),
+                    "created_at": 7_999_000u64,
+                    "num_outputs": 1
+                }),
+                &state,
+            )
+            .await
+            .result
+            .expect("created_at estimateFee succeeds");
+            assert!(simple_age_resp["settleFee"].as_u64().unwrap() >= floor_at_k);
+            assert!(simple_age_resp["recommendedFee"].as_u64().unwrap() >= floor_at_k);
+        }
+
+        // ---- 2. End-to-end signed `commands::send::prepare` & `handle_faucet_request`
+        // ---- Seed a PQ wallet + decoy pool of 1M BTH coins created at
+        // 7,999,000 and 7,999,010 in the 10M BTH cluster at tip = 8,000,000,
+        // plus a 1B BTH saturated-factor case at young age (created at
+        // 7,999,980 and 7,999,990) where even 5%-decayed wallet outputs have
+        // `claimed_factor == ring_floor == 6000` so `consensus_fee_floor` rises
+        // every single block.
+        const SENDER_MNEMONIC: &str =
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+             abandon about";
+        let sender = Wallet::from_mnemonic(SENDER_MNEMONIC).unwrap();
+        let recipient_wallet = Wallet::from_mnemonic(
+            "legal winner thank year wave sausage worth useful legal winner thank yellow",
+        )
+        .unwrap();
+        let decoy_wallet = Wallet::from_mnemonic(
+            "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+        )
+        .unwrap();
+        let sender_addr = sender.default_address();
+        let recipient_addr = recipient_wallet.default_address();
+        let recipient_str = Address::classical(recipient_addr.clone(), Network::Testnet)
+            .to_address_string()
+            .unwrap();
+        let decoy_addr = decoy_wallet.default_address();
+
+        for (case_wealth, c0, c1, tip) in [
+            (wealth_10m, 7_999_000u64, 7_999_010u64, 8_000_000u64),
+            (
+                1_000_000_000u128 * BTH as u128,
+                7_999_980u64,
+                7_999_990u64,
+                8_000_000u64,
+            ),
+        ] {
+            let case_dir = tempfile::tempdir().unwrap();
+            let case_ledger = Ledger::open(case_dir.path()).unwrap();
+            let build_utxos = || {
+                let mut utxos = Vec::new();
+                // Two owned 1M BTH coins created at c0 and c1.
+                for (i, created_at) in [(0u8, c0), (1u8, c1)] {
+                    let out = TxOutput::new_hybrid_to_address(
+                        1_000_000 * BTH,
+                        &sender_addr,
+                        0,
+                        None,
+                        full_tags.clone(),
+                    )
+                    .unwrap();
+                    utxos.push(Utxo {
+                        id: UtxoId::new([0xA0 + i; 32], 0),
+                        output: out,
+                        created_at,
+                    });
+                }
+                // 24 same-amount, same-cluster decoys split across c0 and c1.
+                for i in 0..24u8 {
+                    let out = TxOutput::new_hybrid_to_address(
+                        1_000_000 * BTH,
+                        &decoy_addr,
+                        0,
+                        None,
+                        full_tags.clone(),
+                    )
+                    .unwrap();
+                    utxos.push(Utxo {
+                        id: UtxoId::new([0xB0 + i; 32], 0),
+                        output: out,
+                        created_at: if i % 2 == 0 { c0 } else { c1 },
+                    });
+                }
+                utxos
+            };
+
+            let utxos = build_utxos();
+            let reseed = |l: &Ledger, h: u64| {
+                let mut chain = l.get_chain_state().unwrap();
+                chain.height = h;
+                let snap = UtxoSnapshot::new(
+                    h,
+                    chain.tip_hash,
+                    chain,
+                    utxos.clone(),
+                    vec![],
+                    vec![(cluster, case_wealth)],
+                )
+                .unwrap();
+                l.seed_fixture_snapshot_unvalidated(&snap).unwrap();
+            };
+            reseed(&case_ledger, tip);
+
+            // (a) `commands::send::prepare` spending 0.9M BTH.
+            let prepared = crate::commands::send::prepare(
+                &case_ledger,
+                &sender,
+                &recipient_addr,
+                900_000 * BTH,
+                None,
+                &HashSet::new(),
+            )
+            .expect("commands::send::prepare succeeds");
+            let send_floor_k = case_ledger
+                .consensus_fee_floor(&prepared.tx, tip + 1 + FEE_HEADROOM_BLOCKS)
+                .unwrap();
+            assert!(
+                prepared.tx.fee >= send_floor_k,
+                "send fee {} < consensus floor at tip+1+K {}",
+                prepared.tx.fee,
+                send_floor_k
+            );
+            let mut send_pool = Mempool::new();
+            send_pool
+                .add_tx(prepared.tx.clone(), &case_ledger)
+                .expect("mempool admits prepared send");
+            reseed(&case_ledger, tip + FEE_HEADROOM_BLOCKS);
+            send_pool.remove_invalid(&case_ledger);
+            assert_eq!(
+                send_pool.len(),
+                1,
+                "prepared send must survive FEE_HEADROOM_BLOCKS blocks in mempool"
+            );
+
+            // (b) `handle_faucet_request` dispensing 0.9M BTH from the same probe ring.
+            reseed(&case_ledger, tip);
+            let faucet_cfg = crate::config::FaucetConfig {
+                enabled: true,
+                amount: 900_000 * BTH,
+                cooldown_secs: 0,
+                per_ip_hourly_limit: 100,
+                per_address_daily_limit: 100,
+                daily_limit: u64::MAX,
+            };
+            let faucet_state = RpcState::new(
+                case_ledger,
+                Mempool::new(),
+                Network::Testnet,
+                None,
+                None,
+                vec![],
+                Arc::new(WsBroadcaster::new(16)),
+            )
+            .with_faucet(
+                FaucetState::new(faucet_cfg),
+                Wallet::from_mnemonic(SENDER_MNEMONIC).unwrap(),
+            );
+
+            let grant = handle_faucet_request(
+                json!(10),
+                &json!({ "address": recipient_str }),
+                &faucet_state,
+                None,
+            )
+            .await;
+            assert!(
+                grant.error.is_none(),
+                "faucet request failed: {:?}",
+                grant.error
+            );
+            let faucet_tx = {
+                let pool = faucet_state.mempool.read().unwrap();
+                let txs = pool.get_transactions(10);
+                assert_eq!(txs.len(), 1, "faucet tx must be in mempool");
+                txs[0].clone()
+            };
+            {
+                let l = faucet_state.ledger.read().unwrap();
+                let faucet_floor_k = l
+                    .consensus_fee_floor(&faucet_tx, tip + 1 + FEE_HEADROOM_BLOCKS)
+                    .unwrap();
+                assert!(
+                    faucet_tx.fee >= faucet_floor_k,
+                    "faucet tx fee {} < consensus floor at tip+1+K {}",
+                    faucet_tx.fee,
+                    faucet_floor_k
+                );
+                reseed(&l, tip + FEE_HEADROOM_BLOCKS);
+                faucet_state.mempool.write().unwrap().remove_invalid(&l);
+            }
+            assert_eq!(
+                faucet_state.mempool.read().unwrap().len(),
+                1,
+                "faucet tx must survive FEE_HEADROOM_BLOCKS blocks in mempool"
+            );
+        }
     }
 }

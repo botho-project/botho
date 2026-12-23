@@ -12,6 +12,7 @@ use crate::{
     address::Address,
     config::{ledger_db_path_from_config, Config},
     ledger::Ledger,
+    rpc::FEE_HEADROOM_BLOCKS,
     transaction::{MemoPayload, Transaction, TxOutput, Utxo, MIN_TX_FEE},
     wallet::Wallet,
 };
@@ -201,13 +202,16 @@ pub(crate) fn prepare(
     let fee = fee_config.estimate_typical_fee(tx_type, cluster_wealth, num_memos);
 
     // Estimate cluster demurrage (holding charge on wealthy-cluster coins,
-    // enforced by the mempool). Conservative: use the oldest wallet UTXO's
-    // age, since UTXO selection happens below. Factor-1 wallets pay zero.
+    // enforced by the mempool) at `tip + 1 + FEE_HEADROOM_BLOCKS` (#1926).
+    // Conservative: use the oldest wallet UTXO's age at the headroom height,
+    // since UTXO selection happens below. Factor-1 wallets pay zero.
+    let inclusion_height = state.height.saturating_add(1);
+    let headroom_height = inclusion_height.saturating_add(FEE_HEADROOM_BLOCKS);
     let demurrage = {
         let policy = crate::monetary::mainnet_policy();
         let max_elapsed = utxos
             .iter()
-            .map(|u| state.height.saturating_sub(u.created_at))
+            .map(|u| headroom_height.saturating_sub(u.created_at))
             .max()
             .unwrap_or(0);
         let blocks_per_year = (365 * 24 * 60 * 60) / policy.target_block_time_secs.max(1);
@@ -215,7 +219,7 @@ pub(crate) fn prepare(
             amount,
             fee_config.cluster_factor(cluster_wealth),
             max_elapsed,
-            policy.demurrage_rate_bps(state.height),
+            policy.demurrage_rate_bps(headroom_height),
             blocks_per_year,
         )
     };
@@ -233,10 +237,8 @@ pub(crate) fn prepare(
     // larger, and a block rejects it below the deterministic consensus fee
     // floor. `MIN_TX_FEE` normally dominates that floor, but demurrage or a
     // high cluster factor can exceed it. Sign at the seed, then re-sign at the
-    // floor (for the block that would include it) plus headroom until the
-    // signed transaction meets it. More inputs can raise the floor again, and
-    // every signing draws fresh decoys, so the demurrage term (priced from
-    // the ring) moves between passes; the headroom absorbs that jitter.
+    // floor across `[tip + 1, tip + 1 + FEE_HEADROOM_BLOCKS]` plus jitter
+    // headroom until the signed transaction meets it (#1926).
     const MAX_FEE_PASSES: usize = 8;
     for _ in 0..MAX_FEE_PASSES {
         let (tx, change) = sign(
@@ -250,14 +252,19 @@ pub(crate) fn prepare(
             memo,
             state.height,
         )?;
-        let floor = ledger
-            .consensus_fee_floor(&tx, state.height + 1)
+        let floor_next = ledger
+            .consensus_fee_floor(&tx, inclusion_height)
             .map_err(|e| anyhow::anyhow!("Failed to compute the consensus fee floor: {}", e))?;
-        // Accept only with headroom above the floor on EVERY pass, including
-        // the first: the floor keeps rising while the tx waits for inclusion
-        // (exact demurrage, #1875), so a fee that merely meets the next block's
-        // floor can fall under it one block later.
-        if fee_settles(fee, floor) {
+        let floor_headroom = ledger
+            .consensus_fee_floor(&tx, headroom_height)
+            .map_err(|e| anyhow::anyhow!("Failed to compute the consensus fee floor: {}", e))?
+            .max(floor_next);
+        // Accept only when the fee covers BOTH `floor_next + floor_next / 64`
+        // AND the `tip + 1 + FEE_HEADROOM_BLOCKS` consensus floor on EVERY
+        // pass, including pass 0 (#1926): under exact demurrage (#1875) the
+        // floor rises every block, and `floor / 64` alone under-covers `K`
+        // blocks whenever `elapsed < 64 * K`.
+        if fee_settles_at_headroom(fee, floor_next, floor_headroom) {
             return Ok(PreparedSend {
                 tx,
                 fee,
@@ -265,9 +272,9 @@ pub(crate) fn prepare(
                 fee_config,
             });
         }
-        // Re-sign with double headroom so the next pass still settles if the
-        // freshly drawn ring prices somewhat (just under one headroom) higher.
-        fee = floor.saturating_add(fee_headroom(floor).saturating_mul(2));
+        // Re-sign with ring-jitter margin on top of the `tip + 1 + K` floor so
+        // the next pass still settles if its freshly drawn ring prices higher.
+        fee = resign_fee_at_headroom(floor_next, floor_headroom).max(fee.saturating_add(1));
     }
     Err(anyhow::anyhow!(
         "Could not settle a fee meeting the consensus floor after {} passes",
@@ -282,11 +289,38 @@ fn fee_headroom(floor: u64) -> u64 {
     floor / 64
 }
 
-/// Whether a signed `fee` settles against the observed consensus `floor`:
-/// it must cover the floor plus [`fee_headroom`], so the tx stays valid
-/// through a short inclusion delay as the demurrage floor rises.
+/// Whether a signed `fee` settles against a height-invariant `floor`.
+#[cfg(test)]
 fn fee_settles(fee: u64, floor: u64) -> bool {
     fee >= floor.saturating_add(fee_headroom(floor))
+}
+
+/// Least fee a signed transaction must carry to settle across `[tip + 1,
+/// tip + 1 + FEE_HEADROOM_BLOCKS]` (#1926): covers `floor_next +
+/// floor_next/64`, `floor_headroom`, and `MIN_TX_FEE`.
+pub(crate) fn settle_target_at_headroom(floor_next: u64, floor_headroom: u64) -> u64 {
+    let headroom = floor_headroom.max(floor_next);
+    floor_next
+        .saturating_add(fee_headroom(floor_next))
+        .max(headroom)
+        .max(MIN_TX_FEE)
+}
+
+/// Whether `fee` settles against `(floor_next, floor_headroom)` on ANY pass
+/// (including pass 0).
+pub(crate) fn fee_settles_at_headroom(fee: u64, floor_next: u64, floor_headroom: u64) -> bool {
+    fee >= settle_target_at_headroom(floor_next, floor_headroom)
+}
+
+/// Re-sign target after a pass fails to settle: covers `2 * (floor_next / 64)`
+/// above `floor_next` AND `floor_headroom / 64` ring-jitter margin above
+/// `floor_headroom` (#1926).
+pub(crate) fn resign_fee_at_headroom(floor_next: u64, floor_headroom: u64) -> u64 {
+    let headroom = floor_headroom.max(floor_next);
+    floor_next
+        .saturating_add(fee_headroom(floor_next).saturating_mul(2))
+        .max(headroom.saturating_add(fee_headroom(headroom)))
+        .max(MIN_TX_FEE)
 }
 
 /// Select inputs covering `amount + fee` (in discovery order), build the
@@ -393,7 +427,10 @@ fn parse_amount(s: &str) -> Result<u64> {
 
 #[cfg(test)]
 mod fee_settle_tests {
-    use super::{fee_headroom, fee_settles};
+    use super::{
+        fee_headroom, fee_settles, fee_settles_at_headroom, resign_fee_at_headroom,
+        settle_target_at_headroom,
+    };
 
     #[test]
     fn first_pass_at_floor_does_not_settle() {
@@ -402,6 +439,41 @@ mod fee_settle_tests {
         assert!(!fee_settles(floor, floor));
         assert!(!fee_settles(floor + fee_headroom(floor) - 1, floor));
         assert!(fee_settles(floor + fee_headroom(floor), floor));
+    }
+
+    #[test]
+    fn pass_zero_must_cover_inclusion_delay_headroom_floor() {
+        // #1926 (#1913 probe at tip = 8_000_000): `floor_next + floor_next/64`
+        // covers only ~15.6 blocks of demurrage growth, falling short of
+        // `floor_headroom` at `tip + 1 + 16`. Pass 0 must NOT settle below
+        // `floor_headroom`.
+        let floor_next = 2_711_041_671_664u64;
+        let floor_headroom = 2_754_375_004_998u64;
+        let old_settle = floor_next + fee_headroom(floor_next);
+        assert!(old_settle < floor_headroom);
+        assert!(!fee_settles_at_headroom(
+            old_settle,
+            floor_next,
+            floor_headroom
+        ));
+        assert_eq!(
+            settle_target_at_headroom(floor_next, floor_headroom),
+            floor_headroom
+        );
+        assert!(fee_settles_at_headroom(
+            floor_headroom,
+            floor_next,
+            floor_headroom
+        ));
+
+        // Re-sign target carries 1/64 ring-jitter margin above `floor_headroom`.
+        let retry = resign_fee_at_headroom(floor_next, floor_headroom);
+        let jitter = fee_headroom(floor_headroom) / 2;
+        assert!(fee_settles_at_headroom(
+            retry,
+            floor_next + jitter,
+            floor_headroom + jitter
+        ));
     }
 
     #[test]
@@ -418,5 +490,7 @@ mod fee_settle_tests {
     fn saturates_at_u64_max() {
         assert!(fee_settles(u64::MAX, u64::MAX));
         assert!(!fee_settles(u64::MAX - 1, u64::MAX));
+        assert!(fee_settles_at_headroom(u64::MAX, u64::MAX, u64::MAX));
+        assert!(!fee_settles_at_headroom(u64::MAX - 1, u64::MAX, u64::MAX));
     }
 }
