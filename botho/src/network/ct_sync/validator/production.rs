@@ -110,6 +110,16 @@ impl Producer {
             return Ok(());
         }
         if let Some(found) = self.ready.take() {
+            // Peers can fill the candidate cache. The slot can still finalize
+            // one of their blocks, so give up this proposal and keep voting.
+            if r.is_full() {
+                eprintln!(
+                    "mined proposal at height {} skipped: candidate cache full",
+                    r.height
+                );
+                self.proposed = true;
+                return Ok(());
+            }
             let candidate = l.mined_candidate(found.minting_tx)?;
             let hash = r.admit(l, &candidate.encode()?, None)?;
             self.proposed = true;
@@ -325,6 +335,19 @@ mod tests {
         f.propose();
         let block = f.proposal();
         assert!(block.transfers.is_empty() && block.native.transactions.is_empty());
+    }
+
+    #[test]
+    fn full_candidate_cache_skips_the_mined_proposal() {
+        let mut f = fixture(0);
+        f.producer.propose_empty_at = Instant::now();
+        f.round.fill_candidates();
+        let candidates = f.round.ids();
+        f.found.send(f.mint()).unwrap();
+        f.propose();
+        assert!(f.producer.proposed && f.producer.ready.is_none());
+        assert_eq!(f.round.ids(), candidates);
+        assert!(f.ledger.pending_ids().unwrap().is_empty());
     }
 
     #[test]
