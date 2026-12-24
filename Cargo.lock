@@ -1782,7 +1782,7 @@ dependencies = [
 
 [[package]]
 name = "botho"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes 0.8.4",
  "anyhow",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "botho-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "botho-wallet",
@@ -1910,7 +1910,7 @@ dependencies = [
 
 [[package]]
 name = "botho-exchange-scanner"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "botho-metrics-daemon"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1958,7 +1958,7 @@ dependencies = [
 
 [[package]]
 name = "botho-mobile"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bip39",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "botho-wallet"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2111,7 +2111,7 @@ dependencies = [
 
 [[package]]
 name = "bth-bridge-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bs58 0.4.0",
  "bth-util-utc",
@@ -2127,7 +2127,7 @@ dependencies = [
 
 [[package]]
 name = "bth-bridge-service"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "alloy",
  "async-trait",
@@ -2167,7 +2167,7 @@ dependencies = [
 
 [[package]]
 name = "bth-cluster-tax"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bth-transaction-types",
  "bth-util-from-random",
@@ -2410,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "bth-crypto-pq"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "criterion",
  "hex",
@@ -2475,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "bth-crypto-secp256k1"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "hex",
  "hmac 0.13.0",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "bth-discover"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bth-common",
@@ -2596,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "bth-gossip"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bitflags 2.13.2",
  "bth-common",

@@ -38,7 +38,7 @@ Current `main` values that any reset must match:
 | Parameter | Value | Source |
 |-----------|-------|--------|
 | Protocol version | `10.0.0` | `botho/src/network/discovery.rs` (`PROTOCOL_VERSION`, `MIN_SUPPORTED_PROTOCOL_VERSION`). Consensus-breaking resets require a **major** bump — `is_consensus_compatible` compares major only, so a minor bump would merely warn, not disconnect, old peers. |
-| Crate version | `0.6.0` | `botho/Cargo.toml` (`version`). Surfaced as `version` / `nodeVersion` on RPC — **does not move in lockstep with `PROTOCOL_VERSION`** (see below). |
+| Crate version | `0.7.0` | `botho/Cargo.toml` (`version`). Surfaced as `version` / `nodeVersion` on RPC — **does not move in lockstep with `PROTOCOL_VERSION`** (see below). |
 | Testnet genesis magic & hash | `BOTHO_TESTNET_GENESIS_V1` (`prev_block_hash`); block-0 hash `9ba39a7a724c…` | `botho/src/block.rs` (`TESTNET_GENESIS_MAGIC`) |
 | Mainnet genesis magic | `BOTHO_MAINNET_GENESIS_V1` | `botho/src/block.rs` (`MAINNET_GENESIS_MAGIC`) |
 | Testnet network magic | `BTHT` (`0x42 0x54 0x48 0x54`) | `transaction/types/src/constants.rs` (`Network::magic_bytes`) |

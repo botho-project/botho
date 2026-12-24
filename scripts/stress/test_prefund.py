@@ -92,7 +92,7 @@ class Fleet:
         if method == 'getChainInfo':
             return {'lotteryRules': 2, 'protocolVersion': PROTOCOL_VERSION, **self.chain_info_override.get(host, {})}
         if method == 'node_getStatus':
-            return {'network': self.plan['network'], 'gitCommit': self.plan['node_commit'], 'version': '0.6.0',
+            return {'network': self.plan['network'], 'gitCommit': self.plan['node_commit'], 'version': '0.7.0',
                     'synced': True, 'mintingActive': host == PRODUCER, 'chainHeight': self.height,
                     **self.status_override.get(host, {})}
         if method == 'getBlockByHeight':

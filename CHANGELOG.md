@@ -10,12 +10,18 @@ still mutable. Within the `0.x` line, a `MINOR` bump (`0.X.0`) signals
 consensus-breaking changes that require a coordinated network reset; `PATCH`
 bumps (`0.X.Y`) are backwards-compatible.
 
-## Protocol 10.0.0 (unreleased, in progress)
+## [0.7.0] - 2026-12-23
 
-Consensus-breaking; fresh chains from genesis (testnet reset).
-`PROTOCOL_VERSION` and `MIN_SUPPORTED_PROTOCOL_VERSION` are both 10.0.0, so 9.x
-peers are refused at the identify handshake. First item of the 10.0.0
-consensus batch (#1683).
+### Summary
+
+Consensus-breaking release (requires a coordinated network reset). Ships
+consensus **protocol `10.0.0`** — consolidating protocols `7.0.0`, `8.0.0`,
+`9.0.0`, and `10.0.0` since `v0.6.0`. Crate/package version (`0.7.0`) tracks the
+software release while `PROTOCOL_VERSION` (`10.0.0`) tracks wire and consensus
+compatibility (#1919, #2149, #2154). `MIN_SUPPORTED_PROTOCOL_VERSION` is
+`10.0.0`, so pre-`10.0.0` peers are refused at the identify handshake.
+
+### Changed — Protocol 10.0.0 (consensus-breaking — active consensus epoch, #1683)
 
 - **Wallets price against the node's fee floor (#2001).** Since 10.0.0 a
   spend owes the class-exit charge from block 1 (#1685) and the input import
@@ -42,7 +48,6 @@ consensus batch (#1683).
   pricing. The stress controller's `artifact_quarantined` event carries a
   `reason` (`underpaid_draft`, `signing_timeout`, `unprepared_retry`,
   `unprepared_restart`), and the pricing loop stops at the signing allowance.
-
 - **Structural transaction rules are consensus rules (#1684, #1772).** Ring
   size at least `MIN_RING_SIZE` (20), at most `MAX_OUTPUTS` (16) outputs per
   transaction, and no output below `DUST_THRESHOLD` (1,000,000 pico) were
@@ -55,6 +60,14 @@ consensus batch (#1683).
   which mempool admission also calls, so relay and consensus cannot drift.
   The constant values are unchanged. Coinbase (`MintingTx`) and lottery
   payouts are not `Transaction`s and are unaffected.
+- **Single-block `/botho/sync/1.0.0` size bounds and bounded `SyncCodec` reads
+  (#2065, #2158, #2181).** Block application, block construction, and SCP
+  combining/value checks enforce `MAX_SYNC1_SINGLE_BLOCK_BYTES` (`10,485,746`
+  bytes, `MAX_RESPONSE_SIZE - 1 - 13`), per-transfer `MAX_TRANSACTION_SIZE`
+  (`102,400` bytes), canonical `ENCRYPTED_MEMO_SIZE` (`66` bytes), and
+  `MAX_CONSENSUS_TRANSFERS_PER_BLOCK` (`99`), guaranteeing every consensus-valid
+  block fits inside a 1-block `sync/1` response while `SyncCodec` replaces eager
+  10 MiB buffer pre-allocation with bounded `io.take()` reads.
 - **Bridge-import tag drop priced (#1687, #1740).** The drop now pays `F`
   once, read from the inputs. The retention floor does not stop it when the
   ring holds a same-amount decoy without the tag (see below). Under 7.x-9.x
@@ -93,22 +106,22 @@ consensus batch (#1683).
   the candidates' minimum to zero, so the retained-weight floor does not bind
   (the drop then still pays `F` from the inputs); the floor limits decay per
   spend, not per unit of time. Lean: `import_floor_honoured₁₀`,
-  `tag_shed_rejected₁₀`, `same_amount_decoy_drop₁₀` (statement records added;
-  listed by a follow-up), DRT legs `cluster_tag_retention` and
-  `import_floor_from_inputs`. The honest first spend of a lone 1,000-BTH
-  import now pays 0.492% instead of 0.442%, because `F` is read from the
-  undecayed input. Wallets: the web/snap/mobile signer (`bth-wasm-signer`)
-  wrote empty output tags and would now be rejected spending any tagged coin;
-  it now inherits its inputs' tags decayed 5% like the node and CLI wallets.
-  `chain_getOutputs` gains an additive `clusterTagsDec` field (cluster ids as
-  decimal strings) because JavaScript numbers round u64 cluster ids.
-- **The ring floor cannot be diluted by decoys (#1686, ADR 0015).** The
-  #925 downgrade charge floors the spender's declared factor at a factor
-  read from the ring. Through 9.x that floor was
-  `ring_centroid_implied_factor`, the value-weighted mean wealth over every
-  member of every ring pooled, so high-value background decoys diluted it: a
-  coin from a 10M-BTH cluster in a ring of 20 was floored at 4162, 1441 or
-  1000 (1x) instead of 5745, and a 1 BTH coin among 100k-BTH decoys paid
+  `tag_shed_rejected₁₀`, `same_amount_decoy_drop₁₀`, DRT legs
+  `cluster_tag_retention` and `import_floor_from_inputs`. The honest first
+  spend of a lone 1,000-BTH import now pays 0.492% instead of 0.442%, because
+  `F` is read from the undecayed input. Wallets: the web/snap/mobile signer
+  (`bth-wasm-signer`) wrote empty output tags and would now be rejected
+  spending any tagged coin; it now inherits its inputs' tags decayed 5% like
+  the node and CLI wallets. `chain_getOutputs` gains an additive
+  `clusterTagsDec` field (cluster ids as decimal strings) because JavaScript
+  numbers round u64 cluster ids.
+- **The ring floor cannot be diluted by decoys (#1686, #2016, #2017, #2032,
+  #2033, #2170, #2176, ADR 0015).** The #925 downgrade charge floors the
+  spender's declared factor at a factor read from the ring. Through 9.x that
+  floor was `ring_centroid_implied_factor`, the value-weighted mean wealth over
+  every member of every ring pooled, so high-value background decoys diluted
+  it: a coin from a 10M-BTH cluster in a ring of 20 was floored at 4162, 1441
+  or 1000 (1x) instead of 5745, and a 1 BTH coin among 100k-BTH decoys paid
   nothing. Per the operator ruling of 2026-11-10, the floor is now, **per
   input, the max wealth over the members whose amount equals the input's
   `pseudo_output_amount`** (the spend candidates, selected by
@@ -120,7 +133,10 @@ consensus batch (#1683).
   (block application, the SCP value check and the block builder) and mempool
   admission through `Ledger::ring_floored_factor_for_tx`, by the sims through
   `resolve_fee_floor_at`, and is exported for wallet fee estimation (#2001;
-  `fee_floor_inputs::ring_floor_factor` takes tags). The adversarial-dilution
+  `fee_floor_inputs::ring_floor_factor` takes tags). Full-`Nat` dilution
+  resistance and multi-input honest non-overcharge are machine-checked in Lean
+  (`Botho.Demurrage.RingFloor`, #2017, #2032, #2033, #2176) and re-verified
+  across Protocol 10 research sweeps (#2016, #2170). The adversarial-dilution
   sweep re-run against the production kernel collects 100% of the undiluted
   charge in every cell with 0% honest false positives (54.3% under the old
   rule at 5% wealthy outputs). An input with pseudo-output amount 0 now
@@ -170,12 +186,7 @@ consensus batch (#1683).
   1`, and the epoch-0 notes in `bridge-import-calibration.md` and
   `consensus-fee-model-sim-verdicts.md`.
 
-## Protocol 9.0.0 (unreleased, in progress)
-
-Consensus-breaking; fresh chains from genesis (testnet reset).
-`PROTOCOL_VERSION` and `MIN_SUPPORTED_PROTOCOL_VERSION` are both 9.0.0, so 8.x
-peers are refused at the identify handshake. The release carries two fixes:
-the #1876 exact fee-floor means and the #1875 exact demurrage charge.
+### Changed — Protocol 9.0.0 (consensus-breaking — folded into `v0.7.0`)
 
 - **Exact fee-floor weighted means (#1876).** The consensus fee floor takes
   three value-weighted means of cumulative cluster wealth: the ring-centroid
@@ -196,7 +207,9 @@ the #1876 exact fee-floor means and the #1875 exact demurrage charge.
   computation with the same saturation, so relay would have admitted whale
   transactions below the consensus floor. It now calls the ledger's exact
   function, so relay and consensus compute the same claimed wealth and
-  relay stays at least as strict as consensus.
+  relay stays at least as strict as consensus. (Note: in Protocol 10.0.0,
+  `amount_matched_ring_floor_factor` supersedes `ring_centroid_implied_factor`
+  on the consensus ring-floor path; see #1686 above.)
 - **Demurrage is computed exactly (#1875).** `demurrage_charge` now takes one
   floor of the full rational charge,
   `value × rate × (factor − 1000) × elapsed / (10_000 × 5_000 × blocks_per_year)`,
@@ -212,11 +225,7 @@ the #1876 exact fee-floor means and the #1875 exact demurrage charge.
   unchanged. Downgrade (#925) and settlement (#831) charges call the same
   kernel and are exact too.
 
-## Protocol 8.0.0
-
-Consensus-breaking; fresh chains from genesis (testnet reset).
-`PROTOCOL_VERSION` and `MIN_SUPPORTED_PROTOCOL_VERSION` are both 8.0.0, so 7.x
-peers are refused at the identify handshake.
+### Changed — Protocol 8.0.0 (consensus-breaking — folded into `v0.7.0`)
 
 - **Output cluster tags are bounded (#1857).** Until now, consensus did not
   bound a transfer output's cluster tags. One spend could credit any other
@@ -231,10 +240,10 @@ peers are refused at the identify handshake.
     validation enforces it, and mempool admission checks it at `tip + 1`.
     Admission also refuses an import-tagged tx whose inclusion window
     crosses an epoch.
-  Honest wallets (`merge_weighted` inheritance), the web signer (empty tags),
+  Honest wallets (`merge_weighted` inheritance), the web signer (which wrote
+  empty tags in 8.0.0 and inherits 5%-decayed tags as of 10.0.0, #1687),
   the bridge release (`single(import cluster)` plus empty change), coinbase,
-  lottery and settlement outputs already satisfy both rules. No storage
-  format change.
+  lottery and settlement outputs satisfy both rules. No storage format change.
 - **Block timestamps use median time past (#1848).** A block or minting tx
   extending height `h` is valid only if `timestamp > MTP(h)`. `MTP(h)` is the
   median of the last 11 non-genesis header timestamps, zero-padded on a short
@@ -257,18 +266,17 @@ peers are refused at the identify handshake.
   timestamp alone. This holds even when a forward-dated majority of the window
   holds the median ahead of the clock.
 
-## [Unreleased]
-
 ### Added
+
 - **Consensus-breaking (protocol 7.0.0 reset):** LotteryV2 payouts are active on
   the production ledger from genesis (#1640, #1668), on the new
   `botho.ledger.2` schema with derivation-context storage (#1639, #1652) and
-  versioned V2 snapshots (#1646, #1664). The draw and the #573 candidate window
-  are seeded from the parent block's RandomX PoW output, not its header hash
-  (#1676, #1679). Header checks run before the V2 draw, and add_block enforces
-  the ML-KEM ciphertext shape (#1670, #1677, #1680). This builds on the LotteryV2
-  primitives, storage and atomic ledger transitions from #1302, #1351, #1353,
-  #1357 and #1365.
+  versioned V2 snapshots (#1646, #1664; inactive payout context codec versioning
+  #1427). The draw and the #573 candidate window are seeded from the parent
+  block's RandomX PoW output, not its header hash (#1676, #1679). Header checks
+  run before the V2 draw, and add_block enforces the ML-KEM ciphertext shape
+  (#1670, #1677, #1680). This builds on the LotteryV2 primitives, storage and
+  atomic ledger transitions from #1302, #1351, #1353, #1357 and #1365.
 - Every wallet discovers and spends V2 lottery payouts: the native node wallet
   (#1644, #1661), `botho balance`/`send` via view-key scan (#1662, #1665), the
   WASM, web and mobile clients (#1645, #1658), the bridge reserve (#1657,
@@ -277,54 +285,173 @@ peers are refused at the identify handshake.
   share one set of CLSAG payout helpers (#1667, #1671, #1673), and
   `chain_getOutputs` exposes V2 payout context and real cluster tags (#1641,
   #1655).
-- P12 internal review of LotteryV2 payouts (`audits/`, #1647, #1678).
-- Proposed confidential-transaction contract and integer-proof gates, bounded
-  composition experiments, and resource/economic measurements (#1266, #1284,
-  #1288, #1311, #1335, #1347, #1350, #1356). This is design and research
-  evidence; current testnet amounts remain public.
-- Durable Squads mint intents through the bridge engine, finalized execution
-  recovery, and bounded retries with marker-rent validation (#1300, #1317,
-  #1322), backed by a real localnet vault-mint CPI test (#1279).
-- PR CI executes 15 Botho integration suites and the consensus regression
-  suites; secp256k1 tests and metrics-daemon checks also run in CI (#1259,
-  #1276, #1282, #1287).
+- **Machine-checked formal assurance suite (Lean 4 + Aeneas + DRT, 269 active
+  claims):** Proved full-`Nat` amount-matched ring-floor dilution resistance and
+  multi-input honest non-overcharge (#2017, #2032, #2033, #2176), exact
+  demurrage thresholds, split bounds, composite monotonicity, and conditional
+  principal bounds (#1932, #2014, #2018, #2022, #2028, #2029, #2030, #2031),
+  elapsed-centroid and elapsed-quantile invariance and height bounds (#2004,
+  #2006, #2007, #2008, #2009, #2010), checked production monetary domains and
+  structured block supply invariants (#1912, #1921, #1924), timestamp headroom
+  and rolling median rules (#1941, #1944, #1945), ideal lottery expectation and
+  modulo-bias bounds (#1851, #1887), and extracted Aeneas pool accounting
+  equivalence (#1704, #1713, #1983), with bounded DRT shrink budgets (#1975,
+  #1981) and production lottery simulator parity (#1968, #1970, #1971, #1977,
+  #1979).
+- **Confidential-transaction (CT1) Revision 1 spec freeze and economic studies
+  (inactive on mainnet/testnet):** Ratified the mixed-input holding-charge floor
+  and frozen Revision 1 82-byte encrypted amount opening format (#2052, #2053,
+  #2156), bounded 32-slot validator candidate eviction via certified/voted blocks
+  (#2138, #2157), integer-proof gates, composition experiments, and multi-epoch
+  household fee incidence and repeat-purchase studies (#1266, #1284, #1288,
+  #1311, #1335, #1347, #1350, #1356, #1952, #1955, #2082, #2085). Current
+  testnet and release amounts remain public.
+- **Botho MetaMask Snap Phase 2:** Persisted windowed incremental scan state via
+  `snap_manageState`, derived transaction history, contacts/address book,
+  claim-link preview and sweep, `/pay` pull-payment prefill, `en`/`es`/`zh`
+  SES-safe i18n, and reorg output reconciliation (#1091, #1092, #1093, #1094,
+  #1095, #1098, #1099, #1100, #1101, #1102, #1103, #1107, #1108, #1112, #1146).
+- **Bridge, DeFi & `/trade` portal:** Added the web `/trade` wBTH discovery
+  page, integrated BTH→wBTH export and wBTH→BTH unwrap panels with destination
+  memo matching, isolated hardened public order API and `/api/bridge/stats`
+  endpoint (`u128` volume accumulation), deterministic burn-order IDs, signed
+  mint order-record federation replication, durable Squads v4 PDA vault-mint
+  intents and localnet CPI tests, threshold-federation / key-rotation /
+  election tally / Gnosis Safe / Solana DeFi / Hyperliquid HIP-1 tooling, and
+  runtime key provisioning (#1010, #1011, #1012, #1013, #1014, #1019, #1024,
+  #1029, #1030, #1034, #1035, #1036, #1037, #1040, #1041, #1042, #1043, #1047,
+  #1049, #1050, #1052, #1053, #1054, #1058, #1059, #1060, #1061, #1063, #1066,
+  #1067, #1071, #1072, #1073, #1074, #1083, #1086, #1087, #1090, #1123, #1279,
+  #1300, #1317, #1322).
+- **Durable 72-hour testnet stress controller & qualification tooling:** Offline
+  native stress signer with real node acceptance, priority fee tiers, seeded
+  discovery and peak-rate rehearsal qualification, tracked x-series provisioning
+  renderers, deadline-bounded continuous minting, and SSH observer diagnostics
+  with transient export tolerance (#1405, #1407, #1435, #1456, #1457, #1474,
+  #1475, #1477, #1479, #1480, #1590, #1595, #1946, #2166).
+- **Protocol observability & node networking controls:** Exposed
+  `protocolVersion` in `node_getIdentity`, `getChainInfo`, and `botho --version`
+  (#1919, #2149, #2154), added `network.fallback_seeds` opt-out for isolated
+  nodes (#1578, #1584), bounded default RPC request quotas (#1481), surfaced
+  dropped gossip publishes and node event-loop timing metrics (#1545, #1550,
+  #1553), and pointed the CLI wallet at public seed endpoints by default
+  (#2144, #2148).
+- P12 internal review of LotteryV2 payouts (`audits/`, #1647, #1678), testnet
+  Reset #5 and Protocol 10.0.0 relaunch runbooks (#1917, #2142, #2151, #2152),
+  and expanded PR CI coverage across 15 Botho integration suites, consensus
+  regression/chaos/load harnesses, secp256k1, and metrics-daemon (#1259, #1276,
+  #1282, #1287, #2020, #2165).
 
 ### Fixed
-- Wallet decoy fallback preserves unique targets; standalone wallet feature
-  builds work again (#1338, #1369).
-- Web wallet connection changes cancel stale work; the desktop production
-  build uses Vite 8's native minifier (#1321, #1328).
-- Ledger test concurrency respects the macOS SysV semaphore undo budget
-  without changing host limits (`scripts/test-ledger.sh`, #1362).
-- Chain sync handles bad peers without stalling or falsely reporting synced:
-  stale request failures no longer demote a caught-up node, Discovery rounds
-  exclude silent and banned peers under a bounded deadline, reputation bans
-  expire (5 min, doubling to a 1 h cap) with an all-banned fallback, and block
-  responses earn reputation only after they apply (#1431, #1722, #1723, #1802,
-  #1813, #1815, #1819, #1827, #1832, #1834).
+
+- **Fixed log-width geometric decoy age window across all ring producers (#1862,
+  #2182; building on #1861, #1903) and bridge BTH release decoy privacy (#1898,
+  #2167):** Replaced `#1809`'s real-age-scaled linear window with a sub-block
+  integer log-uniform geometric window (`1.10x` width) across the node selector,
+  `botho-wallet` CLI, `bth-wasm-signer` (web/Snap/claim/mobile),
+  `bth-bridge-service`, and `cluster-tax-sim`, eliminating the ~8.5%
+  `Window-Likelihood` adversary leak while capping worst-case `@max` honest
+  over-charge at `<= 1.10x`. Bridge BTH releases also exclude same-epoch
+  bridge-import tagged outputs from decoy pools.
+- **`Recommended`-mode fleet quorum-intersection gate and `Explicit`-mode
+  quorum safety (#1546, #1548, #1843, #1844, #1845, #1847, #1864, #1865,
+  #2179):** `Recommended` mode now records connected peers' SCP-advertised
+  `QuorumSet`s, verifies flatness, transitive closure, and pairwise
+  `t_a + t_b > |M_a \cup M_b|`, tightens conflicting/bowtie topologies to
+  `n`-of-`n` unanimity, and reports `quorumForkSafe` and
+  `quorumFleetIntersection` in `node_getStatus`. `Explicit` mode derives
+  `quorumFaultTolerant` from the installed threshold `f` rather than `n >= 4`
+  and refuses curated quorum rotations that are unsafe mid-rollout.
+- **Wallet fee headroom, wide-numerator wealth, and stress signer fee parity
+  (#1911, #1926, #1930, #1935, #1998, #1999, #2150, #2154, #2180):** Priced
+  demurrage across `[height + 1, height + 1 + FEE_HEADROOM_BLOCKS]` with exact
+  wide-numerator cluster wealth and elapsed age centroids, surfaced when the
+  relay minimum fee applies, and wired `botho-wallet` stress `Prepare` and
+  `PrepareGrants` onto `FeeEstimator::estimate_fee_at_height_with_imports`.
+- **Mobile `FeeAboveApproved` re-confirmation & quote privacy (#1275, #2024,
+  #2025, #2026, #2153):** Wired interactive fee re-confirmation onto
+  `sendTransactionWithMaxFee`, regenerated UniFFI `0.32` Swift/Kotlin/TypeScript
+  bindings, aligned Expo SDK 57 dependencies, and kept fee quotes free of
+  recipient/amount leaks.
+- **Chain sync peer-memory & protocol resilience (#1431, #1722, #1723, #1802,
+  #1813, #1815, #1819, #1827, #1832, #1834, #2132, #2136, #2137, #2140,
+  #2155):** Stale request failures no longer demote a caught-up node, Discovery
+  rounds exclude silent and banned peers under a bounded deadline, reputation
+  bans expire with an all-banned fallback, block responses earn reputation only
+  after they apply, advertised peer heights require sync evidence, empty or
+  wrong-variant replies fail and evict stale heights, and oversized batch
+  retries are bounded with discredit TTLs.
+- **Consensus & node runtime hardening (#1023, #1056, #1069, #1070, #1114,
+  #1115, #1116, #1121, #1210, #1420, #1437, #1438, #1439, #1440, #1444, #1446,
+  #1448, #1449, #1454, #1455, #1484, #1544, #1549, #1565, #1574, #1577, #1599,
+  #1984, #1986, #2146):** Externalized blocks apply off the node event loop
+  before `advance_slot`, stalled SCP slots rebroadcast latest messages,
+  consensus waits for complete mint-backed ballots and halts with retained
+  evidence on rejected externalized blocks, canonical ring members are validated
+  before mempool admission, consensus caches stay bounded across block apply,
+  `CompactBlock::estimated_size` follows the live wire format, incompatible
+  peers are ignored in sync/propose gates, explicit-mode solo nodes arm minting,
+  peer-isolated nodes report `synced: false` without poisoning `/network` fleet
+  height, `SIGTERM` shuts down gracefully, and faucet balance scans run off the
+  event loop while keeping testnet minting active at high balances.
+- **Client, decoy, build & stress harness fixes:** Preserved unique wallet decoy
+  fallback targets and excluded noncanonical legacy aliases and nonexistent
+  genesis outputs (#1338, #1369, #1450, #1475, #1485, #1486); cancelled stale
+  web connection work, surfaced failed scans without remote wallet fallback,
+  enforced reported ingress network identity, bound desktop hybrid addresses to
+  the selected network, separated hybrid coinbase RPC identity from crypto
+  index, fixed `/es` locale switcher state, refreshed served whitepaper assets
+  with a CI sync guard, and pinned Vite asset integrity (#1292, #1304, #1321,
+  #1328, #1378, #1379, #1414, #1415); honored `SOURCE_DATE_EPOCH` in
+  `BUILD_TIME` and unpacked Windows release checks via Python `zipfile` (#1022,
+  #2143); respected macOS SysV semaphore undo budgets in `scripts/test-ledger.sh`
+  and aligned CI/toolchain/test harnesses (#1256, #1258, #1263, #1270, #1277,
+  #1278, #1291, #1296, #1298, #1305, #1362, #1872, #1879); and hardened stress
+  accounting, pacing, setup readiness, retention, and fail-closed memory
+  qualification (#1306, #1323, #1359, #1360, #1430, #1434, #1441, #1445, #1451,
+  #1459, #1460, #1461, #1487, #1488, #1489, #1490, #1491, #1492, #1493, #1494,
+  #1495, #1496, #1497, #1501, #1529, #1551, #1568, #1569, #1902, #1904).
 
 ### Security
-- Bumped zstd 0.13 → 0.14.3 to clear RUSTSEC-2026-0391, -0398, -0403 and -0410
-  (#1617, #1654).
-- Remediated HTTP/TLS and Bulletproofs dependency advisories, removed the
-  vulnerable Solana native bigint conversion, and migrated DNS/libp2p/WebRTC
-  dependencies with bounded connection cleanup (#1269, #1303, #1312, #1316,
-  #1330).
+
+- **Migrated ML-KEM-768 to formally verified `libcrux-ml-kem` backends (#1825,
+  #2174, #2178, ADR 0013):** Replaced RustCrypto `ml-kem` in `bth-crypto-pq`
+  with Cryspen `libcrux-ml-kem` (`=0.0.11`) hax/F\*-verified AVX2 and portable
+  backends (explicitly excluding unverified NEON on `aarch64`), enforced FIPS
+  203 §7.2 public-key modulus and §7.3 secret-key `H(ek)` checks while
+  preserving byte-identical seed derivation and NIST ACVP compliance.
 - **Consensus-breaking (rides the protocol 7.0.0 reset):** `Transaction::hash`
   and `Transaction::signing_hash` now commit to every output field, including
   `e_memo`, `cluster_tags` and `kem_ciphertext`, under new domain separators.
   Those fields can no longer be altered without invalidating the signatures.
   There is no legacy signing mode; every producer signs through the shared
   function (#1638, part of #1286).
+- **Infrastructure & dependency advisory remediations:** Closed public `tcp/22`
+  SSH exposure on declared node security groups (#2119); upgraded
+  `opentelemetry_sdk` to `0.32.1` (GHSA-7f3v-v27m-492x, GHSA-c36v-fmgq-m8hx,
+  #2177); patched 20 transitive `mobile/app` npm advisories (#2173) and
+  refreshed Anvil to `0.11.108` (`Pillow 13.0.0`, #2172); bumped `zstd` `0.13`
+  → `0.14.3` (RUSTSEC-2026-0391, -0398, -0403, -0410, #1617, #1654) and `ruint`
+  `1.19.0` → `1.20.0` (RUSTSEC-2026-0220); remediated HTTP/TLS, QUIC, trust-root,
+  Anchor TOML, Bulletproofs, `crypto-bigint`, Solana bigint, and
+  DNS/libp2p/WebRTC advisories (#1269, #1303, #1312, #1316, #1330, #1527,
+  #1528, #1537, #1538, #1559); backported vendored GLib string-iterator and LRU
+  `pop` safety fixes (#1539, #1540, #1542); patched web dependency vulnerabilities
+  (#1560, #1563, #1745, #1766); and enforced Snap `elliptic` containment
+  (#1562, #1746).
 
 ### Changed
-- contracts/ethereum migrated to the Hardhat 3 toolchain (#1185).
-- Mobile app migrated to Expo SDK 57, with a first mobile CI workflow
-  (typecheck + jest + expo-doctor) gating `mobile/app/**` (#1184).
+
+- Workspace minimum supported Rust version (MSRV) bumped to `1.94.0` (required
+  by `libcrux-platform 0.0.4` safe `__cpuid_count` on `x86_64`, #1825, #2178).
+- `contracts/ethereum` migrated to the Hardhat 3 toolchain (#1185).
+- Mobile app migrated to Expo SDK 57, with a mobile CI workflow
+  (typecheck + jest + expo-doctor) gating `mobile/app/**` (#1184) and UniFFI
+  upgraded to `0.32` (#2024).
 - Workspace crypto migrated to the dalek-5 family (curve25519 / ed25519 /
   x25519); a bridged `curve25519-dalek-v4` alias survives only for the
   bulletproofs-og range-proof boundary (#1188).
-- rand family migrated to the rand_core 0.10 line;
+- `rand` family migrated to the `rand_core` 0.10 line;
   `bth_util_from_random::OsRng` replaces the retired `rand_core::OsRng`
   (#1193).
 
